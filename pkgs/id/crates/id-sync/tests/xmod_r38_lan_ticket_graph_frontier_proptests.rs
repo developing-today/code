@@ -89,7 +89,7 @@ proptest! {
             ttl_ms,
             port,
         );
-        let ticket = Shape2Ticket::sign(&sk, payload).expect("valid payload signs");
+        let ticket = Shape2Ticket::sign(payload, &sk).expect("valid payload signs");
         let expires_at = issued_at_ms.saturating_add(ttl_ms);
 
         prop_assert_eq!(ticket.expires_at_ms(), expires_at);

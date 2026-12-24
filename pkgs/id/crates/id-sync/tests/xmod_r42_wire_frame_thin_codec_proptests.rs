@@ -121,7 +121,7 @@ proptest! {
         wrong_major.major = bad_major;
         let bad_bytes = wrong_major.encode().unwrap();
         let err = FrameV1::decode(&bad_bytes).unwrap_err();
-        prop_assert_eq!(err, FrameError::UnsupportedMajor(bad_major));
+        prop_assert_eq!(err.clone(), FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
     }
 

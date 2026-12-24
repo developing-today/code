@@ -239,7 +239,7 @@ proptest! {
         prop_assert_eq!(ans_late.results, vec![1]);
         prop_assert_eq!(ans_late.unanswered_peers, vec!["p-late".to_owned()]);
         prop_assert_eq!(ans_late.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(ans_late.provenance[1].responder_signature, None);
+        prop_assert_eq!(&ans_late.provenance[1].responder_signature, None);
 
         // 2. Policy exclusion preserves Completeness::Complete.
         let policy_status = if use_ineligible {
@@ -286,11 +286,11 @@ proptest! {
     ) {
         prop_assert_eq!(
             detail(&[], &bad_hex, 1_000),
-            Err(DetailError::NotHex)
+            Err(DetailError::NotHex(bad_hex.clone()))
         );
         prop_assert_eq!(
             detail(&[], &hex_prefix, 1_000),
-            Err(DetailError::NotFound)
+            Err(DetailError::NotFound(hex_prefix.clone()))
         );
 
         let mut collector: FanoutCollector<u8> =

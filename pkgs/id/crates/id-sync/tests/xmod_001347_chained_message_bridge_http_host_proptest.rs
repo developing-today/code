@@ -131,7 +131,7 @@ proptest! {
         busy in any::<bool>(),
     ) {
         let sk = SigningKey::from_bytes(&origin_seed);
-        let mut dedupe = DedupeSet::new(cap);
+        let mut dedupe = DedupeSet::new();
         let mut ids = Vec::with_capacity(count);
         for i in 0..count {
             let env = ChainedEnvelope::signed(
@@ -145,14 +145,14 @@ proptest! {
             )
             .unwrap();
             let mid = env.message_id().unwrap();
-            let first_outcome = if dedupe.observe(&mid) {
+            let first_outcome = if dedupe.observe(&mid).expect("observe succeeds") {
                 EnvelopeReceived::Applied
             } else {
                 EnvelopeReceived::Duplicate
             };
             prop_assert_eq!(first_outcome, EnvelopeReceived::Applied);
 
-            let second_outcome = if dedupe.observe(&mid) {
+            let second_outcome = if dedupe.observe(&mid).expect("observe succeeds") {
                 EnvelopeReceived::Applied
             } else {
                 EnvelopeReceived::Duplicate

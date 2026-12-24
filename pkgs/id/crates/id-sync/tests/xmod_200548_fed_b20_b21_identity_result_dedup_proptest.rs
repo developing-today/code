@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             cached.reauthorized(|_| true),
             ShortCircuit::Cached { .. }
-        ));
+        ), "expected Cached");
     }
 
     /// Nonce replay with a different binding yields `Replay`, path self-visit yields `Cycle`,

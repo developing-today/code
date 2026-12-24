@@ -156,8 +156,8 @@ proptest! {
         prop_assert_eq!(row.attribution.len(), 2);
         prop_assert_eq!(row.listed_by().len(), 2);
         prop_assert_eq!(row.freshness(query_now).age, now_offset);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Listed");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Listed");
 
         // fresh_search excludes stale list from served lists and rows.
         let three_lists = vec![list_a, list_stale, list_b];
@@ -233,9 +233,9 @@ proptest! {
             .expect("history for reg_a");
         prop_assert_eq!(hist_a.relisted(), relist_flag);
         if relist_flag {
-            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })));
+            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })), "expected Some");
         } else {
-            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })), "expected Some");
         }
 
         // Continuity invariants: strictly ascending seq, exact span_seconds, regression detection.

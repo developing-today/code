@@ -13,9 +13,9 @@ proptest! {
         max_objects in 1u64..8,
         now_ms in 1_000u64..1_000_000,
     ) {
-        let mut ceilings = ShareServingLimits::default();
+        let mut ceilings = ShareServingLimits::v1_defaults();
         ceilings.max_objects_per_fetch = max_objects;
-        let mut serving = SnapshotServing::new(OwnerAggregateLimits::default(), ceilings);
+        let mut serving = SnapshotServing::new(OwnerAggregateLimits { max_objects_per_window: u64::MAX, max_bytes_per_window: u64::MAX, window_ms: 60_000, max_concurrent_fetches: 1024 }, ceilings);
 
         let ctx = SnapshotReadContext {
             owner: "owner-r20",

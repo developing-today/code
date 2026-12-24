@@ -153,8 +153,8 @@ proptest! {
         prop_assert!(dup.is_err());
 
         // Non-http(s) or query/fragment URLs must fail.
-        prop_assert!(RelaySinks::new([format!("ftp://{host_a}.example.com")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host_a}.example.com?q=1")]).is_err());
+        prop_assert!(RelaySinks::new([format!("ftp://{host_a}.example.com")]).is_err(), "condition must hold");
+        prop_assert!(RelaySinks::new([format!("https://{host_a}.example.com?q=1")]).is_err(), "condition must hold");
 
         let mut outcomes = vec![("r0".to_owned(), SinkOutcome::Unreachable { error: "down".to_owned() })];
         if has_accepted {
@@ -205,20 +205,20 @@ proptest! {
             (true, None) => prop_assert!(res.is_err()),
             (true, Some(r)) => {
                 let route = res.expect("relay-only route succeeds");
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: r });
+                prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: r });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }
             (false, r) => {
                 let route = res.expect("direct-allowed route succeeds");
-                prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: r });
+                prop_assert_eq!(route.clone(), JoinRoute::DirectAllowed { relay: r });
                 prop_assert!(route.opens_direct());
                 prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
             }
         }
 
         let fs = facts_state(&ann, None);
-        prop_assert_eq!(fs, FactsState::Absent);
+        prop_assert_eq!(fs.clone(), FactsState::Absent);
         prop_assert!(!fs.is_verified());
         prop_assert_eq!(fs.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }

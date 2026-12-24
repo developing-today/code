@@ -82,7 +82,7 @@ proptest! {
         published.verify_from(&expected_key).unwrap();
         let wire = published.to_bytes().unwrap();
         let decoded = SignedRegistryList::from_bytes(&wire).unwrap();
-        prop_assert_eq!(decoded, published);
+        prop_assert_eq!(decoded.clone(), published);
         prop_assert!(decoded.list.entry(&wid_a).is_some());
         prop_assert!(decoded.list.entry(&wid_b).is_some());
 

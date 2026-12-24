@@ -85,7 +85,7 @@ proptest! {
             prop_assert_eq!(meta.profile, WireProfile::Thin);
             prop_assert_eq!(meta.qos, qos);
             prop_assert_eq!(meta.sync_state, sync_state);
-            prop_assert_eq!(decoded, msg);
+            prop_assert_eq!(decoded, msg.clone());
         }
     }
 
@@ -115,19 +115,19 @@ proptest! {
         prop_assert_eq!(matched.len(), 1);
         prop_assert_eq!(matched[0], bh);
 
-        let diff = reconcile(&local_set, &remote_set, leaf_size);
+        let diff = reconcile(&local_set, &remote_set, leaf_size.try_into().unwrap());
         let expected_local_only: BTreeSet<[u8; 32]> =
             local_set.difference(&remote_set).copied().collect();
         let expected_remote_only: BTreeSet<[u8; 32]> =
             remote_set.difference(&local_set).copied().collect();
-        let got_local_only: BTreeSet<[u8; 32]> = diff.local_only.iter().copied().collect();
-        let got_remote_only: BTreeSet<[u8; 32]> = diff.remote_only.iter().copied().collect();
+        let got_local_only: BTreeSet<[u8; 32]> = diff.only_local.iter().copied().collect();
+        let got_remote_only: BTreeSet<[u8; 32]> = diff.only_remote.iter().copied().collect();
         prop_assert_eq!(got_local_only, expected_local_only);
         prop_assert_eq!(got_remote_only, expected_remote_only);
 
         // Carry reconciled payload inside FrameV1 over Stream carrier.
         let mut payload = Vec::new();
-        for digest in &diff.local_only {
+        for digest in &diff.only_local {
             payload.extend_from_slice(digest);
         }
         let frame = FrameV1 {

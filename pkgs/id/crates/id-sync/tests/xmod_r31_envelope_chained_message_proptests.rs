@@ -81,12 +81,12 @@ proptest! {
 
         let msg_id = env.message_id().expect("message_id");
         let mut relayed = RelayedMessage::new(env.clone());
-        prop_assert_eq!(relayed.message_id().expect("relayed message_id"), msg_id);
+        prop_assert_eq!(relayed.message_id().expect("relayed message_id"), msg_id.clone());
 
         // Appending valid hops preserves message_id and passes check_hop_chain.
         relayed.append_hop(&relay1, at + 1).expect("append hop 1");
         relayed.append_hop(&relay2, at + 2).expect("append hop 2");
-        prop_assert_eq!(relayed.message_id().expect("id unchanged"), msg_id);
+        prop_assert_eq!(relayed.message_id().expect("id unchanged"), msg_id.clone());
         prop_assert!(relayed.check_hops().is_ok());
         prop_assert!(check_hop_chain(&msg_id, &relayed.hops, DEFAULT_MAX_HOPS).is_ok());
 

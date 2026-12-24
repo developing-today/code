@@ -21,7 +21,7 @@ use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, RelayIngestMetrics};
 use proptest::prelude::*;
 
 struct RecordingLocalSink {
-    seen_ids: Mutex<Vec<[u8; 32]>>,
+    seen_ids: Mutex<Vec<String>>,
 }
 
 impl RecordingLocalSink {
@@ -191,7 +191,7 @@ proptest! {
             }
         };
         prop_assert_eq!(hop1.hops.len(), 1);
-        prop_assert_eq!(hop1.envelope.message_id().unwrap(), orig_id);
+        prop_assert_eq!(hop1.envelope.message_id().unwrap(), orig_id.clone());
 
         let hop2 = match gate_b.decide(&hop1, at + 2) {
             GateDecision::Forward(fwd) => {

@@ -159,6 +159,6 @@ proptest! {
         prop_assert_eq!(metrics.freshness_refusal_count(&never), 1);
         prop_assert_eq!(metrics.total_freshness_refusals(), 1);
         let sink = DropLocal::default();
-        prop_assert!(!format!("{sink:?}").is_empty());
+        prop_assert!(!format!("{sink:?}").is_empty(), "condition must hold");
     }
 }

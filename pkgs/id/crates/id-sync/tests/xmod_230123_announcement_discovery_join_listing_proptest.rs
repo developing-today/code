@@ -185,7 +185,7 @@ proptest! {
 
         // Missing facts on a bound announcement -> Absent in facts_state, FactsMissing in listing.
         let state_absent = facts_state(&bound_ann, None);
-        prop_assert_eq!(state_absent, FactsState::Absent);
+        prop_assert_eq!(state_absent.clone(), FactsState::Absent);
         prop_assert_eq!(state_absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
         prop_assert_eq!(
             verify_listing(&signed_bound, None, ListingSource::Direct, now),

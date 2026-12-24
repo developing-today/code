@@ -86,7 +86,7 @@ proptest! {
         };
 
         let cloned = receipt.clone();
-        prop_assert_eq!(cloned, receipt);
+        prop_assert_eq!(cloned.clone(), receipt);
         prop_assert_eq!(cloned.source_name, source_name);
         prop_assert_eq!(cloned.dest_name, dest_name);
         prop_assert!(!(cloned.already_present && cloned.replaced));

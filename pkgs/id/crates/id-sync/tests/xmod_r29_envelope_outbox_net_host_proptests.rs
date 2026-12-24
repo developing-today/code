@@ -157,8 +157,9 @@ proptest! {
             if attempt < MAX_ATTEMPTS {
                 prop_assert_eq!(entry.finish, None);
                 prop_assert!(entry.next_at > now);
+                let next_at = entry.next_at;
                 prop_assert!(outbox.withdraw(&env_id).is_err());
-                now = entry.next_at;
+                now = next_at;
             } else {
                 prop_assert_eq!(entry.finish, Some(Finish::GaveUp));
                 prop_assert!(outbox.record(&env_id, now, Outcome::Delivered).is_err());

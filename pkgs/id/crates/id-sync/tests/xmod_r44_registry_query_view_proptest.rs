@@ -46,9 +46,9 @@ fn make_world(
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
         Just(Occupancy::HasRoom),
-        Just(Occupancy::Busy),
+        Just(Occupancy::HasRoom),
+        Just(Occupancy::NearFull),
         Just(Occupancy::Full),
     ]
 }
@@ -139,11 +139,11 @@ proptest! {
         prop_assert_eq!(view.lists.len(), 1);
         prop_assert!(view.refused.is_empty());
         prop_assert_eq!(view.rows.len(), 1);
-        prop_assert_eq!(view.rows[0].short_id.len(), SHORT_ID_CHARS);
-        prop_assert!(view.rows[0].world_id.starts_with(&view.rows[0].short_id));
+        prop_assert_eq!(view.rows[0].world_id_short.len(), SHORT_ID_CHARS);
+        prop_assert!(view.rows[0].world_id.starts_with(&view.rows[0].world_id_short));
 
         // Unique detail lookup by short_id succeeds; non-hex input fails with NotHex.
-        let det = detail(&lists, &view.rows[0].short_id, now).unwrap();
+        let det = detail(&lists, &view.rows[0].world_id_short, now).unwrap();
         prop_assert_eq!(det.rows.len(), 1);
         prop_assert_eq!(&det.rows[0].world_id, &view.rows[0].world_id);
 

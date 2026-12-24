@@ -151,7 +151,7 @@ proptest! {
         )
         .unwrap();
         let mismatch = dir.upsert_ticket(t_wrong_signer, "Hijack", 1, 2, issued_at_ms + 100);
-        prop_assert!(matches!(mismatch, Err(LanTicketError::SignerMismatch { .. })));
+        prop_assert!(matches!(mismatch, Err(LanTicketError::SignerMismatch { .. })), "expected Err(SignerMismatch)");
 
         // Stale ticket from the original signer must fail with StaleTicket.
         let t_stale = Shape2Ticket::sign(
@@ -167,7 +167,7 @@ proptest! {
         )
         .unwrap();
         let stale = dir.upsert_ticket(t_stale, "Stale", 1, 2, issued_at_ms);
-        prop_assert!(matches!(stale, Err(LanTicketError::StaleTicket { .. })));
+        prop_assert!(matches!(stale, Err(LanTicketError::StaleTicket { .. })), "expected Err(StaleTicket)");
 
         // Evicting at expiry removes the entry.
         let evicted = dir.evict_expired(issued_at_ms + ttl_ms);
@@ -218,7 +218,7 @@ proptest! {
         prop_assert_eq!(direct_ok.subject, ListingSubject::World { node_id });
 
         let reg_err = verify_listing(&unlisted, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(reg_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         // Program listing with facts_hash must fail with FactsOnApp.
@@ -240,7 +240,7 @@ proptest! {
         )
         .unwrap();
         let app_err = verify_listing(&app_with_facts, None, ListingSource::Direct, now).unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(app_err.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
 
         // `meta_client::expect_ok` converts MetaResponse::Error into Err preserving message.

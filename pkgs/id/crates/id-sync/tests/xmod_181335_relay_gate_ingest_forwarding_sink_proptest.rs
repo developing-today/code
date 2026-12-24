@@ -32,7 +32,7 @@ fn hex_encode_lower(bytes: &[u8]) -> String {
 struct NoopChainedSink;
 
 impl ChainedSink for NoopChainedSink {
-    fn deliver(&self, _msg: RelayedMessage) {}
+    fn deliver(&self, _msg: &id_sync::chained_message::RelayedMessage) {}
 }
 
 proptest! {
@@ -71,7 +71,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_gate.decide(&inbound, 2_000),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "condition must hold");
         prop_assert_eq!(unauth_gate.forwarded(), 0);
 
         // 2. Authorized origin forwards with hop appended and unchanged envelope/message_id.
@@ -193,6 +193,6 @@ proptest! {
         DropLocal.deliver(&RelayedMessage::new(env));
 
         let peers: Vec<(String, iroh::EndpointAddr)> = Vec::new();
-        prop_assert!(peers.peers().is_empty());
+        prop_assert!(peers.next_peers().is_empty());
     }
 }

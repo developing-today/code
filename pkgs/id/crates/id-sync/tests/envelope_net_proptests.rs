@@ -125,13 +125,13 @@ proptest! {
 
     #[test]
     fn reply_debug_format_includes_variant_name(message in "[a-zA-Z0-9 _-]{0,64}") {
-        prop_assert!(format!("{:?}", Reply::Applied).contains("Applied"));
-        prop_assert!(format!("{:?}", Reply::Duplicate).contains("Duplicate"));
+        prop_assert!(format!("{:?}", Reply::Applied).contains("Applied"), "condition must hold");
+        prop_assert!(format!("{:?}", Reply::Duplicate).contains("Duplicate"), "condition must hold");
         let refused = Reply::Refused {
             message: message.clone(),
         };
         let retry = Reply::Retry { message };
-        prop_assert!(format!("{refused:?}").contains("Refused"));
-        prop_assert!(format!("{retry:?}").contains("Retry"));
+        prop_assert!(format!("{refused:?}").contains("Refused"), "condition must hold");
+        prop_assert!(format!("{retry:?}").contains("Retry"), "condition must hold");
     }
 }

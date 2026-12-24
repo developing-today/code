@@ -222,7 +222,7 @@ proptest! {
         grant_vec.insert(Dimension::Work, work);
 
         let mut alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: b20_request_identity::RequestId(req_id),
             vector: grant_vec,
             deadline,
         });
@@ -265,7 +265,7 @@ proptest! {
             let granted = alloc.allocate("child-a", child_vec.clone(), now);
             prop_assert!(granted.is_ok());
             if let Ok(g) = granted {
-                prop_assert_eq!(g.request_id, req_id);
+                prop_assert_eq!(g.request_id, b20_request_identity::RequestId(req_id));
                 prop_assert_eq!(g.deadline, deadline);
                 prop_assert_eq!(g.vector, child_vec.clone());
             }

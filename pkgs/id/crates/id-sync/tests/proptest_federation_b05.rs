@@ -35,7 +35,7 @@ proptest! {
         let fp2 = key_fingerprint(&k2);
         prop_assert_eq!(fp1.len(), 64);
         prop_assert!(fp1.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-        prop_assert_eq!(fp1, key_fingerprint(&k1));
+        prop_assert_eq!(fp1.clone(), key_fingerprint(&k1));
         prop_assert_eq!(k1 == k2, fp1 == fp2);
     }
 

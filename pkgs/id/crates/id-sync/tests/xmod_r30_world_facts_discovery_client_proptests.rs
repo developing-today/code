@@ -38,7 +38,7 @@ proptest! {
         prop_assert!(!cfg.is_subscribed(&extra));
 
         let hosted = ClientDiscoveryConfig::hosted_with_curated(extra);
-        prop_assert_eq!(hosted.subscribed_registries, vec![extra]);
+        prop_assert_eq!(hosted.subscribed_registries.clone(), vec![extra]);
         prop_assert!(hosted.is_subscribed(&extra));
     }
 

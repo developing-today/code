@@ -227,7 +227,7 @@ proptest! {
 
         let replica = Replica::open(dir.path(), &pins, &writers).unwrap();
         let cloned = replica.clone();
-        prop_assert!(!format!("{cloned:?}").is_empty());
+        prop_assert!(!format!("{cloned:?}").is_empty(), "condition must hold");
 
         let progress = Progress {
             next: next_cursor.clone(),

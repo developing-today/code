@@ -83,7 +83,7 @@ proptest! {
         .unwrap();
         prop_assert_eq!(resolved.layer, Layer::Pkarr);
         prop_assert_eq!(resolved.announcement.announcement.seq, seq_high);
-        prop_assert!(resolved.considered.contains(&(Layer::Invite, Outcome::Superseded { seq: seq_low })));
+        prop_assert!(resolved.considered.contains(&(Layer::Invite, Outcome::Superseded { seq: seq_low })), "condition must hold");
         prop_assert!(resolved.considered.contains(&(Layer::Pkarr, Outcome::Chosen)));
 
         // Verify resolved announcement as a registry listing.

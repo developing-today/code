@@ -118,8 +118,8 @@ proptest! {
         let busy: Availability<u64> = Availability::Busy;
         prop_assert!(matches!(avail, Availability::Available(v) if v == val));
         prop_assert!(matches!(busy, Availability::Busy));
-        prop_assert!(!format!("{avail:?}").is_empty());
-        prop_assert!(!format!("{busy:?}").is_empty());
+        prop_assert!(!format!("{avail:?}").is_empty(), "condition must hold");
+        prop_assert!(!format!("{busy:?}").is_empty(), "condition must hold");
 
         prop_assert_ne!(EnvelopeReceived::Applied, EnvelopeReceived::Duplicate);
         prop_assert_eq!(EnvelopeReceived::Applied, EnvelopeReceived::Applied);

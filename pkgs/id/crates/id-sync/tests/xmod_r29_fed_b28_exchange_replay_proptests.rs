@@ -304,7 +304,7 @@ proptest! {
         }
         prop_assert!(check_id(&hex_id).is_ok());
         prop_assert!(check_id(&hex_id[..63]).is_err());
-        prop_assert!(check_id(&format!("{hex_id}0")).is_err());
+        prop_assert!(check_id(&format!("{hex_id}0")).is_err(), "condition must hold");
         prop_assert!(check_id(&hex_id.to_uppercase()).is_err() || hex_id == hex_id.to_uppercase());
 
         let progress = Progress {

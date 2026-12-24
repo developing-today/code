@@ -36,7 +36,7 @@ fn make_announcement(world_id: [u8; 32], facts_hash: Option<[u8; 32]>) -> Announ
         },
         occupancy: Occupancy::HasRoom,
         tags: Vec::new(),
-        visibility: Visibility::Public,
+        visibility: Visibility::Listed,
         issued_at: NOW - 60,
         expires_at: NOW + 3_600,
         seq: 1,

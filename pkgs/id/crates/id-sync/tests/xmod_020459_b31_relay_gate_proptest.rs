@@ -168,7 +168,8 @@ proptest! {
             other => return Err(TestCaseError::fail(format!("expected Forward, got {other:?}"))),
         };
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
         let Ok(fwd_id) = forwarded.envelope.message_id() else {
             return Err(TestCaseError::fail("forwarded message_id failed"));
         };

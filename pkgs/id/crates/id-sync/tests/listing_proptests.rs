@@ -155,7 +155,7 @@ proptest! {
             let dir_res = verify_listing(&ann, None, ListingSource::Direct, now);
             prop_assert!(dir_res.is_ok());
             if let Ok(listing) = dir_res {
-                prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+                prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
                 prop_assert_eq!(listing.operator(), None);
             }
         }
@@ -258,7 +258,7 @@ proptest! {
             prop_assert!(res.is_ok());
             if let Ok(listing) = res {
                 prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-                prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+                prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
                 prop_assert_eq!(listing.operator(), None);
             }
         }
@@ -332,7 +332,7 @@ proptest! {
         for refusal in &refusals {
             let code = refusal.code();
             prop_assert!(code.starts_with("listing."));
-            prop_assert!(!format!("{refusal}").is_empty());
+            prop_assert!(!format!("{refusal}").is_empty(), "condition must hold");
             prop_assert!(!codes.contains(&code));
             codes.push(code);
         }

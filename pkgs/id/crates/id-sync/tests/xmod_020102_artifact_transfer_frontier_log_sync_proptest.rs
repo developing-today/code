@@ -47,7 +47,7 @@ proptest! {
 
         // JSON round-trip preserves exact struct equality and verification.
         let wire = serde_json::to_vec(&art2).unwrap();
-        prop_assert_eq!(record_profile(&wire).unwrap(), RecordProfile::LegacyJson);
+        prop_assert_eq!(record_profile(&wire).unwrap(), RecordProfile::LegacyArtifactJson);
         let decoded: SignedArtifact = serde_json::from_slice(&wire).unwrap();
         decoded.verify().unwrap();
         prop_assert_eq!(decoded, art2);
@@ -73,7 +73,7 @@ proptest! {
 
         // Empty slice fails profile detection cleanly.
         prop_assert!(record_profile(&[]).is_err());
-        prop_assert_eq!(record_profile(b"{\"a\":1}").unwrap(), RecordProfile::LegacyJson);
+        prop_assert_eq!(record_profile(b"{\"a\":1}").unwrap(), RecordProfile::LegacyArtifactJson);
     }
 
     #[test]
@@ -83,7 +83,7 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&key_seed);
         // Zero sequence is always rejected.
-        prop_assert!(SignedArtifact::sign(&key, 0, "", "custom.note", serde_json::json!({})).is_err());
+        prop_assert!(SignedArtifact::sign(&key, 0, "", "custom.note", serde_json::json!({})).is_err(), "condition must hold");
 
         // Exceeding MAX_AFTER frontier entries is rejected fail-closed.
         let too_many_after: Vec<String> = (0..(MAX_AFTER + extra))
@@ -91,7 +91,7 @@ proptest! {
             .collect();
         prop_assert!(
             SignedArtifact::sign_after(&key, 1, "", "custom.note", serde_json::json!({}), too_many_after).is_err()
-        );
+        , "condition must hold");
 
         // Log sync protocol constants and default Tally invariants.
         prop_assert_ne!(SYNC_ALPN, SYNC_ALPN_V2);

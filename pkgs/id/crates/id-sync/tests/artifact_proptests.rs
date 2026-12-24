@@ -21,7 +21,7 @@ proptest! {
     #[test]
     fn prop_record_profile_classifies_json_cbor_and_rejects_empty_or_other(
         tail in prop::collection::vec(any::<u8>(), 0..32),
-        cbor_prefix in 0xa0u8..=0xbf,
+        cbor_prefix in 0xa0u8..=0xbb,
     ) {
         prop_assert_eq!(record_profile(&[]), Err(ProfileError::Empty));
 
@@ -33,16 +33,16 @@ proptest! {
         cbor_bytes.extend_from_slice(&tail);
         prop_assert_eq!(record_profile(&cbor_bytes), Ok(RecordProfile::SignedEnvelopeCbor));
 
-        // 0x00 is neither JSON object ('{') nor CBOR map (0xa0..=0xbf).
+        // 0x00 is neither JSON object ('{') nor CBOR map (0xa0..=0xbb).
         let mut unknown = vec![0x00u8];
         unknown.extend_from_slice(&tail);
         prop_assert_eq!(record_profile(&unknown), Err(ProfileError::Unrecognized(0x00)));
     }
 
     #[test]
-    fn prop_is_friend_request_id_accepts_64_hex_and_rejects_short_or_non_hex(
-        raw in any::<[u8; 32]>(),
-        bad in "[^a-fA-F0-9]{1,32}|[a-f0-9]{1,63}",
+    fn prop_is_friend_request_id_accepts_32_hex_and_rejects_short_or_non_hex(
+        raw in any::<[u8; 16]>(),
+        bad in "[^a-f0-9]{1,32}|[a-f0-9]{1,31}|[a-f0-9]{33,64}",
     ) {
         let mut valid_hex = String::with_capacity(64);
         for b in raw {

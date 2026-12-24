@@ -184,7 +184,7 @@ proptest! {
         prop_assert!(matches!(
             reg.bind(&id_b, pk),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         let verified = verify_bound_signature(&reg, &id_a, &pk, &msg, &sig)
             .expect("bound signature verifies");
@@ -195,7 +195,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_b, &pk, &msg, &sig),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Retiring id_a removes binding and subsequent verification fails as UnboundKey.
         prop_assert_eq!(reg.retire_identity(&id_a), 1);
@@ -203,7 +203,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_a, &pk, &msg, &sig),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         // Legacy v1 preimage is deterministic JSON.
         let body_val = serde_json::json!({ "k": 1 });

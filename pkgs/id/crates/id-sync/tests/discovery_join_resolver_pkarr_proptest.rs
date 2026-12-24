@@ -169,7 +169,7 @@ proptest! {
         match (relay_required, has_relay) {
             (true, true) => {
                 let route = route_res.unwrap();
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: "https://relay.example".to_owned() });
+                prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: "https://relay.example".to_owned() });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }
@@ -186,7 +186,7 @@ proptest! {
         let sk = SigningKey::from_bytes(&seed);
         let signed = make_announcement(&sk, node_id, relay_hint.map(str::to_owned), 1_000, 1);
         let fstate = facts_state(&signed.announcement, None);
-        prop_assert_eq!(fstate, FactsState::Absent);
+        prop_assert_eq!(fstate.clone(), FactsState::Absent);
         prop_assert!(!fstate.is_verified());
         prop_assert_eq!(fstate.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }

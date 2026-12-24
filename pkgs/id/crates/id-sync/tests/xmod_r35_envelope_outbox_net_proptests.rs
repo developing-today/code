@@ -46,7 +46,7 @@ proptest! {
         prop_assume!(id_a != id_b);
         let dir = tempdir().unwrap();
         let path = dir.path().join("outbox.jsonl");
-        let target = "target-peer-alpha";
+        let target = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
         let env_a = make_envelope(id_a.clone(), from.clone(), to.clone(), aud.clone(), at);
         let env_b = make_envelope(id_b.clone(), from, to, aud, at.saturating_add(1));
@@ -106,7 +106,7 @@ proptest! {
         prop_assume!(id_a != id_b);
         let dir = tempdir().unwrap();
         let path = dir.path().join("outbox.jsonl");
-        let target = "target-peer-beta";
+        let target = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
         let env_a = make_envelope(id_a, "alice".to_owned(), "bob".to_owned(), "world".to_owned(), at);
         let env_b = make_envelope(id_b, "alice".to_owned(), "bob".to_owned(), "world".to_owned(), at);

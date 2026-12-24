@@ -124,7 +124,7 @@ proptest! {
             prop_assert!(matches!(
                 fc.try_consume(consume_a),
                 Err(ServerProfileError::WindowExhausted { .. })
-            ));
+            ), "expected Err(WindowExhausted)");
         }
 
         // Pausing blocks any subsequent consumption even when credit remains.
@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             fc.try_consume(0),
             Err(ServerProfileError::Paused { .. })
-        ));
+        ), "expected Err(Paused)");
 
         // ChunkHeader canonical round-trip.
         let hdr = ChunkHeader {

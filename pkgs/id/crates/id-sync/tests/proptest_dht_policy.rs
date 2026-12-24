@@ -71,7 +71,7 @@ proptest! {
         let a_clone = a.clone();
         prop_assert_eq!(&a, &a_clone);
         prop_assert_eq!(a == b, b == a);
-        prop_assert!(!format!("{a:?}").is_empty());
+        prop_assert!(!format!("{a:?}").is_empty(), "condition must hold");
     }
 
     #[test]

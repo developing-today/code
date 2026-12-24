@@ -86,7 +86,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(bad_scopes),
             Err(PolicyError::ZeroRetention { .. })
-        ));
+        ), "expected Err(ZeroRetention)");
 
         // Retention above ceiling is rejected.
         let mut over_scopes = BTreeMap::new();
@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(over_scopes),
             Err(PolicyError::RetentionAboveCeiling { .. })
-        ));
+        ), "expected Err(RetentionAboveCeiling)");
 
         // Build valid policy with disclosing scope + LocalOnly scope.
         let mut fields = BTreeSet::from([Field::Terms, Field::Scope, Field::Limit, Field::Deadline]);

@@ -176,7 +176,10 @@ proptest! {
         has_stale in any::<bool>(),
         status in 400u16..599,
     ) {
-        prop_assert!(RelaySinks::new(Vec::<String>::new()).is_err());
+        // Production `announcement_relay.rs`: "An empty list is valid and
+        // publishes nowhere" — the empty sink list is no longer an error.
+        let empty_sinks = RelaySinks::new(Vec::<String>::new()).expect("empty sink list is valid");
+        prop_assert!(empty_sinks.bases().is_empty());
         let sinks = RelaySinks::new(["https://pkarr.example.com/pkarr"])
             .expect("valid https relay sink");
         prop_assert_eq!(sinks.bases().len(), 1);

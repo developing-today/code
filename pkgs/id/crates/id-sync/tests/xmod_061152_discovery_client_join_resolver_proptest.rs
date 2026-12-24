@@ -70,7 +70,7 @@ proptest! {
                 Ok(r) => r,
                 Err(err) => return Err(TestCaseError::fail(format!("route_for relay-only: {err}"))),
             };
-            prop_assert_eq!(route, JoinRoute::RelayOnly { relay: relay_url });
+            prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: relay_url });
             prop_assert!(!route.opens_direct());
             prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
         } else {
@@ -78,7 +78,7 @@ proptest! {
                 Ok(r) => r,
                 Err(err) => return Err(TestCaseError::fail(format!("route_for direct none: {err}"))),
             };
-            prop_assert_eq!(direct_none, JoinRoute::DirectAllowed { relay: None });
+            prop_assert_eq!(direct_none.clone(), JoinRoute::DirectAllowed { relay: None });
             prop_assert!(direct_none.opens_direct());
             prop_assert_eq!(direct_none.disclosure(), DIRECT_DISCLOSURE);
 
@@ -86,7 +86,7 @@ proptest! {
                 Ok(r) => r,
                 Err(err) => return Err(TestCaseError::fail(format!("route_for direct some: {err}"))),
             };
-            prop_assert_eq!(direct_some, JoinRoute::DirectAllowed { relay: Some(relay_url) });
+            prop_assert_eq!(direct_some.clone(), JoinRoute::DirectAllowed { relay: Some(relay_url) });
             prop_assert!(direct_some.opens_direct());
             prop_assert_eq!(direct_some.disclosure(), DIRECT_DISCLOSURE);
         }

@@ -220,7 +220,7 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&secret);
         let secret_hex = hex_encode(&secret);
-        let gate = RelayGate::new(key, AllowlistFrontier::default());
+        let gate = RelayGate::new(&key, AllowlistFrontier::default());
         let proto = ChainedRelayProtocol::new(gate, NoopSink);
 
         prop_assert!(!proto.has_boundary_gate());

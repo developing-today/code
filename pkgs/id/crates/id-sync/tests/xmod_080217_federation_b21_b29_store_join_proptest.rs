@@ -64,7 +64,7 @@ proptest! {
         );
         prop_assert_eq!(
             coord.observe(req_id, res_b, now + ttl, now),
-            ShortCircuit::AttachInFlight { reservation: res_a }
+            ShortCircuit::Attached { reservation: res_a, attachments: 1 }
         );
         prop_assert!(coord.complete(req_id, res_a, set.clone()).is_ok());
 

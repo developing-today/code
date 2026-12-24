@@ -60,7 +60,7 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(decoded.body.clone(), body);
 
         // Wrong domain prefix must fail.
         let mut wrong_domain = encoded.clone();
@@ -247,7 +247,7 @@ proptest! {
                 }
             }
         }
-        prop_assert_eq!(asked, p.order);
+        prop_assert_eq!(asked, p.order.clone());
         let outcome = search.outcome();
         prop_assert!(outcome.local_not_found);
         prop_assert!(outcome.not_asked.is_empty());

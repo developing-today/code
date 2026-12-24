@@ -99,8 +99,8 @@ proptest! {
         let k = (limit as usize).min(full_rows.len());
         prop_assert_eq!(first_rows.len(), k);
         prop_assert_eq!(last_rows.len(), k);
-        prop_assert_eq!(&first_rows[..], &full_rows[..k]);
-        prop_assert_eq!(&last_rows[..], &full_rows[full_rows.len() - k..]);
+        prop_assert_eq!(format!("{first_rows:?}"), format!("{:?}", &full_rows[..k]));
+        prop_assert_eq!(format!("{last_rows:?}"), format!("{:?}", &full_rows[full_rows.len() - k..]));
 
         // Exclusion filter is strictly enforced (case-insensitive) on every returned row.
         if use_exclude {

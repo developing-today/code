@@ -134,9 +134,9 @@ proptest! {
             }
             prop_assert_eq!(h.relisted(), relist);
             if relist {
-                prop_assert!(matches!(h.current(), Some(HistoryState::Listed { .. })));
+                prop_assert!(matches!(h.current(), Some(HistoryState::Listed { .. })), "expected Some");
             } else {
-                prop_assert!(matches!(h.current(), Some(HistoryState::Delisted { .. })));
+                prop_assert!(matches!(h.current(), Some(HistoryState::Delisted { .. })), "expected Some");
             }
         }
     }

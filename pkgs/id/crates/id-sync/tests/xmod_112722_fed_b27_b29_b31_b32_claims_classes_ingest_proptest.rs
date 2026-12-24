@@ -10,7 +10,7 @@ use id_sync::federation::slices::b29_receipt_contradiction::{
     COMMITMENT_DOMAIN, CommitmentBody, ContradictionCounter, RecipientSet, sign_commitment,
 };
 use id_sync::federation::slices::b31_peer_classes::{
-    Decision, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
+    Decision, Direction, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngressPath, IngestGate, SignerAuthorization, payload_digest, sign_envelope,
@@ -47,7 +47,7 @@ proptest! {
             valid_from: None,
             expires_at: None,
         };
-        let decision = decide(Some(&policy), op, "world.sync", GateEvidence::all_pass(), now);
+        let decision = decide(Some(&policy), op, op.direction(), &GateEvidence::all_pass(), now);
         prop_assert!(matches!(decision, Decision::Deny(_)));
     }
 
@@ -78,8 +78,8 @@ proptest! {
             decide(
                 Some(&policy),
                 Operation::AcceptData,
-                "world.sync",
-                GateEvidence::all_pass(),
+                Direction::Inbound,
+                &GateEvidence::all_pass(),
                 valid_from,
             ),
             Decision::Allow
@@ -88,8 +88,8 @@ proptest! {
             decide(
                 Some(&policy),
                 Operation::AcceptData,
-                "world.sync",
-                GateEvidence::all_pass(),
+                Direction::Inbound,
+                &GateEvidence::all_pass(),
                 expires_at,
             ),
             Decision::Deny(_)
@@ -142,13 +142,13 @@ proptest! {
         prop_assert_eq!(env.payload_digest, payload_digest(&wire));
 
         let path = IngressPath::ALL[path_idx];
-        prop_assert!(gate.admit(env.clone(), path, now).is_ok());
+        prop_assert!(gate.admit(path, &env, now).is_ok());
         prop_assert!(gate.is_admitted(&event_id));
         prop_assert_eq!(gate.admitted_count(), 1);
 
         // Re-submitting the same envelope over any ingress path must be rejected.
         let other_path = IngressPath::ALL[(path_idx + 1) % IngressPath::ALL.len()];
-        prop_assert!(gate.admit(env, other_path, now).is_err());
+        prop_assert!(gate.admit(other_path, &env, now).is_err());
     }
 
     #[test]

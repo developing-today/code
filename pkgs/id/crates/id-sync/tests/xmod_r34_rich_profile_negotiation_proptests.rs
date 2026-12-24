@@ -315,7 +315,7 @@ proptest! {
         )
         .unwrap();
         let (_frame, _meta, decoded_msg) = decode_rich_frame(&server, &bytes).unwrap();
-        prop_assert_eq!(decoded_msg, msg);
+        prop_assert_eq!(decoded_msg.clone(), msg);
 
         // Standard profile must refuse rich frames.
         let (std_client, _std_server) =

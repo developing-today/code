@@ -38,25 +38,25 @@ proptest! {
         warning in proptest::option::of("[a-z0-9 ]{1,32}")
     ) {
         let ok_put = expect_ok(MetaResponse::Put { success: flag }).expect("Put passes");
-        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag));
+        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag), "expected Put");
 
         let ok_del = expect_ok(MetaResponse::Delete { success: flag }).expect("Delete passes");
-        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag));
+        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
         let ok_ren = expect_ok(MetaResponse::Rename { success: flag }).expect("Rename passes");
-        prop_assert!(matches!(ok_ren, MetaResponse::Rename { success } if success == flag));
+        prop_assert!(matches!(ok_ren, MetaResponse::Rename { success } if success == flag), "expected Rename");
 
         let ok_cp = expect_ok(MetaResponse::Copy { success: flag }).expect("Copy passes");
-        prop_assert!(matches!(ok_cp, MetaResponse::Copy { success } if success == flag));
+        prop_assert!(matches!(ok_cp, MetaResponse::Copy { success } if success == flag), "expected Copy");
 
         let ok_mig = expect_ok(MetaResponse::MigrateTags { migrated }).expect("MigrateTags passes");
-        prop_assert!(matches!(ok_mig, MetaResponse::MigrateTags { migrated: m } if m == migrated));
+        prop_assert!(matches!(ok_mig, MetaResponse::MigrateTags { migrated: m } if m == migrated), "expected MigrateTags");
 
         let ok_pub = expect_ok(MetaResponse::Published {
             warning: warning.clone(),
         })
         .expect("Published passes");
-        prop_assert!(matches!(ok_pub, MetaResponse::Published { warning: w } if w == warning));
+        prop_assert!(matches!(ok_pub, MetaResponse::Published { warning: w } if w == warning), "expected Published");
     }
 
     #[test]
@@ -96,7 +96,7 @@ proptest! {
         };
         let copied = tally;
         prop_assert_eq!(tally, copied);
-        prop_assert!(!format!("{tally:?}").is_empty());
+        prop_assert!(!format!("{tally:?}").is_empty(), "condition must hold");
     }
 
     #[test]

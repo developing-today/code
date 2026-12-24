@@ -92,7 +92,7 @@ proptest! {
         vector.insert(Dimension::Hops, parent_hops);
         vector.insert(Dimension::Work, parent_work);
         let grant = Grant {
-            request_id: req_id,
+            request_id: id_sync::federation::slices::b20_request_identity::RequestId(req_id),
             vector,
             deadline,
         };

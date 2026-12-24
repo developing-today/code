@@ -93,7 +93,7 @@ proptest! {
 
         // z32_encode of 32-byte key is deterministic and lowercase ASCII alphanumeric.
         let z = z32_encode(&world_id);
-        prop_assert_eq!(z, z32_encode(&world_id));
+        prop_assert_eq!(z.clone(), z32_encode(&world_id));
         prop_assert!(!z.is_empty());
     }
 

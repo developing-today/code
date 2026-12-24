@@ -96,7 +96,8 @@ proptest! {
         let hash_hex = body_hash_hex(&body);
         prop_assert_eq!(hash_hex.len(), 64);
         prop_assert!(hash_hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-        prop_assert_eq!(hash_hex.as_str(), blake3::hash(&body).to_hex().as_str());
+        let expected_hex = blake3::hash(&body).to_hex().to_string();
+        prop_assert_eq!(hash_hex.as_str(), expected_hex.as_str());
 
         let transcript = auth_transcript(&binding_id, &nonce_hex, &context, &hash_hex);
         let text = String::from_utf8(transcript);

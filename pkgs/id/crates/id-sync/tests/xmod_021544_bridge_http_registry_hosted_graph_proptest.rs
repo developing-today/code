@@ -114,6 +114,7 @@ proptest! {
         let head = Head {
             author: "deadbeef".to_owned(),
             next_seq,
+            head: None,
         };
         let pos = PullPosition::from(&head);
         prop_assert_eq!(pos.author, head.author);

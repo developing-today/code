@@ -72,7 +72,7 @@ proptest! {
                 ref bound_to,
                 ..
             }) if claimed == &id_b && bound_to == &id_a
-        ));
+        ), "expected Err(IdentityMismatch)");
         prop_assert_eq!(reg.identity_for(&pk_a), Some(id_a.as_str()));
 
         // Retiring removes all keys for id_a and allows fresh binding to id_b.
@@ -100,7 +100,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "alice", &pk, &preimage, &sig),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         reg.bind("alice", pk).unwrap();
 
@@ -112,7 +112,7 @@ proptest! {
                 ref bound_to,
                 ..
             }) if claimed == "bob" && bound_to == "alice"
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Matching bound identity verifies and returns matching fingerprint.
         let verified = verify_bound_signature(&reg, "alice", &pk, &preimage, &sig).unwrap();

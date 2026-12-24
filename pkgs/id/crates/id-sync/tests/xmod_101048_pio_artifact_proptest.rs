@@ -113,7 +113,7 @@ proptest! {
         let first = log
             .insert(art1.clone())
             .map_err(|err| TestCaseError::fail(format!("insert 1 failed: {err}")))?;
-        prop_assert_eq!(first, Stored::Added);
+        prop_assert_eq!(first, Stored::New);
         prop_assert_eq!(log.head_seq(&author), 1);
 
         let dup = log

@@ -82,7 +82,7 @@ proptest! {
         let sync_state = match sync_idx {
             0 => SyncState::Live,
             1 => SyncState::OfflineAuthored,
-            _ => SyncState::Reconnecting,
+            _ => SyncState::Stale,
         };
 
         let sub_msg = ThinMessage::SubscribeRoom {

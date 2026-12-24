@@ -33,7 +33,7 @@ proptest! {
         let (_, vk2) = make_key(seed2);
         let mut lineage = KeyLineage::new();
 
-        let gen = lineage.enroll(vk1, t1);
+        let r#gen = lineage.enroll(vk1, t1);
         prop_assert_eq!(gen, Ok(1));
         prop_assert_eq!(lineage.generations().len(), 1);
 
@@ -254,7 +254,7 @@ proptest! {
             LifecycleError::BadSignature,
         ];
         for err in errors {
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "condition must hold");
         }
     }
 }

@@ -84,7 +84,7 @@ proptest! {
         req.signature = prober_key.sign(&req.preimage()).to_bytes();
 
         let now = sent_at + delay;
-        let resp = respond(&req, &prober_vk, &responder_key, "peer-b", "world.mesh", now).unwrap();
+        let resp = respond(&responder_key, "peer-b", &req, &prober_vk, now).unwrap();
         prop_assert_eq!(resp.nonce, nonce);
         prop_assert_eq!(resp.request_digest, req.digest());
         prop_assert_eq!(resp.responder, "peer-b");
@@ -92,7 +92,7 @@ proptest! {
         prop_assert_eq!(resp.responded_at, now);
 
         // Wrong target identity must be refused.
-        prop_assert!(respond(&req, &prober_vk, &responder_key, "peer-c", "world.mesh", now).is_err());
+        prop_assert!(respond(&responder_key, "peer-c", &req, &prober_vk, now).is_err());
     }
 
     #[test]
@@ -144,7 +144,7 @@ proptest! {
             links,
         };
         let env = sign_envelope(&sk, "peer-a", "world.route", &obs.encode(), event_id, now);
-        state.ingest(env, IngressPath::Remote, now).unwrap();
+        state.ingest(IngressPath::Remote, &env, now).unwrap();
 
         let after = state.topology(now);
         prop_assert!(after.reachable().contains("peer-b"));

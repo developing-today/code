@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_sync::artifact::{
-    DOCUMENT, FRIEND_REMOVE, FriendRemove, HOME_DECLARED, HomeDeclared, HomeServer, Kind,
+    DOCUMENT, Document, FRIEND_REMOVE, FriendRemove, HOME_DECLARED, HomeDeclared, HomeServer, Kind,
     MAX_AFTER, MAX_DOCUMENT_BYTES, MAX_FRIEND_REMOVE_REQUESTS, MAX_HOME_SERVERS,
     MAX_WORLD_ID_BYTES, PAGE_BYTES, ProfileError, RecordProfile, TAG, Tag, is_friend_request_id,
     record_profile,
@@ -124,7 +124,7 @@ proptest! {
         let lower_hex: String = hex_bytes.iter().map(|b| format!("{b:02x}")).collect();
         prop_assert!(is_friend_request_id(&lower_hex));
         prop_assert!(!is_friend_request_id(&lower_hex[..31]));
-        prop_assert!(!is_friend_request_id(&format!("{lower_hex}0")));
+        prop_assert!(!is_friend_request_id(&format!("{lower_hex}0")), "condition must hold");
         if lower_hex.bytes().any(|b| (b'a'..=b'f').contains(&b)) {
             prop_assert!(!is_friend_request_id(&lower_hex.to_uppercase()));
         }

@@ -51,15 +51,15 @@ proptest! {
         prop_assert!(validate(&valid).is_ok());
 
         // Unknown kind rejected.
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "condition must hold");
 
         // Empty name and >64-char name rejected.
-        prop_assert!(validate(&format!("{kind}:")).is_err());
-        prop_assert!(validate(&format!("{kind}:{too_long}")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "condition must hold");
+        prop_assert!(validate(&format!("{kind}:{too_long}")).is_err(), "condition must hold");
 
         // Missing colon and uppercase characters rejected.
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{kind}:BAD_UPPER")).is_err());
+        prop_assert!(validate(&format!("{kind}:BAD_UPPER")).is_err(), "condition must hold");
     }
 
     #[test]
@@ -134,9 +134,9 @@ proptest! {
 
         for (idx, name) in names.iter().enumerate() {
             let t = tag(name, (idx & 0xff) as u8);
-            unbounded.push(t.clone()).unwrap();
-            count_only.push(t.clone()).unwrap();
-            first_w.push(t.clone()).unwrap();
+            unbounded.push(tag(name, (idx & 0xff) as u8)).unwrap();
+            count_only.push(tag(name, (idx & 0xff) as u8)).unwrap();
+            first_w.push(tag(name, (idx & 0xff) as u8)).unwrap();
             last_w.push(t).unwrap();
         }
 

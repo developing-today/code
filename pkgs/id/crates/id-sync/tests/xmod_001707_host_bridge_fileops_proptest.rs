@@ -39,7 +39,7 @@ proptest! {
         context in "[a-z0-9._-]{1,20}",
     ) {
         for name in &names {
-            prop_assert_eq!(FileOps::validate_name(name), Ok(()));
+            prop_assert!(FileOps::validate_name(name).is_ok());
             prop_assert_eq!(archive_tag_timestamp(name), None);
         }
 
@@ -124,6 +124,7 @@ proptest! {
             max_batch_events: events.len() - 1,
             max_event_bytes: max_ev_len + 16,
             max_batch_bytes: wire.len() + 64,
+            max_want_ids: 512,
         };
         prop_assert!(decode_batch(&wire, &tight_count).is_err());
 
@@ -132,6 +133,7 @@ proptest! {
             max_batch_events: events.len() + 1,
             max_event_bytes: max_ev_len - 1,
             max_batch_bytes: wire.len() + 64,
+            max_want_ids: 512,
         };
         prop_assert!(decode_batch(&wire, &tight_ev).is_err());
 
@@ -140,6 +142,7 @@ proptest! {
             max_batch_events: events.len() + 1,
             max_event_bytes: max_ev_len + 16,
             max_batch_bytes: wire.len() - 1,
+            max_want_ids: 512,
         };
         prop_assert!(decode_batch(&wire, &tight_batch).is_err());
 
@@ -148,6 +151,7 @@ proptest! {
             max_batch_events: events.len(),
             max_event_bytes: max_ev_len,
             max_batch_bytes: wire.len(),
+            max_want_ids: 512,
         };
         let decoded = decode_batch(&wire, &exact).expect("exact limits accept batch");
         prop_assert_eq!(decoded, events);

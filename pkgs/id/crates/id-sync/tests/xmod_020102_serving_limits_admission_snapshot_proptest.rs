@@ -122,7 +122,7 @@ proptest! {
             }
             page_idx += 1;
         }
-        prop_assert_eq!(collected, blobs);
+        prop_assert_eq!(collected, blobs.clone());
 
         // Out-of-range resume serves an empty page rather than panicking.
         let past_end_ctx = SnapshotReadContext {

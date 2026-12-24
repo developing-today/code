@@ -150,7 +150,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_a, &pk, &msg, &sig),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         // Bind is idempotent for same (identity, key), rejects rebinding to another identity.
         prop_assert_eq!(reg.bind(&id_a, pk), Ok(()));
@@ -159,7 +159,7 @@ proptest! {
         prop_assert!(matches!(
             reg.bind(&id_b, pk),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Bound verification succeeds for id_a, fails with IdentityMismatch for id_b.
         let ok = verify_bound_signature(&reg, &id_a, &pk, &msg, &sig).expect("bound sig verifies");
@@ -168,7 +168,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_b, &pk, &msg, &sig),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Retirement revokes binding cleanly.
         prop_assert_eq!(reg.retire_identity(&id_a), 1);

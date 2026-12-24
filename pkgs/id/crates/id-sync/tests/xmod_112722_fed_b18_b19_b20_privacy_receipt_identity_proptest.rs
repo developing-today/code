@@ -72,7 +72,7 @@ proptest! {
             limit: Some(10),
             expires_at: now + 300,
         };
-        let rel = release(&policy, &query).unwrap();
+        let rel = release(&policy, &query, &[recipient], now).unwrap();
         prop_assert!(rel.recipients().contains(&recipient));
         prop_assert_eq!(rel.recipients().len(), 1);
 
@@ -108,7 +108,7 @@ proptest! {
             limit: None,
             expires_at: 2_000,
         };
-        prop_assert!(release(&policy, &query).is_err());
+        prop_assert!(release(&policy, &query, &[origin], 1_500).is_err());
     }
 
     #[test]
@@ -140,7 +140,7 @@ proptest! {
         let expected_resp = presence_response(&challenge, &content);
         let wire = signed.encode();
         let decoded = SignedReceipt::decode(&wire).unwrap();
-        prop_assert_eq!(decoded, signed);
+        prop_assert_eq!(decoded.clone(), signed);
         match decoded.body.claim {
             id_sync::federation::slices::b19_signed_receipt::ReceiptClaim::VerifiedPresent {
                 response,

@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             signals.history[0].current(),
             Some(HistoryState::Listed { announcement_seq: 2, .. })
-        ));
+        ), "expected Some");
         prop_assert_eq!(signals.continuity.links.len(), 2);
         prop_assert_eq!(signals.continuity.span_seconds(), gap);
         prop_assert_eq!(signals.continuity.latest().map(|l| l.seq), Some(2));

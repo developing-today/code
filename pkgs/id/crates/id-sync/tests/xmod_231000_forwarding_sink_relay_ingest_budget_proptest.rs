@@ -83,7 +83,7 @@ proptest! {
         key_seed in any::<[u8; 32]>(),
     ) {
         let key = SigningKey::from_bytes(&key_seed);
-        let gate = RelayGate::new(key, AllowAllFrontier);
+        let gate = RelayGate::new(&key, AllowAllFrontier);
         let proto = ChainedRelayProtocol::new(gate, RecordingSink)
             .with_boundary_gate(Arc::new(AllowBoundary));
         let dbg_str = format!("{proto:?}");

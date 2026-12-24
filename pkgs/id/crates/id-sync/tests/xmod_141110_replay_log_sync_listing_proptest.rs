@@ -216,7 +216,7 @@ proptest! {
         };
         let copy = tally;
         prop_assert_eq!(tally, copy);
-        prop_assert!(!format!("{tally:?}").is_empty());
+        prop_assert!(!format!("{tally:?}").is_empty(), "condition must hold");
     }
 
     /// Every `ListingRefusal` variant has a unique `"listing.*"` machine code

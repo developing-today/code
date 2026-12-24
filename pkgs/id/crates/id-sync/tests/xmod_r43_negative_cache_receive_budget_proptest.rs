@@ -89,8 +89,11 @@ proptest! {
         let now = u64::MAX - delta;
         let mut cache = NegativeResolutionCache::new();
         cache.insert(key, now, ttl);
-        // Saturates at u64::MAX, so any timestamp strictly below u64::MAX stays live.
-        prop_assert!(cache.contains(&key, u64::MAX - 1));
+        // Expiry is `now + ttl` saturating at u64::MAX (production
+        // `negative_cache.rs` insert); the entry is live at u64::MAX - 1
+        // exactly when that saturating expiry is later than u64::MAX - 1.
+        let expires_at = now.saturating_add(ttl);
+        prop_assert_eq!(cache.contains(&key, u64::MAX - 1), u64::MAX - 1 < expires_at);
         prop_assert!(!cache.contains(&key, u64::MAX));
     }
 

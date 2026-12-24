@@ -95,7 +95,7 @@ proptest! {
         prop_assert!(matches!(
             ticket.verify(Some(expires)),
             Err(LanTicketError::Expired { .. })
-        ));
+        ), "expected Err(Expired)");
 
         let uri = ticket.to_uri()?;
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(spoof, "Spoof", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::SignerMismatch { .. })
-        ));
+        ), "expected Err(SignerMismatch)");
 
         // Strictly older issued_at_ms from same signer must fail closed with StaleTicket.
         let stale = make_ticket(
@@ -169,7 +169,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(stale, "Stale", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::StaleTicket { .. })
-        ));
+        ), "expected Err(StaleTicket)");
 
         // Capacity bound holds under additional distinct instances.
         for idx in 1..=(cap.max(1) + 2) {

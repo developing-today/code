@@ -111,7 +111,7 @@ proptest! {
                 1,
             )
             .is_err()
-        );
+        , "condition must hold");
 
         // Inline payload over MAX_INLINE_CONTENT_BYTES is rejected.
         prop_assert!(
@@ -127,7 +127,7 @@ proptest! {
                 1,
             )
             .is_err()
-        );
+        , "condition must hold");
 
         // More than MAX_PREDECESSORS unique entries is rejected.
         let too_many_preds: Vec<String> = (0..=MAX_PREDECESSORS)
@@ -148,7 +148,7 @@ proptest! {
                 1,
             )
             .is_err()
-        );
+        , "condition must hold");
 
         // Malformed blob hash is rejected.
         prop_assert!(
@@ -165,7 +165,7 @@ proptest! {
                 1,
             )
             .is_err()
-        );
+        , "condition must hold");
     }
 
     #[test]

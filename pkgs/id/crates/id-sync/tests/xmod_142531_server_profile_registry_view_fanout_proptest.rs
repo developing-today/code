@@ -79,7 +79,7 @@ proptest! {
             prop_assert!(res.is_ok());
             prop_assert_eq!(fc.available_credit(), before - consume_a);
         } else {
-            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected Err(WindowExhausted)");
             prop_assert_eq!(fc.available_credit(), before);
         }
         prop_assert_eq!(fc.total_granted() - fc.total_consumed(), fc.available_credit());
@@ -106,7 +106,7 @@ proptest! {
             prop_assert!(fc.is_paused());
             prop_assert_eq!(fc.available_credit(), avail_now + grant_b);
             // Consuming while paused fails with Paused.
-            prop_assert!(matches!(fc.try_consume(0), Err(ServerProfileError::Paused { .. })));
+            prop_assert!(matches!(fc.try_consume(0), Err(ServerProfileError::Paused { .. })), "expected Err(Paused)");
         } else {
             prop_assert!(apply_res.is_err());
             prop_assert_eq!(fc.available_credit(), avail_now);

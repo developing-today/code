@@ -64,7 +64,7 @@ fn group_op(
         anchor: None,
         thread: None,
     };
-    let event = sign(key, seq, backlink, Some(&body), ext).unwrap();
+    let event = sign(key, seq.try_into().unwrap(), backlink, Some(&body), ext).unwrap();
     (event, body)
 }
 

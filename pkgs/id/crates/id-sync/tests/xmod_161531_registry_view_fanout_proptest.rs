@@ -6,7 +6,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::fanout_answer::{Completeness, FanoutCollector, FanoutError, HopStatus};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::registry::Registry;
 use id_sync::registry_view::{
     RegistryFilter, SHORT_ID_CHARS, detail, normalized_name, query, statements,

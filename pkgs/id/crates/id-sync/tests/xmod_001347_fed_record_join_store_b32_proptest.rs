@@ -74,9 +74,9 @@ proptest! {
         let payload = signed_graph_record_bytes(&sk, graph_id, &body_bytes);
 
         // `record_join` recognizes and validates the signed graph record.
-        prop_assert!(is_joined_record(&payload));
+        prop_assert!(is_joined_record(blake3::hash(&payload).as_bytes(), &payload));
         let env = sign_envelope(&sk, signer, scope, &payload, event_id, issued_at);
-        prop_assert!(check_join(&env).is_ok());
+        prop_assert!(check_join(blake3::hash(&payload).as_bytes(), &sk.verifying_key().to_bytes(), &graph_id, &payload).is_ok());
 
         // `record_store` canonical envelope round-trip + truncation / trailing-byte refusal.
         let wire = encode_envelope(&env);
@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             decode_envelope(&with_trailing),
             Err(RecordStoreError::TrailingBytes { .. } | RecordStoreError::Malformed(_))
-        ));
+        ), "expected Err(TrailingBytes)");
         prop_assert!(decode_envelope(&wire[..wire.len() - 1]).is_err());
 
         // `IngestGate` admits once and refuses replay across any ingress path.
@@ -130,8 +130,8 @@ proptest! {
         // Outer envelope signed by a different key than the inner GraphRecord -> JoinRefusal.
         let mismatched_env = sign_envelope(&outer_sk, "node:outer", "world/beta", &payload, event_id, issued_at);
         prop_assert!(matches!(
-            check_join(&mismatched_env),
-            Err(JoinRefusal::SignerKeyMismatch | JoinRefusal::InnerEnvelope(_))
+            check_join(blake3::hash(&payload).as_bytes(), &outer_sk.verifying_key().to_bytes(), &graph_id, &payload),
+            Err(JoinRefusal::SignerMismatch | JoinRefusal::InnerEnvelope(_))
         ));
 
         // Stale envelope is rejected by IngestGate and leaves admitted_count == 0.

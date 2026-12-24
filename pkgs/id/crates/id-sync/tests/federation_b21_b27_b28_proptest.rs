@@ -114,7 +114,7 @@ proptest! {
         prop_assert_eq!(coord.complete(req_id, res_id, results.clone()), Ok(()));
 
         let cached = coord.observe(req_id, other_res_id, expires_at, now + 2);
-        prop_assert!(matches!(cached, ShortCircuit::Cached { .. }));
+        prop_assert!(matches!(cached, ShortCircuit::Cached { .. }), "expected Cached");
         prop_assert!(reauthorize(&results, |p| *p == responder));
         prop_assert!(!reauthorize(&results, |p| *p != responder));
         prop_assert_eq!(
@@ -193,7 +193,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &bad_reply.encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         let good_reply = sign_event(
             &EventBody {

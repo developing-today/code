@@ -217,7 +217,7 @@ proptest! {
         let hist = sl.history(&world_id);
         prop_assert_eq!(hist.len(), 1);
         prop_assert!(!hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Included { .. })));
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Included { .. })), "expected Some");
 
         let cont = sl.continuity(&world_id);
         prop_assert_eq!(cont.span_seconds(), 0);
@@ -264,7 +264,7 @@ proptest! {
 
         let row = &rows[0];
         prop_assert_eq!(row.listed_by(), vec![reg_sk.verifying_key().to_bytes()]);
-        let verified_listing = verify_listing(row.announcement, None, ListingSource::Registry, now)
+        let verified_listing = verify_listing(row.shown.announcement, None, ListingSource::Registry, now)
             .expect("search row verifies as registry listing");
         prop_assert_eq!(verified_listing.world_id(), world_sk.verifying_key().to_bytes());
     }

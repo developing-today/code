@@ -117,7 +117,7 @@ proptest! {
         let err = expect_ok(MetaResponse::Error { message: msg.clone() }).unwrap_err();
         prop_assert!(err.to_string().contains(&msg));
 
-        let ok = expect_ok(MetaResponse::Ok).unwrap();
-        prop_assert!(matches!(ok, MetaResponse::Ok));
+        let ok = expect_ok(MetaResponse::Put { success: true }).unwrap();
+        prop_assert!(matches!(ok, MetaResponse::Put { success: true }));
     }
 }

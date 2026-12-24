@@ -100,7 +100,7 @@ proptest! {
         ));
         prop_assert_eq!(
             admission.admit(&decoded, 2_000, |_| false).unwrap(),
-            Admitted::New
+            Admitted::Fresh
         );
         prop_assert_eq!(
             admission.admit(&decoded, 2_001, |_| false).unwrap(),
@@ -130,7 +130,7 @@ proptest! {
 
         let ann1 = PioAnnouncement::new(&i1, &cap_hash, epoch);
         let ann2 = PioAnnouncement::new(&i2, &cap_hash, epoch);
-        let matched = overlap(&[ann1.clone()], &[ann1, ann2]);
+        let matched = overlap(&[(i1.clone(), cap_hash)], &[ann1, ann2], epoch);
         prop_assert_eq!(matched.len(), 1);
         prop_assert_eq!(matched[0], b1);
 
@@ -196,7 +196,7 @@ proptest! {
         .unwrap();
         let (_f2, meta2, decoded_head) = decode_thin_frame(&head_bytes).unwrap();
         prop_assert_eq!(meta2.sync_state, SyncState::Stale);
-        prop_assert_eq!(decoded_head, head);
+        prop_assert_eq!(decoded_head.clone(), head);
 
         // BulkBackfill QoS is rejected by thin profile.
         prop_assert!(matches!(

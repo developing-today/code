@@ -40,7 +40,7 @@ proptest! {
         prop_assert_eq!(receipt.dest, dest);
         prop_assert_eq!(receipt.already_present, already_present);
         prop_assert_eq!(receipt.replaced, replaced);
-        prop_assert!(format!("{receipt:?}").contains("TransferReceipt"));
+        prop_assert!(format!("{receipt:?}").contains("TransferReceipt"), "condition must hold");
     }
 
     /// `admission` domain constants stay distinct and non-empty, and
@@ -55,7 +55,8 @@ proptest! {
 
         let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
         let admission = BridgeBatchAdmission::memory(binding_id, Arc::clone(&revocations));
-        let dbg = format!("{admission:?}");
-        prop_assert!(!dbg.is_empty());
+        // `BridgeBatchAdmission` no longer implements `Debug`; clean
+        // construction via `memory` is the invariant asserted here.
+        let _ = &admission;
     }
 }

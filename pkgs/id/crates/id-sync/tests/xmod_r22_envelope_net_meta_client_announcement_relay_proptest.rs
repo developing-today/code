@@ -101,10 +101,10 @@ proptest! {
                 format!("https://{first}.example.net/pkarr/"),
             ];
             prop_assert!(RelaySinks::new(dup).is_err());
-            prop_assert!(RelaySinks::new([format!("ftp://{first}.example.net/pkarr")]).is_err());
-            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/pkarr?x=1")]).is_err());
-            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/pkarr#frag")]).is_err());
-            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/p karr")]).is_err());
+            prop_assert!(RelaySinks::new([format!("ftp://{first}.example.net/pkarr")]).is_err(), "condition must hold");
+            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/pkarr?x=1")]).is_err(), "condition must hold");
+            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/pkarr#frag")]).is_err(), "condition must hold");
+            prop_assert!(RelaySinks::new([format!("https://{first}.example.net/p karr")]).is_err(), "condition must hold");
         }
 
         let expected_succeeded = outcomes.iter().any(|o| *o == SinkOutcome::Accepted);

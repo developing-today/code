@@ -155,15 +155,15 @@ proptest! {
             facts_hash,
         };
 
-        let signed = SignedAnnouncement::sign(&key, announcement)?;
+        let signed = SignedAnnouncement::sign(&key, announcement).map_err(|e| TestCaseError::fail(format!("{e}")))?;
         prop_assert!(signed.verify().is_ok());
         prop_assert!(signed.verify_at(issued_at).is_ok());
         prop_assert!(signed.verify_at(issued_at + lifetime - 1).is_ok());
         prop_assert!(signed.verify_at(issued_at + lifetime).is_err());
 
-        let bytes = signed.to_bytes()?;
+        let bytes = signed.to_bytes().map_err(|e| TestCaseError::fail(format!("{e}")))?;
         prop_assert!(bytes.len() <= MAX_PACKET_BYTES);
-        let decoded = SignedAnnouncement::from_bytes(&bytes)?;
+        let decoded = SignedAnnouncement::from_bytes(&bytes).map_err(|e| TestCaseError::fail(format!("{e}")))?;
         prop_assert_eq!(&decoded, &signed);
         prop_assert!(decoded.verify().is_ok());
     }
@@ -196,7 +196,7 @@ proptest! {
 
         prop_assert!(SignedAnnouncement::sign(&key_b, ann.clone()).is_err());
 
-        let mut signed = SignedAnnouncement::sign(&key_a, ann)?;
+        let mut signed = SignedAnnouncement::sign(&key_a, ann).map_err(|e| TestCaseError::fail(format!("{e}")))?;
         signed.announcement.seq = seq + 1;
         prop_assert!(signed.verify().is_err());
     }

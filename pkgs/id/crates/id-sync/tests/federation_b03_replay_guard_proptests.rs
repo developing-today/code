@@ -91,7 +91,7 @@ proptest! {
                 },
                 now1,
             )
-            .is_ok());
+            .is_ok(), "condition must hold");
 
         let now2 = now1.saturating_sub(back);
         prop_assume!(now2 < now1);
@@ -144,7 +144,7 @@ proptest! {
                 },
                 now,
             )
-            .is_ok());
+            .is_ok(), "condition must hold");
 
         // One second past future skew is NotYetValid.
         let future_bad = future_ok + 1;
@@ -175,7 +175,7 @@ proptest! {
                 },
                 now,
             )
-            .is_ok());
+            .is_ok(), "condition must hold");
 
         // One second older than max_age is Expired.
         let past_bad = past_ok - 1;
@@ -278,7 +278,7 @@ proptest! {
                 },
                 now,
             )
-            .is_ok());
+            .is_ok(), "condition must hold");
         prop_assert_eq!(guard.ledger_len(), 2);
 
         // After expiry, re-presenting e1 is Expired (never re-admitted).
@@ -319,7 +319,7 @@ proptest! {
                     },
                     now,
                 )
-                .is_ok());
+                .is_ok(), "condition must hold");
         }
         prop_assert_eq!(guard.ledger_len(), cap);
 
@@ -350,7 +350,7 @@ proptest! {
                     },
                     later,
                 )
-                .is_ok());
+                .is_ok(), "condition must hold");
             prop_assert_eq!(guard.ledger_len(), 1);
         }
     }
@@ -389,7 +389,7 @@ proptest! {
             },
         ];
         for err in errors {
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "condition must hold");
         }
     }
 }

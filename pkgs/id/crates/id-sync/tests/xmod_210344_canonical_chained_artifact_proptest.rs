@@ -114,7 +114,7 @@ proptest! {
         // Loop detection refuses a relay already in the hop chain.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &h1.relay, 4),
-            Some(RelayRefusal::Loop)
+            Some(RelayRefusal::AlreadyInChain)
         );
         // Max-hops cap refuses forwarding when hops.len() >= max_hops.
         prop_assert_eq!(

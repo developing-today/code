@@ -344,10 +344,10 @@ proptest! {
 
         for ((_, outcome), &code) in report.outcomes.iter().zip(status_codes.iter()) {
             match code {
-                0 => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. })),
+                0 => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. }), "expected Unreachable"),
                 200..=299 => prop_assert_eq!(outcome, &SinkOutcome::Accepted),
                 409 => prop_assert_eq!(outcome, &SinkOutcome::Stale),
-                other => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if *status == other)),
+                other => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if *status == other), "expected Refused"),
             }
         }
     }

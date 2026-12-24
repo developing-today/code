@@ -79,7 +79,7 @@ proptest! {
     ) {
         let mut topo = PartialTopology::default();
         for p in &peers {
-            topo.links.insert(("origin".to_owned(), p.clone()), LinkStatus::Reachable);
+            topo.links.insert(("origin".to_owned(), p.clone()));
         }
         let diff = changes(&topo, &topo);
         prop_assert!(diff.is_empty());

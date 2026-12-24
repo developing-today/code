@@ -188,7 +188,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev1_conflict, now),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected Err(BindingConflict)");
     }
 
     #[test]
@@ -213,7 +213,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err(Expired)");
         prop_assert_eq!(guard.ledger_len(), 0);
     }
 }

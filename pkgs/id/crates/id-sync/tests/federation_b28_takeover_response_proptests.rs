@@ -48,11 +48,11 @@ proptest! {
         let t_rec1 = t0.saturating_add(10);
         let t_rec2 = t_rot.saturating_add(10);
         prop_assert!(
-            resp.admit("r1", String::from("obj-1"), k1, "srv-a", t_rec1, None, vec![1])
+            resp.admit("r1", [1u8; 32], k1, "srv-a", t_rec1, None, vec![1])
                 .is_ok()
         );
         prop_assert!(
-            resp.admit("r2", String::from("obj-2"), k2, "srv-a", t_rec2, None, vec![2])
+            resp.admit("r2", [2u8; 32], k2, "srv-a", t_rec2, None, vec![2])
                 .is_ok()
         );
 
@@ -70,8 +70,8 @@ proptest! {
         );
         prop_assert!(blast.is_ok());
         if let Ok(br) = blast {
-            prop_assert!(br.in_window(Window::InSuspectedWindow).contains("obj-1"));
-            prop_assert!(!br.in_window(Window::InSuspectedWindow).contains("obj-2"));
+            prop_assert!(br.in_window(Window::Suspect).contains("r1"));
+            prop_assert!(!br.in_window(Window::Suspect).contains("r2"));
         }
 
         prop_assert_eq!(resp.incidents().len(), 1);
@@ -101,7 +101,7 @@ proptest! {
         prop_assert!(
             resp.admit(
                 "rec-h",
-                String::from("obj-h"),
+                [7u8; 32],
                 k1,
                 "srv-h",
                 t0.saturating_add(30),

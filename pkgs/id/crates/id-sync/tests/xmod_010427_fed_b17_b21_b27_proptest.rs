@@ -87,7 +87,7 @@ proptest! {
         };
         let verified = verify_response(&query, &relay_id, &relayed, now + 3)
             .expect("relayed response verifies");
-        let body_digest = verified.response.digest();
+        let body_digest = verified.responder.digest();
 
         let mut results = ResultSet::new();
         prop_assert_eq!(
@@ -213,6 +213,6 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &oversized_wire),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected Err(StatementTooLarge)");
     }
 }

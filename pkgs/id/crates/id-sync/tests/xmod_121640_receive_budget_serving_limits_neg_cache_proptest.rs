@@ -139,7 +139,7 @@ proptest! {
         // Next request hits either RateLimited (if rpm <= agg_objs) or OwnerAggregateExceeded.
         let next = gate.serve_fetch("owner1", "share1", "reader1", &one_obj, 0, &share_limits, now_ms);
         if (rpm as u64) <= agg_objs {
-            prop_assert!(matches!(next, Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS));
+            prop_assert!(matches!(next, Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS), "expected Err(RateLimited)");
         } else {
             prop_assert_eq!(next, Err(ServingRefusal::OwnerAggregateExceeded));
         }

@@ -200,7 +200,7 @@ proptest! {
         prop_assert_eq!(receipt.dest_name.as_str(), dest_name.as_str());
         prop_assert_eq!(receipt.already_present, already_present);
         prop_assert_eq!(receipt.replaced, replaced);
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        prop_assert!(!format!("{receipt:?}").is_empty(), "condition must hold");
 
         let mut flipped = cloned;
         flipped.already_present = !already_present;

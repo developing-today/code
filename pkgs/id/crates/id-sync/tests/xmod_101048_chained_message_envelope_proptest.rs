@@ -68,7 +68,7 @@ proptest! {
         // Re-visiting the same relay is refused as a loop.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &relay_id, 4),
-            Some(RelayRefusal::Loop)
+            Some(RelayRefusal::AlreadyInChain)
         );
         // Reaching max_hops == 1 is refused by HopLimit for a distinct relay.
         prop_assert_eq!(

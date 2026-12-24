@@ -188,7 +188,7 @@ proptest! {
         prop_assert!(matches!(
             refused,
             Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS - 1
-        ));
+        ), "expected Err(RateLimited)");
         // Window resets cleanly once RATE_WINDOW_MS elapses.
         prop_assert_eq!(
             limiter.check("share-a", "reader-1", &share_limits, start_ms + RATE_WINDOW_MS),

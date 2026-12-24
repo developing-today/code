@@ -73,7 +73,7 @@ proptest! {
         let answer: FanoutAnswer<u32> = collector.finish();
         if arrival >= deadline {
             prop_assert_eq!(answer.completeness, Some(Completeness::Partial));
-            prop_assert_eq!(answer.results, local_items);
+            prop_assert_eq!(answer.results.clone(), local_items);
             prop_assert!(answer.unanswered_peers.contains(&"peer-a".to_owned()));
         } else {
             prop_assert_eq!(answer.completeness, Some(Completeness::Complete));

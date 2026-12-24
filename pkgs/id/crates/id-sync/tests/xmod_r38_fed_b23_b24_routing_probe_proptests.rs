@@ -104,7 +104,7 @@ proptest! {
         };
         let delta = changes(&before, &after);
         prop_assert!(!delta.is_empty());
-        prop_assert!(delta.links_gained.contains(&(obs_a.clone(), peer_b.clone())));
+        prop_assert!(delta.links_added.contains(&(obs_a.clone(), peer_b.clone())));
         prop_assert!(delta.peers_appeared.contains(&peer_b));
         prop_assert!(delta.links_lost.is_empty());
 

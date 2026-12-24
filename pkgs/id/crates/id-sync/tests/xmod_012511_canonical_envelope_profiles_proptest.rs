@@ -173,7 +173,7 @@ proptest! {
 
         let (_frame, meta, decoded) = decode_rich_frame(&session, &encoded).unwrap();
         prop_assert_eq!(meta.profile, profile);
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // Thin profile must fail closed when attempting to encode a rich frame.
         let thin_session = negotiate_session(WireProfile::Thin, nonce);

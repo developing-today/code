@@ -105,12 +105,12 @@ proptest! {
 
         let verified = verify_receipt(&registry, &signed, now + 1).unwrap();
         prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
-        prop_assert!(check_presence(&verified.body, &content).is_ok());
+        prop_assert!(check_presence(&verified.receipt.body, &content).is_ok());
 
         // Mutating content fails presence verification.
         let mut wrong_content = content.clone();
         wrong_content[0] ^= 0xFF;
-        prop_assert!(check_presence(&verified.body, &wrong_content).is_err());
+        prop_assert!(check_presence(&verified.receipt.body, &wrong_content).is_err());
 
         // Ledger records once and rejects duplicate receipt_id.
         let mut ledger = ReceiptLedger::new();

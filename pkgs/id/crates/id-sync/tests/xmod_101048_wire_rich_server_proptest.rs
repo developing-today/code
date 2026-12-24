@@ -170,9 +170,9 @@ proptest! {
             if is_consume {
                 let res = fc.try_consume(amount);
                 if fc.is_paused() {
-                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })), "expected Err(Paused)");
                 } else if amount > fc.available_credit() + if res.is_ok() { amount } else { 0 } {
-                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected Err(WindowExhausted)");
                 }
             } else {
                 let credit = BackpressureCredit {

@@ -118,8 +118,8 @@ proptest! {
         prop_assert_eq!(row.shown.announcement.announcement.seq, seq_high);
         prop_assert_eq!(row.freshness(now).age, now.saturating_sub(issued_at));
         prop_assert_eq!(row.listed_by().len(), 2);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low), "expected Listed");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high), "expected Listed");
 
         // Registry view query with matching filter keeps the row; mismatched occupancy filters it out.
         let matching_filter = RegistryFilter {

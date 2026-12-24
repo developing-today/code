@@ -124,7 +124,7 @@ proptest! {
         let signed = sign_commitment(&body, &key);
         let verified = verify_commitment(&bindings, &signed, now + 10)
             .expect("valid commitment verifies");
-        prop_assert_eq!(verified.body, body);
+        prop_assert_eq!(verified.commitment.body, body);
     }
 
     #[test]

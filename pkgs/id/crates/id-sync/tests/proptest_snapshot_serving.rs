@@ -173,7 +173,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             ServingRefusal::RateLimited { retry_after_ms } if retry_after_ms > 0
-        ));
+        ), "expected RateLimited");
 
         let next_window = base_ms.saturating_add(RATE_WINDOW_MS);
         serving.prune(next_window);

@@ -175,7 +175,7 @@ proptest! {
         prop_assert!(fc.try_consume(1).is_err());
 
         let mut bulk = BulkSyncSession::new(64);
-        prop_assert_eq!(bulk.state(), BulkSyncState::Idle);
+        prop_assert_eq!(bulk.state(), BulkSyncState::AwaitingSnapshot);
         prop_assert!(bulk.apply_snapshot(base_epoch, seq1).is_ok());
 
         let key = SigningKey::from_bytes(&seed);

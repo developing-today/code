@@ -118,7 +118,7 @@ proptest! {
         prop_assert!(matches!(
             row_a.attribution.first().map(|a| &a.standing),
             Some(StandingView::Listed { seq: s, .. }) if *s == seq
-        ));
+        ), "expected Some");
 
         // Delisting world_a records a tombstone and removes it from live view rows.
         reg.delist(world_a, "moderation test", now + 1).unwrap();

@@ -50,19 +50,19 @@ proptest! {
         prop_assert!(matches!(
             FileOps::validate_name(&format!("/{seg}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("{seg}/../other")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(matches!(
             FileOps::validate_name(&format!(" {seg}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("C:{seg}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(!is_blob_missing_message(&seg));
     }
 
@@ -121,7 +121,7 @@ proptest! {
         )
         .expect("encode JournalHead");
         let (_, _, decoded_head) = decode_thin_frame(&head_bytes).expect("decode JournalHead");
-        prop_assert_eq!(decoded_head, head);
+        prop_assert_eq!(decoded_head, head.clone());
 
         // BulkBackfill QoS is forbidden on the thin profile.
         let bulk_err = encode_thin_frame(

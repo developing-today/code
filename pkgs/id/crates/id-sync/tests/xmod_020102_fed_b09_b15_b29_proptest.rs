@@ -111,7 +111,7 @@ proptest! {
         advice.down.insert("peer-fast".to_owned());
 
         // Because peer-fast is marked down in routing advice, healthy peer-slow is ordered ahead of it.
-        let p = plan(req_id, &remotes, &policies, &disabled, Some(&advice), now);
+        let p = plan(id_sync::federation::slices::b20_request_identity::RequestId(req_id), &remotes, &policies, &disabled, Some(&advice), now);
         prop_assert_eq!(p.order, vec!["peer-slow".to_owned(), "peer-fast".to_owned()]);
         prop_assert!(p.skipped.contains(&("peer-fast".to_owned(), SkipReason::DuplicateEntry)));
         prop_assert!(p.skipped.contains(&("peer-nopolicy".to_owned(), SkipReason::NoPolicy)));

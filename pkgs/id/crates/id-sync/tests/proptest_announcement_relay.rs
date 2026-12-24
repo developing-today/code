@@ -102,8 +102,8 @@ proptest! {
             Just("\tbad"),
         ],
     ) {
-        prop_assert!(RelaySinks::new([format!("ftp://{host}.example.com")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.com{bad_suffix}")]).is_err());
+        prop_assert!(RelaySinks::new([format!("ftp://{host}.example.com")]).is_err(), "condition must hold");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.com{bad_suffix}")]).is_err(), "condition must hold");
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["http:///path"]).is_err());
     }

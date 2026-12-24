@@ -174,8 +174,8 @@ proptest! {
                 prop_assert_eq!(err.bound, lifetime);
                 prop_assert_eq!(err.list.copy_age, lifetime.saturating_add(1));
                 let rendered = format!("{err}");
-                prop_assert!(rendered.contains(&format!("seq {seq}")));
-                prop_assert!(rendered.contains(&format!("{lifetime}s")));
+                prop_assert!(rendered.contains(&format!("seq {seq}")), "condition must hold");
+                prop_assert!(rendered.contains(&format!("{lifetime}s")), "condition must hold");
             }
         }
     }
@@ -291,7 +291,7 @@ proptest! {
                 } else {
                     prop_assert_eq!(row.listed_by(), vec![key_a]);
                     if tombstone_b {
-                        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }));
+                        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }), "expected Delisted");
                     } else {
                         prop_assert_eq!(&row.attribution[1].1, &Standing::Silent);
                     }

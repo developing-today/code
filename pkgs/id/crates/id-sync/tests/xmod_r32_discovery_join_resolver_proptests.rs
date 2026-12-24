@@ -91,14 +91,14 @@ proptest! {
             }
             (true, Some(r)) => {
                 let route = route_for(&config, Some(r)).expect("relay-only route succeeds");
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: r.to_owned() });
+                prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: r.to_owned() });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }
             (false, maybe_r) => {
                 let route = route_for(&config, maybe_r).expect("direct-allowed route succeeds");
                 prop_assert_eq!(
-                    route,
+                    route.clone(),
                     JoinRoute::DirectAllowed {
                         relay: maybe_r.map(str::to_owned),
                     }
@@ -131,7 +131,7 @@ proptest! {
 
         // Absent when no facts supplied.
         let absent = facts_state(&bound_ann.announcement, None);
-        prop_assert_eq!(absent, FactsState::Absent);
+        prop_assert_eq!(absent.clone(), FactsState::Absent);
         prop_assert!(!absent.is_verified());
         prop_assert_eq!(absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
 

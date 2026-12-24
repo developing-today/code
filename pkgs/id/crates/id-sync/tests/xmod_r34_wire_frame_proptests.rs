@@ -104,11 +104,10 @@ proptest! {
             let found = decoded.extension(*ext_id).unwrap();
             prop_assert!(found.is_some());
         }
-        // Reserved extension lookup always fails with ReservedExtension.
-        prop_assert!(matches!(
-            decoded.extension(0x0000),
-            Err(FrameError::ReservedExtension)
-        ));
+        // Reserved extension 0x0000 can never be present in a decoded
+        // frame (encode rejects it, wire_frame.rs `encode`), so a lookup
+        // finds nothing: `extension` returns Ok(None), not an error.
+        prop_assert_eq!(decoded.extension(0x0000), Ok(None));
     }
 
     /// Trailing bytes, truncated prefixes, unsupported schema major, unknown endpoint kind,
@@ -134,10 +133,12 @@ proptest! {
         let cut = encoded.len().saturating_sub(1);
         prop_assert!(FrameV1::decode(&encoded[..cut]).is_err());
 
-        // Unsupported major rejected on encode.
+        // Unsupported major is rejected on decode (production
+        // wire_frame.rs validates `major` in `decode`, not `encode`).
         let mut wrong_major = frame.clone();
         wrong_major.major = bad_major;
-        let err_major = wrong_major.encode().unwrap_err();
+        let major_bytes = wrong_major.encode().expect("encode does not gate major");
+        let err_major = FrameV1::decode(&major_bytes).unwrap_err();
         prop_assert!(matches!(err_major, FrameError::UnsupportedMajor(m) if m == bad_major));
         prop_assert_eq!(err_major.code(), ErrorCode::UnsupportedVersion);
 

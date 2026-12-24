@@ -282,7 +282,7 @@ proptest! {
                 .unwrap();
 
         // Identical canonical commitments are consistent.
-        let (verdict_same, finding_same) = evaluate_commitments(&verified_a, &verified_a2, now);
+        let (verdict_same, finding_same) = evaluate_commitments(&verified_a, &verified_a2);
         prop_assert_eq!(
             verdict_same,
             Verdict::InsufficientEvidence(InsufficientReason::Consistent)
@@ -296,7 +296,7 @@ proptest! {
         };
         let verified_b = verify_commitment(&reg, &sign_commitment(&body_b, &committer_sk), now)
             .unwrap();
-        let (verdict_div, finding_div) = evaluate_commitments(&verified_a, &verified_b, now);
+        let (verdict_div, finding_div) = evaluate_commitments(&verified_a, &verified_b);
         prop_assert_eq!(
             verdict_div,
             Verdict::Contradiction(ContradictionCase::DivergentCommitments)
@@ -316,7 +316,7 @@ proptest! {
             verify_commitment(&reg, &sign_commitment(&body_other_scope, &committer_sk), now)
                 .unwrap();
         let (verdict_scope, finding_scope) =
-            evaluate_commitments(&verified_a, &verified_other, now);
+            evaluate_commitments(&verified_a, &verified_other);
         prop_assert_eq!(
             verdict_scope,
             Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope))

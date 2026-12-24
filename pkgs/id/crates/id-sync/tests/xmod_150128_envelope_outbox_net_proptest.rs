@@ -103,7 +103,7 @@ proptest! {
         .expect("sign envelope");
         let id = env.id.clone();
 
-        outbox.enqueue("target-a", env).expect("enqueue succeeds");
+        outbox.enqueue(&from_hex, env).expect("enqueue succeeds");
         prop_assert!(outbox.due(now).contains(&id));
         prop_assert_eq!(outbox.entry(&id).expect("entry exists").attempts, 0);
 
@@ -162,7 +162,7 @@ proptest! {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let mut outbox = Outbox::open(dir.path().join("outbox.jsonl")).expect("open");
-        outbox.enqueue(&target, env).expect("enqueue");
+        outbox.enqueue(&from_hex, env).expect("enqueue");
         prop_assert!(outbox.entry(&id).is_some());
         outbox.withdraw(&id).expect("withdraw");
         prop_assert!(outbox.entry(&id).is_none());

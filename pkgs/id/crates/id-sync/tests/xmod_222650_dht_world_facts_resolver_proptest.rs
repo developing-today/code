@@ -89,7 +89,7 @@ proptest! {
         let world_policy = DhtPolicy::from_worlds(worlds.clone());
         let expected: BTreeSet<String> = worlds.into_iter().collect();
         if expected.is_empty() {
-            prop_assert_eq!(world_policy, DhtPolicy::Off);
+            prop_assert_eq!(world_policy.clone(), DhtPolicy::Off);
             prop_assert!(!world_policy.is_on());
             prop_assert_eq!(world_policy.opted_in().count(), 0);
         } else {
@@ -116,7 +116,7 @@ proptest! {
         let kind = VALID_KINDS[kind_idx];
         let selector = format!("{kind}:{name}");
         prop_assert!(validate(&selector).is_ok());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "condition must hold");
 
         let mut listing = RoomListing {
             room: Hint {

@@ -156,6 +156,10 @@ proptest! {
 
         serving.end_owner_fetch("owner-conc");
         prop_assert!(serving.begin_owner_fetch("owner-conc").is_ok());
+        // Free the held fetch slot: `serve_page` counts against the same
+        // owner concurrency budget (it now fails with
+        // OwnerConcurrencyExceeded at the cap).
+        serving.end_owner_fetch("owner-conc");
 
         let ctx = SnapshotReadContext {
             owner: "owner-conc",

@@ -55,7 +55,7 @@ proptest! {
         };
         let encoded = frame.encode().unwrap();
         let decoded = FrameV1::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded.clone(), frame);
+        prop_assert_eq!(decoded.clone(), frame.clone());
         prop_assert_eq!(decoded.endpoint_kind().unwrap(), kind);
         prop_assert_eq!(decoded.extension(ext_kind).unwrap(), Some(ext_val.as_slice()));
 
@@ -163,7 +163,7 @@ proptest! {
             author = art.author.clone();
 
             let json_bytes = serde_json::to_vec(&art).unwrap();
-            prop_assert_eq!(record_profile(&json_bytes).unwrap(), RecordProfile::LegacyJson);
+            prop_assert_eq!(record_profile(&json_bytes).unwrap(), RecordProfile::LegacyArtifactJson);
 
             let first = log.insert(art.clone()).unwrap();
             prop_assert_eq!(first, Stored::Added);

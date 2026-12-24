@@ -205,7 +205,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &bad_reply.encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         // Valid reply with matching subject succeeds.
         let good_reply_body = EventBody {
@@ -226,7 +226,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &big_signed.encode()),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected Err(StatementTooLarge)");
 
         // B27 evidence never directly alters reputation scores.
         for ev in log.evidence() {

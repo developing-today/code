@@ -224,7 +224,7 @@ proptest! {
         };
         prop_assert_eq!(
             over_strip.validate(),
-            Err(ThinCodecError::Oversized(THIN_MAX_DISPLAY_STRIP_BYTES + 32))
+            Err(id_wire::ThinWireError::Oversized(THIN_MAX_DISPLAY_STRIP_BYTES + 32))
         );
 
         // DisplayStrip with strip_index >= strip_count is rejected.

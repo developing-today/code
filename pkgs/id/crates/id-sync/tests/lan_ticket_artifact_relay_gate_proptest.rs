@@ -89,7 +89,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(hijack, "Hijack", 1, 4, issued_at_ms + 2),
             Err(LanTicketError::SignerMismatch { .. })
-        ));
+        ), "expected Err(SignerMismatch)");
 
         let mut older_payload = payload;
         older_payload.issued_at_ms = issued_at_ms - 1;
@@ -97,7 +97,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(stale, "Stale", 1, 4, issued_at_ms + 2),
             Err(LanTicketError::StaleTicket { .. })
-        ));
+        ), "expected Err(StaleTicket)");
 
         // Eviction clears expired entries cleanly
         prop_assert_eq!(dir.evict_expired(ticket.expires_at_ms()), 1);
@@ -154,7 +154,7 @@ proptest! {
         let relay2_sk = SigningKey::from_bytes(&relay2_seed);
         prop_assume!(relay1_sk.verifying_key() != relay2_sk.verifying_key());
 
-        let env = ChainedEnvelope::sign(
+        let env = ChainedEnvelope::signed(
             &origin_sk,
             "group-alpha",
             seq,
@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_gate.decide(&msg, at + 1),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected at");
 
         // Authorized origin forwards once, preserves message_id, then dedupes
         let mut frontier = AllowlistFrontier::new();

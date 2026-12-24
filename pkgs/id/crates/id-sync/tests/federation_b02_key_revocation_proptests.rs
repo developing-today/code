@@ -51,7 +51,7 @@ proptest! {
         if !expected_valid {
             let mut reg = RevocationRegistry::new();
             let err = reg.apply_revocation(rec);
-            prop_assert!(matches!(err, Err(RevocationError::InvertedInterval { .. })));
+            prop_assert!(matches!(err, Err(RevocationError::InvertedInterval { .. })), "expected Err(InvertedInterval)");
             prop_assert!(reg.revocations().is_empty());
         }
     }
@@ -188,7 +188,7 @@ proptest! {
                     cause: AffectCause::AdmittedBeforeRevocation,
                     ..
                 }
-            ));
+            ), "expected Flagged");
             prop_assert_eq!(
                 rec_before.status.historical_validity(),
                 HistoricalValidity::Indeterminate
@@ -203,7 +203,7 @@ proptest! {
                     cause: AffectCause::AdmittedUnderRevocation,
                     ..
                 }
-            ));
+            ), "expected Quarantined");
             prop_assert!(!rec_under.status.is_releasable());
         }
 

@@ -127,7 +127,7 @@ proptest! {
 
         let mut outbox = Outbox::open(&path).expect("outbox opens");
         outbox.enqueue(&target, env.clone()).expect("enqueue succeeds");
-        prop_assert_eq!(Payload::Envelope(env).key(&target), id);
+        prop_assert_eq!(Payload::Envelope(env).key(&target), id.clone());
         prop_assert!(outbox.due(now).contains(&id));
 
         outbox

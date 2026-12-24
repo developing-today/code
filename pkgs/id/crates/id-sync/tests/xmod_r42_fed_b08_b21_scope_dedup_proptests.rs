@@ -228,10 +228,10 @@ proptest! {
 
         // Completing with wrong reservation fails with ReservationMismatch.
         prop_assert_eq!(
-            coord.complete(&req, res2, rs.clone()),
+            coord.complete(req, res2, rs.clone()),
             Err(DedupError::ReservationMismatch)
         );
-        prop_assert!(coord.complete(&req, res1, rs.clone()).is_ok());
+        prop_assert!(coord.complete(req, res1, rs.clone()).is_ok());
 
         // Subsequent observation returns Cached results and respects reauthorization.
         let cached = coord.observe(req, res2, expires_at, now);
