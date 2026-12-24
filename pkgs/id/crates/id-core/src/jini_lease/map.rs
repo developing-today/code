@@ -718,7 +718,10 @@ fn plan_delegate_windows(
             });
         } else if pending_digests.insert(digest) {
             let effective_ttl_ms = match parent_deadline {
-                Some(pd) => link.spec.delegate_ttl_ms.min(pd.saturating_sub(now_mono_ms)),
+                Some(pd) => link
+                    .spec
+                    .delegate_ttl_ms
+                    .min(pd.saturating_sub(now_mono_ms)),
                 None => link.spec.delegate_ttl_ms,
             };
             let win = LocalLeaseWindow::new(now_mono_ms, effective_ttl_ms)?;
@@ -791,8 +794,7 @@ mod tests {
         let (tok, _) = map
             .issue(&sample_req(holder_pk), policy, 2, 1_000, &issuer)
             .unwrap();
-        let d1 =
-            LeaseRenewalDelegate::sign_root(&tok, relay_pk, 10_000, 10_000, &holder).unwrap();
+        let d1 = LeaseRenewalDelegate::sign_root(&tok, relay_pk, 10_000, 10_000, &holder).unwrap();
 
         // Simulate a lease whose policy disables renewal (allow_renewal = false)
         // while leaving allow_delegated_renewal = true.
@@ -832,8 +834,7 @@ mod tests {
             .unwrap();
 
         // Anchor parent d1 at t = 1_000 with delegate_ttl_ms = 10_000 -> deadline 11_000.
-        let d1 =
-            LeaseRenewalDelegate::sign_root(&tok, relay1_pk, 20_000, 10_000, &holder).unwrap();
+        let d1 = LeaseRenewalDelegate::sign_root(&tok, relay1_pk, 20_000, 10_000, &holder).unwrap();
         let d1_digest = map
             .register_delegate(std::slice::from_ref(&d1), 1_000)
             .unwrap();
@@ -841,9 +842,7 @@ mod tests {
         // Present child d2 (delegate_ttl_ms = 8_000) at t = 9_000.
         // Without parent-deadline clamping, d2 would be anchored to 17_000 > parent's 11_000.
         let d2 = d1.attenuate(relay2_pk, 10_000, 8_000, 2, &relay1).unwrap();
-        let d2_digest = map
-            .register_delegate(&[d1, d2], 9_000)
-            .unwrap();
+        let d2_digest = map.register_delegate(&[d1, d2], 9_000).unwrap();
 
         let entry = &map.entries[&tok.lease_id()];
         assert_eq!(entry.seen_delegates[&d1_digest].deadline_mono_ms, 11_000);

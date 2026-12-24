@@ -84,5 +84,8 @@ fn weak_small_order_identity_key_fails_as_invalid_key() {
         Err(SpaceError::InvalidKey)
     );
     let bytes = Id::Array(arr).to_bytes();
-    assert_eq!(SpaceAddress::from_bytes(&bytes), Err(SpaceError::InvalidKey));
+    assert_eq!(
+        SpaceAddress::from_bytes(&bytes),
+        Err(SpaceError::InvalidKey)
+    );
 }
