@@ -38,6 +38,26 @@ jobs:
           python3 scripts/quic_cid_routing.py
           python3 scripts/bigtable_lease_fencing.py
           python3 scripts/spanner_commit_wait.py
+      - name: Run noRevAvail/DDR/PSK-importer/metric-identity tests (#26948 #26944 #26412 #27011 lane-EM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_norevavail_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ddr_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_psk_importer_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metric_identity_lint.py' -v
+          python3 scripts/x509_norevavail_policy.py
+          python3 scripts/dns_ddr_policy.py
+          python3 scripts/tls13_psk_importer_audit.py
+          python3 scripts/otel_metric_identity_lint.py
+      - name: Run otlp-guard/mdns/rfc8936/pg-dumpall tests (#27339 #27337 #27317 #27314 lane-EI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_otlp_exporter_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mdns_responder_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8936_poll_delivery.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_dumpall_runbook_check.py' -v
+          python3 scripts/otel_otlp_exporter_guard.py
+          python3 scripts/mdns_responder_conformance.py
+          python3 scripts/rfc8936_poll_delivery.py
+          python3 scripts/pg_dumpall_runbook_check.py
       - name: Run cursor/upgrade/redaction/gzip tests (#25874 #25875 #25877 #25882 lane-EB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_cursor_audit.py' -v
