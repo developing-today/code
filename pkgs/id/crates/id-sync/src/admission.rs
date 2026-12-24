@@ -476,7 +476,10 @@ impl BridgeBatchAdmission {
             pipeline,
             revocations,
             binding_id: binding_id.into(),
-            allowed_topics: ["ws", "http/pull"].into_iter().map(str::to_owned).collect(),
+            allowed_topics: ["ws", "http/pull", "http/log"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         }
     }
 

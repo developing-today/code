@@ -3,6 +3,8 @@ id = "notion"
 name = "Notion Workspace"
 version = "0.1.0"
 description = "Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout."
+primary_genre = "productivity"
+genres = ["productivity", "collaboration"]
 
 [program]
 kind = "roc-world"

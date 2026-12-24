@@ -4,7 +4,7 @@
 - **Category:** `protocol-standard`
 - **Tracking Issue(s):** `#27664`, `#28215`, `#28216`
 - **Related Entries:** [`roc.md`](../software-tools/roc.md), [`security-fail-closed-jurisdictions.md`](../crosscutting/security-fail-closed-jurisdictions.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-21`
 
 ## 1. Overview
 
@@ -28,4 +28,4 @@ Comparable to WASI capabilities, Deno permissions, Android manifest permissions,
 ## Supplemental: Relevance to `developing-today/code`
 
 - Spec & contract tests: `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `wants_protocol_contract.rs`, `pkgs/id/crates/id-web/tests/runs_manifest_caps.rs`.
-- Open gaps (`#28216`): `0/285` `app.toml` files declare `[capabilities]`; `pkgs/id/examples/roc-world/ABI.md` has doc drift (16 vs 14 `plaza_*` exports).
+- Open gaps (`#28216`): `0/338` `pkgs/id/apps/*/app.toml` files declare `[capabilities]`; `pkgs/id/examples/roc-world/ABI.md` matches all 16 `plaza_*` exports in `host/src/host.zig`, while its capability catalog drift (11 vs 50 runtime providers, 6 vs 13 platform modules) is tracked separately.

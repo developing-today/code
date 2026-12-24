@@ -3,6 +3,8 @@ id = "calc-units-fx"
 name = "Units and currency"
 version = "0.1.0"
 description = "Unit arithmetic with dimension checking (catches meters + seconds), SI and imperial conversion, temperatures, and currency conversion from a pinned ECB reference table with a visible provenance banner."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -41,6 +41,25 @@ Journal := {}.{
         Str.count_utf8_bytes(receipt.starting_id) + previous + Str.count_utf8_bytes(receipt.appended_id)
     }
 
+    ## Total UTF-8 byte length of all identifier fields across a batch of receipts,
+    ## matching the cumulative `id_bytes` budget checked by `reopen_with_limits`.
+    batch_id_bytes : List(AppendReceipt) -> U64
+    batch_id_bytes = |receipts| List.fold(receipts, 0, |acc, item| acc + receipt_id_bytes(item))
+
+    ## True when `receipt` belongs to `handle`'s journal and continues directly
+    ## from `handle.latest_id`.
+    receipt_matches_handle : JournalHandle(entry), AppendReceipt -> Bool
+    receipt_matches_handle = |handle, receipt|
+        receipt.starting_id == handle.starting_id and receipt.previous_id == handle.latest_id
+
+    ## Encoded CBOR payload length in bytes for an `AppendRequest`.
+    request_size : AppendRequest -> U64
+    request_size = |request| List.len(request.entry_cbor)
+
+    ## True when an `AppendRequest` carries a zero-byte encoded payload.
+    is_empty_request : AppendRequest -> Bool
+    is_empty_request = |request| List.is_empty(request.entry_cbor)
+
     ## Does not advance latest_id. Only an authenticated host response may
     ## supply the cursor for a subsequently opened handle.
     append : JournalHandle(entry), entry -> AppendRequest
@@ -184,4 +203,22 @@ Journal := {}.{
             Ok(next) => compare_receipts(next, receipts, index + 1)
         }
     }
+}
+
+expect {
+    handle = Journal.open("j1", Err(Genesis), |s| Str.to_utf8(s))
+    req = Journal.append(handle, "hi")
+    empty_req = Journal.append(handle, "")
+    r1 : Journal.AppendReceipt
+    r1 = { starting_id: "j1", previous_id: Err(Genesis), appended_id: "e1" }
+    r2 : Journal.AppendReceipt
+    r2 = { starting_id: "j1", previous_id: Ok("e1"), appended_id: "e2" }
+    Journal.is_genesis(handle) == Bool.True
+    and Journal.request_size(req) == 2
+    and Journal.is_empty_request(req) == Bool.False
+    and Journal.is_empty_request(empty_req) == Bool.True
+    and Journal.receipt_matches_handle(handle, r1) == Bool.True
+    and Journal.receipt_matches_handle(handle, r2) == Bool.False
+    and Journal.receipt_id_bytes(r1) == 4
+    and Journal.batch_id_bytes([r1, r2]) == 10
 }

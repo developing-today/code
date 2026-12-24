@@ -48,10 +48,10 @@ The [closed-loop pilot](https://github.com/developing-today/fleet/actions/runs/4
 
 In the separate [fixed-offer pilot](https://github.com/developing-today/fleet/actions/runs/49286709217/job/151643254097), an independent producer scheduled arrivals every 250 µs in both modes, again three fresh processes with exact 1,024-record readback each time. These measurements start the latency clock at the actual offer, not the scheduled timestamp:
 
-| Sync write shape | Offer-to-acknowledgement p95 | Queue and batch fill p95 |
-| --- | ---: | ---: |
-| One record | 0.232–0.236 ms | 0.008–0.009 ms |
-| Explicit batch of 32 | 7.829–7.901 ms | about 7.507 ms |
+| Sync write shape     | Offer-to-acknowledgement p95 | Queue and batch fill p95 |
+| -------------------- | ---------------------------: | -----------------------: |
+| One record           |               0.232–0.236 ms |           0.008–0.009 ms |
+| Explicit batch of 32 |               7.829–7.901 ms |           about 7.507 ms |
 
 Waiting to assemble 32 scheduled records can span 7.75 ms even before a write begins. The fixed-offer results show why faster completion of a prefilled stream is not a reason to batch latency-sensitive interactions by default. Scheduler slip p95 was about 0.06 ms in both modes on this one runner.
 

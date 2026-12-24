@@ -19,3 +19,5 @@ mv calc-graph-web.wasm.opt calc-graph-web.wasm
 mv calc-graph-web.wasm.s calc-graph-web.wasm
 "$WASM_TOOLS" validate calc-graph-web.wasm
 echo "Built calc-graph-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget calc-graph calc-graph-web.wasm

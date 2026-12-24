@@ -11,6 +11,14 @@ const reset = ["reset","Reset"];
 
 export function commandPad(id) {
   switch (id) {
+    case "tunnel-digger": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["restart","Restart"]],
+      hint:"Move to dig. Use Pump when facing a burrower. (Keyboard: WASD, arrows, Space or P, period to wait.)",
+    };
+    case "chomper-maze": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["wait","Wait"],["retry","Retry"],["next","Next stage"],["trace","Trace"],["play","Board"]],
+      hint:"Gather every crystal and dodge the sentry. (Keyboard: WASD, arrows, Space waits, R retries, Enter advances.)",
+    };
     case "mind-map": return {
       keys:[],
       hint:"Try add trip R Plan a trip, then link trip Q. Rename and reparent use the node ID.",
@@ -250,6 +258,19 @@ export function commands(id, token, records) {
   if (token.trimStart().startsWith("{")) return [token];
   if (id === "mind-map" || id === "sketch") return editorCommands(id,token,records);
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id==="tunnel-digger" || id==="chomper-maze") {
+    const direction=directions.find(([letter,arrow])=>key===letter || key===arrow || key===arrow.slice(5));
+    if(direction)return [direction[0]];
+    if (id==="tunnel-digger") {
+      if(["p"," ","enter","pump"].includes(key))return ["pump"];
+      if(["r","reset","restart"].includes(key))return ["restart"];
+    } else {
+      if([" ",".","wait"].includes(key))return ["wait"];
+      if(["r","retry"].includes(key))return ["retry"];
+      if(["enter","next"].includes(key))return ["next"];
+    }
+    return key==="." ? ["wait"] : key ? [key] : [];
+  }
   if (id === "basalt-borough") return boroughCommands(token,records);
   if (id === "chip8") {
     // Clear, draw a square at (4,14), then advance one column per four instructions.

@@ -128,6 +128,50 @@ pub enum PlannedEffect {
     },
 }
 
+/// Escape line-breaking characters (`\`, `\n`, `\r`) so no field can inject
+/// synthetic `plan:`/`item:`/`field:`/`history:`/`effect:` lines into
+/// [`Plan::canonical_bytes`], while leaving normal single-line values intact.
+fn escape_line_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Escape both line-breaking characters and the `:` field separator inside
+/// multi-field [`PlannedEffect::canonical_line`] renderings so adjacent
+/// fields cannot shift boundaries and collide digests.
+fn escape_colon_field(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            ':' => out.push_str("\\x3a"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn constant_time_eq_bytes(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
 impl PlannedEffect {
     /// Canonical one-line rendering used by the plan digest. Field
     /// order is fixed here; the digest is over this rendering, so
@@ -135,23 +179,30 @@ impl PlannedEffect {
     fn canonical_line(&self) -> String {
         match self {
             PlannedEffect::CreateCounterpart { logical_id } => {
-                format!("create-counterpart:{}", logical_id.as_str())
+                format!(
+                    "create-counterpart:{}",
+                    escape_colon_field(logical_id.as_str())
+                )
             }
             PlannedEffect::UpdateNativeField { binding, field_id } => format!(
                 "update-native-field:{}:{}:{}",
-                binding.native_id.as_str(),
-                binding.revision.as_str(),
-                field_id
+                escape_colon_field(binding.native_id.as_str()),
+                escape_colon_field(binding.revision.as_str()),
+                escape_colon_field(field_id)
             ),
             PlannedEffect::RetireInPlace { binding } => format!(
                 "retire-in-place:{}:{}",
-                binding.native_id.as_str(),
-                binding.revision.as_str()
+                escape_colon_field(binding.native_id.as_str()),
+                escape_colon_field(binding.revision.as_str())
             ),
             PlannedEffect::BackfillHistory {
                 logical_id,
                 destination,
-            } => format!("backfill-history:{}:{}", logical_id.as_str(), destination),
+            } => format!(
+                "backfill-history:{}:{}",
+                escape_colon_field(logical_id.as_str()),
+                escape_colon_field(destination)
+            ),
         }
     }
 }
@@ -226,24 +277,30 @@ impl Plan {
 
     /// The canonical byte rendering the approval digest is taken
     /// over. Deterministic: fixed field order, effects in plan
-    /// order, catalog/destinations sorted (they are sets).
+    /// order, catalog/destinations sorted and deduplicated (they are
+    /// sets), and line-breaking characters escaped.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
         out.push_str("fleet-recon-plan/1\n");
-        out.push_str(&format!("plan:{}\n", self.plan_id));
-        out.push_str(&format!("item:{}\n", self.logical_id.as_str()));
+        out.push_str(&format!("plan:{}\n", escape_line_value(&self.plan_id)));
+        out.push_str(&format!(
+            "item:{}\n",
+            escape_line_value(self.logical_id.as_str())
+        ));
         for effect in &self.effects {
             out.push_str(&format!("effect:{}\n", effect.canonical_line()));
         }
         let mut catalog = self.field_catalog.clone();
         catalog.sort();
+        catalog.dedup();
         for field in catalog {
-            out.push_str(&format!("field:{field}\n"));
+            out.push_str(&format!("field:{}\n", escape_line_value(&field)));
         }
         let mut dests = self.history_destinations.clone();
         dests.sort();
+        dests.dedup();
         for dest in dests {
-            out.push_str(&format!("history:{dest}\n"));
+            out.push_str(&format!("history:{}\n", escape_line_value(&dest)));
         }
         out.push_str(&format!("max-effects:{}\n", self.max_effects));
         out.push_str(&format!("expires-at-epoch:{}\n", self.expires_at_epoch));
@@ -263,10 +320,20 @@ impl Plan {
         hex
     }
 
-    /// Verify an approval against this plan: the approval must name
-    /// this plan's exact current digest. Any drift refuses.
+    /// Verify an approval against this plan: the plan must be within
+    /// bounds, carry non-empty plan/approver identities, and match
+    /// this plan's exact current digest in constant time. Any drift
+    /// refuses.
     pub fn verify_approval(&self, approval: &PlanApproval) -> bool {
-        approval.plan_digest == self.digest() && approval.plan_id == self.plan_id
+        if self.exceeds_bounds()
+            || self.plan_id.trim().is_empty()
+            || approval.approver.trim().is_empty()
+            || approval.plan_id != self.plan_id
+        {
+            return false;
+        }
+        let expected = self.digest();
+        constant_time_eq_bytes(approval.plan_digest.as_bytes(), expected.as_bytes())
     }
 }
 
@@ -651,4 +718,145 @@ pub trait RestorePort {
         &self,
         manifest: &EncryptedArtifactRef,
     ) -> Result<ScopeWatermark, PortError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_plan(plan_id: &str, effects: Vec<PlannedEffect>, max_effects: u32) -> Plan {
+        Plan::new(
+            plan_id,
+            LogicalId::new("item.alpha"),
+            effects,
+            vec!["password".to_string(), "username".to_string()],
+            vec!["store-a".to_string()],
+            max_effects,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        )
+    }
+
+    #[test]
+    fn newline_injection_in_plan_fields_cannot_forge_canonical_lines_or_collide_digests() {
+        let forged = Plan::new(
+            "plan-1\nitem:item.victim",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec!["username".to_string()],
+            vec!["store-a".to_string()],
+            4,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        let bytes = forged.canonical_bytes();
+        let text = std::str::from_utf8(&bytes).unwrap_or("");
+        let item_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("item:")).collect();
+        assert_eq!(item_lines, vec!["item:item.alpha"]);
+
+        let shifted = Plan::new(
+            "plan-1",
+            LogicalId::new("item.victim\nitem:item.alpha"),
+            vec![],
+            vec!["username".to_string()],
+            vec!["store-a".to_string()],
+            4,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        assert_ne!(forged.digest(), shifted.digest());
+    }
+
+    #[test]
+    fn colon_injection_in_effect_fields_cannot_collide_plan_digests() {
+        let plan_a = base_plan(
+            "plan-1",
+            vec![PlannedEffect::UpdateNativeField {
+                binding: NativeBinding::new(NativeId::new("a:b"), Revision::new("c")),
+                field_id: "d".to_string(),
+            }],
+            4,
+        );
+        let plan_b = base_plan(
+            "plan-1",
+            vec![PlannedEffect::UpdateNativeField {
+                binding: NativeBinding::new(NativeId::new("a"), Revision::new("b:c")),
+                field_id: "d".to_string(),
+            }],
+            4,
+        );
+        assert_ne!(plan_a.digest(), plan_b.digest());
+    }
+
+    #[test]
+    fn verify_approval_refuses_over_bound_plan_and_blank_approver() {
+        let over_bound = base_plan(
+            "plan-over",
+            vec![
+                PlannedEffect::CreateCounterpart {
+                    logical_id: LogicalId::new("item.alpha"),
+                },
+                PlannedEffect::BackfillHistory {
+                    logical_id: LogicalId::new("item.alpha"),
+                    destination: "store-a".to_string(),
+                },
+            ],
+            1,
+        );
+        assert!(over_bound.exceeds_bounds());
+        let approval = PlanApproval {
+            plan_id: "plan-over".to_string(),
+            plan_digest: over_bound.digest(),
+            approver: "reviewer".to_string(),
+        };
+        assert!(!over_bound.verify_approval(&approval));
+
+        let valid_plan = base_plan("plan-ok", vec![], 1);
+        let blank_approver = PlanApproval {
+            plan_id: "plan-ok".to_string(),
+            plan_digest: valid_plan.digest(),
+            approver: "   ".to_string(),
+        };
+        assert!(!valid_plan.verify_approval(&blank_approver));
+    }
+
+    #[test]
+    fn duplicate_catalog_and_history_entries_canonicalize_as_sets() {
+        let with_dups = Plan::new(
+            "plan-set",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec![
+                "username".to_string(),
+                "password".to_string(),
+                "username".to_string(),
+            ],
+            vec!["store-a".to_string(), "store-a".to_string()],
+            2,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        let unique = Plan::new(
+            "plan-set",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec!["password".to_string(), "username".to_string()],
+            vec!["store-a".to_string()],
+            2,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        assert_eq!(with_dups.canonical_bytes(), unique.canonical_bytes());
+        assert_eq!(with_dups.digest(), unique.digest());
+    }
 }
