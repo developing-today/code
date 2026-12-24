@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_config::tiers::{
-    DEFAULT_TIER, Placement, RETENTION_INDEFINITE, ResolvedTiers, TierLookup,
-};
+use id_config::tiers::{DEFAULT_TIER, Placement, RETENTION_INDEFINITE, ResolvedTiers, TierLookup};
 use id_config::{CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError};
 
 #[test]

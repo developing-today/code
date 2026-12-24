@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RunSession, canonicalRunJson, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { createAppServices } from "../player/club/app-services.mjs";
-import { previewScoreRun, publicScoreRun, verifyScoreReceipt } from "../player/club/score-proof.mjs";
+import { previewScoreRun, publicScoreRun, readRunKeys, verifyScoreReceipt } from "../player/club/score-proof.mjs";
 
 import { guest, recorded, signer, id, build, viewer } from "./score-fixture.mjs";
 
@@ -199,3 +199,25 @@ test("Oracle: even a valid live receipt and matching keyset cannot cross browser
     }
   }
 });
+
+test("Android reads the hosted registry and can still reach a server without the alias",async()=>{
+  const agent="IDLaunchpadAndroid/1.0 IDGoogle/1 IDBuild/15";
+  const player="/try/player/run-keys.json", canonical="/.well-known/id-run-keys.json";
+  const paths=[];
+  const read=async path=>{paths.push(path);return {issuer:"https://wrong.test"}};
+  await readRunKeys(read,agent);
+  assert.deepEqual(paths.splice(0),[player]);
+  await readRunKeys(read,"Mozilla/5.0");
+  assert.deepEqual(paths.splice(0),[canonical]);
+  await readRunKeys(async path=>{
+    await read(path);
+    if(path===player)throw Error("HTTP 404");
+    return {};
+  },agent);
+  assert.deepEqual(paths.splice(0),[player,canonical]);
+  await assert.rejects(readRunKeys(async path=>{
+    await read(path);
+    throw new DOMException("Aborted","AbortError");
+  },agent),{name:"AbortError"});
+  assert.deepEqual(paths,[player]);
+})

@@ -4,9 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace]
-resolver = "2"
-
 [dependencies]
 wasmtime = { version = "=49.0.7", default-features = false, features = ["component-model", "runtime", "std"] }
 

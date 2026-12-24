@@ -16,9 +16,11 @@
 4. Add the leg's wrapper (`systemd/run-<leg>-import.sh`, a copy of
    the pm-projector wrapper with the source path, home URL, and
    token name changed), its `.service`/`.timer` pair (weekly,
-   staggered against the other mesh timers), and a row in the
-   README's leg table and in `doc/fleet-schedule-registry.md` — all
-   in the implementation PR.
+   `Persistent=true`, `RandomizedDelaySec=30m`, staggered against
+   the other mesh timers), enrollment in `systemd/install-units.sh`,
+   and a row in the README's leg table and in
+   `doc/fleet-schedule-registry.md` — all in the implementation PR.
+   Verify wiring parity with `python3 -I tests/test_leg_wiring.py`.
 5. After the PR merges: clone (or update) the service-owned
    checkout at `~/.local/share/laptop-db-backup/repo`, run
    `systemd/install-units.sh` from it, start the service once for

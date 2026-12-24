@@ -2,6 +2,8 @@
 //! info-label record or a reason the existing derivation needs compatibility
 //! review before its output can change.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};

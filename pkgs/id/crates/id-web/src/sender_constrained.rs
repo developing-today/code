@@ -32,7 +32,7 @@
 //! the fragment-to-DPoP gateway is later work on #21533.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -165,6 +165,7 @@ pub fn access_token_hash(token: &str) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct ReplayCache {
     seen: BTreeMap<String, u64>,
+    min_expiry: Option<u64>,
 }
 
 impl ReplayCache {
@@ -174,17 +175,52 @@ impl ReplayCache {
         Self::default()
     }
 
+    /// Evict every proof id whose expiry is at or before `now_unix`,
+    /// returning the number of evicted entries. Skips scanning in O(1)
+    /// when the earliest tracked expiry is still strictly in the future.
+    pub fn prune(&mut self, now_unix: u64) -> usize {
+        if self.seen.is_empty() || self.min_expiry.is_some_and(|min| min > now_unix) {
+            return 0;
+        }
+        let before = self.seen.len();
+        let mut next_min: Option<u64> = None;
+        self.seen.retain(|_, expiry| {
+            if *expiry > now_unix {
+                next_min = Some(match next_min {
+                    Some(cur) => cur.min(*expiry),
+                    None => *expiry,
+                });
+                true
+            } else {
+                false
+            }
+        });
+        self.min_expiry = next_min;
+        before.saturating_sub(self.seen.len())
+    }
+
+    /// The earliest expiry timestamp currently tracked in the cache, if
+    /// any. Useful for scheduling background pruning and telemetry.
+    #[must_use]
+    pub const fn next_expiry(&self) -> Option<u64> {
+        self.min_expiry
+    }
+
     /// Whether `jti` was already recorded and is still live at
     /// `now_unix`.
     fn contains(&mut self, jti: &str, now_unix: u64) -> bool {
-        self.seen.retain(|_, expiry| *expiry > now_unix);
+        let _ = self.prune(now_unix);
         self.seen.contains_key(jti)
     }
 
     /// Record `jti` as used at `iat`.
     fn record(&mut self, jti: &str, iat: u64) {
-        self.seen
-            .insert(jti.to_owned(), iat.saturating_add(MAX_PROOF_AGE_SECS));
+        let expiry = iat.saturating_add(MAX_PROOF_AGE_SECS);
+        self.seen.insert(jti.to_owned(), expiry);
+        self.min_expiry = Some(match self.min_expiry {
+            Some(cur) => cur.min(expiry),
+            None => expiry,
+        });
     }
 
     /// How many live proof ids the cache holds.
@@ -303,15 +339,18 @@ pub fn rfc9421_signature_base(
     content_digest: Option<&str>,
     signature_params: &str,
 ) -> String {
-    let mut base = format!(
-        "\"@method\": {}\n\"@target-uri\": {}",
-        method.to_ascii_lowercase(),
-        target_uri
-    );
-    if let Some(digest) = content_digest {
-        base.push_str(&format!("\n\"content-digest\": {digest}"));
+    let digest_len = content_digest.map_or(0, |d| 19 + d.len());
+    let cap = 29 + method.len() + target_uri.len() + digest_len + 22 + signature_params.len();
+    let mut base = String::with_capacity(cap);
+    base.push_str("\"@method\": ");
+    for ch in method.chars() {
+        base.push(ch.to_ascii_lowercase());
     }
-    base.push_str(&format!("\n\"@signature-params\": {signature_params}"));
+    let _ = write!(base, "\n\"@target-uri\": {target_uri}");
+    if let Some(digest) = content_digest {
+        let _ = write!(base, "\n\"content-digest\": {digest}");
+    }
+    let _ = write!(base, "\n\"@signature-params\": {signature_params}");
     base
 }
 
@@ -547,5 +586,36 @@ mod tests {
         // Without a body, content-digest is not covered.
         let base = rfc9421_signature_base("GET", "https://h.example/x", None, params);
         assert_eq!(base.lines().count(), 3);
+    }
+
+    #[test]
+    fn replay_cache_prune_tracks_next_expiry_and_evicts_expired_entries() {
+        let key = key();
+        let mut replay = ReplayCache::new();
+        assert_eq!(replay.next_expiry(), None);
+        assert_eq!(replay.prune(NOW), 0);
+
+        let mut early = claims("p-early");
+        early.iat = NOW - 10;
+        let late = claims("p-late");
+        assert!(verify(&key, &early, &mut replay).is_ok());
+        assert!(verify(&key, &late, &mut replay).is_ok());
+        assert_eq!(replay.len(), 2);
+        assert_eq!(replay.next_expiry(), Some(early.iat + MAX_PROOF_AGE_SECS));
+
+        // Before the earliest expiry, prune is a zero-eviction fast path.
+        assert_eq!(replay.prune(early.iat + MAX_PROOF_AGE_SECS - 1), 0);
+        assert_eq!(replay.len(), 2);
+
+        // At the earliest expiry, only the older entry is evicted and
+        // next_expiry advances to the remaining entry.
+        assert_eq!(replay.prune(early.iat + MAX_PROOF_AGE_SECS), 1);
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay.next_expiry(), Some(late.iat + MAX_PROOF_AGE_SECS));
+
+        // At the latest expiry, the cache drains completely.
+        assert_eq!(replay.prune(late.iat + MAX_PROOF_AGE_SECS), 1);
+        assert!(replay.is_empty());
+        assert_eq!(replay.next_expiry(), None);
     }
 }

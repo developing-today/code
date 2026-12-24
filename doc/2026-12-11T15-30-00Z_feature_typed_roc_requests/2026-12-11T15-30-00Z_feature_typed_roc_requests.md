@@ -25,6 +25,6 @@ References: [issue #21984](https://github.com/developing-today/code/issues/21984
 
 ## 2026-12-13T10-18-39Z Update: pure capability profiles omit the declaration pair
 
-The next composer seam treats an empty `CapRequirementsDoc` as a pure profile with no generated capability declaration pair, rather than fabricating an inhabited request tag or failing generation. This matches the existing `platform-pure.roc` contract: pure guests omit both the capability module and `wants`. Non-empty surfaces still require a complete typed request/result pair; unsupported result schemas fail without partial output.
+The next composer seam treats an empty `CapRequirementsDoc` at `pure` purity as a pure profile with no generated capability declaration pair, rather than fabricating an inhabited request tag. This matches the existing `platform-pure.roc` contract: pure guests omit both the capability module and `wants`. Empty surfaces at other purity levels still fail closed. Non-empty surfaces still require a complete typed request/result pair; unsupported result schemas fail without partial output.
 
 Verified when: the existing local Roc declaration emitter returns empty output for an empty pure profile; non-empty profiles retain their paired declarations. The oracle is the platform-pure omission contract plus exact generated source tests. This slice does not add runtime encoding, grants, or provider execution.
