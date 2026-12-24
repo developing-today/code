@@ -763,24 +763,24 @@ id world program policy  <DIR> <pinned|tracking> [--json]
 
 ### `program updates`
 
-| Flag       | Argument       | Default  | Meaning                                                                                 |
-| ---------- | -------------- | -------- | --------------------------------------------------------------------------------------- |
-| `<DIR>`    | directory path | required | Directory of the world (the one holding `journal.jsonl`).                               |
+| Flag       | Argument       | Default  | Meaning                                                                                    |
+| ---------- | -------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `<DIR>`    | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                  |
 | `--bundle` | `FILE`         | none     | Program bundle file to check for later releases of the installed program line. Repeatable. |
-| `--json`   | switch         | off      | Print one JSON object instead of text lines.                                            |
+| `--json`   | switch         | off      | Print one JSON object instead of text lines.                                               |
 
 Behaviour: lists which of the supplied bundle files are later releases on the world's installed `(author, name)` program line. Changes nothing.
 
 ### `program update`
 
-| Flag          | Argument       | Default  | Meaning                                                                                                                   |
-| ------------- | -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`       | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                 |
-| `--bundle`    | `FILE`         | required | Program bundle file of the later release to install.                                                                      |
-| `--trust-key` | `HEX`          | none     | Author key (64 hex characters) whose bundles the world trusts. Repeatable; with none, the world keeps no trust list.      |
-| `--seed`      | integer        | `1`      | Deterministic seed supplied to the program's initializer.                                                                 |
+| Flag          | Argument       | Default  | Meaning                                                                                                                       |
+| ------------- | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `<DIR>`       | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                     |
+| `--bundle`    | `FILE`         | required | Program bundle file of the later release to install.                                                                          |
+| `--trust-key` | `HEX`          | none     | Author key (64 hex characters) whose bundles the world trusts. Repeatable; with none, the world keeps no trust list.          |
+| `--seed`      | integer        | `1`      | Deterministic seed supplied to the program's initializer.                                                                     |
 | `--approve`   | switch         | off      | Approve an update that falls outside the envelope (for example, a new ABI or wider capabilities); without it nothing changes. |
-| `--json`      | switch         | off      | Print one JSON object instead of text lines.                                                                              |
+| `--json`      | switch         | off      | Print one JSON object instead of text lines.                                                                                  |
 
 Behaviour: updates the world's installed program to a later release from `--bundle`, carrying the running state into the new version. An update outside the envelope is refused unless `--approve` is given.
 
@@ -795,11 +795,11 @@ Behaviour: lists the world's bundle installs, oldest first, as recorded in its j
 
 ### `program policy`
 
-| Flag                  | Argument       | Default  | Meaning                                                                                                                          |
-| --------------------- | -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`               | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                        |
-| `<pinned\|tracking>`  | enum           | required | `pinned` keeps the exact installed content hash until a new install; `tracking` follows later releases on the `(author, name)` line. |
-| `--json`              | switch         | off      | Print one JSON object instead of text lines.                                                                                     |
+| Flag                 | Argument       | Default  | Meaning                                                                                                                              |
+| -------------------- | -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `<DIR>`              | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                            |
+| `<pinned\|tracking>` | enum           | required | `pinned` keeps the exact installed content hash until a new install; `tracking` follows later releases on the `(author, name)` line. |
+| `--json`             | switch         | off      | Print one JSON object instead of text lines.                                                                                         |
 
 Behaviour: sets how the world's bundle install follows later versions; the change is journaled and survives restart.
 
@@ -823,24 +823,24 @@ id world lookup <WORLD_ID> [--relay <BASE>]...
 
 ### `announce`
 
-| Flag            | Argument     | Default                    | Meaning                                                                                                              |
-| --------------- | ------------ | -------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `--key-file`    | file path    | required                   | The world's signing key, an owner-only file created on first use. The world id is its public key.                    |
-| `--node`        | 64 hex chars | required                   | The node that hosts the world. It must not be the world key itself.                                                  |
-| `--name`        | text         | required                   | Display name, at most 64 characters.                                                                                 |
-| `--description` | text         | empty                      | At most 200 characters.                                                                                              |
-| `--tag`         | text         | none                       | Repeatable, at most 8 tags of at most 32 characters.                                                                 |
-| `--listed`      | switch       | off (unlisted)             | Lets registries include the world. An unlisted world is found only by its id.                                        |
-| `--occupancy`   | name         | `has_room`                 | Coarse occupancy: `has_room`, `near_full` or `full`.                                                                 |
-| `--relay-hint`  | URL          | none                       | A relay URL that reaches the node, never a raw IP and port.                                                          |
-| `--relay`       | base URL     | the developing-today relay | Repeatable. Each publish is `PUT <base>/<z32 world id>`.                                                             |
-| `--lifetime`    | duration     | `3h`                       | How long each announcement stays valid, at most 7 days.                                                              |
-| `--watch`       | switch       | off                        | Stay up and republish on the heartbeat (half of the lifetime or of 2 hours, whichever is shorter) until interrupted. |
-| `--ruleset`     | name         | none                       | Enable the signed pre-join facts record and name this world's ruleset or facet.                                      |
-| `--capability`  | catalogue name | none                     | Repeatable capabilities this world will exercise; all must be offered by the selected platform.                     |
-| `--persistence-policy` | policy | none                       | Enable facts and state whether persistence is `ephemeral`, `local-durable` or `replicated-durable`.                  |
-| `--platform`    | name         | none                       | Enable facts and cite the built-in `roc-world` or `gemini` platform declaration under the world operator key.        |
-| `--facts-epoch` | positive integer | `1` for the first facts record | Forward-only facts version. Increment it for every new facts record; `--watch` republishes the same signed record. |
+| Flag                   | Argument         | Default                        | Meaning                                                                                                              |
+| ---------------------- | ---------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `--key-file`           | file path        | required                       | The world's signing key, an owner-only file created on first use. The world id is its public key.                    |
+| `--node`               | 64 hex chars     | required                       | The node that hosts the world. It must not be the world key itself.                                                  |
+| `--name`               | text             | required                       | Display name, at most 64 characters.                                                                                 |
+| `--description`        | text             | empty                          | At most 200 characters.                                                                                              |
+| `--tag`                | text             | none                           | Repeatable, at most 8 tags of at most 32 characters.                                                                 |
+| `--listed`             | switch           | off (unlisted)                 | Lets registries include the world. An unlisted world is found only by its id.                                        |
+| `--occupancy`          | name             | `has_room`                     | Coarse occupancy: `has_room`, `near_full` or `full`.                                                                 |
+| `--relay-hint`         | URL              | none                           | A relay URL that reaches the node, never a raw IP and port.                                                          |
+| `--relay`              | base URL         | the developing-today relay     | Repeatable. Each publish is `PUT <base>/<z32 world id>`.                                                             |
+| `--lifetime`           | duration         | `3h`                           | How long each announcement stays valid, at most 7 days.                                                              |
+| `--watch`              | switch           | off                            | Stay up and republish on the heartbeat (half of the lifetime or of 2 hours, whichever is shorter) until interrupted. |
+| `--ruleset`            | name             | none                           | Enable the signed pre-join facts record and name this world's ruleset or facet.                                      |
+| `--capability`         | catalogue name   | none                           | Repeatable capabilities this world will exercise; all must be offered by the selected platform.                      |
+| `--persistence-policy` | policy           | none                           | Enable facts and state whether persistence is `ephemeral`, `local-durable` or `replicated-durable`.                  |
+| `--platform`           | name             | none                           | Enable facts and cite the built-in `roc-world` or `gemini` platform declaration under the world operator key.        |
+| `--facts-epoch`        | positive integer | `1` for the first facts record | Forward-only facts version. Increment it for every new facts record; `--watch` republishes the same signed record.   |
 
 Behaviour: without facts flags, signs and publishes the announcement as before. Supplying any facts flag requires `--ruleset`, at least one `--capability`, `--persistence-policy` and `--platform` together. The CLI derives the platform declaration, digest and operator identity from the world key, validates the exercised capabilities against the selected platform, signs the facts and publishes them beside the announcement in the same pkarr packet. Each invocation creates one facts record with its issue time; increment `--facts-epoch` for each new facts record, while `--watch` republishes the same record. It prints one JSON line per publish with `facts_digest` (null when no facts were published), along with `world_id`, `world_z32`, `seq`, `expires_at`, `published` (at least one relay accepted), `contested` (a relay holds a newer announcement, so another publisher has the key) and one `relays` entry per relay with its outcome (`accepted`, `stale`, `refused` or `unreachable`).
 

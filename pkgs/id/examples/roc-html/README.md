@@ -6,16 +6,16 @@ Serves pure Roc apps emitting `Ui.render_json` (`WorldSurface::Semantic`) native
 
 [`platform.roc`](platform.roc) shares the pure libraries from [`../roc-world/package.roc`](../roc-world/package.roc) (`exposes []`, `packages {}`) and requires an 8-callback `program` record (`[Model : model]`):
 
-| Callback | Signature | C-ABI export (`provides`) |
-| --- | --- | --- |
-| `init` | `U64 -> model` | `roc_init` |
-| `update` | `model, U64, Str -> model` | `roc_update` |
-| `view` | `model -> Str` | `roc_view` |
-| `layout` | `model, U64, U64 -> Str` | `roc_layout` |
-| `records` | `model -> Str` | `roc_records` |
-| `wants` | `model -> Str` | `roc_wants` |
-| `snapshot` | `model -> Str` | `roc_snapshot` |
-| `restore` | `Str -> model` | `roc_restore` |
+| Callback   | Signature                  | C-ABI export (`provides`) |
+| ---------- | -------------------------- | ------------------------- |
+| `init`     | `U64 -> model`             | `roc_init`                |
+| `update`   | `model, U64, Str -> model` | `roc_update`              |
+| `view`     | `model -> Str`             | `roc_view`                |
+| `layout`   | `model, U64, U64 -> Str`   | `roc_layout`              |
+| `records`  | `model -> Str`             | `roc_records`             |
+| `wants`    | `model -> Str`             | `roc_wants`               |
+| `snapshot` | `model -> Str`             | `roc_snapshot`            |
+| `restore`  | `Str -> model`             | `roc_restore`             |
 
 Target link inputs resolve from `../roc-world/targets/`:
 
@@ -46,6 +46,7 @@ Target link inputs resolve from `../roc-world/targets/`:
 ```bash
 roc test pkgs/id/examples/roc-html/demo.roc
 ```
+
 ## ABI contract
 
 [`platform.roc`](platform.roc) shares `inputs_dir: "../roc-world/targets/"` (native `libhost.a` and Wasm32 `host.wasm`) and the eight `roc_*` host callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`) with the Plaza guest ABI v1 host, while apps import shared modules (`Ui`, `Screen`, `Key`, `Line`, `RocJson`, `Term`, etc.) from [`../roc-world/package.roc`](../roc-world/package.roc).

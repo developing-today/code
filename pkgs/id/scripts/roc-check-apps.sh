@@ -19,22 +19,22 @@ jobs=8
 tests=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --tests)
-      tests=1
-      shift
-      ;;
-    --jobs)
-      if [[ $# -lt 2 || ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-        printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (--jobs needs a positive whole number)\n' >&2
-        exit 2
-      fi
-      jobs="$2"
-      shift 2
-      ;;
-    *)
-      printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (unexpected argument %s)\n' "$1" >&2
+  --tests)
+    tests=1
+    shift
+    ;;
+  --jobs)
+    if [[ $# -lt 2 || ! $2 =~ ^[1-9][0-9]*$ ]]; then
+      printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (--jobs needs a positive whole number)\n' >&2
       exit 2
-      ;;
+    fi
+    jobs="$2"
+    shift 2
+    ;;
+  *)
+    printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (unexpected argument %s)\n' "$1" >&2
+    exit 2
+    ;;
   esac
 done
 
@@ -68,9 +68,11 @@ test_one() {
 }
 export -f test_one
 
-if [[ "$tests" -eq 1 ]]; then
-  { find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0
-    find packages -mindepth 3 -maxdepth 3 -path 'packages/*/tests/package.roc' -print0; } | sort -z |
+if [[ $tests -eq 1 ]]; then
+  {
+    find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0
+    find packages -mindepth 3 -maxdepth 3 -path 'packages/*/tests/package.roc' -print0
+  } | sort -z |
     xargs -0 -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >"$results.tests"
   # A package that failed gets one more run on its own with the compilation
   # cache off: the pinned nightly can reuse a cached build from another app
@@ -93,11 +95,11 @@ fi
 failed="$(grep -c '^FAIL ' "$results" || true)"
 checked="$(grep -c -E '^(ok|FAIL) [^t]' "$results" || true)"
 tested="$(grep -c -E '^(tested|FAIL test) ' "$results" || true)"
-if [[ "$failed" -ne 0 ]]; then
+if [[ $failed -ne 0 ]]; then
   awk '/^FAIL /{show=1} /^(ok|tested) /{show=0} show' "$results"
   printf '%s failures across %s checked entrypoints and %s tested packages\n' "$failed" "$checked" "$tested" >&2
   exit 1
 fi
 printf 'all %s app entrypoints pass roc check' "$checked"
-if [[ "$tests" -eq 1 ]]; then printf ' and all %s app and shared packages pass roc test' "$tested"; fi
+if [[ $tests -eq 1 ]]; then printf ' and all %s app and shared packages pass roc test' "$tested"; fi
 printf '\n'

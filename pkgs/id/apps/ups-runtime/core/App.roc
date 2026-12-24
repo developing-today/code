@@ -102,14 +102,7 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Battery capacity is in watt-hours (volts times amp-hours) and the load in watts. Efficiency and depth of discharge are percentages; they default to 85 and 80. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Battery capacity is in watt-hours (volts times amp-hours) and the load in watts. Efficiency and depth of discharge are percentages; they default to 85 and 80. ${help} ${workspace_help}", { reset: init, example, apply })
 
 example : Model -> Model
 example = |model| apply(model, ["runtime", "1000", "200", "85", "80"])
@@ -403,8 +396,7 @@ seed_default_presets = |ws| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    name = Str.join_with(List.drop_first(words, 2), " ")
+handle_preset = |model, words|
     match arg(words, 1) {
         "defaults" =>
             if List.len(words) == 2 {
@@ -413,36 +405,8 @@ handle_preset = |model, words| {
             } else {
                 { ..model, ok: Bool.False, message: "Usage: preset defaults" }
             }
-        "save" =>
-            if Str.is_empty(model.workspace.active.input) {
-                { ..model, ok: Bool.False, message: "Run a runtime calculation before saving a preset." }
-            } else {
-                match Workspace.save_preset(model.workspace, name, model.workspace.active.input, model.workspace.active.summary) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Usage: preset save <name>" }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Saved preset '${Str.trim(name)}'." }
-                }
-            }
-        "load" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset load <name>" }
-            } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => load_active_fields(model, ws, "Loaded preset '${Str.trim(name)}'.")
-                }
-            }
-        "del" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset del <name>" }
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Deleted preset '${Str.trim(name)}'." }
-                }
-            }
-        _ => { ..model, ok: Bool.False, message: "Usage: preset save|load|del <name> | preset defaults" }
+        _ => WorkspaceModes.preset_with(model, words, "Run a runtime calculation", load_active_fields, "Usage: preset save|load|del <name> | preset defaults")
     }
-}
 
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceModes.history(model, words)

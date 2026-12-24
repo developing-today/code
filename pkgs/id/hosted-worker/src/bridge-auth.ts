@@ -319,9 +319,8 @@ export async function verifyProof(
     bridgeAuthMetrics.proofsRejected++;
     return null;
   }
-  const digestHex = args.body.length === 0
-    ? (bridgeAuthMetrics.emptyBodyHashHits++, emptyBodyHashHex())
-    : bodyHashHex(args.body);
+  const digestHex =
+    args.body.length === 0 ? (bridgeAuthMetrics.emptyBodyHashHits++, emptyBodyHashHex()) : bodyHashHex(args.body);
   const transcript = authTranscript(args.bindingId, args.nonce, args.context, digestHex);
   if (!(await verifyEd25519(key, signature, transcript))) {
     bridgeAuthMetrics.proofsRejected++;

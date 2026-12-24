@@ -93,7 +93,10 @@ floating-point conversion. Decode accepts at most 65,536 UTF-8 bytes and 64
 nested arrays/objects; exceeding either bound is an explicit error. Encoding
 also validates number lexemes and returns an error rather than emitting
 malformed JSON. Duplicate object keys are preserved, and `get` returns the
-first matching key.
+first matching key. `get_digits_u64_or(value, key, max_digits, fallback)`
+reads a numeric field as 1 to `max_digits` ASCII digits (capped at 19 so
+the result always fits in `U64`), returning `fallback` for missing keys,
+non-numbers, signs, fractions, exponents, or overlong digit runs.
 
 The platform also exposes `RocGrid.roc` as `pf.RocGrid` for row-major byte
 grids. `new`, `in_bounds`, `index`, `get`, `set`, `count`, `neighbors4`, and

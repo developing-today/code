@@ -424,11 +424,11 @@ Run a one-shot retention pass over the local event store (`events.redb`), perman
 id compact [--retain-recent <N>] [--redb] [--data-dir <DIR>] [--json]
 ```
 
-| Flag              | Argument | Default | Meaning                                                                   |
-| ----------------- | -------- | ------- | ------------------------------------------------------------------------- |
-| `--retain-recent` | `u32`    | `100`   | How many of each author's most recent applied events are always retained. |
-| `--redb`          | switch   | off     | Compact all node `redb` store files in place using `redb::Database::compact()`. |
-| `--data-dir`      | `DIR`    | `.`     | Node data directory to compact when `--redb` is set (defaults to `.`).    |
+| Flag              | Argument | Default | Meaning                                                                                                                |
+| ----------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--retain-recent` | `u32`    | `100`   | How many of each author's most recent applied events are always retained.                                              |
+| `--redb`          | switch   | off     | Compact all node `redb` store files in place using `redb::Database::compact()`.                                        |
+| `--data-dir`      | `DIR`    | `.`     | Node data directory to compact when `--redb` is set (defaults to `.`).                                                 |
 | `--json`          | switch   | off     | Print one JSON object (with `command` first, or a pretty-printed redb report with `--redb`) instead of a summary line. |
 
 Behaviour notes:

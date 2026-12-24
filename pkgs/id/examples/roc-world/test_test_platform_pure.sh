@@ -14,8 +14,14 @@ set +e
 OUT="$(bash "$TARGET" $'bad\nPASS' 2>&1)"
 RC=$?
 set -e
-[ "$RC" -eq 2 ] || { echo "FAIL: expected exit 2 on extra arg, got $RC" >&2; exit 1; }
-printf '%s\n' "$OUT" | grep -q "unexpected argument" || { echo "FAIL: missing offender message: $OUT" >&2; exit 1; }
+[ "$RC" -eq 2 ] || {
+  echo "FAIL: expected exit 2 on extra arg, got $RC" >&2
+  exit 1
+}
+printf '%s\n' "$OUT" | grep -q "unexpected argument" || {
+  echo "FAIL: missing offender message: $OUT" >&2
+  exit 1
+}
 
 # 2. Fails during preflight when ROC or WASM_OPT or WASM_TOOLS or NODE is missing
 STUB="$TMP/ok-tool"
@@ -27,8 +33,14 @@ for var in ROC WASM_OPT WASM_TOOLS NODE; do
   OUT="$(ROC="$STUB" WASM_OPT="$STUB" WASM_TOOLS="$STUB" NODE="$STUB" env "${var}=$TMP/missing-${var}" bash "$TARGET" 2>&1)"
   RC=$?
   set -e
-  [ "$RC" -eq 1 ] || { echo "FAIL: expected exit 1 when $var is missing, got $RC" >&2; exit 1; }
-  printf '%s\n' "$OUT" | grep -q "required tool not found" || { echo "FAIL: missing tool diagnostic for $var: $OUT" >&2; exit 1; }
+  [ "$RC" -eq 1 ] || {
+    echo "FAIL: expected exit 1 when $var is missing, got $RC" >&2
+    exit 1
+  }
+  printf '%s\n' "$OUT" | grep -q "required tool not found" || {
+    echo "FAIL: missing tool diagnostic for $var: $OUT" >&2
+    exit 1
+  }
 done
 
 echo "PASS: test_test_platform_pure.sh"
