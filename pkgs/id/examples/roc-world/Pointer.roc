@@ -5,6 +5,10 @@
 ## Board and puzzle games used to read it field by field with their own
 ## copies of `string_field`, `number_field`, `has_numeric_field` and
 ## `bool_field`. `Pointer.read` reads the whole event once, the same way.
+##
+## ABI boundary: pure Roc JSON decoder for pointer-release events delivered
+## across ./ABI.md (`plaza_update`, v1), ../roc-web-wasm/ABI.md (`web_update`, v1),
+## and ../roc-stdio/platform.roc (native stdio host).
 import RocJson
 Pointer := {}.{
 	## What a pointer event says. `release` is true only for a pointer release

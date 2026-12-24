@@ -33,7 +33,10 @@ fn gate_subreason_wire_names_and_constant() {
     assert_eq!(IMPORT_REQUIREMENT_UNMET, "import_requirement_unmet");
     assert_eq!(GateSubreason::NotOnPlatform.as_str(), "not_on_platform");
     assert_eq!(GateSubreason::NotRequested.as_str(), "not_requested");
-    assert_eq!(GateSubreason::UnknownRequirement.as_str(), "unknown_requirement");
+    assert_eq!(
+        GateSubreason::UnknownRequirement.as_str(),
+        "unknown_requirement"
+    );
     assert_eq!(GateSubreason::VersionMismatch.as_str(), "version_mismatch");
     assert_eq!(
         GateSubreason::DeclarationMismatch.as_str(),
@@ -49,7 +52,7 @@ fn gate_subreason_wire_names_and_constant() {
 fn pure_resolved_import_is_accepted_by_gate() {
     let record = pure_record();
     let inputs = GateInputs {
-            discovered_used_certified: true,
+        discovered_used_certified: true,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
@@ -64,7 +67,7 @@ fn pure_resolved_import_is_accepted_by_gate() {
 fn undeclared_discovered_usage_triggers_declaration_mismatch() {
     let record = pure_record();
     let inputs = GateInputs {
-            discovered_used_certified: true,
+        discovered_used_certified: true,
         platform_surface: BTreeSet::from(["Screen".to_owned()]),
         world_requested: BTreeSet::from(["Screen".to_owned()]),
         discovered_used: BTreeSet::from(["Screen".to_owned()]),
@@ -73,9 +76,11 @@ fn undeclared_discovered_usage_triggers_declaration_mismatch() {
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
     match verdict.outcome {
         GateOutcome::Refused(failures) => {
-            assert!(failures
-                .iter()
-                .any(|f| f.subreason == GateSubreason::DeclarationMismatch));
+            assert!(
+                failures
+                    .iter()
+                    .any(|f| f.subreason == GateSubreason::DeclarationMismatch)
+            );
         }
         other => assert!(matches!(other, GateOutcome::Refused(_))),
     }

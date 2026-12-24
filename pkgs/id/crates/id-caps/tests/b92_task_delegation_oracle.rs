@@ -2,7 +2,7 @@
 
 use id_caps::role_config::RoleRegistry;
 use id_caps::task_delegation::{
-    delegation_board, Assignee, DelegationError, TaskDelegation, DELEGATION_STATES,
+    Assignee, DELEGATION_STATES, DelegationError, TaskDelegation, delegation_board,
 };
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
 

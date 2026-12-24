@@ -36,10 +36,10 @@ use id_store::talk_page::{
     verify_chain_to_head,
 };
 use id_store::thread_resolution::{
-    AcceptingEdit, CHAT_PROPOSAL_KIND, CHAT_PROPOSAL_REJECTION_KIND,
-    CHAT_PROPOSAL_WITHDRAWAL_KIND, CHAT_RESOLUTION_KIND, ChatProposal, ChatProposalRejection,
-    ChatProposalWithdrawal, ChatResolution, ProposalState, ThreadAuthority, ThreadEvent,
-    ThreadEventError, ThreadEventRecord, check_thread_event, is_thread_event_kind, project_threads,
+    AcceptingEdit, CHAT_PROPOSAL_KIND, CHAT_PROPOSAL_REJECTION_KIND, CHAT_PROPOSAL_WITHDRAWAL_KIND,
+    CHAT_RESOLUTION_KIND, ChatProposal, ChatProposalRejection, ChatProposalWithdrawal,
+    ChatResolution, ProposalState, ThreadAuthority, ThreadEvent, ThreadEventError,
+    ThreadEventRecord, check_thread_event, is_thread_event_kind, project_threads,
 };
 use p2panda_core::Hash;
 use proptest::prelude::*;

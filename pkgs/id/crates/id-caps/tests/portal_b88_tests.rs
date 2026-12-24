@@ -27,7 +27,10 @@ fn bilateral_grants_allow_bounded_message_and_refuse_missing_or_revoked() {
     );
 
     receiver.grant("w-a");
-    assert_eq!(check_portal_message(&sender, &receiver, "w-a", "w-b", 64), Ok(()));
+    assert_eq!(
+        check_portal_message(&sender, &receiver, "w-a", "w-b", 64),
+        Ok(())
+    );
     assert!(sender.allows("w-b"));
     assert_eq!(sender.state("w-b"), Some(PortalGrantState::Granted));
 
@@ -47,9 +50,17 @@ fn check_portal_message_enforces_max_payload_bytes() {
     sender.grant("w-b");
     receiver.grant("w-a");
 
-    assert!(check_portal_message(&sender, &receiver, "w-a", "w-b", MAX_PORTAL_MESSAGE_BYTES).is_ok());
+    assert!(
+        check_portal_message(&sender, &receiver, "w-a", "w-b", MAX_PORTAL_MESSAGE_BYTES).is_ok()
+    );
     assert_eq!(
-        check_portal_message(&sender, &receiver, "w-a", "w-b", MAX_PORTAL_MESSAGE_BYTES + 1),
+        check_portal_message(
+            &sender,
+            &receiver,
+            "w-a",
+            "w-b",
+            MAX_PORTAL_MESSAGE_BYTES + 1
+        ),
         Err(PortalRefusal::MessageTooLarge {
             bytes: MAX_PORTAL_MESSAGE_BYTES + 1,
             max: MAX_PORTAL_MESSAGE_BYTES,

@@ -59,7 +59,7 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
-    pub fn new(start: u64, end: u64) -> Self {
+    pub const fn new(start: u64, end: u64) -> Self {
         Self { start, end }
     }
 }
@@ -433,11 +433,11 @@ mod tests {
     use super::*;
 
     fn complete(name: &str) -> (String, HeldRanges) {
-        (name.to_string(), HeldRanges::Complete)
+        (name.to_owned(), HeldRanges::Complete)
     }
 
     fn ranges(name: &str, rs: Vec<(u64, u64)>) -> (String, HeldRanges) {
-        (name.to_string(), HeldRanges::Ranges(rs))
+        (name.to_owned(), HeldRanges::Ranges(rs))
     }
 
     fn blob(groups: u64) -> u64 {
@@ -736,7 +736,7 @@ mod tests {
     fn optimistic_unknown_learns_from_missing() {
         let mut s = Scheduler::new(
             blob(1),
-            vec![("u".to_string(), HeldRanges::Unknown), complete("b")],
+            vec![("u".to_owned(), HeldRanges::Unknown), complete("b")],
         );
         // Unknown counts as coverage: no nobody-home report.
         assert!(s.uncovered().is_none());

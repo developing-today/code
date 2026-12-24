@@ -509,7 +509,7 @@ impl NavGraph {
 
     /// How many edges the graph holds.
     #[must_use]
-    pub fn edge_count(&self) -> usize {
+    pub const fn edge_count(&self) -> usize {
         self.edges.len()
     }
 
@@ -707,7 +707,7 @@ impl Request {
     /// A first-page request for `target` with no filter, both directions
     /// and `page_size` results.
     #[must_use]
-    pub fn new(target: NodeId, page_size: usize) -> Self {
+    pub const fn new(target: NodeId, page_size: usize) -> Self {
         Self {
             target,
             edge_kinds: None,
@@ -755,12 +755,12 @@ impl Request {
             Value::Array(
                 kinds
                     .iter()
-                    .map(|kind| Value::Text(kind.name().to_string()))
+                    .map(|kind| Value::Text(kind.name().to_owned()))
                     .collect(),
             )
         });
         let bytes = encode_canonical(&Value::Array(vec![
-            Value::Text(operation.name().to_string()),
+            Value::Text(operation.name().to_owned()),
             Value::Text(self.target.0.clone()),
             Value::UInt(self.direction.tag()),
             kinds,
@@ -1692,7 +1692,7 @@ mod tests {
                 Value::UInt(1),
                 Value::Bytes(digest.to_vec()),
                 Value::UInt(3),
-                Value::Text("alice".to_string()),
+                Value::Text("alice".to_owned()),
             ]))
             .unwrap(),
         );

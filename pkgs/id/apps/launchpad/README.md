@@ -32,13 +32,13 @@ process permissions. Standalone stdio prints the request for a host to handle.
 
 Alongside catalog navigation, `core/App.roc` (23 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
 
-| Command | Effect |
-| --- | --- |
+| Command                                                         | Effect                                                                                                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `preset save\|load\|del <name>` / `preset defaults` / `presets` | Save, load, delete, or list selection presets; `preset defaults` loads `sketch` (`id/sketch`), `docs` (`id/docs-viewer`), and `notes` (`id/atlas-notes`) |
-| `history` / `history clear` | View or clear recorded catalog selections |
-| `pin a\|b [seq]` / `pin clear` / `compare` | Pin selections to slot A/B and compare them |
-| `undo` / `redo` | Step backward or forward through workspace state |
-| `export csv\|md\|json\|graph` | Export workspace history in CSV, Markdown, JSON, or graph format |
+| `history` / `history clear`                                     | View or clear recorded catalog selections                                                                                                                |
+| `pin a\|b [seq]` / `pin clear` / `compare`                      | Pin selections to slot A/B and compare them                                                                                                              |
+| `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
+| `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
 `wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 

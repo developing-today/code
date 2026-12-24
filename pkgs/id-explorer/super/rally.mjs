@@ -276,7 +276,7 @@ export function rally(api,watch=false,deal) {
       const item=document.createElement('li')
       const mine=signed&&row.tag===p.id.slice(-6)&&row.name===p.name
       if(mine)item.className='r-mine'
-      item.textContent=(mine?'You · ':'')+row.name+' · '+row.tag+' — '+row.points+' pts'
+      item.textContent=(mine?'You · ':'')+row.name+' — '+row.points+' pts'
       leaders.append(item)
     }
   }

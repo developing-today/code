@@ -43,12 +43,12 @@ pub struct ArrayAddress {
 
 impl ArrayAddress {
     /// Build an address from its slots, in order.
-    pub fn new(slots: Vec<Option<Vec<u8>>>) -> Self {
+    pub const fn new(slots: Vec<Option<Vec<u8>>>) -> Self {
         Self { slots }
     }
 
     /// The zero-length address `[]`.
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self { slots: Vec::new() }
     }
 
@@ -59,12 +59,12 @@ impl ArrayAddress {
     }
 
     /// Number of slots (null slots included).
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.slots.len()
     }
 
     /// Whether this is the zero-length address.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
@@ -287,7 +287,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn remaining(&self) -> usize {
+    const fn remaining(&self) -> usize {
         self.bytes.len() - self.pos
     }
 
@@ -315,7 +315,7 @@ impl<'a> Cursor<'a> {
 }
 
 /// Bytes allowed raw in a URI token payload: the RFC 3986 unreserved set.
-fn is_unreserved(byte: u8) -> bool {
+const fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
 }
 
@@ -352,7 +352,7 @@ fn percent_decode(payload: &str) -> Result<Vec<u8>, DecodeError> {
     Ok(out)
 }
 
-fn hex_value(byte: u8) -> Result<u8, DecodeError> {
+const fn hex_value(byte: u8) -> Result<u8, DecodeError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),

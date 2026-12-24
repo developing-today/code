@@ -1,13 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_caps::query_cap::{serve, AttenuateError, PathIssueError, QueryCap, QueryPathCap, ServeError};
+use id_caps::query_cap::{
+    AttenuateError, PathIssueError, QueryCap, QueryPathCap, ServeError, serve,
+};
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
+use id_core::signed_envelope::LogicalGraphId;
 
 fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])

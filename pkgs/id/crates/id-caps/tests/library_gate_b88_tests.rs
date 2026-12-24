@@ -29,10 +29,19 @@ fn gate_subreason_codes_and_constant_are_stable() {
     assert_eq!(IMPORT_REQUIREMENT_UNMET, "import_requirement_unmet");
     assert_eq!(GateSubreason::NotOnPlatform.as_str(), "not_on_platform");
     assert_eq!(GateSubreason::NotRequested.as_str(), "not_requested");
-    assert_eq!(GateSubreason::UnknownRequirement.as_str(), "unknown_requirement");
+    assert_eq!(
+        GateSubreason::UnknownRequirement.as_str(),
+        "unknown_requirement"
+    );
     assert_eq!(GateSubreason::VersionMismatch.as_str(), "version_mismatch");
-    assert_eq!(GateSubreason::DeclarationMismatch.as_str(), "declaration_mismatch");
-    assert_eq!(GateSubreason::UnverifiedProvenance.as_str(), "unverified_provenance");
+    assert_eq!(
+        GateSubreason::DeclarationMismatch.as_str(),
+        "declaration_mismatch"
+    );
+    assert_eq!(
+        GateSubreason::UnverifiedProvenance.as_str(),
+        "unverified_provenance"
+    );
 }
 
 #[test]
@@ -68,8 +77,8 @@ library "pure_math" version="1.0.0" {
         }),
     );
     let inputs = GateInputs {
-            discovered_used_certified: true,
-            require_checked: false,
+        discovered_used_certified: true,
+        require_checked: false,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
@@ -108,8 +117,8 @@ library "clock_lib" version="1.0.0" {
     };
     let record = resolve_import(&reg, &req, None);
     let inputs = GateInputs {
-            discovered_used_certified: true,
-            require_checked: false,
+        discovered_used_certified: true,
+        require_checked: false,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),

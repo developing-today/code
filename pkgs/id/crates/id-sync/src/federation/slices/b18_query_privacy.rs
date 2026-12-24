@@ -118,18 +118,38 @@ pub enum ScopePolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
     /// A disclosing scope names no recipient.
-    NoRecipients { scope: Vec<u8> },
+    NoRecipients {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// A disclosing scope leaves out terms or scope.
-    MissingRequired { scope: Vec<u8>, field: Field },
+    MissingRequired {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+        /// The required field that was omitted.
+        field: Field,
+    },
     /// A disclosing scope asks remotes to keep the query for no time.
-    ZeroRetention { scope: Vec<u8> },
+    ZeroRetention {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// A disclosing scope asks remotes to keep the query too long.
-    RetentionAboveCeiling { scope: Vec<u8> },
+    RetentionAboveCeiling {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// Relaying is allowed but the origin is withheld.
-    RelayNeedsOrigin { scope: Vec<u8> },
+    RelayNeedsOrigin {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// The decision does not describe the fields: accepted while
     /// withholding, or mitigated while disclosing everything.
-    DecisionMismatch { scope: Vec<u8> },
+    DecisionMismatch {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
 }
 
 /// Per-scope disclosure policy. Unlisted scopes are local-only.
@@ -534,7 +554,8 @@ impl PrivacyPolicy {
                         relay_enabled_scopes += 1;
                     }
                     max_retention_secs = Some(
-                        max_retention_secs.map_or(d.retention_secs, |cur| cur.max(d.retention_secs)),
+                        max_retention_secs
+                            .map_or(d.retention_secs, |cur| cur.max(d.retention_secs)),
                     );
                 }
             }

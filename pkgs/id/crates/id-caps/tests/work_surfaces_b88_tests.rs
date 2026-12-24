@@ -35,8 +35,8 @@ fn owner_can_define_starter_board_and_create_item() {
             &owner,
             "backlog",
             ItemDraft {
-            artifacts: Vec::new(),
-            blocked_by: std::collections::BTreeSet::new(),
+                artifacts: Vec::new(),
+                blocked_by: std::collections::BTreeSet::new(),
                 title: "Ship tests".to_owned(),
                 description: "Cover work_surfaces".to_owned(),
                 priority: Priority::High,

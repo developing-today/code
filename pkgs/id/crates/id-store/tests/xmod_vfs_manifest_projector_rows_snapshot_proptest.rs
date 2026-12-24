@@ -9,9 +9,7 @@ use id_store::vfs_manifest::{
     EpochKey, Layout, Manifest, ManifestBody, ManifestCursor, ManifestError, ManifestRecord,
     PreviousManifest, RecordKind, path_segment, verify_chain,
 };
-use id_store::vfs_rows::{
-    ReadScope, VfsRow, in_prefix_range, prefix_successor, projection_digest,
-};
+use id_store::vfs_rows::{ReadScope, VfsRow, in_prefix_range, prefix_successor, projection_digest};
 use id_store::vfs_snapshot::{
     OrphanClass, SnapshotError, export_snapshot, orphan_scan, read_snapshot, snapshot_digest,
     verify_snapshot,

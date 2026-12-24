@@ -284,10 +284,7 @@ fn need_kind_and_journal_ordering_round_trip() {
     for kind in NeedKind::ALL {
         assert_eq!(NeedKind::parse(kind.as_str()), Some(kind));
         assert_eq!(kind.to_string(), kind.as_str());
-        assert_eq!(
-            kind.is_durable(),
-            kind != NeedKind::EphemeralSessionScratch
-        );
+        assert_eq!(kind.is_durable(), kind != NeedKind::EphemeralSessionScratch);
     }
     assert_eq!(NeedKind::parse("unknown"), None);
 

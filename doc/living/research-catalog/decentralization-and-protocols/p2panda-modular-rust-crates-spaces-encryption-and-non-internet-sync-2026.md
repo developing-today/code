@@ -17,17 +17,17 @@
 
 ## 2. Modular 10-Crate Architecture & FFI Surface
 
-| Crate / Binding | Responsibility | Key Properties |
-| --- | --- | --- |
-| `p2panda` | High-level ergonomic umbrella API | Composes lower-level crates for rapid app assembly |
-| `p2panda-core` | Append-only log entries & operation primitives | **CBOR**-encoded, **Ed25519**-signed, **BLAKE3**-hashed; transport-agnostic (internet, **packet radio, LoRa, BLE**) |
-| `p2panda-net` | Data-type-agnostic P2P transport & gossip | Built on **iroh** (QUIC/TLS) for NAT traversal and peer connectivity |
-| `p2panda-discovery` | Confidential topic & node discovery | Privacy-preserving peer discovery without leaking plaintext topics |
-| `p2panda-sync` & `p2panda-stream` | Partial/incremental sync & stream processing | Decouples log synchronization from application CRDT semantics |
-| `p2panda-blobs` & `p2panda-store` | Blob storage & pluggable persistence traits | SQLite, in-memory, and filesystem storage backends |
-| `p2panda-spaces` & `p2panda-encryption` | Multi-device group data encryption | Decentralized group encryption offering **post-compromise security** and **optional forward secrecy** |
-| `p2panda-auth` | Decentralized access control | Per-member group permissions without a central authority |
-| `p2panda-ffi` & `p2panda-gobject` | Experimental cross-language bindings | **UniFFI** bindings targeting Node.js, Python, and Go; GLib/GObject bindings for Linux desktop apps |
+| Crate / Binding                         | Responsibility                                 | Key Properties                                                                                                      |
+| --------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `p2panda`                               | High-level ergonomic umbrella API              | Composes lower-level crates for rapid app assembly                                                                  |
+| `p2panda-core`                          | Append-only log entries & operation primitives | **CBOR**-encoded, **Ed25519**-signed, **BLAKE3**-hashed; transport-agnostic (internet, **packet radio, LoRa, BLE**) |
+| `p2panda-net`                           | Data-type-agnostic P2P transport & gossip      | Built on **iroh** (QUIC/TLS) for NAT traversal and peer connectivity                                                |
+| `p2panda-discovery`                     | Confidential topic & node discovery            | Privacy-preserving peer discovery without leaking plaintext topics                                                  |
+| `p2panda-sync` & `p2panda-stream`       | Partial/incremental sync & stream processing   | Decouples log synchronization from application CRDT semantics                                                       |
+| `p2panda-blobs` & `p2panda-store`       | Blob storage & pluggable persistence traits    | SQLite, in-memory, and filesystem storage backends                                                                  |
+| `p2panda-spaces` & `p2panda-encryption` | Multi-device group data encryption             | Decentralized group encryption offering **post-compromise security** and **optional forward secrecy**               |
+| `p2panda-auth`                          | Decentralized access control                   | Per-member group permissions without a central authority                                                            |
+| `p2panda-ffi` & `p2panda-gobject`       | Experimental cross-language bindings           | **UniFFI** bindings targeting Node.js, Python, and Go; GLib/GObject bindings for Linux desktop apps                 |
 
 ## 3. Architectural Trade-Offs & Maturity Caveats
 

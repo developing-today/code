@@ -24,9 +24,9 @@ Declared in `app.toml`:
 
 - **App metadata:** `id = "hnefatafl"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
 - **Program & web adapter:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hnefatafl"`, `wasm_bundle = "web/hnefatafl-web.wasm"`
-- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
-The game runs on `roc-world` (`program/main.roc`), in the browser (`roc-web-wasm`, `web/main.roc`) and in the terminal (`roc-stdio`, `stdio/main.roc`, where `records` prints the state). Run the 29 inline `expect` rules oracles, builds, and the browser check with:
+The game runs on `roc-world` (`program/main.roc`), in the browser (`roc-web-wasm`, `web/main.roc`), in the terminal (`roc-stdio`, `stdio/main.roc`, where `records` prints the state), and through the gateway targets (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). Run the 29 inline `expect` rules oracles, builds, and the browser check with:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/game/main.roc

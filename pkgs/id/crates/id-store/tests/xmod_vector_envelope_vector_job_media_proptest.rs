@@ -73,7 +73,15 @@ fn stream_chunks_to_media_ref(
         MediaSort::Image => (Some(640), Some(480), None),
         MediaSort::Video => (Some(640), Some(480), Some(60_000)),
     };
-    let mut stream = MediaStream::new(sort, mime, width, height, duration_ms, 1_700_000_000, credit_window);
+    let mut stream = MediaStream::new(
+        sort,
+        mime,
+        width,
+        height,
+        duration_ms,
+        1_700_000_000,
+        credit_window,
+    );
     for chunk in chunks {
         if stream.credit() == 0 {
             stream.grant_credit(1);

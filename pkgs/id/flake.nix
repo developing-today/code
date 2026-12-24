@@ -1173,8 +1173,19 @@
               biome-check = pkgs.stdenv.mkDerivation {
                 name = "id-biome-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.biome ];
+                nativeBuildInputs = [
+                  pkgs.biome
+                  pkgs.b3sum
+                  pkgs.jq
+                ];
                 buildPhase = ''
+                  # The public-shell report is byte-pinned checker output (#20320).
+                  # Match treefmt.toml and check its exact bytes against the listing.
+                  listing=./contract/examples/public-shell/listing
+                  digest=$(b3sum --no-names "$listing/report.json")
+                  jq -e --arg digest "blake3:$digest" \
+                    '[.evidence[] | select(.kind == "conformance-report") | .digest] == [$digest]' \
+                    "$listing/listing.json" > /dev/null
                   # The offline snapshot has byte-pinned JSON, including
                   # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
@@ -1183,6 +1194,7 @@
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
                       -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
+                      -not -path "$listing/report.json" \
                       -not -path './vendor/*')
                 '';
                 installPhase = ''

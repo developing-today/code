@@ -4,7 +4,7 @@ Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/w
 
 "Command" here means a new invocable surface on the `id` binary: a top-level command or a subcommand under an existing family. A command is not done when its handler works. It is done when the parser, the handler, the dispatch, the help text, every surface that mirrors it, the tests and this book all describe the same command — in the same change, per [Keeping this book current](keeping-this-book-current.md).
 
-The second binary, `id-native-shell`, has a hand-rolled argument parser in `crates/id-native-shell/src/main.rs` and no clap. This chapter covers the `id` binary only.
+Other workspace binaries — including the separate shell binaries `id-native-shell` (`crates/id-native-shell/src/main.rs`) and `id-tui-shell` (`crates/id-tui-shell/src/main.rs`), as well as `id-bevy-presenter` and `id-import-atproto` — have hand-rolled argument parsers and no clap. This chapter covers the `id` binary only.
 
 ## 1. The parser: `crates/id-cli/src/cli/`
 
