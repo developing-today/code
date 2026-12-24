@@ -169,9 +169,13 @@ proptest! {
     fn used_caps_record_roundtrip_sealed_certification_and_pairing(
         // UsedCaps::new validates used names against the catalog at
         // construction, so draw from real catalog names.
-        used_items in prop::collection::btree_set(prop::sample::select(vec![
-            "time.now", "chat.say", "records.read", "http.fetch", "world.join", "storage.kv",
-        ]), 0..6),
+        used_items in prop::collection::btree_set(
+            prop::sample::select(vec![
+                "time.now", "chat.say", "records.read", "http.fetch", "world.join", "storage.kv",
+            ])
+            .prop_map(|s| s.to_owned()),
+            0..6,
+        ),
         declared_items in prop::collection::btree_set("[a-z]{3,8}\\.[a-z]{3,8}", 0..6),
         partial in any::<bool>(),
         subject in "[a-z0-9_-]{3,12}",

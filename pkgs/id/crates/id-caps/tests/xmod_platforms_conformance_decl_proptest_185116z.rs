@@ -60,13 +60,7 @@ proptest! {
         epoch in 1_u64..=10_000_u64,
         issued_at in 1_u64..=2_000_000_000_u64,
     ) {
-        // verify_signature checks against the declaration identity's
-        // own key, so the identity must be built from the signing key
-        // (default_surface_identity's key is not reproducible here).
-        let signing_key = SigningKey::from_bytes(&[key_seed; 32]);
-        let identity = ProviderIdentity(signing_key.verifying_key().to_bytes());
-        let _ = default_surface_identity(surface);
-        let decl = surface.declaration(identity, epoch, issued_at);
+        let decl = surface.declaration(default_surface_identity(surface), epoch, issued_at);
         let report = run_core_conformance_kit(&decl, &PROVIDER_REGISTRY);
 
         prop_assert!(report.all_passed());

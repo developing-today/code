@@ -510,7 +510,7 @@ proptest! {
         prop_assert!(parsed.is_ok());
         if let Ok(m) = parsed {
             prop_assert_eq!(m.name, name);
-            prop_assert_eq!(m.version, version);
+            prop_assert_eq!(m.version.clone(), version);
             prop_assert_eq!(m.hash.clone(), hash);
             prop_assert_eq!(m.license.clone(), "MIT");
             prop_assert!(m.is_pure());

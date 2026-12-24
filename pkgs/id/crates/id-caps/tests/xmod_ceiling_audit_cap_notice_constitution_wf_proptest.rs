@@ -44,14 +44,14 @@ proptest! {
         other_policy in "[a-z_]{3,16}",
     ) {
         prop_assert_eq!(
-            honesty_line_for_policy("grant_on_use"),
+            honesty_line_for_policy("grant-on-use"),
             Some(GRANT_ON_USE_HONESTY_LINE)
         );
-        if other_policy != "grant_on_use" {
+        if other_policy != "grant-on-use" {
             prop_assert_eq!(honesty_line_for_policy(&other_policy), None);
         }
 
-        let notice = uncomputable_notice(&world_name, "grant_on_use");
+        let notice = uncomputable_notice(&world_name, "grant-on-use");
         prop_assert_eq!(notice.world_name.as_str(), world_name.as_str());
         prop_assert!(notice.should_prompt());
         prop_assert!(notice.fetch_source_lines().is_empty());

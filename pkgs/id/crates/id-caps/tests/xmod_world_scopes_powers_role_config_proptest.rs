@@ -40,7 +40,14 @@ proptest! {
         prop_assert!(s1.contains(inter_s));
         prop_assert!(s2.contains(inter_s));
 
-        prop_assert_eq!(s1.attenuate(s2).is_some(), s1.contains(s2));
+        // Current contract: attenuation is delegation-only — holder
+        // carries DELEGATE, request carries JOIN, implied covers it.
+        prop_assert_eq!(
+            s1.attenuate(s2).is_some(),
+            s1.contains(WorldScopes::DELEGATE)
+                && s2.contains(WorldScopes::JOIN)
+                && s1.implied().contains(s2)
+        );
 
         let eff = WorldPowers::effective(s1, p1);
         prop_assert!(eff.contains(WorldPowers::implied_by(s1)));

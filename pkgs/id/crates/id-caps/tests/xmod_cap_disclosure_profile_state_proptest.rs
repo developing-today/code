@@ -30,7 +30,9 @@ proptest! {
         prop_assert_eq!(parsed.as_str(), known);
         prop_assert!(CapName::parse(&unknown_name).is_err());
 
-        let toml_input = format!("required = \"{known}\"\n");
+        // The requirements TOML format requires the schema_version
+        // header line first.
+        let toml_input = format!("schema_version = 1\nrequired = \"{known}\"\n");
         let profile = TypedCapProfile::parse_toml(&toml_input)
             .map_err(|err| TestCaseError::fail(format!("valid toml failed: {err}")))?;
         prop_assert!(profile.names().contains(&parsed));

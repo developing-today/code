@@ -59,7 +59,8 @@ proptest! {
         let carrier = carrier_from_idx(carrier_idx);
         let declared = TransportSuitability {
             latency_class: lat,
-            target_tick_hz: Some(tick_hz),
+            // Production validation: an async app declares no target_tick_hz.
+            target_tick_hz: if lat == LatencyClass::Async { None } else { Some(tick_hz) },
             max_comfortable_rtt_ms: Some(comfort_rtt),
             min_carrier_tier: Some(min_tier),
             supports_asymmetric: supports_asym,

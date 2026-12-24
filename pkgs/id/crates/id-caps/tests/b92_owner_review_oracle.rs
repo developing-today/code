@@ -87,7 +87,7 @@ fn queue_expires_stale_requests_and_world_review_renders() {
         digest_every_refusals: 0,
     };
     let req_id = queue
-        .offer(&sess, &on, "world.leave", &json!({}), 1_000)
+        .offer(&sess, &on, "chat.post", &json!({}), 1_000)
         .unwrap();
     let expired = queue.expire(1_050);
     assert_eq!(expired, vec![req_id]);

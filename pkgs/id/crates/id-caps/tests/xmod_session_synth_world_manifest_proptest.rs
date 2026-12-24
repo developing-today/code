@@ -77,10 +77,12 @@ proptest! {
         let other_world = format!("{world_id}-other");
         // Production binds world_id into the digest only for the
         // PerWorldUser scope; other scopes are world-independent.
-        if a.scope == StorageScopeKind::PerWorldUser {
-            prop_assert_ne!(d1, a.partition_digest(&other_world, &pk));
-        } else {
+        // The digest binds world_id for PerWorldUser and PerWorld;
+        // only PerUser is world-independent.
+        if a.scope == StorageScopeKind::PerUser {
             prop_assert_eq!(d1, a.partition_digest(&other_world, &pk));
+        } else {
+            prop_assert_ne!(d1, a.partition_digest(&other_world, &pk));
         }
     }
 

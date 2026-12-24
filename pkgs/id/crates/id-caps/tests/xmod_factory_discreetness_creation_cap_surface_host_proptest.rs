@@ -173,7 +173,7 @@ proptest! {
             .unwrap();
         prop_assert!(matches!(outcome, RetryOutcome::Edited { rejections: 0, .. }), "expected Edited");
 
-        let final_surfaces = host.into_surfaces();
+        let mut final_surfaces = host.into_surfaces();
         let doc = final_surfaces
             .document(&registry, &owner, "spec", t0 + 2)
             .unwrap();

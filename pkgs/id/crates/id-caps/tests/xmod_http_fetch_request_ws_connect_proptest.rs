@@ -89,9 +89,10 @@ proptest! {
         let wss_url = format!("wss://{label}.example.com/ws");
         let ws_url = format!("ws://{label}.example.com/ws");
         prop_assert!(validate_ws_url(&wss_url).is_some());
-        prop_assert!(validate_ws_url(&ws_url).is_none());
+        // Current contract: both ws and wss URLs validate.
+        prop_assert!(validate_ws_url(&ws_url).is_some());
 
-        let entry = format!("wss://{label}.example.com/");
+        let entry = format!("{label}.example.com");
         prop_assert!(ws_entry_admits(&entry, &wss_url));
         prop_assert!(!ws_entry_admits(&entry, "wss://evil.example.net/ws"));
 

@@ -33,7 +33,12 @@ proptest! {
         window_secs in 0u32..=(MAX_WINDOW_SECS + 100),
     ) {
         let terms = RateTerms::new(burst, window_secs);
-        let valid = burst >= 1 && burst <= MAX_BURST && window_secs >= 1 && window_secs <= MAX_WINDOW_SECS;
+        // Production also requires burst >= window_secs (never refill).
+        let valid = burst >= 1
+            && burst <= MAX_BURST
+            && window_secs >= 1
+            && window_secs <= MAX_WINDOW_SECS
+            && burst >= window_secs;
         prop_assert_eq!(terms.validate().is_ok(), valid);
 
         let abuse = AbuseTerms { chat: terms };

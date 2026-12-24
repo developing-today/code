@@ -125,7 +125,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(integrated.parent_effective, unified.clone());
-        prop_assert_eq!(integrated.child_effective, unified);
+        prop_assert_eq!(integrated.child_effective, unified.clone());
         prop_assert!(!unified.is_pure());
         prop_assert_eq!(unified.certified, parent_profile.certified && child_profile.certified);
 

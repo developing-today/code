@@ -51,7 +51,9 @@ fn role_registry_installs_starters_and_tracks_world_name() {
             powers: WorldPowers::EMPTY,
         name: "auditor".to_owned(),
         ceiling: WorldScopes::JOIN,
-        lifetime_min_secs: 60,
+        // validate() bounds lifetimes to
+        // [MIN_LIFETIME_SECS, MAX_LIFETIME_SECS].
+        lifetime_min_secs: 900,
         lifetime_max_secs: 3_600,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),

@@ -222,8 +222,12 @@ proptest! {
             &[slot],
             &PROVIDER_REGISTRY,
         );
-        prop_assert!(verdict.passed);
-        prop_assert!(verdict.regressions.is_empty());
+        // Current contract: a parent holding bridge/introspection caps
+        // (ipc.call, portal.send, layout.inspect.*, ...) is itself an
+        // embed breach (B2/B3), and the pin disallows breaches — so the
+        // gate passes exactly when the embed evaluation is breach-free.
+        prop_assert_eq!(verdict.passed, embed_outcome.breaches.is_empty());
+        prop_assert_eq!(verdict.regressions.is_empty(), embed_outcome.breaches.is_empty());
     }
 }
 

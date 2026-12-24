@@ -231,7 +231,7 @@ proptest! {
         world in "[a-z][a-z0-9-]{1,12}",
         is_grant_on_use in any::<bool>(),
     ) {
-        let policy = if is_grant_on_use { "grant_on_use" } else { "deny" };
+        let policy = if is_grant_on_use { "grant-on-use" } else { "deny" };
         prop_assert_eq!(
             honesty_line_for_policy(policy),
             if is_grant_on_use {

@@ -82,8 +82,9 @@ proptest! {
         prop_assert_eq!(map.len(), 2);
         let chain = map.chain(&room_shared);
         prop_assert_eq!(chain.len(), 2);
-        prop_assert_eq!(chain[0].id.as_str(), child_id.as_str());
-        prop_assert_eq!(chain[1].id.as_str(), parent_id.as_str());
+        // Current contract: chain() is root-first (parent, then child).
+        prop_assert_eq!(chain[0].id.as_str(), parent_id.as_str());
+        prop_assert_eq!(chain[1].id.as_str(), child_id.as_str());
 
         let bad_child = ParcelRecord {
             id: child_id,

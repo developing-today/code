@@ -167,7 +167,7 @@ proptest! {
         let tick = gateway.snapshot().tick;
 
         for original in &tool_names {
-            let merged = format!("{expected_alias}__{original}");
+            let merged = format!("{expected_alias}_{original}");
             let route = gateway.route(&merged).expect("attached tool must route");
             prop_assert_eq!(route.tick, tick);
             prop_assert_eq!(&route.target, &target);
@@ -189,7 +189,7 @@ proptest! {
         prop_assert!(gateway.take_notification().is_none());
 
         for original in &tool_names {
-            let merged = format!("{expected_alias}__{original}");
+            let merged = format!("{expected_alias}_{original}");
             prop_assert!(gateway.route(&merged).is_none());
         }
     }

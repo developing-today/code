@@ -31,7 +31,7 @@ fn notice_for_diff_apply_choice_and_grant_page_listing() {
     let baseline = BTreeSet::new();
     let new_set = BTreeSet::from([CLASS_CHAT_READ, CLASS_NET_OUT]);
     let diff = compare(&baseline, &new_set);
-    let declared = BTreeSet::from(["chat.post".to_owned()]);
+    let declared = BTreeSet::from(["chat.say".to_owned()]);
     let optional = BTreeSet::new();
     let load_bearing = BTreeSet::from([CLASS_CHAT_READ]);
     let fetch_sources = vec![HttpFetchSource {
