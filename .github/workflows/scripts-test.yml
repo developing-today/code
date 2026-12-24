@@ -25,6 +25,13 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-KU guards
+        run: |
+          python3 -m unittest tests.test_id_core_app_model_guard tests.test_graph_query_capability_guard tests.test_guest_profile_pin_guard tests.test_store_port_boundary_guard -v
+          python3 scripts/id_core_app_model_guard.py
+          python3 scripts/graph_query_capability_guard.py
+          python3 scripts/guest_profile_pin_guard.py
+          python3 scripts/store_port_boundary_guard.py
       - name: Run graph-app-kind/passkey-binding/fair-guest-scheduler/restore-verification tests (#21458 #13973 #15577 #13463 lane-KV)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_graph_app_kind_policy.py' -v
