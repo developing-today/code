@@ -106,6 +106,7 @@ of public parent relationships.
 ## Run records and leaderboards (`RunGraph`)
 
 `RunGraph` builds pure `id.run/v1` headers (`plan_run_header`), bounded frame batches (`plan_run_frames`), and `id.leaderboard/v1` claims (`plan_leaderboard_entry`). `plan_leaderboard_entry` enforces `is_leaderboard_excluded` (refusing `"pool"` and `"super-backroom-pool"` with `LeaderboardExcluded` while allowing `"pool-chemistry"`), rejects `next_tick_assisted` runs (`AssistedRun`), and validates provenance labels before constructing any graph plan.
+
 ## Exported functions and nominal types
 
 - `Graph`
@@ -117,3 +118,17 @@ of public parent relationships.
   - Types & constants: `RunHeader`, `RunFrame`, `LeaderboardClaim`, `max_run_frames`.
   - Eligibility & label helpers: `is_leaderboard_excluded`, `is_valid_provenance`, `check_leaderboard_eligibility` (`[Eligible, LeaderboardExcluded, AssistedRun, InvalidProvenance]`), `can_claim_leaderboard`, `run_doc_label`, `frame_doc_label`, `leaderboard_doc_label`.
   - Planning: `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
+- `Backup`
+  - `Entry`, `artifact`, `manifest_json`, `digest`.
+
+## Backup
+
+`Backup` writes the `id.backup/v2` node backup manifest for one app instance,
+the format that `crates/id-core/src/idbundle_v2.rs` verifies.
+
+- `Backup.artifact(name, media_type, text)` is an `instance_artifact` entry
+  with the text's UTF-8 length and BLAKE3 hash.
+- `Backup.manifest_json(app_id, backup_id, entries)` is the manifest JSON on
+  `local-node`, created at 0, with no stores or worlds and the app as its one
+  instance. Pass entries sorted by name.
+- `Backup.digest(backup_id, instances, entries)` is its `manifest_digest`.
