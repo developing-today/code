@@ -88,9 +88,6 @@ init = |_seed| { mode: 0, value: 0, east: Bool.True, offset: 0, message: help, o
 example : Model -> Model
 example = |model| apply(model, ["epoch", "0"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
 settle : Model -> Model
@@ -113,30 +110,30 @@ apply = |model, words| {
         instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 15), 1)
     } else if command == "iso" and count == 2 {
         parsed = parse_iso(Commands.arg(words, 1))
-        if parsed.ok { settle({ ..model, mode: 1, value: parsed.value }) } else { refuse(model, parsed.why) }
+        if parsed.ok { settle({ ..model, mode: 1, value: parsed.value }) } else { Commands.fail(model, parsed.why) }
     } else if command == "duration" and count >= 2 and count <= 5 {
         span = parse_span(List.drop_first(words, 1))
         if !span.ok {
-            refuse(model, "Write a duration as whole seconds, like 90061, or as parts like 1d 1h 1m 1s.")
+            Commands.fail(model, "Write a duration as whole seconds, like 90061, or as parts like 1d 1h 1m 1s.")
         } else if span.value >= max_span {
-            refuse(model, "Choose a duration under 1000000 days.")
+            Commands.fail(model, "Choose a duration under 1000000 days.")
         } else {
             settle({ ..model, mode: 2, value: span.value })
         }
     } else if command == "zone" and count == 2 {
         zone = parse_zone(Commands.arg(words, 1))
-        if zone.ok { settle({ ..model, east: zone.east, offset: zone.offset }) } else { refuse(model, "Write an offset like +05:30, -08:00 or Z, at most 14 hours from UTC.") }
+        if zone.ok { settle({ ..model, east: zone.east, offset: zone.offset }) } else { Commands.fail(model, "Write an offset like +05:30, -08:00 or Z, at most 14 hours from UTC.") }
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 
 instant : Model, { ok : Bool, value : U64 }, U64 -> Model
 instant = |model, parsed, scale| {
     if !parsed.ok {
-        refuse(model, "Enter whole seconds or milliseconds, without signs, commas or a decimal point.")
+        Commands.fail(model, "Enter whole seconds or milliseconds, without signs, commas or a decimal point.")
     } else if parsed.value * scale > max_millis {
-        refuse(model, "Choose a time from 1970-01-01T00:00:00Z to 9999-12-31T23:59:59Z.")
+        Commands.fail(model, "Choose a time from 1970-01-01T00:00:00Z to 9999-12-31T23:59:59Z.")
     } else {
         settle({ ..model, mode: 1, value: parsed.value * scale })
     }

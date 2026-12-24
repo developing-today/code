@@ -63,9 +63,6 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 example : Model -> Model
 example = |model| apply(model, ["gear", "12", "36", "900"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
@@ -73,7 +70,7 @@ apply : Model, List(Str) -> Model
 apply = |model, words| match Commands.arg(words, 0) {
     "gear" => gear(model, words)
     "pulley" => pulley(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 gear : Model, List(Str) -> Model
@@ -82,11 +79,11 @@ gear = |model, words| {
     driven = Portions.amount(Commands.arg(words, 2), 0)
     rpm = Portions.amount(Commands.arg(words, 3), 2)
     if List.len(words) != 4 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(driver, 1, 10000) or !within(driven, 1, 10000) {
-        fail(model, "Use whole tooth counts from 1 to 10000.")
+        Commands.fail(model, "Use whole tooth counts from 1 to 10000.")
     } else if !within(rpm, 1, 99999999) {
-        fail(model, "Use an input speed from 0.01 to 999999.99 RPM.")
+        Commands.fail(model, "Use an input speed from 0.01 to 999999.99 RPM.")
     } else {
         done(words, drive(driver, driven, rpm), "Gears in mesh turn in opposite directions. Torque ignores friction losses.")
     }
@@ -100,15 +97,15 @@ pulley = |model, words| {
     rpm = Portions.amount(Commands.arg(words, 3), 2)
     centre = if count == 5 { Portions.amount(Commands.arg(words, 4), 1) } else { 0 }
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(driver, 1, 99999) or !within(driven, 1, 99999) {
-        fail(model, "Use pulley diameters from 0.1 to 9999.9 mm.")
+        Commands.fail(model, "Use pulley diameters from 0.1 to 9999.9 mm.")
     } else if !within(rpm, 1, 99999999) {
-        fail(model, "Use an input speed from 0.01 to 999999.99 RPM.")
+        Commands.fail(model, "Use an input speed from 0.01 to 999999.99 RPM.")
     } else if count == 5 and !within(centre, 1, 99999) {
-        fail(model, "Use a centre distance from 0.1 to 9999.9 mm.")
+        Commands.fail(model, "Use a centre distance from 0.1 to 9999.9 mm.")
     } else if count == 5 and 2 * centre <= driver + driven {
-        fail(model, "The centre distance must be more than half of the two diameters added together, or the pulleys overlap.")
+        Commands.fail(model, "The centre distance must be more than half of the two diameters added together, or the pulleys overlap.")
     } else {
         belt = if count == 5 { ["Belt length about ${scaled(belt_length(driver, driven, centre), 1)} mm"] } else { [] }
         done(words, List.concat(drive(driver, driven, rpm), belt), "Assumes an open belt that does not slip. Torque ignores friction losses.")

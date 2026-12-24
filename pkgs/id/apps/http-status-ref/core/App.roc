@@ -64,9 +64,6 @@ init = |_seed| { kind: 0, code: 0, header: "", value: "", message: help, ok: Boo
 example : Model -> Model
 example = |model| apply(model, ["status", "404"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Messages depend only on the state, so a restored snapshot reads the same.
 settle : Model -> Model
 settle = |model| {
@@ -86,25 +83,25 @@ apply = |model, words| {
     if command == "status" and count == 2 {
         code = three_digits(Commands.arg(words, 1))
         if code == 0 {
-            refuse(model, "Enter a three-digit status code from 100 to 599, like 404.")
+            Commands.fail(model, "Enter a three-digit status code from 100 to 599, like 404.")
         } else {
             match find_status(code) {
                 Ok(_) => settle({ ..model, kind: 1, code, header: "", value: "" })
-                Err(_) => refuse(model, "${code.to_str()} is not a registered status code. ${class_hint(code)}")
+                Err(_) => Commands.fail(model, "${code.to_str()} is not a registered status code. ${class_hint(code)}")
             }
         }
     } else if command == "codes" and count == 2 {
         digit = class_digit(Commands.arg(words, 1))
-        if digit == 0 { refuse(model, "Choose a class from 1xx to 5xx, like codes 4xx.") } else { settle({ ..model, kind: 3, code: digit, header: "", value: "" }) }
+        if digit == 0 { Commands.fail(model, "Choose a class from 1xx to 5xx, like codes 4xx.") } else { settle({ ..model, kind: 3, code: digit, header: "", value: "" }) }
     } else if command == "header" and count >= 2 {
         name = without_colon(Commands.arg(words, 1))
         value = Str.join_with(List.drop_first(words, 2), " ")
         match find_header(name) {
             Ok(found) => settle({ ..model, kind: 2, code: 0, header: found.name, value })
-            Err(_) => refuse(model, "That header is not in this reference. Try one of: ${header_names}.")
+            Err(_) => Commands.fail(model, "That header is not in this reference. Try one of: ${header_names}.")
         }
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 
