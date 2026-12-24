@@ -23,6 +23,7 @@ dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
 diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
+fence-post-calc 524288 # measured 418345 bytes, 2026-12-24
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1114112 # measured 963039 bytes, 2026-12-23
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23

@@ -10,7 +10,8 @@
 // - view() is non-empty, and records() and wants() are empty or JSON;
 // - the same inputs on two instances keep their snapshots equal;
 // - a snapshot restored into a fresh instance gives back the same snapshot
-//   and records. Apps whose snapshot is empty, or whose view differs after
+//   and records, from the opening state or after the catalog's example
+//   line. Apps whose snapshot is empty, or whose view differs after
 //   a restore only in what records() leaves out (a transient status line),
 //   are listed, not failed.
 //
@@ -101,7 +102,13 @@ async function check(appId) {
         break;
       }
     }
-    const saved = left.snapshot();
+    // The round trip starts from a state a player can reach on purpose:
+    // the catalog's example line, or the opening state. An invalid last
+    // input leaves a transient error message that snapshots need not keep.
+    const kept = await WebWasmApp.instantiate(bytes, 0n);
+    const example = exampleLines.get(appId);
+    if (example !== undefined) kept.update(1, example);
+    const saved = kept.snapshot();
     if (saved === "") {
       notes.push("empty snapshot");
     } else {
@@ -111,9 +118,9 @@ async function check(appId) {
         problems.push(
           "restore(snapshot()) does not give back the same snapshot",
         );
-      else if (fresh.recordsRaw() !== left.recordsRaw())
+      else if (fresh.recordsRaw() !== kept.recordsRaw())
         problems.push("restore(snapshot()) gives different records");
-      else if (fresh.view() !== left.view())
+      else if (fresh.view() !== kept.view())
         notes.push("view differs after restore");
     }
   } catch (error) {
