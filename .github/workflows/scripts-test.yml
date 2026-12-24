@@ -103,6 +103,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run PKIX/FDS/k8sevents/NXDOMAIN tests (#27329 #27328 #27322 #27320 lane-CQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pkix_path_validation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fds_storage_architecture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sevents_receiver.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_nxdomain_synthesis.py' -v
       - name: Run DPoP/JSONPath/json-seq/ACME tests (#25957 #25958 #25873 #25872 lane-CM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9449_dpop.py' -v
