@@ -110,6 +110,8 @@ class CompareLeaseIdentityTests(unittest.TestCase):
                 "shared_keys": 2,
                 "d1_only_keys": 1,
                 "turso_only_keys": 2,
+                "d1_only_task_statuses": {},
+                "turso_only_task_statuses": {},
                 "values_compared": False,
             },
         )
@@ -117,6 +119,18 @@ class CompareLeaseIdentityTests(unittest.TestCase):
             result["d1_rows"] - result["turso_rows"],
             result["d1_only_keys"] - result["turso_only_keys"],
         )
+
+    def test_task_status_counts_cover_only_requested_lease_keys(self):
+        actual = parity.task_status_counts(
+            [10, 20, 30],
+            [
+                {"task_id": 10, "status": "done"},
+                {"task_id": 20, "status": "failed"},
+            ],
+        )
+        self.assertEqual(actual, {"done": 1, "failed": 1, "missing": 1})
+        with self.assertRaises(parity.ParityError):
+            parity.task_status_counts([10], [{"task_id": 11, "status": "done"}])
 
     def test_duplicate_or_non_integer_lease_keys_are_rejected(self):
         with self.assertRaises(parity.ParityError):
@@ -257,6 +271,25 @@ class MainTests(unittest.TestCase):
                 if is_d1:
                     return d1_response([{"key": key} for key in page])
                 return turso_response([[key] for key in page])
+            if "AS task_id" in sql:
+                table_ids = d1_keys["tasks"] if is_d1 else turso_keys["tasks"]
+                requested = {
+                    int(value)
+                    for value in sql.split("IN (", 1)[1].split(")", 1)[0].split(",")
+                }
+                rows = [
+                    (task_id, "done" if task_id % 2 == 0 else "parked")
+                    for task_id in table_ids
+                    if task_id in requested
+                ]
+                if is_d1:
+                    return d1_response(
+                        [
+                            {"task_id": task_id, "status": status}
+                            for task_id, status in rows
+                        ]
+                    )
+                return turso_response([[task_id, status] for task_id, status in rows])
             if is_d1:
                 return d1_response(
                     [
@@ -297,6 +330,8 @@ class MainTests(unittest.TestCase):
                 "shared_keys": 1,
                 "d1_only_keys": 1,
                 "turso_only_keys": 2,
+                "d1_only_task_statuses": {"done": 1},
+                "turso_only_task_statuses": {"parked": 2},
                 "values_compared": False,
             },
         )

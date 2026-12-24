@@ -91,7 +91,10 @@ def compare_task_ids(d1_ids: list[int], turso_ids: list[int]) -> dict[str, int]:
 
 
 def compare_lease_identity(
-    d1_task_ids: list[int], turso_task_ids: list[int]
+    d1_task_ids: list[int],
+    turso_task_ids: list[int],
+    d1_only_statuses: dict[str, int] | None = None,
+    turso_only_statuses: dict[str, int] | None = None,
 ) -> dict[str, object]:
     """Compare lease task_id keys; the oracle is exact set membership."""
     if any(type(value) is not int for value in (*d1_task_ids, *turso_task_ids)):
@@ -107,8 +110,42 @@ def compare_lease_identity(
         "shared_keys": len(d1 & turso),
         "d1_only_keys": len(d1 - turso),
         "turso_only_keys": len(turso - d1),
+        "d1_only_task_statuses": d1_only_statuses or {},
+        "turso_only_task_statuses": turso_only_statuses or {},
         "values_compared": False,
     }
+
+
+def status_query(task_ids: list[int]) -> str:
+    """Build a SELECT for already-validated integer task keys."""
+    if any(type(value) is not int or value < 0 for value in task_ids):
+        raise ParityError("lease query returned an invalid task_id")
+    if not task_ids:
+        return ""
+    return (
+        "SELECT id AS task_id, status FROM tasks WHERE id IN ("
+        + ",".join(str(value) for value in sorted(set(task_ids)))
+        + ") ORDER BY id"
+    )
+
+
+def task_status_counts(
+    task_ids: list[int], rows: list[dict[str, object]]
+) -> dict[str, int]:
+    """Count statuses for lease-only task keys; the oracle is key coverage."""
+    expected = set(task_ids)
+    found: set[int] = set()
+    counts: dict[str, int] = {}
+    for row in rows:
+        task_id, status = row.get("task_id"), row.get("status")
+        if type(task_id) is not int or task_id not in expected or task_id in found:
+            raise ParityError("task status query returned an unexpected task key")
+        found.add(task_id)
+        label = status if isinstance(status, str) and status else "unknown"
+        counts[label] = counts.get(label, 0) + 1
+    if found != expected:
+        counts["missing"] = len(expected - found)
+    return counts
 
 
 def application_tables(names: list[str]) -> list[str]:
@@ -329,6 +366,25 @@ def _keys_from_turso(rows: list[list[object]]) -> list[int]:
     return keys
 
 
+def _task_statuses_from_d1(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [row for row in rows if "task_id" in row and "status" in row]
+
+
+def _task_statuses_from_turso(rows: list[list[object]]) -> list[dict[str, object]]:
+    if any(len(row) != 2 for row in rows):
+        raise ParityError("Turso task status query returned a malformed row")
+    out = []
+    for task_id, status in rows:
+        try:
+            parsed_id = int(task_id)
+        except (TypeError, ValueError):
+            raise ParityError(
+                "Turso task status query returned a malformed key"
+            ) from None
+        out.append({"task_id": parsed_id, "status": status})
+    return out
+
+
 def _fetch_all_keys(
     table: str,
     column: str,
@@ -464,7 +520,27 @@ def build_report(
             "task_id",
             lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
         )
-        lease_identity = compare_lease_identity(d1_lease_ids, turso_lease_ids)
+        d1_lease_set, turso_lease_set = set(d1_lease_ids), set(turso_lease_ids)
+        d1_only_ids = sorted(d1_lease_set - turso_lease_set)
+        turso_only_ids = sorted(turso_lease_set - d1_lease_set)
+        d1_rows = (
+            _task_statuses_from_d1(_read_d1(status_query(d1_only_ids), d1_token, post))
+            if d1_only_ids
+            else []
+        )
+        turso_rows = (
+            _task_statuses_from_turso(
+                _read_turso(status_query(turso_only_ids), turso_token, post)
+            )
+            if turso_only_ids
+            else []
+        )
+        lease_identity = compare_lease_identity(
+            d1_lease_ids,
+            turso_lease_ids,
+            task_status_counts(d1_only_ids, d1_rows),
+            task_status_counts(turso_only_ids, turso_rows),
+        )
     else:
         lease_identity = None
     return {
