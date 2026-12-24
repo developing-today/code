@@ -36,3 +36,11 @@ Canonical order needs each object's SHA-256. A side table `bridge_export_hashes 
 - A store write between two pages makes the client restart, and the restarted export matches the new state.
 - Exporting a store whose uncited blobs are large reads none of them, counted with the fake R2 bucket the tests already use.
 - A page's memory is bounded by its page size, not the store, checked by exporting a store larger than one page several times over.
+
+---
+
+## 2026-12-24T07-10-00Z Update: slice 1, citations by recorded BLAKE3
+
+Deviation: the BLAKE3 lives in a side table `blob_content (hash, blake3)` in the UserDO rather than a column on `blobs`, and it is learned the first time an export reads a blob rather than at upload. That keeps uploads from hashing twice and leaves the migrated `blobs` table and the migration snapshot digest unchanged; a migration target relearns it on its first export. A frozen or sealed migration source records nothing, so its export stays a read.
+
+`produceExportSets` now finds the content the objects cite first, then reads a blob only if its BLAKE3 is unknown or cited, and keeps the bytes only of cited blobs. A recorded BLAKE3 is checked whenever its blob is read, and a citation that no longer resolves still fails the export loudly. In the test, the first export reads an uncited blob once and the second reads only the two cited blobs, with identical sets and digest.
