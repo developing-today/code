@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import kit.Panel
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -564,10 +565,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 

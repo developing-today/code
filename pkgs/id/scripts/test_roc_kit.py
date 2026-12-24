@@ -431,6 +431,24 @@ elif sys.argv[1] == "build":
         self.cli("new", "clock", "--target", "core", "--template", "live")
         self.assertFalse((self.root / "clock/web").exists())
 
+    def test_game_starter(self):
+        # Oracle: the seeded game template follows a fresh project's ID and
+        # title, resolves the save, record and seed kits, and passes its own
+        # round, refusal and replay expects.
+        self.cli("new", "hunt", "--template", "game")
+        dest = self.root / "hunt"
+        self.assertEqual({p.name for p in dest.iterdir()}, {"app.toml", "core", "web", "program", "stdio"})
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn('app_id = "hunt"', app)
+        self.assertIn('title = "Hunt"', app)
+        self.assertIn("Tape.replay", app)
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("replayable saves", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.
         self.cli("bundle", "only", "--package", "sync")

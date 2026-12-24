@@ -35,6 +35,10 @@ to 9.
   back to exactly the same text. Any other text, including a tape with a key
   the game would ignore, returns `Err(Refused)`, so a game falls back to its
   fresh start with `?? init(0)`.
+- `Tape.write_seed(tag, seed, keys)` and
+  `Tape.replay_seed(text, tag, { seeds, budget }, start, step, snapshot)` are
+  the same pair for a save with no level digit. `start` then takes only the
+  seed.
 
 ## Record
 
@@ -126,6 +130,11 @@ other line is a move by `seat(state)`. The reply is `OK <app_id> move=<line>`
 when the game's snapshot changes, and `ERR: move refused <line>` when it
 does not. The game needs `init`, `update`, `records` and `snapshot`. Its
 model is `{ game, reply }`.
+
+`Inspect.stdio_status(game, app_id, summary, status)` is the same kind of
+adapter for live games: `READY` and `BYE` end in `summary(state)`, `view`
+shows the board, `records` and `state` show the records, and any other line
+is player 1's input answered with `OK <status(next)>`.
 
 ## Small rules
 

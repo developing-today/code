@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use id_caps::library_manifest::LibraryManifest;
 use id_caps::library_resolution::{
-    resolve_import, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
-    ResolutionOutcome, ResolutionRefusal,
+    ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome,
+    ResolutionRefusal, resolve_import,
 };
 
 struct MemRegistry {
@@ -14,10 +14,12 @@ struct MemRegistry {
 
 impl ManifestRegistry for MemRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.manifests.get(manifest_hash).map(|(m, deps)| RegistryEntry {
-            manifest: m,
-            dependencies: deps.as_slice(),
-        })
+        self.manifests
+            .get(manifest_hash)
+            .map(|(m, deps)| RegistryEntry {
+                manifest: m,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -41,7 +43,10 @@ fn request(name: &str, hash: &str) -> ImportRequest {
 #[test]
 fn resolves_acyclic_transitive_closure() {
     let mut manifests = BTreeMap::new();
-    manifests.insert("h-a".to_owned(), (manifest("a", "h-a"), vec!["h-b".to_owned()]));
+    manifests.insert(
+        "h-a".to_owned(),
+        (manifest("a", "h-a"), vec!["h-b".to_owned()]),
+    );
     manifests.insert("h-b".to_owned(), (manifest("b", "h-b"), Vec::new()));
     let reg = MemRegistry { manifests };
 
@@ -53,8 +58,14 @@ fn resolves_acyclic_transitive_closure() {
 #[test]
 fn refuses_dependency_cycle_naming_cycle_nodes() {
     let mut manifests = BTreeMap::new();
-    manifests.insert("h-a".to_owned(), (manifest("a", "h-a"), vec!["h-b".to_owned()]));
-    manifests.insert("h-b".to_owned(), (manifest("b", "h-b"), vec!["h-a".to_owned()]));
+    manifests.insert(
+        "h-a".to_owned(),
+        (manifest("a", "h-a"), vec!["h-b".to_owned()]),
+    );
+    manifests.insert(
+        "h-b".to_owned(),
+        (manifest("b", "h-b"), vec!["h-a".to_owned()]),
+    );
     let reg = MemRegistry { manifests };
 
     let rec = resolve_import(&reg, &request("a", "h-a"), None);

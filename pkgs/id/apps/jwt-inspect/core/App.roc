@@ -903,17 +903,21 @@ restore = |text| {
     }
 }
 
-fixture = update(update(init(0), 1, "now 2026-12-15"), 1, "decode ${sample}")
+## The decoded fixture token. A function, not a top-level value: with the
+## pinned Roc nightly a cached top-level value went stale after other apps
+## were checked, and five expects saw the wrong model (#29667).
+fixture : {} -> Model
+fixture = |_| update(update(init(0), 1, "now 2026-12-15"), 1, "decode ${sample}")
 
 # The issue's worked example: exp 1893456000 seen on 2026-12-15.
 expect {
-    shown = lines(fixture)
+    shown = lines(fixture({}))
     List.contains(shown, "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1113 days")
-    and fixture.ok
-    and fixture.message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this."
+    and fixture({}).ok
+    and fixture({}).message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this."
 }
 
-expect lines(fixture) == [
+expect lines(fixture({})) == [
     "Header",
     "{",
     "  \"alg\": \"HS256\",",
@@ -933,16 +937,16 @@ expect lines(fixture) == [
     "Signature: 32 bytes, NOT verified",
 ]
 
-expect lines(update(init(0), 1, "example")) == lines(fixture)
+expect lines(update(init(0), 1, "example")) == lines(fixture({}))
 
 # Expiry is on or after the exp second.
 expect {
-    at_exp = update(fixture, 1, "now 1893456000")
+    at_exp = update(fixture({}), 1, "now 1893456000")
     List.contains(lines(at_exp), "exp (expiry): expired 2030-01-01, 0 seconds ago; at 00:00:00 UTC")
     and at_exp.message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this. It has expired."
 }
-expect List.contains(lines(update(fixture, 1, "now 1893455999")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 second")
-expect List.contains(lines(update(fixture, 1, "now 2029-12-31T23:00Z")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 hour")
+expect List.contains(lines(update(fixture({}), 1, "now 1893455999")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 second")
+expect List.contains(lines(update(fixture({}), 1, "now 2029-12-31T23:00Z")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 hour")
 
 # Without a clock the times are shown and expiry is left open.
 expect {
@@ -954,8 +958,8 @@ expect {
 # A malformed payload names its first bad character, in the part and in
 # the whole token, and keeps the previous view.
 expect {
-    broken = update(fixture, 1, "decode eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi*iIxMjM0NTY3ODkwIn0.sig")
-    !broken.ok and lines(broken) == lines(fixture)
+    broken = update(fixture({}), 1, "decode eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi*iIxMjM0NTY3ODkwIn0.sig")
+    !broken.ok and lines(broken) == lines(fixture({}))
     and broken.message == "The payload (part 2) is not base64url: it cannot contain '*' at position 9 (character 46 of the token)."
 }
 expect update(init(0), 1, "decode abc.def").message == "A JWT has three parts separated by dots, header.payload.signature; this has 2."
@@ -972,15 +976,15 @@ expect {
     and List.contains(lines(unsigned), "Signature: none")
 }
 
-expect List.all(["now 2026-13-01", "now 2026-02-29", "now 1969-12-31", "now 2026-12-15T24:00", "now 12:00", "now", "now 2026-12-15 extra", "decode", "decode a b", "verify x"], |command| !update(fixture, 1, command).ok and lines(update(fixture, 1, command)) == lines(fixture))
+expect List.all(["now 2026-13-01", "now 2026-02-29", "now 1969-12-31", "now 2026-12-15T24:00", "now 12:00", "now", "now 2026-12-15 extra", "decode", "decode a b", "verify x"], |command| !update(fixture({}), 1, command).ok and lines(update(fixture({}), 1, command)) == lines(fixture({})))
 expect moment("2024-02-29T12:00:30Z") == Ok(1709208030)
 expect moment("1970-01-01") == Ok(0)
 expect date(253402300799) == "9999-12-31" and time(253402300799) == "23:59:59"
 
 # Snapshots restore the same state and view.
-expect restore(snapshot(fixture)) == fixture
+expect restore(snapshot(fixture({}))) == fixture({})
 expect {
-    failed = update(fixture, 1, "decode abc")
+    failed = update(fixture({}), 1, "decode abc")
     restore(snapshot(failed)) == failed
 }
 expect restore(snapshot(update(init(0), 1, "now 2026-12-15"))) == update(init(0), 1, "now 2026-12-15")
@@ -988,7 +992,7 @@ expect restore("jwt-inspect 1\nnow unset\ntoken abc\nok 1\nmessage hi") == init(
 
 # M4 Hardened Oracles: leeway, lint/audit, diff, presets/pin, Graph.plan, Dual-Mode snapshot.
 expect {
-    at_exp = update(fixture, 1, "now 1893456000")
+    at_exp = update(fixture({}), 1, "now 1893456000")
     with_leeway = update(at_exp, 1, "leeway 60")
     with_leeway.ok and List.contains(lines(with_leeway), "exp (expiry): within 60s leeway of expiry 2030-01-01; at 00:00:00 UTC")
 }
@@ -1010,12 +1014,12 @@ expect {
 }
 
 expect {
-    m1 = update(fixture, 1, "save prod")
+    m1 = update(fixture({}), 1, "save prod")
     m2 = update(m1, 1, "pin")
     snap = snapshot(m2)
     restored = restore(snap)
     rec = records(m2)
-    Str.starts_with(snapshot(fixture), "jwt-inspect 1\n")
+    Str.starts_with(snapshot(fixture({})), "jwt-inspect 1\n")
     and Str.starts_with(snap, "{")
     and restored == m2
     and Str.contains(rec, "\"workspace_schema\":\"id.workspace/v1\"")

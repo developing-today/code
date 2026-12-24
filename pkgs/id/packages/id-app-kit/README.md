@@ -52,7 +52,7 @@ during sanitization, so use `read` for pasted input.
 
 ## Results
 
-`Panel.render` accepts a custom action list. `Panel.with_actions` appends app-specific actions after the standard example/reset controls, `Panel.ok_data` and `Panel.error_data` construct success/error payloads, and `Panel.has_results`, `Panel.is_error`, and `Panel.line_count` inspect panel state. `Panel.standard` supplies example
+`Panel.render` accepts a custom action list. `Panel.with_actions` appends app-specific actions after the standard example/reset controls, `Panel.ok_data` and `Panel.error_data` construct success/error payloads, `Panel.with_lines`, `Panel.append_line`, `Panel.with_message`, and `Panel.clear_lines` update result lines and status messages without mutating metadata, and `Panel.has_results`, `Panel.is_error`, and `Panel.line_count` inspect panel state. `Panel.standard` supplies example
 and reset. `Panel.with_help` starts with those two actions and adds **How to
 use** when there are results or an error. Handle its `help` action via
 `Commands.read`.
@@ -61,6 +61,9 @@ use** when there are results or an error. Handle its `help` action via
 is the whole view of a seated table game: a heading for the viewer, the last
 message, the table rows, the last 12 journal lines and a status bar with the
 viewport size (80x24 when a size is 0), with New match and Help actions.
+`Panel.table_text(status, rows, message)` is the terminal view of a table or
+board game: the status line, each row indented by two spaces, then the last
+message.
 
 On failure, set `ok` to false, put the correction in `message` and retain
 the previous result in `lines`. The semantic panel and `Panel.text` show the

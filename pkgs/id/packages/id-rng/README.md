@@ -61,6 +61,18 @@ does not provide secret randomness or read clocks, files, or the host.
   refusing `count > List.len(deck)` on prefix deals (`Err(TooManyDraws)`),
   reporting `Err(RejectionLimitAt(index))` on rejection exhaustion, and
   preserving zero state on empty draws.
+- `Rng.flip_coin(state)` advances the legacy xorshift stream once and returns
+  `{ state, heads }` with `heads` true when the new state is even.
+- `Rng.draw_inclusive(state, low, high)` draws one value in the inclusive
+  `[low, high]` interval from the legacy modulo stream (handling the full
+  `[0, U64.max]` span directly), refusing inverted bounds (`low > high`) with
+  `Err(InvalidRange)` without mutating state.
+- `Rng.draw_balanced_inclusive(state, low, high)` draws one value in the
+  inclusive `[low, high]` interval using bounded rejection sampling via
+  `draw_balanced_index`, returning `Err(InvalidRange)` on inverted bounds or
+  `Err(RejectionLimit)` if the attempt budget expires.
+- `Rng.choose(state, items)` picks one element from a non-empty list using
+  `draw_index`, returning `Err(EmptyList)` on an empty list.
 
 The [external consumer](tests/Consumer.roc) pins fixed seed and step
 vectors, split replay from a saved state, and a bounded non-repetition

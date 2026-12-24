@@ -16,8 +16,7 @@
 use ed25519_dalek::SigningKey;
 use id_store::name_lens::{CandidateEvidence, LensEvidence};
 use id_store::related_links::{
-    LinkResolution, LinkTarget, PathComparison, PathRef, RelatedLink, canonical_links,
-    resolve_link,
+    LinkResolution, LinkTarget, PathComparison, PathRef, RelatedLink, canonical_links, resolve_link,
 };
 use id_store::talk_page::{BodyMaterial, PostDraft, TalkPost};
 use proptest::prelude::*;
@@ -55,7 +54,7 @@ proptest! {
             &key_a,
         )
         .unwrap();
-        prop_assert!(post1.verify().is_ok(), "assertion failed");
+        prop_assert!(post1.verify().is_ok());
 
         let encoded = post1.canonical_bytes().unwrap();
         let decoded = TalkPost::from_canonical_bytes(&encoded).unwrap();
@@ -80,7 +79,7 @@ proptest! {
             &key_a,
         )
         .unwrap();
-        prop_assert!(post2_same.check_supersedes(&post1).is_ok(), "assertion failed");
+        prop_assert!(post2_same.check_supersedes(&post1).is_ok());
 
         let post2_other = TalkPost::sign(
             PostDraft {
@@ -93,7 +92,7 @@ proptest! {
             &key_b,
         )
         .unwrap();
-        prop_assert!(post2_other.check_supersedes(&post1).is_err(), "assertion failed");
+        prop_assert!(post2_other.check_supersedes(&post1).is_err());
     }
 
     /// `PathRef`, `RelatedLink`, `canonical_links`, and `resolve_link` must preserve
@@ -107,12 +106,12 @@ proptest! {
         let valid_path = format!("{seg1}/{seg2}");
         let p = PathRef::new(&valid_path).unwrap();
         prop_assert_eq!(p.as_str(), valid_path.as_str());
-        prop_assert!(p.same_target(&p, PathComparison::Exact), "assertion failed");
-        prop_assert!(p.same_target(&p, PathComparison::Nfc), "assertion failed");
+        prop_assert!(p.same_target(&p, PathComparison::Exact));
+        prop_assert!(p.same_target(&p, PathComparison::Nfc));
 
         // Leading slash and parent traversal must be rejected.
-        prop_assert!(PathRef::new(&format!("/{seg1}")).is_err(), "assertion failed");
-        prop_assert!(PathRef::new(&format!("{seg1}/../{seg2}")).is_err(), "assertion failed");
+        prop_assert!(PathRef::new(&format!("/{seg1}")).is_err(), "expected leading-slash rejection");
+        prop_assert!(PathRef::new(&format!("{seg1}/../{seg2}")).is_err(), "expected traversal rejection");
 
         let link = RelatedLink::new("references", LinkTarget::PathRef(p));
         let val = link.to_value();
@@ -128,8 +127,8 @@ proptest! {
         let resolution = resolve_link(&link, |_| present);
         prop_assert_eq!(resolution.is_dangling(), !present);
         match resolution {
-            LinkResolution::Resolved { target } => prop_assert!(present && target == link.target, "assertion failed"),
-            LinkResolution::Dangling { target } => prop_assert!(!present && target == link.target, "assertion failed"),
+            LinkResolution::Resolved { target } => prop_assert!(present && target == link.target),
+            LinkResolution::Dangling { target } => prop_assert!(!present && target == link.target),
         }
     }
 
@@ -143,7 +142,7 @@ proptest! {
             evidence.insert(*d, CandidateEvidence::default());
         }
         for d in &digests {
-            prop_assert!(evidence.get(d).is_some(), "assertion failed");
+            prop_assert!(evidence.get(d).is_some());
         }
     }
 }

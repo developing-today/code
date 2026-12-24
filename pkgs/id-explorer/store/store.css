@@ -472,6 +472,9 @@ dialog {
   font-weight: 600;
   text-decoration: none;
 }
+#android-open[hidden] {
+  display: none;
+}
 #android-google {
   padding: 4px;
   color: var(--id-accent, #9aeacf);
@@ -489,6 +492,10 @@ dialog {
   user-select: all;
 }
 #android-pin {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  text-align: center;
   font:
     600 calc(1.25rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace),
     monospace;

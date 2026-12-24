@@ -118,5 +118,13 @@ Never feed interpolated pixels back into authoritative simulation state.
 - `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `max_json_bytes`, `from_u64`, `reset`, `advance`, `split`, `is_fresh`, `same_stream`), draws (`next_u64`, `next_n`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`, `chance_bps` with `InvalidBps`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) without external imports.
 - `TickLoop` manages run lifecycle state (`start`, `pause` with `AlreadyPaused`/`AlreadyEnded`, `resume` with `NotPaused`/`AlreadyEnded`, `toggle_pause` with `AlreadyEnded`, `end` with `AlreadyEnded`, `apply_settings` with `AlreadyEnded`, `mark_offline`, `is_paused`, `is_playing`, `is_ended`, `is_active`, `is_leaderboard_eligible`, `run_mode_label`, `step_mode_label`), separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, both returning `WrongRunMode` otherwise, with `step_next_tick` remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart` (returning `AlreadyEnded` if ended), and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
 
+## Exported Types
+
+- **`Controls`**: `State`, `Axis`.
+- **`Frame`**: `Batch`, `Clock`, `Plan`.
+- **`Sequence`**: `State`, `Decision`.
+- **`Seed`**: `State`.
+- **`TickLoop`**: `RunMode`, `StepMode`, `State`.
+
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.

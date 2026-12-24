@@ -371,8 +371,8 @@ expect match Contrast.best_contrast(Contrast.white, []) {
     Ok(Contrast.Selection.NoMatch) => Bool.True
     _ => Bool.False
 }
-expect Contrast.invert(Contrast.black) == Contrast.white
-expect Contrast.invert(Contrast.white) == Contrast.black
+expect Contrast.to_hex(Contrast.invert(Contrast.black)) == "#ffffff"
+expect Contrast.to_hex(Contrast.invert(Contrast.white)) == "#000000"
 expect Contrast.to_hex_upper(Contrast.rgb(10, 188, 239)) == "#0ABCEF"
 expect Contrast.meets_all(Contrast.black, [Contrast.white, Contrast.rgb(240, 240, 240)], Contrast.Target.AaaNormal) == Bool.True
 expect Contrast.meets_all(Contrast.black, [Contrast.white, Contrast.black], Contrast.Target.AaLarge) == Bool.False
