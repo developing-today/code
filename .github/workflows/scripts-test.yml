@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MF oldest-normal tranche 18 guards (#5528 #5753 #5772 #5955)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_jurisdiction_partition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_kdl_fork_annotation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_vm_guest_definition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_worlds_library_capability_guard.py' -v
+          python3 scripts/jurisdiction_partition_guard.py
+          python3 scripts/kdl_fork_annotation_guard.py
+          python3 scripts/vm_guest_definition_guard.py
+          python3 scripts/worlds_library_capability_guard.py
+          echo LANE-MF-VERIFY-PASS
       - name: lane-MB kind/bug tranche 30 guards (#1241 #14048 #16096 #16006)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_provider_warning_freshness_guard.py' -v
