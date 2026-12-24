@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run otlp-profiles/indexed-job/ffi-repr/rls-force tests (#24668 #24666 #24664 #24834 lane-HG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otlp_profiles_pipeline_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_indexed_job_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_repr_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_force_audit.py' -v
+          python3 scripts/otlp_profiles_pipeline_check.py
+          python3 scripts/k8s_indexed_job_check.py
+          python3 scripts/ffi_repr_audit.py
+          python3 scripts/rls_force_audit.py
       - name: Run use-count/removal-visibility/setroles-gate/world-bench tests (#22349 #22342 #22320 #22002 lane-HE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_use_count_host_policy.py' -v
