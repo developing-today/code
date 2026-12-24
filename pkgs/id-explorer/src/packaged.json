@@ -118,7 +118,7 @@
     "id": "anagram-arena",
     "title": "Anagram Arena",
     "version": "0.1.0",
-    "description": "A deterministic seeded anagram round from a shared letter rack, playable across web, stdio, and roc-world.",
+    "description": "A deterministic seeded anagram round from a shared letter rack, playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -2456,7 +2456,7 @@
     "id": "canasta",
     "title": "Canasta",
     "version": "0.1.0",
-    "description": "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, on web, stdio and roc-world.",
+    "description": "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -9154,7 +9154,7 @@
     "id": "kuromasu",
     "title": "Kuromasu",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Kuromasu: shade cells so every number sees exactly that many white cells along its row and column, no two shaded cells touch and the white cells stay connected, with a uniqueness-checked deal, short-sight highlighting, keep marks and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Kuromasu: shade cells so every number sees exactly that many white cells along its row and column, no two shaded cells touch and the white cells stay connected, with a uniqueness-checked deal, short-sight highlighting, keep marks and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -9663,7 +9663,7 @@
     "id": "letter-lattice",
     "title": "Letter Lattice",
     "version": "0.1.0",
-    "description": "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, on web, stdio and roc-world.",
+    "description": "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -12522,7 +12522,7 @@
     "id": "password-entropy",
     "title": "Password Entropy & Passphrase Estimator",
     "version": "0.1.0",
-    "description": "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline on web, stdio and roc-world.",
+    "description": "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -12620,7 +12620,7 @@
     "id": "pastebin-snippet",
     "title": "Pastebin & Snippet Share",
     "version": "0.1.0",
-    "description": "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline on web, stdio and roc-world.",
+    "description": "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -12720,7 +12720,7 @@
     "id": "paycheck-estimator",
     "title": "Paycheck & Withholding Estimator",
     "version": "0.1.0",
-    "description": "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline on web, stdio and roc-world.",
+    "description": "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -19176,7 +19176,7 @@
     "id": "wireworld-lab",
     "title": "Wireworld Lab",
     "version": "0.1.0",
-    "description": "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across web, stdio, and roc-world.",
+    "description": "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -19226,7 +19226,7 @@
     "id": "word-search",
     "title": "Word Search",
     "version": "0.1.0",
-    "description": "A deterministic seeded word-search puzzle playable across web, stdio, and roc-world.",
+    "description": "A deterministic seeded word-search puzzle playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [

@@ -4,13 +4,14 @@
 - **Batch**: `21513-b608` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 8837 (January 2021, Standards Track): *Differentiated Services Code Point (DSCP) Packet Markings for WebRTC QoS*: https://www.rfc-editor.org/info/rfc8837/
+  - IETF RFC 8837 (January 2021, Standards Track): _Differentiated Services Code Point (DSCP) Packet Markings for WebRTC QoS_: https://www.rfc-editor.org/info/rfc8837/
 
 ## 1. Purpose and Target Network Environments
 
 RFC 8837 defines default Differentiated Services Code Point (DSCP, RFC 2474) packet markings for WebRTC browsers and endpoints, mapping abstract application QoS inputs (flow type and priority level) to per-hop forwarding behaviors based on RFC 4594.
 
 RFC 8837 notes three environments where DSCP markings are most likely to yield measurable real-time QoS gains:
+
 - **Private wide-area networks** where administrators control marking and queue scheduling;
 - **Residential broadband uplinks** (cable/DSL) where home routers/NATs honor DSCP prioritization; and
 - **Local wireless networks** where Wi-Fi WMM access categories map DSCP values onto prioritized queues.

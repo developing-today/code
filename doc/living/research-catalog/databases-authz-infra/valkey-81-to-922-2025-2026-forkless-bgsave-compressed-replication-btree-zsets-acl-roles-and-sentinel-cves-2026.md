@@ -16,34 +16,39 @@
 
 **Valkey** is the Linux Foundation–governed, BSD-3-Clause open-source fork of Redis `7.2.4` created in 2024 after Redis shifted `7.4` to dual RSALv2/SSPLv1 licensing (and later added AGPLv3 in Redis 8, May 2025) ([OSStend Valkey Production Guide](https://www.osstend.com/learn/valkey-guide), [Valkey.io](https://valkey.io/)). Across 2025 and 2026, Valkey moved well beyond drop-in parity into a distinct engineering roadmap:
 
-| Release | Date | Latest Patch (Dec 9, 2026) | Headline Architectural Changes |
-| :--- | :--- | :--- | :--- |
-| **8.1** | 2025-03-31 | `8.1.13` | Rewritten hashtable (~20 B less/KV without TTL, ~30 B less with TTL), 3.5x faster iterators, TLS negotiation offloaded to I/O threads, `logfmt`, `COMMANDLOG`, `SET IFEQ` |
-| **9.0** | 2025-10-21 | `9.0.9` | **Atomic slot migration** (whole slots transfer atomically rather than key-by-key), hash field expiration (`HEXPIRE`, `HGETEX`, `HSETEX`), numbered databases in cluster mode |
-| **9.1** | 2026-05-19 | `9.1.5` | Database-level ACLs, Lua split into an optional disableable module, certificate expiry in `INFO` + background TLS cert reload, up to 20% less RAM for `<128 B` strings |
-| **9.2** | 2026-11-19 | `9.2.2` | **Forkless `BGSAVE` & full sync**, **LZ4/Zstandard compressed replication & RDBs**, **B+ tree large sorted sets**, **ACL Roles**, **Space-Saving hot-key tracking**, Path Hash (`PH*`), `INCREX`, `XACKDEL`/`XDELEX` |
+| Release | Date       | Latest Patch (Dec 9, 2026) | Headline Architectural Changes                                                                                                                                                                                       |
+| :------ | :--------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **8.1** | 2025-03-31 | `8.1.13`                   | Rewritten hashtable (~20 B less/KV without TTL, ~30 B less with TTL), 3.5x faster iterators, TLS negotiation offloaded to I/O threads, `logfmt`, `COMMANDLOG`, `SET IFEQ`                                            |
+| **9.0** | 2025-10-21 | `9.0.9`                    | **Atomic slot migration** (whole slots transfer atomically rather than key-by-key), hash field expiration (`HEXPIRE`, `HGETEX`, `HSETEX`), numbered databases in cluster mode                                        |
+| **9.1** | 2026-05-19 | `9.1.5`                    | Database-level ACLs, Lua split into an optional disableable module, certificate expiry in `INFO` + background TLS cert reload, up to 20% less RAM for `<128 B` strings                                               |
+| **9.2** | 2026-11-19 | `9.2.2`                    | **Forkless `BGSAVE` & full sync**, **LZ4/Zstandard compressed replication & RDBs**, **B+ tree large sorted sets**, **ACL Roles**, **Space-Saving hot-key tracking**, Path Hash (`PH*`), `INCREX`, `XACKDEL`/`XDELEX` |
 
 All active release lines (`7.2.17`, `8.0.14`, `8.1.13`, `9.0.9`, `9.1.5`, `9.2.2`) received an urgent **December 9, 2026** security release ([Valkey Releases](https://github.com/valkey-io/valkey/releases), [Valkey 9.2 Download](https://valkey.io/download/9.2/)).
 
 ## 2. Core Architecture & 9.2 Engineering Breakthroughs
 
 ### 2.1 Forkless Snapshots & Full Sync (`9.2`)
+
 Historically, Redis/Valkey `BGSAVE` and diskless replica full sync relied on POSIX `fork()`, which triggers Linux Copy-on-Write (CoW) page duplication on every mutated 4 KiB page while the child process streams the snapshot. Under write-heavy workloads, operators had to leave 35–50% RAM headroom strictly for CoW spikes. Valkey `9.2` introduces **forkless save and full sync** (`rdb_last_bgsave_type:forkless` in `INFO persistence`), allowing snapshots and replica syncing without `fork()` CoW memory amplification ([Valkey 9.2 Release Blog](https://valkey.io/blog/valkey-9.2-release/), [Valkey.io](https://valkey.io/)).
 
 ### 2.2 Compressed Replication & RDB Snapshots (`9.2`)
+
 Valkey `9.2` adds native **LZ4** and optional **Zstandard** (`BUILD_ZSTD=yes`) compression for both replication streams and RDB snapshots ([Valkey 9.2 Release Blog](https://valkey.io/blog/valkey-9.2-release/)). Paired with a new token-bucket client throttling framework that begins deferring replication-generating commands once the largest replica output buffer reaches 25% of its soft limit, cross-region and WAN replication becomes substantially more predictable.
 
 ### 2.3 B+ Tree Sorted Sets, Atomic Slot Migration & Cluster Multi-DB
+
 - **B+ Tree Sorted Sets (`9.2`)**: Replaces skiplist-heavy overhead on large sorted sets with a compact B+ tree, delivering **36–43% less memory overhead per member** and up to **105% faster updates** on million-entry sets ([Valkey 9.2 Download](https://valkey.io/download/9.2/), [Linux Foundation Press Release](https://www.linuxfoundation.org/press/valkey-9.2-lowers-cost-of-ai-workloads-on-existing-infrastructure-alongside-new-distributed-kv-caching-capability)).
 - **Atomic Slot Migration (`9.0`)**: Rebalancing after adding a shard transfers entire hash slots atomically while the source retains keys until completion, eliminating half-migrated slot edge cases (`CLUSTER MIGRATESLOTS`) ([OSStend Valkey Guide](https://www.osstend.com/learn/valkey-guide)).
 - **Numbered Databases in Cluster Mode (`9.0`)**: Unlike Redis Cluster (which restricts clients to `db 0` and forbids `SELECT`), Valkey `9.0+` supports numbered databases inside cluster mode.
 
 ### 2.4 Security, ACL Roles & Post-Quantum TLS
+
 - **ACL Roles (`9.2`)**: Reusable named permission policies applied to multiple users; edits to a role propagate immediately to every holder, and users can add permissions on top of a role (never restrict below it) ([Valkey 9.2 Release Blog](https://valkey.io/blog/valkey-9.2-release/)).
 - **Modular Lua (`9.1`)**: Lua can be unloaded/disabled entirely for hardened deployments where server-side scripting is an unwanted attack surface.
 - **Post-Quantum TLS 1.3**: Supported via hybrid PQ key exchange when built/run against OpenSSL `3.5+` with TLS 1.3 ([Valkey.io](https://valkey.io/)).
 
 ### 2.5 First-Party Modules, AI KV Caching & Kubernetes Operations
+
 - **`valkey-bundle`**: Official container image bundling Valkey with `valkey-json`, `valkey-bloom`, `valkey-search`, and `valkey-ldap` ([`valkey-bundle` Releases](https://github.com/valkey-io/valkey-bundle/releases)).
 - **Path Hash (`PH*`) & LMCache**: `9.2` introduces Path Hash for hierarchical prefix matching and distributed KV caching in LLM inference pipelines (first integrated with LMCache) ([Linux Foundation Press Release](https://www.linuxfoundation.org/press/valkey-9.2-lowers-cost-of-ai-workloads-on-existing-infrastructure-alongside-new-distributed-kv-caching-capability)).
 - **Kubernetes Packaging**: The official Valkey Helm chart reached `1.0.0` on November 12, 2026 (supporting standalone, replicated, and 3-pod Sentinel modes on Valkey `9.0+`, **not** cluster mode); the official Valkey Kubernetes Operator targeted a December 2026 feature freeze and January 2027 `1.0` milestone ([OSStend Valkey Guide](https://www.osstend.com/learn/valkey-guide)).

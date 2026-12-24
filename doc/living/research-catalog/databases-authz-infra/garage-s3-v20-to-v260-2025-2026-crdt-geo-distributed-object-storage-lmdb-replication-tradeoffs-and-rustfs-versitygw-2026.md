@@ -25,14 +25,15 @@ Unlike Raft-backed object or block stores that stall when WAN links partition or
 
 ## Hard Trade-Offs vs. RustFS & Versity S3 Gateway (2026)
 
-| Dimension | Garage (`v2.6.0`) | RustFS (2026) | Versity S3 Gateway (`versitygw`) |
-| :--- | :--- | :--- | :--- |
-| License | **AGPL-3.0** | **Apache 2.0** | **Apache 2.0** |
-| Redundancy Model | **Full block duplication** (3x raw disk at RF=3; no erasure coding) | Distributed S3 object storage | POSIX filesystem facade (ZFS/EXT4/CephFS handles redundancy) |
-| WAN Geo-Replication | First-class (CRDTs, no Raft in request path) | Standard cluster focus | Delegated to underlying filesystem/replication |
-| S3 API Gaps | Missing **Object Lock**, bucket versioning, ACLs, bucket policies, S3 SSE, tagging, notifications (`501`); SigV4 only | Broader S3 compatibility (versioning, STS, SSE, lifecycle) | POSIX-mapped S3 gateway (files stay browsable via `ls`) |
+| Dimension           | Garage (`v2.6.0`)                                                                                                     | RustFS (2026)                                              | Versity S3 Gateway (`versitygw`)                             |
+| :------------------ | :-------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------- | :----------------------------------------------------------- |
+| License             | **AGPL-3.0**                                                                                                          | **Apache 2.0**                                             | **Apache 2.0**                                               |
+| Redundancy Model    | **Full block duplication** (3x raw disk at RF=3; no erasure coding)                                                   | Distributed S3 object storage                              | POSIX filesystem facade (ZFS/EXT4/CephFS handles redundancy) |
+| WAN Geo-Replication | First-class (CRDTs, no Raft in request path)                                                                          | Standard cluster focus                                     | Delegated to underlying filesystem/replication               |
+| S3 API Gaps         | Missing **Object Lock**, bucket versioning, ACLs, bucket policies, S3 SSE, tagging, notifications (`501`); SigV4 only | Broader S3 compatibility (versioning, STS, SSE, lifecycle) | POSIX-mapped S3 gateway (files stay browsable via `ls`)      |
 
 Key operational caveats for Garage:
+
 1. **3x Storage Amplification**: Full duplication is inexpensive on local homelab disks, but costly on metered cloud block storage at multi-TB scale.
 2. **No S3 Object Lock**: Backup tools like `restic` or `Kopia` cannot enforce bucket-level WORM ransomware immutability on Garage.
 3. **AGPL-3.0 Scope**: Harmless for internal self-hosting, but requires compliance review if modified and exposed as a hosted multi-tenant service.

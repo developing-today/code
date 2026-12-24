@@ -4,7 +4,7 @@
 - **Batch**: `21513-b606` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 1985 (August 1996, Proposed Standard): *SMTP Service Extension for Remote Message Queue Starting*: https://www.rfc-editor.org/info/rfc1985/
+  - IETF RFC 1985 (August 1996, Proposed Standard): _SMTP Service Extension for Remote Message Queue Starting_: https://www.rfc-editor.org/info/rfc1985/
 
 ## 1. Motivation: Replacing the Unsafe `TURN` Command
 
@@ -19,15 +19,15 @@ RFC 1985 introduces the **`ETRN`** (Extended TURN) SMTP service extension (adver
 
 ## 3. Reply Codes Defined in RFC 1985
 
-| Code | Meaning |
-| :--- | :--- |
-| `250` | OK, queuing for node `<x>` started (does not guarantee messages exist or have arrived). |
-| `251` | OK, no messages waiting for node `<x>`. |
-| `252` | OK, pending messages for node `<x>` started. |
-| `253` | OK, `<n>` pending messages for node `<x>` started. |
-| `458` | Unable to queue messages for node `<x>`. |
-| `459` | Node `<x>` not allowed: `<reason>` (administrative policy refusal). |
-| `500` / `501` | Syntax error / syntax error in parameters. |
+| Code          | Meaning                                                                                 |
+| :------------ | :-------------------------------------------------------------------------------------- |
+| `250`         | OK, queuing for node `<x>` started (does not guarantee messages exist or have arrived). |
+| `251`         | OK, no messages waiting for node `<x>`.                                                 |
+| `252`         | OK, pending messages for node `<x>` started.                                            |
+| `253`         | OK, `<n>` pending messages for node `<x>` started.                                      |
+| `458`         | Unable to queue messages for node `<x>`.                                                |
+| `459`         | Node `<x>` not allowed: `<reason>` (administrative policy refusal).                     |
+| `500` / `501` | Syntax error / syntax error in parameters.                                              |
 
 ## 4. Security and Operational Considerations
 

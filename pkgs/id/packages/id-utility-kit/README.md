@@ -31,6 +31,8 @@ wording for each outcome, for any app model that has `workspace`, `ok`,
 - `WorkspaceCommands.export(model, words, app_id)` handles `export csv|md|json|graph` and puts the text in `extra_lines`.
 - `WorkspaceCommands.history(model, words)` handles `history` and `history clear`.
 - `WorkspaceCommands.presets(model, words)` lists saved presets.
+- `WorkspaceCommands.preset(model, words, current, summary, restore)` handles `preset save|load|del <name>`; `current` and `summary` are the calculation to save (`current` empty when there is none), and a loaded preset goes to `restore` as for `undo`.
+- `WorkspaceCommands.pin(model, words, current, summary)` handles `pin a|b`, and `WorkspaceCommands.compare(model, words)` lists both slots and whether their inputs match. `Workspace.current_entry(workspace, current, summary)` is the entry a pin stores.
 - `WorkspaceCommands.undo(model, words, restore)` and `redo(model, words, restore)` step the workspace and pass it, with its message, to the app's `restore(model, workspace, message)`, which re-runs the app's calculation.
 
 `Workspace.encode_lines(command, state)` and `Workspace.decode_lines(text, base)` write and read the one-line-per-record `ws1` save.
@@ -71,3 +73,32 @@ but is not a restore API.
 cd pkgs/id/packages/id-utility-kit
 roc test tests/package.roc
 ```
+
+## WorkspaceLine
+
+`WorkspaceLine.apply(model, words, app_id, hooks)` is the same command set
+for apps that answer in one `message` line rather than in `extra_lines`, with
+`pin a|b` and `compare` besides. It returns `Handled(model)` or
+`NotWorkspace`. `hooks` holds the app's `snapshot`, `summary`, `active`,
+`replay` and `compare` functions; see the module header for what each
+returns.
+
+## WorkspaceModes
+
+`WorkspaceModes.apply(model, words, hooks)` is the command set for apps that
+switch a view `mode` as they answer: `presets`, `history`, `compare` and
+`export` set `mode` to `Presets`, `History`, `Compare` or
+`Export(Csv | Md | Json | Graph)`. It returns `Ok(model)` or
+`Err(NotWorkspace)`. `hooks` holds the app's `preset` and `pin` handlers, its
+`restore(model, workspace, message)` step for `undo` and `redo`, and its
+`presets_message(workspace)`. `history`, `export`, `history_message`,
+`compare_message` and `active_entry` are there on their own too.
+
+## WorkspaceView
+
+`WorkspaceView.apply(model, words, hooks)` is the command set for apps that
+show answers in a `workspace_view` field: `Lines(rows)` for presets, history,
+compare and export, and `Calc` after saving a preset. It returns
+`Handled(model)` or `NotWorkspace`. `hooks` holds `app_id` and the app's
+`snapshot`, `summary`, `entry(model, input)` and
+`restore(model, workspace, input, message)` functions.

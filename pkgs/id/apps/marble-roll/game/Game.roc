@@ -313,7 +313,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Floor shows its height, # a rim, C a checkpoint, G the goal, = the moving
 ## platform and O the marble. Rows are skewed for an isometric look.
