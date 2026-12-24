@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OE priority/high tranche 28 guards (#9513 #9204 #2154 #2227)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_receipt_replay_window_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_exploration_floor_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_monitor_snapshot_staleness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_throttle_overrun_debt_guard.py' -v
+          python3 scripts/receipt_replay_window_guard.py
+          python3 scripts/queue_exploration_floor_guard.py
+          python3 scripts/monitor_snapshot_staleness_guard.py
+          python3 scripts/throttle_overrun_debt_guard.py
+          echo LANE-OE-VERIFY-PASS
       - name: lane-OA priority/normal tranche 34 guards (#25176 #23910 #23898 #24568)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_totp_replay_monotonicity_guard.py' -v
