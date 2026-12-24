@@ -672,11 +672,15 @@ import sys
 
 path = sys.argv[1]
 try:
-    with open(path, "r", encoding="utf-8") as fh:
-        raw_lines = fh.read().splitlines()
-except OSError as exc:
+    with open(path, "r", encoding="utf-8", newline="") as fh:
+        content = fh.read()
+except (OSError, UnicodeDecodeError) as exc:
     sys.stderr.write(f"error reading systemd unit {path}: {exc}\n")
     sys.exit(1)
+
+raw_lines = re.split(r"\r\n|\n|\r", content)
+if content.endswith(("\r\n", "\n", "\r")):
+    raw_lines = raw_lines[:-1]
 
 # Join systemd backslash line continuations per systemd.syntax(7).
 # Comment lines (# or ;) are ignored even inside continuations.
@@ -754,7 +758,7 @@ def tokenize_systemd_words(rhs):
                 if i + 1 >= n:
                     raise ValueError("dangling trailing backslash")
                 nxt = rhs[i + 1]
-                out.append(C_ESCAPES.get(nxt, nxt))
+                out.append(C_ESCAPES.get(nxt, "\\" + nxt))
                 i += 2
                 continue
             out.append(ch)

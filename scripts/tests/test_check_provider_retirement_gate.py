@@ -840,6 +840,15 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             # Commented-out directive ignored.
             "[Service]\n# Environment=META_RENEWAL_DISABLED=1\n",
             "[Service]\n; Environment=META_RENEWAL_DISABLED=1\n",
+            # Unquoted invalid C-escapes must preserve the backslash (matching
+            # quoted branch and systemd 255 rejecting invalid syntax).
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=\\1\n",
+            "[Service]\nEnvironment=\\META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED\\=1\n",
+            # Non-CRLF/LF/CR separators must not split directive lines.
+            "[Service]\nEnvironment=FOO=a\u2028Environment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=FOO=a\x0bEnvironment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=FOO=a\x0cEnvironment=META_RENEWAL_DISABLED=1\n",
         ]
         good_units = [
             '[Service]\nEnvironment="META_RENEWAL_DISABLED=1" "OTHER=1"\n',
@@ -866,6 +875,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             "[Unit]\nUnsetEnvironment=META_RENEWAL_DISABLED\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
             # Multiple [Service] sections accumulate.
             "[Service]\nEnvironment=OTHER=1\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # CRLF and bare CR line endings split lines per systemd.syntax(7).
+            "[Service]\r\nEnvironment=META_RENEWAL_DISABLED=1\r\n",
+            "[Service]\rEnvironment=META_RENEWAL_DISABLED=1\r",
         ]
         malformed_units = [
             '[Service]\nEnvironment="META_RENEWAL_DISABLED=1\n',
@@ -1032,6 +1044,36 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("other", res.stderr)
             self.assertNotIn("leaving", res.stderr)
+
+    def test_systemd_unit_invalid_utf8_fails_cleanly(self):
+        # Oracle: invalid UTF-8 bytes in a systemd unit fail closed (exit 2)
+        # with a concise error message and no Python traceback.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-utf8-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta"]}\n',
+                gatherer_text=(
+                    'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                    'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                ),
+                unit_text="",
+            )
+            unit.write_bytes(b"[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n# \xff\xfe\n")
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
+            self.assertNotIn("Traceback", res.stdout)
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertIn("error reading systemd unit", res.stderr)
 
 
 if __name__ == "__main__":
