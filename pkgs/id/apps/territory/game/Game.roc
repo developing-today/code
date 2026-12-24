@@ -442,7 +442,7 @@ presence = |model, ev|
             } else {
                 event_name = string_field(event, "event")
                 part = field(event, "participant")
-                pid = num_field(part, "id", 0)
+                pid = RocJson.get_number_u64_or(part, "id", 0)
                 name = sanitize(string_field(part, "name"))
                 if event_name == "joined" {
                     join(model, pid, name)
@@ -927,7 +927,7 @@ restore = |text|
         match RocJson.decode(text) {
             Err(_) => init(0)
             Ok(doc) => {
-                ver = num_field(doc, "v", 0)
+                ver = RocJson.get_number_u64_or(doc, "v", 0)
                 if ver != 1 and ver != 2 {
                     init(0)
                 } else {
@@ -958,7 +958,7 @@ restore = |text|
                     seats = List.fold(array_field(doc, "seats"), [], |acc, item|
                         if List.len(acc) < max_seats {
                             idx = List.len(acc)
-                            is_bot = bool_field(item, "is_bot", Bool.False)
+                            is_bot = RocJson.get_bool_or(item, "is_bot", Bool.False)
                             raw_pers = string_field(item, "personality")
                             pers =
                                 if raw_pers == "greedy" or raw_pers == "expander" or raw_pers == "fortress" {
@@ -970,11 +970,11 @@ restore = |text|
                                 }
                             List.append(acc, {
                                 mark: mark_for(idx),
-                                pid: num_field(item, "pid", 0),
+                                pid: RocJson.get_number_u64_or(item, "pid", 0),
                                 name: sanitize(string_field(item, "name")),
-                                x: clamp(num_field(item, "x", 0), 0, grid_w - 1),
-                                y: clamp(num_field(item, "y", 0), 0, grid_h - 1),
-                                online: bool_field(item, "online", Bool.False),
+                                x: clamp(RocJson.get_number_u64_or(item, "x", 0), 0, grid_w - 1),
+                                y: clamp(RocJson.get_number_u64_or(item, "y", 0), 0, grid_h - 1),
+                                online: RocJson.get_bool_or(item, "online", Bool.False),
                                 is_bot: is_bot,
                                 personality: pers,
                             })
@@ -993,11 +993,11 @@ restore = |text|
                         terrain: terrain,
                         fortified: forts,
                         seats: seats,
-                        seed: num_field(doc, "seed", 0),
+                        seed: RocJson.get_number_u64_or(doc, "seed", 0),
                         map_preset: preset,
-                        turn: num_field(doc, "turn", 0),
-                        turn_limit: num_field(doc, "turn_limit", 0),
-                        auto_bots: bool_field(doc, "auto_bots", Bool.False),
+                        turn: RocJson.get_number_u64_or(doc, "turn", 0),
+                        turn_limit: RocJson.get_number_u64_or(doc, "turn_limit", 0),
+                        auto_bots: RocJson.get_bool_or(doc, "auto_bots", Bool.False),
                         outcome: string_field(doc, "outcome"),
                     }
                 }
@@ -1117,28 +1117,6 @@ array_field = |value, key|
     match RocJson.as_array(field(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-
-num_field : RocJson, Str, U64 -> U64
-num_field = |value, key, fallback|
-    match RocJson.get(value, key) {
-        Ok(found) =>
-            match RocJson.as_number(found) {
-                Ok(text) =>
-                    match U64.from_str(text) {
-                        Ok(n) => n
-                        Err(_) => fallback
-                    }
-                Err(_) => fallback
-            }
-        Err(_) => fallback
     }
 
 opt_i64_field : RocJson, Str -> Try(I64, {})

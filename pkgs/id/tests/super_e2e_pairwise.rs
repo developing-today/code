@@ -18,10 +18,14 @@ use id_caps::world_caps::parse_wants;
 use id_core::graph::live_query::{QueryFeed, decode_row_key};
 use id_core::graph::live_sub::{DeltaOp, EndReason, HostConfig};
 use id_core::graph::live_sub_wire::HostFrame;
-use id_core::graph::query::{DisclosureProfile, GraphReadPolicy, Profile, Query, TermPattern, TriplePattern, Variable};
+use id_core::graph::query::{
+    DisclosureProfile, GraphReadPolicy, Profile, Query, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::term::Term as GraphTerm;
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::graph_index::{AssertionKey, GraphIndex, IndexBatch, IndexDurability, IndexedTriple, RetractionEntry};
+use id_store::graph_index::{
+    AssertionKey, GraphIndex, IndexBatch, IndexDurability, IndexedTriple, RetractionEntry,
+};
 use id_store::graph_live_feed::{GraphIndexLiveAdapter, LiveFeedError};
 use id_sync::profile_negotiation::{
     CAP_FULL_REPLICA, CAP_GPU_COMMITS, CAP_KNOWN_MASK, CAP_PREFETCH_HINTS, CAP_STREAMING_CURSORS,
@@ -124,10 +128,22 @@ fn pairwise_profile_qos_sync_scope_negotiation_matrix() {
         assert_eq!(cli_sess.profile(), profile);
         assert_eq!(srv_sess.profile(), profile);
         assert_eq!(cli_sess.capabilities() & !CAP_KNOWN_MASK, 0);
-        assert_eq!(cli_sess.has_capability(CAP_FULL_REPLICA), matches!(profile, WireProfile::Rich | WireProfile::Server));
-        assert_eq!(cli_sess.has_capability(CAP_PREFETCH_HINTS), matches!(profile, WireProfile::Rich | WireProfile::Server));
-        assert_eq!(cli_sess.has_capability(CAP_GPU_COMMITS), profile == WireProfile::Server);
-        assert_eq!(cli_sess.has_capability(CAP_STREAMING_CURSORS), profile == WireProfile::Server);
+        assert_eq!(
+            cli_sess.has_capability(CAP_FULL_REPLICA),
+            matches!(profile, WireProfile::Rich | WireProfile::Server)
+        );
+        assert_eq!(
+            cli_sess.has_capability(CAP_PREFETCH_HINTS),
+            matches!(profile, WireProfile::Rich | WireProfile::Server)
+        );
+        assert_eq!(
+            cli_sess.has_capability(CAP_GPU_COMMITS),
+            profile == WireProfile::Server
+        );
+        assert_eq!(
+            cli_sess.has_capability(CAP_STREAMING_CURSORS),
+            profile == WireProfile::Server
+        );
 
         for qos in [
             QosTier::ControlCritical,
@@ -135,7 +151,11 @@ fn pairwise_profile_qos_sync_scope_negotiation_matrix() {
             QosTier::PresenceBestEffort,
             QosTier::BulkBackfill,
         ] {
-            for sync_state in [SyncState::Live, SyncState::Stale, SyncState::OfflineAuthored] {
+            for sync_state in [
+                SyncState::Live,
+                SyncState::Stale,
+                SyncState::OfflineAuthored,
+            ] {
                 let scope = InterestScope::SingleRoom("arcade".to_owned());
                 let meta = FrameMetadata {
                     profile,
@@ -159,10 +179,12 @@ fn pairwise_profile_qos_sync_scope_negotiation_matrix() {
                     assert!(
                         matches!(
                             res,
-                            Err(id_sync::profile_negotiation::NegotiationError::FeatureDisallowed {
-                                profile: WireProfile::Thin,
-                                feature: "bulk_backfill_qos",
-                            })
+                            Err(
+                                id_sync::profile_negotiation::NegotiationError::FeatureDisallowed {
+                                    profile: WireProfile::Thin,
+                                    feature: "bulk_backfill_qos",
+                                }
+                            )
                         ),
                         "expected Thin+BulkBackfill rejected, got {res:?}"
                     );
@@ -205,7 +227,8 @@ fn pairwise_profile_qos_sync_scope_negotiation_matrix() {
     // Downgrade guard: [Server, Rich] with min_profile=Server refuses downgrade to Rich.
     let mut floor_cfg = NegotiationConfig::for_profile(WireProfile::Server);
     floor_cfg.offered_profiles = vec![WireProfile::Server, WireProfile::Rich];
-    let mut cli_floor = ProfileSession::new(SessionRole::Initiator, floor_cfg.clone(), false).unwrap();
+    let mut cli_floor =
+        ProfileSession::new(SessionRole::Initiator, floor_cfg.clone(), false).unwrap();
     let mut srv_floor = ProfileSession::new(
         SessionRole::Responder,
         NegotiationConfig::for_profile(WireProfile::Rich),
@@ -356,7 +379,10 @@ fn pairwise_thin_rich_server_chunk_flow_and_gpu_ledger() {
     let mut asset_http = asset_ok;
     asset_http.asset_id = "bad".to_owned();
     asset_http.url = "http://cdn.example.invalid/tileset.png".to_owned();
-    assert!(rich.register_asset(asset_http).is_err(), "http:// asset URL must be rejected");
+    assert!(
+        rich.register_asset(asset_http).is_err(),
+        "http:// asset URL must be rejected"
+    );
     tracker.record_assertion();
 
     // 3. Server 2 MiB chunk reassembly out-of-order + duplicate + tamper rejection
@@ -430,10 +456,16 @@ fn pairwise_thin_rich_server_chunk_flow_and_gpu_ledger() {
     let c2 = sign_gpu_commit(&gpu_key, 2, [0xAA; 32], [0xCC; 32], 3, 2, 1001).unwrap();
     verify_gpu_commit(&c1).unwrap();
     ledger.admit(&c1).unwrap();
-    assert!(ledger.admit(&c1).is_err(), "replayed result_seq must be rejected");
+    assert!(
+        ledger.admit(&c1).is_err(),
+        "replayed result_seq must be rejected"
+    );
     let mut bad_c2 = c2.clone();
     bad_c2.output_digest[0] ^= 0xff;
-    assert!(ledger.admit(&bad_c2).is_err(), "tampered GPU commit must be rejected");
+    assert!(
+        ledger.admit(&bad_c2).is_err(),
+        "tampered GPU commit must be rejected"
+    );
     ledger.admit(&c2).unwrap();
     tracker.record_assertion();
     tracker.finish();
@@ -464,7 +496,11 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
         &["graph", "--store", host_a.to_str().unwrap(), "apply"],
         Some(ops.to_string().as_bytes()),
     );
-    assert_eq!(apply_a.exit_code, 0, "host_a apply failed: {}", apply_a.stderr);
+    assert_eq!(
+        apply_a.exit_code, 0,
+        "host_a apply failed: {}",
+        apply_a.stderr
+    );
 
     let share_q = "MATCH (a)-[e:leads_to]->(b) WHERE e.zone=\"backroom\" RETURN a, e, b";
     let match_q = "MATCH (a)-[e:leads_to]->(b) WHERE e.zone=\"backroom\" RETURN a.label AS src, b.label AS dst";
@@ -503,7 +539,11 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
         ],
         None,
     );
-    assert_eq!(share_ref.exit_code, 0, "host_a ref share failed: {}", share_ref.stderr);
+    assert_eq!(
+        share_ref.exit_code, 0,
+        "host_a ref share failed: {}",
+        share_ref.stderr
+    );
 
     let missing_before = run_id_cli(
         tmp.path(),
@@ -517,10 +557,17 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
         ],
         None,
     );
-    assert_eq!(missing_before.exit_code, 0, "host_b missing failed: {}", missing_before.stderr);
+    assert_eq!(
+        missing_before.exit_code, 0,
+        "host_b missing failed: {}",
+        missing_before.stderr
+    );
     let missing_before_json: Value = serde_json::from_str(&missing_before.stdout).unwrap();
     let missing_count = missing_before_json["hashes"].as_array().map_or(0, Vec::len);
-    assert!(missing_count > 0, "empty host_b must report missing pack objects: {missing_before_json}");
+    assert!(
+        missing_count > 0,
+        "empty host_b must report missing pack objects: {missing_before_json}"
+    );
 
     let unpack_b = run_id_cli(
         tmp.path(),
@@ -533,16 +580,32 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
         ],
         None,
     );
-    assert_eq!(unpack_b.exit_code, 0, "host_b unpack failed: {}", unpack_b.stderr);
+    assert_eq!(
+        unpack_b.exit_code, 0,
+        "host_b unpack failed: {}",
+        unpack_b.stderr
+    );
 
     let q_a = run_id_cli(
         tmp.path(),
-        &["graph", "--store", host_a.to_str().unwrap(), "match", match_q],
+        &[
+            "graph",
+            "--store",
+            host_a.to_str().unwrap(),
+            "match",
+            match_q,
+        ],
         None,
     );
     let q_b = run_id_cli(
         tmp.path(),
-        &["graph", "--store", host_b.to_str().unwrap(), "match", match_q],
+        &[
+            "graph",
+            "--store",
+            host_b.to_str().unwrap(),
+            "match",
+            match_q,
+        ],
         None,
     );
     assert_eq!(q_a.exit_code, 0);
@@ -566,7 +629,10 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
     );
     assert_eq!(missing_after.exit_code, 0);
     let missing_after_json: Value = serde_json::from_str(&missing_after.stdout).unwrap();
-    assert_eq!(missing_after_json["hashes"].as_array().map(Vec::len), Some(0));
+    assert_eq!(
+        missing_after_json["hashes"].as_array().map(Vec::len),
+        Some(0)
+    );
     tracker.record_assertion();
 
     let mut raw = std::fs::read(&pack).unwrap();
@@ -584,7 +650,10 @@ fn pairwise_two_host_cli_federation_pack_exchange() {
         ],
         None,
     );
-    assert_ne!(unpack_c.exit_code, 0, "tampered pack must be rejected on host_c");
+    assert_ne!(
+        unpack_c.exit_code, 0,
+        "tampered pack must be rejected on host_c"
+    );
     tracker.record_assertion();
     tracker.finish();
 }
@@ -700,8 +769,14 @@ async fn pairwise_gallery_tombstones_and_remote_access_http() {
     let hash = bundle.manifest().content_hash.clone();
 
     let dir = TempDir::new().unwrap();
-    let gallery = Arc::new(RwLock::new(Gallery::open_dir(dir.path(), AdmitAll).unwrap()));
-    gallery.write().unwrap().publish(&bundle.to_bytes()).unwrap();
+    let gallery = Arc::new(RwLock::new(
+        Gallery::open_dir(dir.path(), AdmitAll).unwrap(),
+    ));
+    gallery
+        .write()
+        .unwrap()
+        .publish(&bundle.to_bytes())
+        .unwrap();
 
     // Mallory's spoofed tombstone sharing content_hash must NOT 410 Bob's bundle.
     let mut spoof_id = bundle.identity();
@@ -800,7 +875,11 @@ async fn pairwise_gallery_tombstones_and_remote_access_http() {
         &author,
     )
     .unwrap();
-    gallery.write().unwrap().apply_tombstone(tomb.clone()).unwrap();
+    gallery
+        .write()
+        .unwrap()
+        .apply_tombstone(tomb.clone())
+        .unwrap();
 
     let gone = client
         .get(format!("{base}/api/gallery/bundles/{hash}"))
@@ -890,8 +969,8 @@ async fn pairwise_gallery_tombstones_and_remote_access_http() {
 /// and `id-caps` `parse_wants` strict contract work cleanly together.
 #[test]
 fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
-    use id_core::graph::live_sub_wire::{ClientFrame, Refusal, SubRegister};
     use id_core::graph::live_query::SubQuerySpec;
+    use id_core::graph::live_sub_wire::{ClientFrame, Refusal, SubRegister};
     use id_store::graph_live_feed::{AuthorizedSubscription, LiveSubAuthorizer};
 
     struct TestAuth {
@@ -921,8 +1000,12 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     let g2 = [2_u8; 32];
     let shard_a = GraphIndex::open(tmp.path().join("shard_a.redb")).unwrap();
     let shard_b = GraphIndex::open(tmp.path().join("shard_b.redb")).unwrap();
-    shard_a.rebuild([indexed_triple(1, g1, "alice", "plays", "chess")]).unwrap();
-    shard_b.rebuild([indexed_triple(2, g2, "bob", "plays", "go")]).unwrap();
+    shard_a
+        .rebuild([indexed_triple(1, g1, "alice", "plays", "chess")])
+        .unwrap();
+    shard_b
+        .rebuild([indexed_triple(2, g2, "bob", "plays", "go")])
+        .unwrap();
 
     // Baseline shard isolation: shard_a holds only g1/alice/chess; shard_b holds only g2/bob/go.
     let pat_g1 = id_store::graph_index::Pattern {
@@ -939,13 +1022,25 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     };
     let a_g1_init = shard_a.scan(&pat_g1, None, 16).unwrap();
     assert_eq!(a_g1_init.rows.len(), 1);
-    assert_eq!(a_g1_init.rows[0].subject, graph_term("alice").to_bytes().unwrap());
+    assert_eq!(
+        a_g1_init.rows[0].subject,
+        graph_term("alice").to_bytes().unwrap()
+    );
     assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
     let b_g2_init = shard_b.scan(&pat_g2, None, 16).unwrap();
     assert_eq!(b_g2_init.rows.len(), 1);
-    assert_eq!(b_g2_init.rows[0].subject, graph_term("bob").to_bytes().unwrap());
-    assert_eq!(b_g2_init.rows[0].predicate, graph_term("plays").to_bytes().unwrap());
-    assert_eq!(b_g2_init.rows[0].object, graph_term("go").to_bytes().unwrap());
+    assert_eq!(
+        b_g2_init.rows[0].subject,
+        graph_term("bob").to_bytes().unwrap()
+    );
+    assert_eq!(
+        b_g2_init.rows[0].predicate,
+        graph_term("plays").to_bytes().unwrap()
+    );
+    assert_eq!(
+        b_g2_init.rows[0].object,
+        graph_term("go").to_bytes().unwrap()
+    );
     assert_eq!(shard_b.scan(&pat_g1, None, 16).unwrap().rows, []);
     tracker.record_assertion();
 
@@ -992,7 +1087,10 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         .unwrap();
     assert!(matches!(
         denied.as_slice(),
-        [HostFrame::Refused { refusal: Refusal::Unavailable, .. }]
+        [HostFrame::Refused {
+            refusal: Refusal::Unavailable,
+            ..
+        }]
     ));
 
     // Authorized registration, insert delta, retract delta, revoke clears view.
@@ -1038,8 +1136,14 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
             other => panic!("unexpected frame in initial registration response: {other:?}"),
         }
     }
-    assert!(snapshot_pages >= 1, "expected at least one SnapshotPage, got {reg:?}");
-    assert!(saw_complete, "expected final SnapshotPage with complete=true, got {reg:?}");
+    assert!(
+        snapshot_pages >= 1,
+        "expected at least one SnapshotPage, got {reg:?}"
+    );
+    assert!(
+        saw_complete,
+        "expected final SnapshotPage with complete=true, got {reg:?}"
+    );
     assert_eq!(
         snapshot_keys,
         vec![vec![graph_term("chess")]],
@@ -1061,7 +1165,10 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         ..
     } = &add_frames.frames[0].1[0]
     else {
-        panic!("expected Delta frame on insert, got {:?}", add_frames.frames);
+        panic!(
+            "expected Delta frame on insert, got {:?}",
+            add_frames.frames
+        );
     };
     assert_eq!(*add_sub_id, sub_id, "insert delta sub_id mismatch");
     let [DeltaOp::Insert { key: add_key, .. }] = add_batch.ops.as_slice() else {
@@ -1098,7 +1205,10 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         ..
     } = &ret_frames.frames[0].1[0]
     else {
-        panic!("expected Delta frame on retract, got {:?}", ret_frames.frames);
+        panic!(
+            "expected Delta frame on retract, got {:?}",
+            ret_frames.frames
+        );
     };
     assert_eq!(*ret_sub_id, sub_id, "retract delta sub_id mismatch");
     let [DeltaOp::Retract { key: ret_key, .. }] = ret_batch.ops.as_slice() else {
@@ -1119,7 +1229,10 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     // and shard_b retains bob/plays/go unchanged (zero g1 bleed).
     let a_g1_final = shard_a.scan(&pat_g1, None, 16).unwrap();
     assert_eq!(a_g1_final.rows.len(), 1);
-    assert_eq!(a_g1_final.rows[0].subject, graph_term("alice").to_bytes().unwrap());
+    assert_eq!(
+        a_g1_final.rows[0].subject,
+        graph_term("alice").to_bytes().unwrap()
+    );
     assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
     let b_g2_final = shard_b.scan(&pat_g2, None, 16).unwrap();
     assert_eq!(b_g2_final.rows, b_g2_init.rows);
@@ -1144,7 +1257,10 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     // id-caps wants contract: valid JSON accepted, duplicate key rejected.
     let ok_wants = parse_wants(r#"{"v":1,"subscribe":["world/state"]}"#);
     assert!(ok_wants.is_ok(), "valid wants rejected: {ok_wants:?}");
-    assert!(parse_wants(r#"{"v":1,"v":1}"#).is_err(), "duplicate key must fail");
+    assert!(
+        parse_wants(r#"{"v":1,"v":1}"#).is_err(),
+        "duplicate key must fail"
+    );
     tracker.record_assertion();
     tracker.finish();
 }

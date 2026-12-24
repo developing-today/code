@@ -16,3 +16,5 @@ mv stair-stringer-web.wasm.opt stair-stringer-web.wasm
 $WASM_TOOLS strip stair-stringer-web.wasm -o stair-stringer-web.wasm.stripped
 mv stair-stringer-web.wasm.stripped stair-stringer-web.wasm
 $WASM_TOOLS validate stair-stringer-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget stair-stringer stair-stringer-web.wasm

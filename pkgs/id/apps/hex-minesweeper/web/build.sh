@@ -17,3 +17,5 @@ $WASM_TOOLS strip hex-minesweeper-web.wasm -o hex-minesweeper-web.wasm.stripped
 mv hex-minesweeper-web.wasm.stripped hex-minesweeper-web.wasm
 $WASM_TOOLS validate hex-minesweeper-web.wasm
 echo "Built hex-minesweeper-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hex-minesweeper hex-minesweeper-web.wasm

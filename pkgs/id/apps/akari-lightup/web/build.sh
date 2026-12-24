@@ -17,3 +17,5 @@ $WASM_TOOLS strip akari-lightup-web.wasm -o akari-lightup-web.wasm.stripped
 mv akari-lightup-web.wasm.stripped akari-lightup-web.wasm
 $WASM_TOOLS validate akari-lightup-web.wasm
 echo "Built akari-lightup-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget akari-lightup akari-lightup-web.wasm

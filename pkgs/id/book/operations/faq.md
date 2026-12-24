@@ -24,11 +24,11 @@ The agents-in-worlds code contains a translator and policy point: `mcp_bridge` m
 
 ## What does the hosted edition run today?
 
-A local-only scaffold. The `pkgs/id/hosted-worker` package runs under `wrangler dev` and its test harness; its config authorises no production deployment, and locally it fails closed with 503 `jurisdiction_unavailable` for every fully valid request, by design, because local workerd does not implement jurisdiction restrictions. There is no hosted URL, no deployed per-user service, and no operator action that turns the scaffold into one. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
+`pkgs/id/hosted-worker` ships three Wrangler configs: `wrangler.deploy.toml` for declarative production deployment via `.github/workflows/id-hosted-worker-deploy.yml` (#27686) — binding `UserDO`, `TenantOpsDO`, and `PublicPlaneDO` Durable Objects, the provisioned `TENANCY_DB` D1 database, US and EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the `23 */6 * * *` cron trigger (`TENANT_WORKERS` and `BLOBS_FEDRAMP` remain omitted due to Cloudflare account entitlements and fail closed when absent) — `wrangler.toml` for local development under `wrangler dev` (where valid requests still fail closed with 503 `jurisdiction_unavailable` by design because local workerd does not enforce jurisdiction restrictions), and `wrangler.test.toml` for the Vitest/Miniflare test suite. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
 
 ## How do two nodes find each other?
 
-Through the discovery layers serve runs by default: gossip on the topic from `defaults.json` (fallback constants `id-peer-discovery-v1` and `id-public-discovery-v1`), mDNS on the local network, bootstrap node IDs, and relay-assisted connection. Each layer has an off switch — `--no-gossip`, `--no-mdns`, `--no-default-bootstrap`, `--no-relay` — and the mainline DHT is opt-in with `--dht`. The operational table is in [Running a node: serve, worlds and the hosted edition](services.md). One warning belongs here: `--help` calls the fallback constants "the default"; the file comes first. That trap is in [Troubleshooting](troubleshooting.md).
+Through the discovery layers serve runs by default: gossip on the topic from `defaults.json` (fallback constants `id-peer-discovery-v1` and `id-public-discovery-v1`), mDNS on the local network, bootstrap node IDs, and relay-assisted connection. Each layer has an off switch — `--no-gossip`, `--no-mdns`, `--no-default-bootstrap`, `--no-relay` — and the mainline DHT is opt-in with `--dht`. The operational table is in [Running a node: serve, worlds and the hosted edition](services.md). Precedence note (disagreement CLI-6, now resolved in `crates/id-cli/src/cli/mod.rs`): current `--help` states directly that `defaults.json` comes first and the hardcoded constants are fallbacks used only when the file supplies no value or `--no-default-topic` is passed. See [Troubleshooting](troubleshooting.md).
 
 ## I ran `id` and got user and group IDs, not a prompt. What happened?
 
@@ -36,7 +36,7 @@ That binary is GNU coreutils `id`, a different program that happens to share the
 
 ## Is there a backup command?
 
-No whole-node backup or restore verb exists. The narrow exceptions are `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first) and the `id key export` family for keys. Everything else is the operator copying the data directory with serve stopped, as laid out — and marked unverified as a product procedure — in [Backup, restore and data directories](backup-and-restore.md).
+Yes. Whole-node `IDBUNDLE/2` backup and restore are shipped under `id backup` (`create`, `verify`, `restore`, `push`, `pull`) and `id restore` (`crates/id-cli/src/cli/backup.rs`, #22035), supporting consistent online archiving and optional `BagIt` v1.0 companions. Narrower verbs also exist: `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first), `id host export` / `id host import` for a hosted world, and the `id key export` family for keys. The full command surface and underlying data-directory layout are in [Backup, restore and data directories](backup-and-restore.md).
 
 ## Can anyone write to my node?
 

@@ -159,11 +159,7 @@ fn spec_table_hook_priority_and_id_tiebreak_order() {
         }));
     }
 
-    let outbox_specs = [
-        ("out-b", 1),
-        ("out-a", 1),
-        ("out-first", -1),
-    ];
+    let outbox_specs = [("out-b", 1), ("out-a", 1), ("out-first", -1)];
     for (id, prio) in outbox_specs {
         let t = trace.clone();
         let label = format!("O:{id}");
@@ -227,15 +223,22 @@ fn spec_table_annotation_budget_and_namespace_boundaries() {
         (
             "exact_per_hook_bytes_1024",
             "ns/ok",
-            vec![Annotation::new("ns/ok", "blob", vec![0xaa; MAX_ANNOTATION_BYTES_PER_HOOK]).unwrap()],
+            vec![
+                Annotation::new("ns/ok", "blob", vec![0xaa; MAX_ANNOTATION_BYTES_PER_HOOK])
+                    .unwrap(),
+            ],
             true,
         ),
         (
             "over_per_hook_bytes_1025",
             "ns/ok",
             vec![
-                Annotation::new("ns/ok", "blob", vec![0xaa; MAX_ANNOTATION_BYTES_PER_HOOK + 1])
-                    .unwrap(),
+                Annotation::new(
+                    "ns/ok",
+                    "blob",
+                    vec![0xaa; MAX_ANNOTATION_BYTES_PER_HOOK + 1],
+                )
+                .unwrap(),
             ],
             false,
         ),
@@ -356,17 +359,21 @@ fn spec_table_follow_up_retention_and_reentrancy_refusal() {
 
     let fu_env = envelope(b"follow-up-payload".to_vec());
     let fu_env_clone = fu_env.clone();
-    pipeline.lock().unwrap().register_prepare(Arc::new(FnPrepare {
-        id: HookId::new("fu-hook").unwrap(),
-        ns: "ns/fu".to_owned(),
-        priority: 0,
-        f: Box::new(move |input| {
-            input
-                .follow_ups
-                .request(OperationId::new("op-followup-1").unwrap(), fu_env_clone.clone());
-            PrepareDecision::Proceed
-        }),
-    }));
+    pipeline
+        .lock()
+        .unwrap()
+        .register_prepare(Arc::new(FnPrepare {
+            id: HookId::new("fu-hook").unwrap(),
+            ns: "ns/fu".to_owned(),
+            priority: 0,
+            f: Box::new(move |input| {
+                input.follow_ups.request(
+                    OperationId::new("op-followup-1").unwrap(),
+                    fu_env_clone.clone(),
+                );
+                PrepareDecision::Proceed
+            }),
+        }));
 
     let op = OperationId::new("op-parent-1").unwrap();
     let parent_env = envelope(b"parent-payload".to_vec());
@@ -392,7 +399,15 @@ fn spec_table_follow_up_retention_and_reentrancy_refusal() {
         PipelineOutcome::Committed { follow_ups, .. } => {
             assert_eq!(follow_ups.len(), 1);
             assert_eq!(follow_ups[0].operation_id.as_str(), "op-followup-1");
-            assert_eq!(follow_ups[0].envelope.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap(), fu_env.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap());
+            assert_eq!(
+                follow_ups[0]
+                    .envelope
+                    .id(id_core::id_shape::HashProfile::RawBlake3_256)
+                    .unwrap(),
+                fu_env
+                    .id(id_core::id_shape::HashProfile::RawBlake3_256)
+                    .unwrap()
+            );
         }
         other => panic!("expected Committed, got {other:?}"),
     }

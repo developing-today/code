@@ -42,6 +42,10 @@ final class OfflineAssets {
         return id != null && VALID_ID.matcher(id).matches();
     }
 
+    static boolean isLocalOrigin(String url) {
+        return url != null && url.startsWith(ORIGIN);
+    }
+
     static String page(String id) {
         // Preserve the web player's explicit offline choice on app switches.
         return ROOT + "?app=" + id + "&offline=1";

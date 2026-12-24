@@ -78,4 +78,27 @@ public final class OfflineBundleStoreTest {
         assertThrows(IllegalArgumentException.class,
                 () -> store.install("../chess", new ByteArrayInputStream(wasm())));
     }
+
+    @Test public void pruneTemporaryFilesReclaimsOrphanedPartFilesAndRefreshRejectsNullDigests() throws Exception {
+        File files = Files.createTempDirectory("offline-bundles-prune").toFile();
+        OfflineBundleStore store = new OfflineBundleStore(files);
+        byte[] chess = wasm(1, 2, 3, 4);
+        store.install("chess", new ByteArrayInputStream(chess));
+
+        File storeDir = new File(files, "offline-modules");
+        File orphanWasm = new File(storeDir, "chess--12345.wasm.part");
+        File orphanManifest = new File(storeDir, "digests--67890.tsv.part");
+        Files.write(orphanWasm.toPath(), new byte[]{0, 1, 2});
+        Files.write(orphanManifest.toPath(), new byte[]{3, 4, 5});
+
+        assertEquals(2, store.pruneTemporaryFiles());
+        assertFalse(orphanWasm.exists());
+        assertFalse(orphanManifest.exists());
+        assertTrue(store.isInstalled("chess"));
+        assertArrayEquals(chess, store.open("chess").readAllBytes());
+        assertEquals(0, store.pruneTemporaryFiles());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> store.refresh(null, id -> new ByteArrayInputStream(wasm())));
+    }
 }

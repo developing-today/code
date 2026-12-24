@@ -35,3 +35,12 @@ node pkgs/id/apps/word-search/test-web.mjs
 
 All game rules and transitions live in `game/Game.roc`; the three platform
 entrypoints only expose that shared implementation.
+
+## Manifest & Platforms (`app.toml`)
+
+- **App:** `id = "word-search"`, `name = "Word Search"`, `version = "0.1.0"`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/word-search"`
+- **Supported platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
+- **Capabilities:** `purity = "pure"`, `permissions = []`

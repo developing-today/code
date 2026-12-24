@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Exercise the actual catalog loop without a Roc installation.
+# ABI reference: exercises `./build-apps.sh` for `roc-web-wasm` modules
+# (`./platform.roc`, `./build-host.sh`: 14 `web_*` exports + linear `memory`,
+# `web_abi_version() -> 1`), distinct from `../roc-world/ABI.md` (`plaza_*`).
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT

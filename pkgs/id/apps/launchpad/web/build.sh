@@ -16,3 +16,5 @@ mv launchpad-web.wasm.opt launchpad-web.wasm
 $WASM_TOOLS strip launchpad-web.wasm -o launchpad-web.wasm.stripped
 mv launchpad-web.wasm.stripped launchpad-web.wasm
 $WASM_TOOLS validate launchpad-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget launchpad launchpad-web.wasm

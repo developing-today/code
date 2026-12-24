@@ -19,6 +19,12 @@ if bash "$script" --print core anything >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print reach reach >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print >/dev/null 2>&1; then exit 1; fi
 if GITHUB_ACTIONS=false bash "$script" core >/dev/null 2>&1; then exit 1; fi
+# The manual quick path must be selectable and must skip the full manual jobs.
+workflow="$(cd -- "$(dirname -- "$script")/../workflows" && pwd -P)/id-check.yml"
+grep -Fq 'smoke_checks:' "$workflow"
+grep -Fq "inputs.smoke_checks != ''" "$workflow"
+grep -Fq "inputs.smoke_checks == ''" "$workflow"
+grep -Fq 'bash .github/scripts/id-smoke-check.test.sh' "$workflow"
 # Fake cargo only to exercise the wrapper outcome and avoid accidental builds.
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT

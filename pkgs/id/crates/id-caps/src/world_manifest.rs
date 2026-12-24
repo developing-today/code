@@ -105,8 +105,9 @@ pub struct RoleConfigSection {
 pub struct WorldState {
     /// The active module's content hash, if a program is installed.
     pub module_hash: Option<String>,
-    /// The seed the active program was installed with.
-    pub seed: u64,
+    /// The seed the active program was installed with, when the caller can
+    /// read it. Capability-only world reads intentionally leave this unknown.
+    pub seed: Option<u64>,
     /// The granted capability set (raw, `*` allowed).
     pub grants: Vec<String>,
     /// The capability ceiling (`None` = the default ceiling, empty = none).
@@ -128,7 +129,7 @@ impl Default for WorldState {
     fn default() -> Self {
         Self {
             module_hash: None,
-            seed: 0,
+            seed: None,
             grants: Vec::new(),
             ceiling: None,
             profile: WorldExecutionProfile::default(),
@@ -403,7 +404,7 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         steps.push(ApplyStep::InstallModule {
             hash: desired.module_hash.clone(),
             source: desired.module_source.clone(),
-            seed: desired.seed.unwrap_or(current.seed),
+            seed: desired.seed.or(current.seed).unwrap_or_default(),
         });
     } else if let Some(seed) = desired.seed {
         // Seed is part of install identity (#1519): a seed-only difference
@@ -412,7 +413,10 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         // no module installed and none desired there is no installed
         // program whose seed could change, so a seed difference alone
         // emits nothing there.
-        if seed != current.seed && (desired.module_hash.is_some() || current.module_hash.is_some())
+        if current
+            .seed
+            .is_some_and(|current_seed| seed != current_seed)
+            && (desired.module_hash.is_some() || current.module_hash.is_some())
         {
             steps.push(ApplyStep::InstallModule {
                 hash: desired
@@ -559,7 +563,7 @@ fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
                     );
                     state.module_hash = Some(hash.clone());
                 }
-                state.seed = *seed;
+                state.seed = Some(*seed);
                 let _ = source;
                 changed += 1;
             }
@@ -938,7 +942,7 @@ native_memory_bytes = 16777216",
         // is unspecified, so nothing is revoked, widened, or cancelled.
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: 7,
+            seed: Some(7),
             grants: vec!["chat.say".to_owned()],
             ceiling: Some(vec!["chat.say".to_owned()]),
             schedules: BTreeMap::from([("round".to_owned(), 5)]),
@@ -957,7 +961,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("module_hash = \"def456\"").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: 7,
+            seed: Some(7),
             grants: vec!["chat.say".to_owned()],
             ceiling: Some(vec!["chat.say".to_owned()]),
             schedules: BTreeMap::from([("round".to_owned(), 5)]),
@@ -1393,7 +1397,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("module_hash = \"abc\"\nseed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: 7,
+            seed: Some(7),
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1421,13 +1425,50 @@ native_memory_bytes = 16777216",
     }
 
     #[test]
+    fn an_unknown_installed_seed_does_not_report_seed_drift() {
+        // Capability-only `world diff` cannot read the installed seed. An
+        // unknown value must not be compared as zero against the manifest.
+        let manifest = parse("module_hash = \"abc\"\nseed = 99").unwrap();
+        let state = WorldState {
+            module_hash: Some("abc".to_owned()),
+            seed: None,
+            ..WorldState::default()
+        };
+
+        assert_eq!(
+            plan(&manifest, &state),
+            [] as [crate::world_manifest::ApplyStep; 0]
+        );
+        assert_eq!(diff(&manifest, &state), "no drift");
+    }
+
+    #[test]
+    fn a_known_matching_nonzero_seed_does_not_reinstall() {
+        // Admin reads preserve the actual nonzero seed, so a matching
+        // manifest remains a no-op while a different seed is covered by
+        // `a_seed_only_change_reinstalls_with_the_new_seed` above.
+        let manifest = parse("module_hash = \"abc\"\nseed = 7").unwrap();
+        let state = WorldState {
+            module_hash: Some("abc".to_owned()),
+            seed: Some(7),
+            ..WorldState::default()
+        };
+
+        assert_eq!(
+            plan(&manifest, &state),
+            [] as [crate::world_manifest::ApplyStep; 0]
+        );
+        assert_eq!(diff(&manifest, &state), "no drift");
+    }
+
+    #[test]
     fn a_seed_change_with_a_module_change_is_one_step() {
         // #1519: the module-change install already carries the desired
         // seed -- no second install step for the seed.
         let manifest = parse("module_hash = \"def456\"\nseed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: 7,
+            seed: Some(7),
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1445,7 +1486,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("seed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: 7,
+            seed: Some(7),
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1473,7 +1514,7 @@ native_memory_bytes = 16777216",
             [] as [crate::world_manifest::ApplyStep; 0]
         );
         let state = WorldState {
-            seed: 7,
+            seed: Some(7),
             ..WorldState::default()
         };
         assert_eq!(

@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-line-guard-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: production-line-guard-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

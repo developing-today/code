@@ -256,7 +256,7 @@ function geode(c,x,y,r) {
   }
   c.restore();
 }
-function field(c,s) {
+function field(c,s,vertical=false) {
   // Render directly in the Roc arena. In particular, shots never "snap"
   // onto a nearby geode on the more coarsely quantized text screen.
   const time=s.ticks, angle=s.angle*tau/16;
@@ -283,7 +283,7 @@ function field(c,s) {
   world.addColorStop(1,"#213356");
   disk(c,362,112,55,world);
   boundary(c);
-  meter(c,"PTS "+s.score,"LIVES "+s.lives,"WAVE "+s.wave);
+  if (!vertical) meter(c,"PTS "+s.score,"LIVES "+s.lives,"WAVE "+s.wave);
 
   // Draw a body on both edges as it crosses the seam, including corners.
   c.save();
@@ -320,7 +320,7 @@ function field(c,s) {
       c.restore();
     });
   }
-  if (s.phase==="lost") result(c,"OUT OF LIVES  ·  RESTART");
+  if (s.phase==="lost") { if (!vertical) result(c,"OUT OF LIVES  ·  RESTART"); }
   else wrap(s.ship_x,s.ship_y,34,(x,y)=>{
     c.save();
     c.translate(x,y);
@@ -439,12 +439,12 @@ function drawPilot(c,frame,x,y,size) {
   }
 }
 
-function gate(c,lines,s,screen) {
+function gate(c,lines,s,screen,vertical=false) {
   const safe=s.initial?.walls==="safe", contrast=s.backdrop==="contrast";
   if (contrast) box(c,0,0,480,288,"#010309");
   else gradient(c,"#122b46","#221e42");
   boundary(c,50);
-  meter(c,"PTS "+s.score,"× "+s.multiplier,"CLEARED "+s.kills);
+  if (!vertical) meter(c,"PTS "+s.score,"× "+s.multiplier,"CLEARED "+s.kills);
   if (!contrast && s.backdrop!=="plain") {
     for (let i=1;i<30;i++) box(c,60+12*i,36,1,H,"#94ffe717");
     for (let i=1;i<20;i++) box(c,60,36+12*i,360,1,"#94ffe717");
@@ -452,7 +452,7 @@ function gate(c,lines,s,screen) {
       poly(c,"#526885",x,47+19*i,x+9,38+19*i,x+18,47+19*i,x+9,44+19*i);
     }
   }
-  if (safe) {
+  if (safe && !vertical) {
     panel(c,5,131,48,34,ink);
     label(c,"SAFE",29,141,12,mint,42);
     label(c,"WALLS",29,155,12,mint,42);
@@ -502,22 +502,30 @@ function gate(c,lines,s,screen) {
   }
   const x=60+360*s.px/s.arena_w,y=36+240*s.py/s.arena_h;
   const frame=pilotFrame(screen);
-  if (frame) {
+  if (frame && !vertical) {
     panel(c,425,106,54,101,ink);
     label(c,"PILOT",452,118,10,mint,46);
     drawPilot(c,frame,452,151,48);
     label(c,"C Skin",452,184,10,white,46);
     label(c,"V Tint",452,197,10,white,46);
+  }
+  if (frame) {
     figure(c,"actor","pilot",x,y,20);
     ring(c,x,y,9,mint,1.5);
-    drawPilot(c,frame,x,y,16);
+    if (vertical) {
+      c.save();
+      c.translate(x,y);
+      c.rotate(Math.PI/2);
+      drawPilot(c,frame,0,0,16);
+      c.restore();
+    } else drawPilot(c,frame,x,y,16);
   } else {
     // Old guests, compact screens and fully transparent skins stay playable.
     figure(c,"actor","pilot",x,y,15);
     ring(c,x,y,7,mint,2);
     poly(c,white,x-4,y,x,y-5,x+4,y,x,y+5);
   }
-  if (s.phase==="lost") result(c,"GAME OVER");
+  if (!vertical && s.phase==="lost") result(c,"GAME OVER");
 }
 
 function orbit(c,s) {
@@ -670,9 +678,38 @@ const drawers={
   "chip8":terminal,
 };
 
-export function drawRetro(ctx,id,view,state) {
+// Use the full length of a phone for the playfield. Map the guest's
+// world to the screen without stretching collision radii or cropping edges.
+// The small top row stays upright, outside the arena and both thumb zones.
+function portraitArena(c,id,state,lines,screen) {
+  const rocks=id==="asteroids", height=rocks ? 500 : 400;
+  c.save();
+  c.beginPath();
+  c.rect(0,26,260,height-26);
+  c.clip();
+  c.translate(10-Y,30+(rocks ? X+W : 420));
+  c.rotate(-Math.PI/2);
+  if (rocks) field(c,state,true);
+  else gate(c,lines,state,screen,true);
+  c.restore();
+  const fields=rocks ? ["PTS "+state.score,"LIVES "+state.lives,"WAVE "+state.wave] :
+    ["PTS "+state.score,"× "+state.multiplier,"CLEAR "+state.kills];
+  fields.forEach((value,i)=>{
+    panel(c,2+86*i,1,84,22,"#162745");
+    label(c,value,44+86*i,12,12,colors[i],80);
+  });
+  if (state.phase==="lost") {
+    const y=height/2;
+    panel(c,31,y-19,198,38,gold);
+    panel(c,33,y-17,194,34,ink);
+    label(c,rocks ? "Out of lives" : "Game over",130,y,17,gold,180);
+  }
+}
+
+export function drawRetro(ctx,id,view,state,_bind,vertical=false) {
   if (id==="asteroids" && Array.isArray(state?.asteroids) && Array.isArray(state.shots)) {
-    field(ctx,state);
+    if (vertical) portraitArena(ctx,id,state);
+    else field(ctx,state);
     return true;
   }
   if (!Object.hasOwn(drawers,id) || !state) return false;
@@ -683,7 +720,8 @@ export function drawRetro(ctx,id,view,state) {
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
   ctx.save();
   try {
-    drawers[id](ctx,lines,state,screen);
+    if (vertical && id==="pacifism") portraitArena(ctx,id,state,lines,screen);
+    else drawers[id](ctx,lines,state,screen);
     return true;
   } finally {
     ctx.restore();

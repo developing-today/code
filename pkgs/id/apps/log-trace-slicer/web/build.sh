@@ -16,3 +16,5 @@ mv log-trace-slicer-web.wasm.opt log-trace-slicer-web.wasm
 $WASM_TOOLS strip log-trace-slicer-web.wasm -o log-trace-slicer-web.wasm.stripped
 mv log-trace-slicer-web.wasm.stripped log-trace-slicer-web.wasm
 $WASM_TOOLS validate log-trace-slicer-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget log-trace-slicer log-trace-slicer-web.wasm

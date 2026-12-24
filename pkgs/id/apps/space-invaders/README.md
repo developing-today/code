@@ -65,8 +65,12 @@ rebuilding.
 ## Standalone browser WASM (`roc-web-wasm`)
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+`web/main.roc` (`roc-web-wasm`, `web/space-invaders-web.wasm`), and
+`stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). `app.toml` also declares
+gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` (`default_surface = "screen"`, `line_mode = false`,
+`purity = "impure"`, `permissions = ["time.tick"]`):
 
 ```sh
 cd web

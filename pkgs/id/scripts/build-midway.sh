@@ -57,17 +57,26 @@ if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
 fi
 # Large generated functions can take hours in LLVM or exhaust the runner in
 # Binaryen -Os. The dev backend needs local simplification before validation.
+# Abyss Ledger exceeds the 129-page default at link time. Reserve headroom
+# only for this guest, including its larger dev-backend data section.
+memory=8454144
+if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
+# Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 case "$target/$id" in
-  web/deck-delver|web/star-sector-bbs|web/chomper-maze)
+  web/abyss-ledger|web/bloodline-ascent|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
     compiler=(--opt=dev)
     passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
     ;;
 esac
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 "${compiler[@]}" --output="$out"
+"$ROC" build main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
+if [[ $target == web ]]; then
+  source "$id_root/examples/wasm-size-budget.sh"
+  wasm_size_budget "$id" "$out"
+fi

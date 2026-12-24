@@ -42,3 +42,5 @@ $WASM_TOOLS strip loom-loop-web.wasm -o loom-loop-web.wasm.stripped
 mv loom-loop-web.wasm.stripped loom-loop-web.wasm
 $WASM_TOOLS validate loom-loop-web.wasm
 echo "Built loom-loop-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget loom-loop loom-loop-web.wasm

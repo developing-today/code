@@ -27,6 +27,30 @@ Blake3 := {}.{
     ## The 32-byte raw BLAKE3 digest of a UTF-8 string.
     digest_str : Str -> List(U8)
     digest_str = |text| digest_bytes(Str.to_utf8(text))
+
+    ## BLAKE3 compression block length in bytes.
+    block_len : U64
+    block_len = 64
+
+    ## BLAKE3 Merkle tree chunk length in bytes.
+    chunk_len : U64
+    chunk_len = 1024
+
+    ## Number of 1024-byte Merkle chunks required to hash `len` bytes (at least 1).
+    chunks_for_len : U64 -> U64
+    chunks_for_len = |len| chunk_count(len)
+
+    ## The 64-character lowercase hex digest of segmented byte chunks.
+    hash_chunks : List(List(U8)) -> Str
+    hash_chunks = |chunks| hash_bytes(List.fold(chunks, [], |acc, chunk| List.concat(acc, chunk)))
+
+    ## Full-length XOR verification of a 64-char lowercase hex BLAKE3 digest.
+    verify_hex : List(U8), Str -> Bool
+    verify_hex = |bytes, expected_hex| constant_time_eq(Str.to_utf8(hash_bytes(bytes)), Str.to_utf8(expected_hex))
+
+    ## Full-length XOR verification of a UTF-8 string against an expected hex BLAKE3 digest.
+    verify_str_hex : Str, Str -> Bool
+    verify_str_hex = |text, expected_hex| verify_hex(Str.to_utf8(text), expected_hex)
 }
 
 chunk_start : U32
@@ -168,6 +192,16 @@ words_to_bytes_le : List(U32) -> List(U8)
 words_to_bytes_le = |words| List.fold(words, [], |acc, w| List.fold([0, 8, 16, 24], acc, |out, shift|
     List.append(out, U32.to_u64(U32.shr_zf_wrap(w, shift)).to_u8_wrap())
 ))
+
+constant_time_eq : List(U8), List(U8) -> Bool
+constant_time_eq = |left, right| {
+    if List.len(left) != List.len(right) {
+        Bool.False
+    } else {
+        xors = List.map_with_index(left, |a, i| U32.bitwise_xor(U8.to_u32(a), U8.to_u32(List.get(right, i) ?? 0)))
+        List.fold(xors, 0, |acc, x| U32.bitwise_or(acc, x)) == 0
+    }
+}
 
 ## The compression function, unrolled by a generator into seven rounds of
 ## eight quarter-rounds with the message schedule applied at each round.
@@ -699,3 +733,10 @@ expect List.last(Blake3.digest_str("")) == Ok(98)
 expect List.len(Blake3.digest_str("abc")) == 32
 expect List.take_first(Blake3.digest_str("abc"), 4) == [100, 55, 179, 172]
 expect List.last(Blake3.digest_str("abc")) == Ok(133)
+expect Blake3.block_len == 64 and Blake3.chunk_len == 1024
+expect Blake3.chunks_for_len(0) == 1 and Blake3.chunks_for_len(1024) == 1 and Blake3.chunks_for_len(1025) == 2
+expect Blake3.hash_chunks([Str.to_utf8("a"), Str.to_utf8("bc")]) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_chunks([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect Blake3.verify_str_hex("abc", "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+expect !Blake3.verify_str_hex("abc", "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d86")
+expect !Blake3.verify_hex(Str.to_utf8("abc"), "")

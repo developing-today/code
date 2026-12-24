@@ -17,3 +17,5 @@ $WASM_TOOLS strip kuromasu-web.wasm -o kuromasu-web.wasm.stripped
 mv kuromasu-web.wasm.stripped kuromasu-web.wasm
 $WASM_TOOLS validate kuromasu-web.wasm
 echo "Built kuromasu-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget kuromasu kuromasu-web.wasm
