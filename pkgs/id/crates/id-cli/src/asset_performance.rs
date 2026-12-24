@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use crate::app_manifest::{AppManifest, ComplexityTier, PerformanceBudget};
 
 /// Independent host observations. A missing measurement is not zero.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[derive(serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MeasuredAssetCost {
     pub blob_bytes: Option<u64>,
@@ -18,8 +17,7 @@ pub struct MeasuredAssetCost {
 }
 
 /// Dimension named by a selection receipt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BudgetDimension {
     BlobBytes,
@@ -29,8 +27,7 @@ pub enum BudgetDimension {
 }
 
 /// A candidate's result against configured limits only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetFit {
     Fits,
@@ -39,8 +36,7 @@ pub enum AssetFit {
 }
 
 /// Which candidate, if any, the shell may select under this budget.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "choice", rename_all = "snake_case")]
 pub enum AssetChoice {
     Primary,
@@ -122,8 +118,7 @@ fn dimension_facts(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> [Dime
 }
 
 /// All configured dimensions that keep a candidate from qualifying.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct AssetBudgetShortfalls {
     pub exceeds: Vec<BudgetDimension>,
     pub unmeasured: Vec<BudgetDimension>,
@@ -251,16 +246,25 @@ mod tests {
             audio_sources: None,
             complexity: Some(ComplexityTier::High),
         };
-        assert_eq!(diagnose(&CUTOFF, cost), AssetBudgetShortfalls {
-            exceeds: vec![EntityCount, Complexity],
-            unmeasured: vec![BlobBytes, AudioSources],
-        });
+        assert_eq!(
+            diagnose(&CUTOFF, cost),
+            AssetBudgetShortfalls {
+                exceeds: vec![EntityCount, Complexity],
+                unmeasured: vec![BlobBytes, AudioSources],
+            }
+        );
         assert_eq!(assess(&CUTOFF, cost), AssetFit::Exceeds(EntityCount));
-        assert_eq!(choose(&CUTOFF, cost, Some(LIMIT)), AssetChoice::Fallback {
-            primary_exceeds: EntityCount,
-        });
+        assert_eq!(
+            choose(&CUTOFF, cost, Some(LIMIT)),
+            AssetChoice::Fallback {
+                primary_exceeds: EntityCount,
+            }
+        );
         assert_eq!(diagnose(&CUTOFF, LIMIT), AssetBudgetShortfalls::default());
-        assert_eq!(diagnose(&PerformanceBudget::default(), cost), AssetBudgetShortfalls::default());
+        assert_eq!(
+            diagnose(&PerformanceBudget::default(), cost),
+            AssetBudgetShortfalls::default()
+        );
     }
 
     #[test]

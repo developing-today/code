@@ -138,3 +138,52 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    surfaces8 = [grey(0), grey(32), grey(96), grey(117), grey(118), grey(119), grey(192), grey(255)]
+    candidate_sets = [
+        [grey(119), grey(118), grey(117), grey(0), grey(255)],
+        [grey(255), grey(0), grey(117), grey(118), grey(119)],
+        [grey(50), grey(120), grey(200)],
+    ]
+    thresholds = [Contrast.Target.AaNormal, Contrast.Target.AaLarge, Contrast.Target.AaaNormal, Contrast.Target.AaaLarge]
+    List.all(surfaces8, |surface_a| List.all(surfaces8, |surface_b|
+        List.all(candidate_sets, |palette| List.all(thresholds, |standard| {
+            qualified = List.keep_if(palette, |entry| match (
+                Contrast.first_meeting(surface_a, [entry], standard),
+                Contrast.first_meeting(surface_b, [entry], standard),
+            ) {
+                (Ok(Contrast.Selection.Chosen(_)), Ok(Contrast.Selection.Chosen(_))) => Bool.True
+                _ => Bool.False
+            })
+            match (List.first(qualified), Contrast.first_meeting_all([surface_a, surface_b], palette, standard)) {
+                (Ok(expected_front), Ok(Contrast.Selection.Chosen(picked_front))) =>
+                    picked_front.r == expected_front.r and picked_front.g == expected_front.g and picked_front.b == expected_front.b
+                (Err(_), Ok(Contrast.Selection.NoMatch)) => Bool.True
+                _ => Bool.False
+            }
+        }))))
+}
+
+expect {
+    palette = [grey(118), grey(64), grey(0), grey(200)]
+    too_many = List.repeat(grey(0), 65)
+    match (
+        Contrast.highest_contrast(grey(255), palette),
+        Contrast.highest_contrast(grey(255), []),
+        Contrast.highest_contrast(grey(255), too_many),
+        Contrast.best_meeting(grey(255), [grey(118), grey(64)], Contrast.Target.AaaNormal),
+        Contrast.best_meeting(grey(255), [grey(118), grey(64)], Contrast.Target.AaNormal),
+        Contrast.best_meeting(grey(255), [grey(200), grey(180)], Contrast.Target.AaLarge),
+    ) {
+        (
+            Ok(Contrast.Selection.Chosen(strongest)),
+            Ok(Contrast.Selection.NoMatch),
+            Err(Contrast.PaletteFailure.TooManyCandidates),
+            Ok(Contrast.Selection.Chosen(aaa_best)),
+            Ok(Contrast.Selection.Chosen(aa_best)),
+            Ok(Contrast.Selection.NoMatch),
+        ) => strongest.r == 0 and aaa_best.r == 64 and aa_best.r == 64
+        _ => Bool.False
+    }
+}

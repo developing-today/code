@@ -627,7 +627,12 @@ mod tests {
     #[test]
     fn delayed_lift_with_reused_pointer_id_does_not_end_the_new_press() {
         let mut translator = GestureTranslator::new();
-        let lift = |at_ms| TouchInput::Up { pointer_id: 7, x: 3, y: 4, at_ms };
+        let lift = |at_ms| TouchInput::Up {
+            pointer_id: 7,
+            x: 3,
+            y: 4,
+            at_ms,
+        };
         down(&mut translator, 7, 3, 4, 100);
         let (_, _, _, _, _, held, is_click, ..) =
             pointer_fields(only_frame(translator.handle(lift(120))));

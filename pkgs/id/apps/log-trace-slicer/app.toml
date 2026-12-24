@@ -3,6 +3,8 @@ id = "log-trace-slicer"
 name = "Log & Trace Latency Slicer"
 version = "0.1.0"
 description = "Ingest JSONL, logfmt, and syslog entries, slice with structured filters, and compute exact zero-float latency percentiles and error-burst buckets."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

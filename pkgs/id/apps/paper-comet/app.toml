@@ -3,6 +3,8 @@ id = "paper-comet"
 name = "Paper Comet"
 version = "0.1.0"
 description = "Guide an origami swallow through three mountain passes on a handful of wing folds."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

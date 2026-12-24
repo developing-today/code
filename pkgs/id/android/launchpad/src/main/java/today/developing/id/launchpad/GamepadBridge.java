@@ -136,6 +136,34 @@ public final class GamepadBridge {
         return isFinite(normalizedTrigger) && normalizedTrigger >= triggerThreshold;
     }
 
+    /** Returns {@code true} when a target {@link WebView} is currently attached. */
+    public boolean hasWebView() {
+        return webView != null;
+    }
+
+    /** Returns the number of controller device IDs currently tracked in the motion cache. */
+    public int cachedMotionDeviceCount() {
+        return lastMotionState.size();
+    }
+
+    /** Returns {@code true} when {@code keyCode} has a custom button override registered. */
+    public boolean hasButtonMapping(int keyCode) {
+        return buttonOverrides.containsKey(Integer.valueOf(keyCode));
+    }
+
+    /** Returns the number of active custom button mapping overrides. */
+    public int buttonMappingCount() {
+        return buttonOverrides.size();
+    }
+
+    /**
+     * Returns {@code true} when {@code rawAxis} falls inside the active stick deadzone
+     * (or is non-finite).
+     */
+    public boolean isInDeadzone(float rawAxis) {
+        return !isFinite(rawAxis) || Math.abs(rawAxis) <= deadzone;
+    }
+
     /** Handles a controller key event and forwards it to the WebView if mapped. */
     public boolean handleKeyEvent(KeyEvent event) {
         if (event == null || webView == null) return false;
