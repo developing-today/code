@@ -1,0 +1,97 @@
+# Heirloom Bazaar
+
+A cross-game shared auction house and heirloom gear provenance graph written in pure Roc and built on three shared packages:
+
+- `pkgs/id/packages/id-economy/` (`Currency`, `Auction`, `Trade`) — conserved integer minor-unit `GLD` ledger across `treasury`, `house`, `escrow`, `player`, `merchant_a`, `merchant_b`, and `merchant_c`; timed auction listings with escrow holds, outbid refunds, 2% listing / 5% sale fee basis points, buyouts, and settlement; safe two-phase atomic user-to-user trades with bait-and-switch revision resets.
+- `pkgs/id/packages/id-rpg-core/` (`Inventory`, `Npc`) — equipment slots (`Weapon`, `Armor`, `Helm`, `Ring`, `Trinket`, `Tool`), item stat blocks, bounded bag invariants, and merchant reputation tiers.
+- `pkgs/id/packages/id-social/` (`Identity`, `Chat`, `Group`) — validated collector/merchant profiles with point-buy stats & badges, Bazaar floor `Trade` chat channel with sliding-window rate limiting, and the public Heirloom Bazaar Guild.
+
+## Multi-Host Fit
+
+Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
+
+`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+
+- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
+- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- Zero ANSI escape bytes (`0x1B`) are emitted; every rendered line fits within 78 columns.
+
+## Manifest & Capabilities
+
+`app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+
+## Economy & Accounts
+
+Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
+
+| Account      | Role                             | Initial Balance |
+| ------------ | -------------------------------- | --------------: |
+| `treasury`   | Central reserve                  |   `997,700 GLD` |
+| `house`      | Auction fees (2% list / 5% sale) |         `0 GLD` |
+| `escrow`     | Active auction bid holds         |         `0 GLD` |
+| `player`     | Collector (`@collector`)         |       `500 GLD` |
+| `merchant_a` | Veyra Relic Broker (`@veyra`)    |       `600 GLD` |
+| `merchant_b` | Kaelen Ironforge (`@kaelen`)     |       `600 GLD` |
+| `merchant_c` | Sable Moonveil (`@sable`)        |       `600 GLD` |
+
+## Controls
+
+| Command                                 | Effect                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `mint <name> <slot>`                    | Mint/import a new heirloom relic (`weapon\|armor\|helm\|ring\|trinket\|tool`)        |
+| `appraise <id>`                         | Show integer basis-point valuation with lineage, owner, deed, and demand multipliers |
+| `list <id> <ask> [buyout]`              | List an owned relic on the auction house (2-day window, 2% listing fee)              |
+| `bid <lot> <amt>`                       | Place a bid on an active lot with automatic escrow hold & prior-bidder refund        |
+| `buyout <lot>`                          | Purchase an active lot immediately at its buyout price                               |
+| `cancel <lot>`                          | Cancel your active listing (only when zero bids exist)                               |
+| `settle <lot>`                          | Settle an expired active lot (rejects double-settle & unexpired lots)                |
+| `trade <merchant> <give_id> <want_id>`  | Open a two-phase swap trade with `merchant_a\|merchant_b\|merchant_c`                |
+| `trade buy <merchant> <want_id> <gld>`  | Open a two-phase purchase offer for a merchant relic                                 |
+| `trade sell <merchant> <give_id> <gld>` | Open a two-phase sale offer for your relic                                           |
+| `trade lock`                            | Lock both sides (Phase 1: `Open -> Locked`)                                          |
+| `trade modify <gld>`                    | Modify player gold offer (resets locks/confirms & bumps revision)                    |
+| `trade cancel`                          | Cancel the active trade session                                                      |
+| `accept`                                | Execute two-phase lock -> confirm -> atomic `Trade.execute` & append provenance      |
+| `provenance <id>`                       | View full heirloom lineage chain, deeds, stats, and appraisal                        |
+| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (increases provenance value)            |
+| `market`                                | View all auction lots, status, escrow, and daily demand multipliers                  |
+| `inv`                                   | View player relics, `id-rpg-core` bag capacity/weight, and net worth                 |
+| `chat` / `say <msg>`                    | View or post in the `id-social` `Trade` channel (rate limited)                       |
+| `guild`                                 | View the Heirloom Bazaar Guild roster & merchant profiles                            |
+| `graph`                                 | Toggle `id.heirloom-bazaar/v1:...` graph triples view                                |
+| `audit`                                 | Verify ledger conservation, escrow exactness, inventory & provenance invariants      |
+| `nextday`                               | Advance market day, shift slot demand multipliers, and trigger NPC bids/listings     |
+| `seed <n>`                              | Re-initialize deterministically with seed `n` (`n % 1000000`)                        |
+| `help` / `legend` / `records` / `reset` | Show help, legend, toggle JSON export, or reset current seed                         |
+
+## Export & Save Schemas
+
+### `records` JSON
+
+Emits a single JSON object containing:
+
+- `app_id`: `"heirloom-bazaar"`
+- `seed`, `day`, `gold`, `escrow`, `house_fees`, `net_worth`, `lots_settled`, `provenance_links`, `relic_count`
+- `conserved`: boolean from `Currency.conserved(m.auction.bank)`
+- `audit_ok`: boolean verifying conservation, escrow-to-listing parity, and inventory invariants
+- `graph_records`: `{ "subject", "predicate", "object" }` triples using `id.heirloom-bazaar/v1:player`, `id.heirloom-bazaar/v1:relic:<id>`, `id.heirloom-bazaar/v1:provenance:<id>:<hop>`, `id.heirloom-bazaar/v1:lot:<id>`, and `id.heirloom-bazaar/v1:guild:bazaar`
+- `app_result`: standard score block (`result_kind: "score"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
+
+### Canonical Snapshot / Restore
+
+`snapshot` emits `HB1:<seed>:<command_count>:<semicolon_separated_commands>`.
+`restore` validates the `HB1` tag, canonical decimal `seed` (`< 1000000`), and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+
+## Verification
+
+```bash
+export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/heirloom-bazaar/game/main.roc
+roc check pkgs/id/apps/heirloom-bazaar/program/main.roc
+roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
+roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
+```

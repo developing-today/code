@@ -551,7 +551,18 @@ async fn main() -> Result<()> {
         Some(Command::Compact {
             json,
             retain_recent,
-        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
+            redb,
+            data_dir,
+        }) => {
+            if redb {
+                id::commands::cmd_compact_redb(data_dir, json)
+            } else {
+                id::commands::cmd_compact(cli.event_store, json, retain_recent).await
+            }
+        }
+        Some(Command::Backup { command }) => id::commands::cmd_backup(command).await,
+        Some(Command::Restore(args)) => id::commands::cmd_restore(&args),
+        Some(Command::Instance { command }) => id::commands::cmd_instance(command),
         Some(Command::Publish {
             world,
             listen,

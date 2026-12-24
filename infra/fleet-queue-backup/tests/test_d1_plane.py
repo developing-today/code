@@ -139,6 +139,55 @@ class D1PlaneTests(unittest.TestCase):
         self.assertTrue(result["dropped"])
         self.assertIsNone(self.fake.find_database("fleet-queue-restore-drill"))
 
+    def test_protected_target_matrix(self):
+        # Oracle: protected data must survive every combination of drill flags.
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        other = self.fake.create_database("other")
+        self.fake.import_sql(other["uuid"], "CREATE TABLE keep_me(id INTEGER)")
+        for target in (live, backup, "other"):
+            for create in (False, True):
+                for drop in (False, True):
+                    with self.subTest(target=target, create=create, drop=drop):
+                        with self.assertRaises(RuntimeError):
+                            restore_drill_d1.drill_with_clients(
+                                self.fake, backup, target, create, drop
+                            )
+                        self.assertIsNotNone(self.fake.find_database(target))
+        with self.assertRaises(RuntimeError):
+            export_d1_to_d1.export_with_clients(self.fake, backup, live, False)
+        self.assertEqual(self.fake.counts(other["uuid"], ["keep_me"]), {"keep_me": 0})
+
+    def test_empty_scratch_is_reusable_but_not_owned(self):
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        self.fake.create_database("empty")
+        with self.assertRaisesRegex(RuntimeError, "pre-existing"):
+            restore_drill_d1.drill_with_clients(self.fake, backup, "empty", True, True)
+        result = restore_drill_d1.drill_with_clients(
+            self.fake, backup, "empty", False, False
+        )
+        self.assertEqual(result["rows"], 5)
+
+    def test_equal_counts_do_not_hide_a_racing_export(self):
+        # Oracle: a changed generation invalidates count-only verification.
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        read = self.fake.read_meta
+        calls = []
+
+        def changed(db):
+            meta = read(db)
+            if calls:
+                meta["exported_at"] = "changed"
+            calls.append(db)
+            return meta
+
+        self.fake.read_meta = changed
+        with self.assertRaisesRegex(RuntimeError, "changed during restore"):
+            restore_drill_d1.drill_with_clients(self.fake, backup, "drill", True, False)
+        self.assertIsNone(self.fake.find_database("drill"))
+
     def test_restore_drill_refuses_backup_as_its_own_scratch(self):
         with self.assertRaises(RuntimeError):
             restore_drill_d1.drill_with_clients(
