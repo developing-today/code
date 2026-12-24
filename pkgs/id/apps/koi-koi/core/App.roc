@@ -239,17 +239,17 @@ shown : U64 -> Str
 shown = |c| "${card_name(c)}:${List.get(pictures, c) ?? "?"}"
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |list| List.keep_if(seq(48), |c| holds(list, c))
+sort_cards = |list| List.keep_if(RocList.indices(48), |c| holds(list, c))
 
 cards_text : List(U64) -> Str
 cards_text = |list| if List.is_empty(list) { "(none)" } else { Str.join_with(List.map(list, shown), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, salt| Cards.draw_order(seq(48), Rng.step(seed * 2654435761 + salt * 40503 + 17)).deck
+shuffled = |seed, salt| Cards.draw_order(RocList.indices(48), Rng.step(seed * 2654435761 + salt * 40503 + 17)).deck
 
 ## A field holding all four cards of one month.
 has_four : List(U64) -> Bool
-has_four = |field| List.any(seq(12), |m| List.len(List.keep_if(field, |c| month(c) == m)) == 4)
+has_four = |field| List.any(RocList.indices(12), |m| List.len(List.keep_if(field, |c| month(c) == m)) == 4)
 
 # --- Yaku ------------------------------------------------------------------------
 
@@ -552,7 +552,7 @@ end_round = |model, seat, said| {
 }
 
 scores_text : List(U64) -> Str
-scores_text = |scores| Str.join_with(List.map(seq(seats), |s| "${seat_name(s)}=${U64.to_str(at(scores, s))}"), " ")
+scores_text = |scores| Str.join_with(List.map(RocList.indices(seats), |s| "${seat_name(s)}=${U64.to_str(at(scores, s))}"), " ")
 
 # --- Projection ----------------------------------------------------------------
 
@@ -561,8 +561,8 @@ scores_text = |scores| Str.join_with(List.map(seq(seats), |s| "${seat_name(s)}=$
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    held = Str.join_with(List.map(seq(seats), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
-    calls = List.keep_if(seq(seats), |s| bool_at(model.called, s))
+    held = Str.join_with(List.map(RocList.indices(seats), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+    calls = List.keep_if(RocList.indices(seats), |s| bool_at(model.called, s))
     called_text = if List.is_empty(calls) { "none" } else { Str.join_with(List.map(calls, seat_name), " ") }
     public = List.concat(
         [
@@ -570,7 +570,7 @@ projection = |model, viewer| {
             "field: ${cards_text(model.field)}",
             "pile: ${U64.to_str(List.len(model.pile))} cards; hands: ${held}; koi-koi called: ${called_text}",
         ],
-        List.map(seq(seats), |s| "${seat_name(s)} took: ${cards_text(list_at(model.captured, s))} | yaku: ${yaku_text(list_at(model.captured, s))}"),
+        List.map(RocList.indices(seats), |s| "${seat_name(s)} took: ${cards_text(list_at(model.captured, s))} | yaku: ${yaku_text(list_at(model.captured, s))}"),
     )
     if idx >= seats {
         public
@@ -636,12 +636,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "turn", value: RocJson.String(seat_name(model.turn)) },
     { key: "field", value: RocJson.Array(List.map(model.field, |c| RocJson.String(card_name(c)))) },
-    { key: "captured", value: RocJson.Array(List.map(seq(seats), |s| RocJson.Array(List.map(list_at(model.captured, s), |c| RocJson.String(card_name(c)))))) },
-    { key: "yaku", value: RocJson.Array(List.map(seq(seats), |s| RocJson.String(yaku_text(list_at(model.captured, s))))) },
-    { key: "cards_held", value: RocJson.Array(List.map(seq(seats), |s| num(List.len(hand_of(model, s))))) },
+    { key: "captured", value: RocJson.Array(List.map(RocList.indices(seats), |s| RocJson.Array(List.map(list_at(model.captured, s), |c| RocJson.String(card_name(c)))))) },
+    { key: "yaku", value: RocJson.Array(List.map(RocList.indices(seats), |s| RocJson.String(yaku_text(list_at(model.captured, s))))) },
+    { key: "cards_held", value: RocJson.Array(List.map(RocList.indices(seats), |s| num(List.len(hand_of(model, s))))) },
     { key: "pile", value: num(List.len(model.pile)) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -649,7 +649,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("koi-koi") },
             { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(seat_names, |s| RocJson.String(s))) },
+            { key: "players", value: RocJson.from_strings(seat_names) },
             { key: "outcome", value: RocJson.String(outcome_text(model)) },
         ]),
     },
@@ -669,7 +669,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("KOIKOI-1") },
     { key: "seed", value: num(model.seed) },
     { key: "rounds", value: num(model.rounds_total) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -695,7 +695,7 @@ restore = |raw| match RocJson.decode(raw) {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             total = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or total < 1 or total > 12 or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") {
                 init(0)
@@ -719,7 +719,7 @@ bool_at = |list, idx| List.get(list, idx) ?? Bool.False
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(seats), seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(seats), seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -736,11 +736,7 @@ holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -759,9 +755,6 @@ digits = |bytes, start, count| {
         })
     }
 }
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -815,7 +808,7 @@ bot_step = |m| {
 }
 
 bot_steps : Model, U64 -> Model
-bot_steps = |model, count| List.fold(seq(count), model, |m, _| bot_step(m))
+bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
 
 ## The card names that stand alone in a text.
 card_tokens : Str -> List(U64)
@@ -834,10 +827,10 @@ hides_hands = |model| {
 
 # The deck: twelve months of four, five brights, nine animals, ten ribbons
 # and twenty-four plain cards; names round-trip.
-expect List.all(seq(48), |c| parse_card(card_name(c)) == c) and card_name(40) == "11a" and parse_card("12D") == 47
+expect List.all(RocList.indices(48), |c| parse_card(card_name(c)) == c) and card_name(40) == "11a" and parse_card("12D") == 47
 expect parse_card("13a") == 48 and parse_card("1e") == 48 and parse_card("0a") == 48 and parse_card("a") == 48
-expect List.len(List.keep_if(seq(48), |c| kind(c) == 0)) == 5 and List.len(List.keep_if(seq(48), |c| kind(c) == 1)) == 9
-expect List.len(List.keep_if(seq(48), |c| kind(c) == 2)) == 10 and List.len(List.keep_if(seq(48), |c| kind(c) == 3)) == 24
+expect List.len(List.keep_if(RocList.indices(48), |c| kind(c) == 0)) == 5 and List.len(List.keep_if(RocList.indices(48), |c| kind(c) == 1)) == 9
+expect List.len(List.keep_if(RocList.indices(48), |c| kind(c) == 2)) == 10 and List.len(List.keep_if(RocList.indices(48), |c| kind(c) == 3)) == 24
 expect shown(sake) == "9a:sake" and shown(rain_man) == "11a:rainman" and month(47) == 11
 
 # Yaku.
@@ -855,7 +848,7 @@ expect {
     m = init(42)
     every = List.fold(m.hands, List.concat(m.field, m.pile), |acc, h| List.concat(acc, h))
     List.all(m.hands, |h| List.len(h) == 8) and List.len(m.field) == 8 and List.len(m.pile) == 24
-    and sort_cards(every) == seq(48) and !(has_four(m.field))
+    and sort_cards(every) == RocList.indices(48) and !(has_four(m.field))
     and m.turn == 0 and m.dealer == 0 and m.round == 1
     and init(42).hands == m.hands and init(43).hands != m.hands
     and has_four(cards("1a 1b 1c 1d 2a"))
@@ -950,7 +943,7 @@ expect {
 }
 
 expect {
-    walk = List.fold(seq(120), { m: run(init(5), ["new 42 3"]), ok: Bool.True }, |acc, _| {
+    walk = List.fold(RocList.indices(120), { m: run(init(5), ["new 42 3"]), ok: Bool.True }, |acc, _| {
         next = bot_step(acc.m)
         { m: next, ok: acc.ok and hides_hands(next) }
     })

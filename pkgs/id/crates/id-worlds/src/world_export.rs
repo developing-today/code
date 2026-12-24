@@ -286,7 +286,11 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
     let source = *signing_key.verifying_key().as_bytes();
     let tail_offset = tail_offset_at(&snapshot.bytes, base_ordinal)?;
     let mut base = chain_base_cursor(&world_id, &source, snapshot.header_version);
-    for line in snapshot.bytes[..tail_offset].split_inclusive(|byte| *byte == b'\n') {
+    let prefix = snapshot
+        .bytes
+        .get(..tail_offset)
+        .context("tail offset out of bounds")?;
+    for line in prefix.split_inclusive(|byte| *byte == b'\n') {
         base = advance_cursor(base, line);
     }
     let sidecars = gather_sidecars(service, &snapshot.bytes).await?;
@@ -313,7 +317,10 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
         nonce,
         snapshot.header_version,
         base,
-        &snapshot.bytes[tail_offset..],
+        snapshot
+            .bytes
+            .get(tail_offset..)
+            .context("tail offset out of bounds")?,
         &sidecars,
         [0; 32],
     )
@@ -336,8 +343,8 @@ fn tail_offset_at(journal: &[u8], base_ordinal: u64) -> Result<usize> {
         if seen == base_ordinal {
             break;
         }
-        offset += line.len();
-        seen += 1;
+        offset = offset.saturating_add(line.len());
+        seen = seen.saturating_add(1);
     }
     if seen != base_ordinal {
         bail!("base ordinal {base_ordinal} is beyond the journal's {seen} entries");
@@ -524,7 +531,9 @@ pub fn check_set_chain(sets: &[VerifiedExportSet]) -> Result<()> {
         bail!("a custody chain must start with a snapshot set");
     }
     for pair in sets.windows(2) {
-        let (previous, next) = (&pair[0], &pair[1]);
+        let [previous, next] = pair else {
+            continue;
+        };
         if next.manifest.world != previous.manifest.world
             || next.manifest.source != previous.manifest.source
             || next.manifest.header_version != previous.manifest.header_version
@@ -1375,5 +1384,190 @@ mod tests {
         let (facts_after, _) = restored.world().replica_sidecars(subjects).await.unwrap();
         restored.world().shutdown().await.unwrap();
         assert_eq!(facts_after, facts_before);
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn arb_set_kind() -> impl Strategy<Value = ExportSetKind> {
+            prop_oneof![
+                Just(ExportSetKind::Snapshot),
+                Just(ExportSetKind::Incremental)
+            ]
+        }
+
+        fn arb_manifest() -> impl Strategy<Value = ExportManifest> {
+            (
+                "[a-z0-9-]{1,24}",
+                "[0-9a-f]{64}",
+                1_u32..=10,
+                any::<u64>(),
+                "[0-9a-f]{64}",
+                "[0-9a-f]{32}",
+                arb_set_kind(),
+                any::<u64>(),
+            )
+                .prop_map(
+                    |(
+                        world,
+                        source,
+                        header_version,
+                        entries,
+                        journal_digest,
+                        nonce,
+                        set_kind,
+                        base_ordinal,
+                    )| ExportManifest {
+                        format: EXPORT_FORMAT.to_owned(),
+                        world,
+                        source,
+                        header_version,
+                        entries,
+                        journal_digest,
+                        nonce,
+                        set_kind,
+                        base_ordinal,
+                    },
+                )
+        }
+
+        proptest! {
+            #[test]
+            fn export_manifest_json_round_trips(manifest in arb_manifest()) {
+                let encoded = serde_json::to_vec(&manifest).unwrap();
+                let decoded: ExportManifest = serde_json::from_slice(&encoded).unwrap();
+                prop_assert_eq!(decoded, manifest);
+            }
+
+            #[test]
+            fn export_manifest_defaults_omitted_optional_fields(
+                world in "[a-z0-9-]{1,20}",
+                source in "[0-9a-f]{64}",
+                header_version in 1_u32..=10,
+                entries in any::<u64>(),
+                nonce in "[0-9a-f]{32}",
+            ) {
+                let legacy = serde_json::json!({
+                    "format": EXPORT_FORMAT,
+                    "world": world,
+                    "source": source,
+                    "header_version": header_version,
+                    "entries": entries,
+                    "nonce": nonce,
+                });
+                let decoded: ExportManifest = serde_json::from_value(legacy).unwrap();
+                prop_assert_eq!(decoded.journal_digest, "");
+                prop_assert_eq!(decoded.set_kind, ExportSetKind::Snapshot);
+                prop_assert_eq!(decoded.base_ordinal, 0);
+            }
+
+            #[test]
+            fn tail_offset_at_partitions_arbitrary_journals_without_splitting_lines(
+                lines in proptest::collection::vec("[a-z0-9 _:-]{0,32}", 0..16),
+                extra in 1_u64..8,
+            ) {
+                let mut journal = Vec::new();
+                for line in &lines {
+                    journal.extend_from_slice(line.as_bytes());
+                    journal.push(b'\n');
+                }
+                let count = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+                for ordinal in 0..=count {
+                    let offset = tail_offset_at(&journal, ordinal).unwrap();
+                    prop_assert!(offset <= journal.len());
+                    let prefix = journal.get(..offset).unwrap();
+                    let suffix = journal.get(offset..).unwrap();
+                    prop_assert_eq!(prefix.len().saturating_add(suffix.len()), journal.len());
+                    let prefix_lines = prefix.iter().filter(|&&b| b == b'\n').count();
+                    prop_assert_eq!(
+                        u64::try_from(prefix_lines).unwrap_or(u64::MAX),
+                        ordinal
+                    );
+                }
+                let out_of_range = count.saturating_add(extra);
+                prop_assert!(tail_offset_at(&journal, out_of_range).is_err());
+            }
+
+            #[test]
+            fn prune_export_sets_never_deletes_retained_snapshots_and_returns_sorted(
+                snap_entries in proptest::collection::vec(1_u64..500, 1..8),
+                inc_specs in proptest::collection::vec((0_u64..500, 0_u64..200), 0..8),
+                keep_snapshots in 0_usize..6,
+            ) {
+                let mut sets = Vec::new();
+                for (idx, &entries) in snap_entries.iter().enumerate() {
+                    sets.push(CustodySet {
+                        name: format!("snap-{idx:02}.export"),
+                        set_kind: ExportSetKind::Snapshot,
+                        base_ordinal: 0,
+                        entries,
+                    });
+                }
+                for (idx, &(base, delta)) in inc_specs.iter().enumerate() {
+                    sets.push(CustodySet {
+                        name: format!("inc-{idx:02}.export"),
+                        set_kind: ExportSetKind::Incremental,
+                        base_ordinal: base,
+                        entries: base.saturating_add(delta),
+                    });
+                }
+                let deletable = prune_export_sets(&sets, keep_snapshots);
+                // Output is sorted.
+                let mut sorted = deletable.clone();
+                sorted.sort();
+                prop_assert_eq!(&deletable, &sorted);
+
+                // The newest snapshot is never deleted even when keep_snapshots == 0.
+                let max_snap_entries = snap_entries.iter().copied().max().unwrap();
+                for set in &sets {
+                    if set.set_kind == ExportSetKind::Snapshot && set.entries == max_snap_entries {
+                        prop_assert!(!deletable.contains(&set.name));
+                    }
+                    // No set covering beyond the newest snapshot is ever deleted.
+                    if set.entries > max_snap_entries {
+                        prop_assert!(!deletable.contains(&set.name));
+                    }
+                }
+            }
+
+            #[test]
+            fn prune_export_sets_without_snapshots_deletes_nothing(
+                inc_specs in proptest::collection::vec((0_u64..500, 0_u64..200), 0..8),
+                keep_snapshots in 0_usize..4,
+            ) {
+                let sets: Vec<CustodySet> = inc_specs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, (base, delta))| CustodySet {
+                        name: format!("inc-{idx:02}.export"),
+                        set_kind: ExportSetKind::Incremental,
+                        base_ordinal: base,
+                        entries: base.saturating_add(delta),
+                    })
+                    .collect();
+                prop_assert!(prune_export_sets(&sets, keep_snapshots).is_empty());
+            }
+
+            #[test]
+            fn check_set_chain_rejects_non_snapshot_or_nonzero_base_head(
+                manifest in arb_manifest(),
+            ) {
+                prop_assume!(
+                    manifest.set_kind != ExportSetKind::Snapshot || manifest.base_ordinal != 0
+                );
+                let cursor = ReplicationCursor {
+                    ordinal: manifest.entries,
+                    digest: [0_u8; 32],
+                };
+                let verified = VerifiedExportSet {
+                    manifest,
+                    cursor_before: cursor,
+                    cursor_after: cursor,
+                };
+                prop_assert!(check_set_chain(&[verified]).is_err());
+            }
+        }
     }
 }

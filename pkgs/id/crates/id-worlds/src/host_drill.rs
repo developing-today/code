@@ -281,8 +281,13 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
         if line.is_empty() {
             continue;
         }
-        let record: DrillRecord = serde_json::from_str(line)
-            .with_context(|| format!("parsing {} line {}", path.display(), index + 1))?;
+        let record: DrillRecord = serde_json::from_str(line).with_context(|| {
+            format!(
+                "parsing {} line {}",
+                path.display(),
+                index.saturating_add(1)
+            )
+        })?;
         records.push(record);
     }
     Ok(records)
@@ -449,7 +454,7 @@ pub fn drill_freshness(
         .map(|record| record.at_secs)
         .max();
     let last_attempt = mine.max_by_key(|record| record.at_secs);
-    let fresh = last_pass_at_secs.is_some_and(|at| now_secs - at <= max_age_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
     let tombstone = tombstone_for(records, world);
     DrillFreshness {
         world: world.to_owned(),
@@ -1573,5 +1578,164 @@ mod tests {
             WorldTombstone::from_manifest(&manifest, 2),
             tombstone("w", 2, 9)
         );
+    }
+
+    mod host_drill_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_outcome() -> impl Strategy<Value = DrillOutcome> {
+            prop_oneof![Just(DrillOutcome::Pass), Just(DrillOutcome::Fail)]
+        }
+
+        fn arb_fingerprint() -> impl Strategy<Value = ReplayFingerprint> {
+            (
+                any::<u64>(),
+                any::<u64>(),
+                any::<u64>(),
+                proptest::option::of("[a-f0-9]{0,16}"),
+                proptest::option::of("[a-z0-9 _-]{0,24}"),
+            )
+                .prop_map(
+                    |(sequence, journal_entries, replayed_inputs, module_hash, program_error)| {
+                        ReplayFingerprint {
+                            sequence,
+                            journal_entries,
+                            replayed_inputs,
+                            module_hash,
+                            program_error,
+                        }
+                    },
+                )
+        }
+
+        fn arb_drill_record(world_name: &'static str) -> impl Strategy<Value = DrillRecord> {
+            (
+                any::<u64>(),
+                arb_outcome(),
+                any::<bool>(),
+                proptest::option::of(arb_fingerprint()),
+                proptest::option::of(arb_fingerprint()),
+                proptest::option::of(any::<u64>()),
+            )
+                .prop_map(
+                    move |(
+                        at_secs,
+                        outcome,
+                        journal_identical,
+                        source,
+                        restored,
+                        export_entries,
+                    )| {
+                        DrillRecord {
+                            kind: DrillRecordKind::Drill,
+                            tombstone: None,
+                            at_secs,
+                            world: world_name.to_owned(),
+                            outcome,
+                            stage: "compare".to_owned(),
+                            source,
+                            restored,
+                            journal_identical,
+                            mismatches: Vec::new(),
+                            export_entries,
+                            error: None,
+                        }
+                    },
+                )
+        }
+
+        proptest! {
+            #[test]
+            fn replay_fingerprint_diff_is_symmetric_sorted_and_reflexive(
+                a in arb_fingerprint(),
+                b in arb_fingerprint(),
+            ) {
+                prop_assert!(a.diff(&a).is_empty());
+                let ab = a.diff(&b);
+                let ba = b.diff(&a);
+                prop_assert_eq!(&ab, &ba);
+                let mut sorted = ab.clone();
+                sorted.sort();
+                prop_assert_eq!(ab, sorted);
+                prop_assert_eq!(a == b, ba.is_empty());
+            }
+
+            #[test]
+            fn drill_record_json_roundtrip_and_legacy_kind_default(
+                record in arb_drill_record("world-alpha"),
+            ) {
+                let encoded = serde_json::to_string(&record).unwrap();
+                let decoded: DrillRecord = serde_json::from_str(&encoded).unwrap();
+                prop_assert_eq!(&decoded, &record);
+
+                // Legacy JSON lines omitting `kind` and `tombstone` must default to Drill/None.
+                let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+                if let Some(map) = value.as_object_mut() {
+                    map.remove("kind");
+                    map.remove("tombstone");
+                }
+                let legacy: DrillRecord = serde_json::from_value(value).unwrap();
+                prop_assert_eq!(legacy.kind, DrillRecordKind::Drill);
+                prop_assert_eq!(legacy.tombstone, None);
+                prop_assert_eq!(legacy.at_secs, record.at_secs);
+            }
+
+            #[test]
+            fn drill_freshness_is_order_independent_monotonic_and_ignores_future_drills(
+                records in proptest::collection::vec(arb_drill_record("alpha"), 0..24),
+                now_secs in any::<u64>(),
+                max_age_lo in 0u64..=10_000,
+                extra_age in 0u64..=10_000,
+            ) {
+                let max_age_hi = max_age_lo.saturating_add(extra_age);
+                let mut reversed = records.clone();
+                reversed.reverse();
+
+                let fwd = drill_freshness(&records, "alpha", now_secs, max_age_lo);
+                let rev = drill_freshness(&reversed, "alpha", now_secs, max_age_lo);
+                prop_assert_eq!(fwd.last_pass_at_secs, rev.last_pass_at_secs);
+                prop_assert_eq!(fwd.last_attempt_at_secs, rev.last_attempt_at_secs);
+                prop_assert_eq!(fwd.fresh, rev.fresh);
+                prop_assert_eq!(fwd.deleted, rev.deleted);
+
+                if let Some(pass_at) = fwd.last_pass_at_secs {
+                    prop_assert!(pass_at <= now_secs);
+                }
+                if let Some(attempt_at) = fwd.last_attempt_at_secs {
+                    prop_assert!(attempt_at <= now_secs);
+                }
+
+                // Freshness is monotonic with respect to max_age_secs.
+                let wider = drill_freshness(&records, "alpha", now_secs, max_age_hi);
+                if fwd.fresh {
+                    prop_assert!(wider.fresh);
+                }
+            }
+
+            #[test]
+            fn tombstone_is_authoritative_regardless_of_clock_and_covers_export_head(
+                tomb_at in any::<u64>(),
+                tomb_head in any::<u64>(),
+                export_head in any::<u64>(),
+                now_secs in any::<u64>(),
+                max_age_secs in any::<u64>(),
+            ) {
+                let stone = WorldTombstone {
+                    world: "alpha".to_owned(),
+                    at_secs: tomb_at,
+                    journal_head: tomb_head,
+                    journal_digest: "deadbeef".to_owned(),
+                };
+                prop_assert_eq!(stone.covers_export_head(export_head), export_head <= tomb_head);
+
+                let records = vec![DrillRecord::deletion_tombstone(&stone)];
+                let freshness = drill_freshness(&records, "alpha", now_secs, max_age_secs);
+                prop_assert!(freshness.deleted);
+                prop_assert_eq!(freshness.tombstone_at_secs, Some(tomb_at));
+                prop_assert!(!freshness.fresh);
+                prop_assert_eq!(freshness.last_pass_at_secs, None);
+            }
+        }
     }
 }

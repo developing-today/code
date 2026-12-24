@@ -50,9 +50,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use a 24-hour clock. Round stops to whole minutes and use 0 for a nonstop trip. ${help} ${ws_help}", { reset: init, example, apply: run_words })
 
@@ -102,8 +99,8 @@ example = |model| apply(model, ["drive", "22:15", "180", "60", "30"])
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -115,11 +112,11 @@ clock = |text| {
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    depart = clock(arg(words, 1))
-    miles = Portions.amount(arg(words, 2), 2)
-    speed = Portions.amount(arg(words, 3), 2)
-    stops = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "drive" or List.len(words) != 5 {
+    depart = clock(Commands.arg(words, 1))
+    miles = Portions.amount(Commands.arg(words, 2), 2)
+    speed = Portions.amount(Commands.arg(words, 3), 2)
+    stops = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "drive" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if depart == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a departure time from 00:00 to 23:59." }
@@ -152,7 +149,7 @@ handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
-summary_line = |model| arg(calc_lines(model), 0)
+summary_line = |model| Commands.arg(calc_lines(model), 0)
 
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
@@ -178,17 +175,14 @@ current_entry = |model, cmd| {
     }
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 time_text : U64 -> Str
-time_text = |n| "${pair(n / 60)}:${pair(n % 60)}"
+time_text = |n| "${RocText.zero_pad(n / 60, 2)}:${RocText.zero_pad(n % 60, 2)}"
 
 duration : U64 -> Str
 duration = |n| "${(n / 60).to_str()} h ${(n % 60).to_str()} min"
@@ -274,9 +268,9 @@ expect {
     empty_list = update(deleted, 1, "presets")
     missing = update(empty_list, 1, "preset load night run")
     m2.ok
-    and arg(lines(listed), 0) == "night run: drive 22:15 180.00 60.00 30 (Arrival: 01:45 next day)"
+    and Commands.arg(lines(listed), 0) == "night run: drive 22:15 180.00 60.00 30 (Arrival: 01:45 next day)"
     and loaded.ok
-    and arg(lines(loaded), 0) == "Arrival: 01:45 next day"
+    and Commands.arg(lines(loaded), 0) == "Arrival: 01:45 next day"
     and deleted.ok
     and lines(empty_list) == []
     and !missing.ok
@@ -290,8 +284,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     after_clear = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 drive 08:00 120.00 60.00 0")
-    and Str.starts_with(arg(lines(hist), 1), "#1 drive 22:15 180.00 60.00 30")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 drive 08:00 120.00 60.00 0")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 drive 22:15 180.00 60.00 30")
     and cleared.ok
     and lines(after_clear) == []
 }
@@ -305,9 +299,9 @@ expect {
     cmp = update(m4, 1, "compare")
     m2.ok and m4.ok and cmp.ok
     and Workspace.has_comparison(m4.workspace)
-    and arg(lines(cmp), 0) == "Slot A: drive 22:15 180.00 60.00 30 -> Arrival: 01:45 next day"
-    and arg(lines(cmp), 1) == "Slot B: drive 08:00 120.00 60.00 0 -> Arrival: 10:00 same day"
-    and arg(lines(cmp), 2) == "Status: Different inputs"
+    and Commands.arg(lines(cmp), 0) == "Slot A: drive 22:15 180.00 60.00 30 -> Arrival: 01:45 next day"
+    and Commands.arg(lines(cmp), 1) == "Slot B: drive 08:00 120.00 60.00 0 -> Arrival: 10:00 same day"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
 }
 
 ## Workspace: undo and redo including empty state boundary.
@@ -341,8 +335,8 @@ expect {
     legacy = restore("drive 22:15 180 60 30")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:drive-time:preset:base")
-    and arg(lines(legacy), 0) == "Arrival: 01:45 next day"
+    and Commands.arg(lines(legacy), 0) == "Arrival: 01:45 next day"
     and snapshot(legacy) == "drive 22:15 180.00 60.00 30"
 }
