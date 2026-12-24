@@ -2053,10 +2053,9 @@ mod tests {
             entry.statement_hash
         };
         let saturated_stmt = BindingStatement {
-            version: STATEMENT_VERSION,
             account: acc,
             id_public_key: k2.verifying_key().to_bytes(),
-            custody_profile: CustodyProfile::KeylessWeb,
+            custody: CustodyProfile::UserHeld,
             recovery_commitment: [9u8; 32],
             generation: u64::MAX,
             prev: Some(current_hash),

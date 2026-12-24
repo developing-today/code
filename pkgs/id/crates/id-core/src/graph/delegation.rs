@@ -1255,10 +1255,10 @@ mod tests {
         let owner = sk(51);
         let bob = sk(52);
         let space = SpaceAddress::for_key(owner.verifying_key().to_bytes()).unwrap();
-        let parent = v2_grant(space, &owner, &bob, None);
+        let parent = v2_grant(space.clone(), &owner, &bob, None);
         let parent_id = parent.sign("owner", &owner).unwrap().id(ID_PROFILE).unwrap();
 
-        let self_child = v2_grant(space, &bob, &bob, Some(parent_id));
+        let self_child = v2_grant(space.clone(), &bob, &bob, Some(parent_id));
         assert_eq!(
             self_child.validate_child(&parent, parent_id),
             Err(DelegationError::DelegationCycle)
