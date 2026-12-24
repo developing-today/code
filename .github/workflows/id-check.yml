@@ -73,11 +73,14 @@ permissions:
 
 # Scheduled runs are keyed by run_id (#12658): the nightly full-tier run
 # is the backstop verdict for main, and a manual dispatch must never
-# cancel it silently. Manual dispatch runs share a per-ref group, so a
-# newer dispatch on that ref supersedes the older one.
+# cancel it silently. Manual dispatch runs share a per-ref group. On a
+# branch, a newer dispatch supersedes the older one. On main it waits: the
+# full check takes hours, so when each dispatch cancelled the one before
+# it, few dispatched runs on main reached a verdict (#21916). GitHub
+# keeps only the newest waiting run, so they do not pile up.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
