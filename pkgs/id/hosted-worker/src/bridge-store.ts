@@ -455,9 +455,7 @@ export class BridgeStore {
 
   private backfillMeta(): { next: number; end: number } | null {
     const rows = this.sql
-      .exec(
-        "SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')",
-      )
+      .exec("SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')")
       .toArray();
     let next: number | null = null;
     let end: number | null = null;
@@ -738,10 +736,7 @@ export class BridgeStore {
    * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
    * something at or past their frontier, by index, instead of the
    * whole sync set. */
-  eventsFrom(
-    positions: ReadonlyMap<string, number>,
-    maxEvents: number,
-  ): { events: HeldEvent[]; more: boolean } {
+  eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
     // Every stored event and fork has a chain row (refreshAuthor), so
     // chains and the waiting pool name every author with an entry.
@@ -1266,11 +1261,7 @@ export class BridgeStore {
     // rows per append, not the author's whole chain.
     const prior = this.chainOf(author);
     const rows = this.sql
-      .exec(
-        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
-        author,
-        prior.next_seq,
-      )
+      .exec("SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC", author, prior.next_seq)
       .toArray();
     let run = prior.next_seq;
     const idAt = new Map<number, string>();
