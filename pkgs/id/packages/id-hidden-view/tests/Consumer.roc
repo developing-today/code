@@ -115,3 +115,19 @@ expect {
     a.digest != b.digest
     and !HiddenView.verify_commitment(a, [1], toy_hash)
 }
+
+## commit_checked refuses short salts; reveal only returns verified
+## payloads (#26103).
+expect {
+    salt16 = List.repeat(7.U8, 16)
+    checked = HiddenView.commit_checked(salt16, [1, 2, 3], toy_hash)
+    HiddenView.commit_checked([], [1], toy_hash) == Err(SaltTooShort)
+    and HiddenView.commit_checked(List.repeat(7.U8, 15), [1], toy_hash) == Err(SaltTooShort)
+    and (match checked {
+        Ok(commitment) =>
+            HiddenView.reveal(commitment, [1, 2, 3], toy_hash) == Ok([1, 2, 3])
+            and HiddenView.reveal(commitment, [1, 2, 4], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal({ digest: commitment.digest, salt: List.repeat(8.U8, 16) }, [1, 2, 3], toy_hash) == Err(RevealMismatch)
+        Err(_) => Bool.False
+    })
+}

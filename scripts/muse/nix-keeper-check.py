@@ -175,7 +175,18 @@ def check_store(db, watermark):
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     with os.fdopen(fd, "w") as handle:
         handle.write(str(max(high, count)) + "\n")
+        # Flush to storage before the rename: without this a crash can
+        # leave the renamed watermark empty, which then reads as
+        # corruption and disables collapse detection until repaired.
+        handle.flush()
+        os.fsync(handle.fileno())
     temp.replace(watermark)
+    # And make the rename itself durable.
+    dir_fd = os.open(watermark.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
     return None
 
 

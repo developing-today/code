@@ -256,13 +256,25 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     if !doc.actions.is_empty() {
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
+            // An empty/whitespace/control-only label would leave the
+            // action button nameless (WCAG 4.1.2, #22028): fall back to
+            // the action verb, then the id, then a generic name.
+            let visible = |s: &str| {
+                s.chars().any(|c| {
+                    !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c)
+                })
+            };
+            let label = [&act.label, &act.action, &act.id]
+                .into_iter()
+                .find(|s| visible(s))
+                .map_or("Action", String::as_str);
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
                 escape_html(&opts.action_route),
                 escape_html(&act.action),
-                escape_html(&act.label),
+                escape_html(label),
             );
         }
         body.push_str("</nav>");
@@ -1773,7 +1785,18 @@ mod tests {
                     el("button", BTreeMap::new(), Some(" ")),
                 ],
             },
-            actions: vec![],
+            actions: vec![
+                SemanticDocAction {
+                    id: "a1".into(),
+                    action: "archive".into(),
+                    label: "  ".into(),
+                },
+                SemanticDocAction {
+                    id: "a2".into(),
+                    action: "\u{202E}".into(),
+                    label: String::new(),
+                },
+            ],
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(
@@ -1789,6 +1812,13 @@ mod tests {
             html.contains("<button type=\"submit\">Submit</button>"),
             "{html}"
         );
+        // Top-level action buttons fall back the same way: whitespace
+        // label -> action verb; control-only verb -> id.
+        assert!(
+            html.contains("value=\"archive\">archive</button>"),
+            "{html}"
+        );
+        assert!(html.contains(">a2</button>"), "{html}");
     }
 
     #[test]

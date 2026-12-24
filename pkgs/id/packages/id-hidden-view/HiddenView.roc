@@ -119,6 +119,29 @@ HiddenView := {}.{
     verify_commitment = |commitment, payload, hash|
         hash(frame_commitment(commitment.salt, payload)) == commitment.digest
 
+    ## Like `commit`, but refuses a salt shorter than 16 bytes: a short
+    ## or empty salt makes the payload guessable by dictionary search
+    ## over the digest, which the plain `commit` only warns about in
+    ## prose. New callers should prefer this entry point (#26103).
+    commit_checked : List(U8), List(U8), (List(U8) -> List(U8)) -> Try(Commitment, [SaltTooShort])
+    commit_checked = |salt, payload, hash|
+        if List.len(salt) < 16 {
+            Err(SaltTooShort)
+        } else {
+            Ok(commit(salt, payload, hash))
+        }
+
+    ## Reveal a payload against a commitment: `Ok(payload)` only when it
+    ## verifies, so a caller cannot accidentally act on an unverified
+    ## reveal by ignoring a Bool.
+    reveal : Commitment, List(U8), (List(U8) -> List(U8)) -> Try(List(U8), [RevealMismatch])
+    reveal = |commitment, payload, hash|
+        if verify_commitment(commitment, payload, hash) {
+            Ok(payload)
+        } else {
+            Err(RevealMismatch)
+        }
+
     frame_commitment : List(U8), List(U8) -> List(U8)
     frame_commitment = |salt, payload|
         List.concat(

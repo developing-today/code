@@ -194,4 +194,21 @@ git -C "$clone" remote set-url origin "$tmp/origin.git"
 out="$(bash "$sync" 2>&1)" || fail "run after fetch failure exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after fetch failure not up to date: $out"
 
+# 11. A pre-planted symlink at the quarantine root must not redirect
+# untracked-file moves outside the quarantine (#12520): refuse, move
+# nothing, and leave the untracked file where it was.
+git -C "$clone" checkout -q main
+echo stray >"$clone/stray.txt"
+mkdir -p "$tmp/victim"
+rm -rf "$tmp/quarantine"
+ln -s "$tmp/victim" "$tmp/quarantine"
+if out="$(bash "$sync" 2>&1)"; then fail "a symlinked quarantine root did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL quarantine destination .*symlink' || fail "quarantine symlink not alerted: $out"
+[ -f "$clone/stray.txt" ] || fail "untracked file moved despite quarantine symlink: $out"
+[ -z "$(ls -A "$tmp/victim")" ] || fail "untracked file landed in the symlink target: $out"
+rm "$tmp/quarantine"
+mkdir -p "$tmp/quarantine"
+out="$(bash "$sync" 2>&1)" || fail "run after quarantine symlink removed exited non-zero: $out"
+[ ! -e "$clone/stray.txt" ] || fail "untracked file not quarantined on the clean run: $out"
+
 echo "pm-git-sync markers suite passed."
