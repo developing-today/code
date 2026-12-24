@@ -251,8 +251,10 @@ proptest! {
             let prov = ledger.authorize(&cap, &req, expires_at - 1).unwrap();
             prop_assert_eq!(ledger.used(&cap.grant), step);
             let d = prov.digest();
+            // Provenance binds the spend sequence, so each step's
+            // digest differs from the previous one.
             if let Some(prev) = last_digest {
-                prop_assert_eq!(d, prev);
+                prop_assert_ne!(d, prev);
             }
             last_digest = Some(d);
         }

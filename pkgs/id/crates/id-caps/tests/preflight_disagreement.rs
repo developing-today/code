@@ -18,15 +18,13 @@ fn three_way_preflight_distinguishes_blocking_and_non_blocking_disagreements() {
         capabilities: BTreeSet::from(["time.now".to_owned(), "records.read".to_owned()]),
         components: BTreeSet::from(["tls".to_owned()]),
     };
-    let used = UsedCaps::new(
-        BTreeSet::from(["time.now".to_owned()]),
-        true,
-        BTreeSet::from(["main".to_owned()]),
-        false,
-        BTreeSet::new(),
-    )
-    .unwrap();
-    let scanned = ScannedSide::from_used_caps(&used);
+    // ScannedSide is plain data for the preflight API; the certified
+    // bit is the scanner's attestation (a certified UsedCaps record
+    // itself is analyzer-sealed, #25003).
+    let scanned = ScannedSide {
+        capabilities: BTreeSet::from(["time.now".to_owned()]),
+        certified: true,
+    };
     let offered = OfferedSide {
         capabilities: BTreeSet::from(["time.now".to_owned(), "records.read".to_owned()]),
         components: BTreeSet::from(["tls".to_owned()]),

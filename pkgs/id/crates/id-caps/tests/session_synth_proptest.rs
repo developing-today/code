@@ -207,7 +207,9 @@ proptest! {
 
         let params = ab.caps.get("fs.sandbox.read").unwrap();
         let expected_scope = scope_a.min(scope_b).min(scope_override);
-        let expected_mode = mode_a.min(mode_b).min(mode_override);
+        // Production forces Ro for fs.sandbox.read after the meet
+        // (a read cap never carries a write mode).
+        let expected_mode = StorageAccessMode::Ro;
         let expected_bytes = max_bytes_a
             .min(max_bytes_b)
             .min(i64::try_from(override_bytes).unwrap_or(i64::MAX));

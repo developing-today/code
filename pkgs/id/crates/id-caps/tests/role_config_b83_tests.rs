@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::mcp_policy::Quota;
+use id_caps::world_powers::WorldPowers;
 use id_caps::role_config::{
     QuotaClass, ROLE_CONFIG_SCHEMA_VERSION, Replenishment, ReviewPolicy, RoleConfigError,
     RoleDefinition, RoleRegistry, starter_roles,

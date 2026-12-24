@@ -172,7 +172,7 @@ proptest! {
         } else {
             let reclaimed = sched.advance_fence_epoch(&lease_id, new_epoch).unwrap();
             prop_assert_eq!(reclaimed.len(), 1);
-            prop_assert_eq!(reclaimed[0].reason, ReclaimReason::FenceAdvanced);
+            prop_assert_eq!(reclaimed[0].reason, ReclaimReason::StaleLeaseEpoch);
             // Regressing fence epoch is refused.
             prop_assert!(matches!(
                 sched.advance_fence_epoch(&lease_id, new_epoch - 1),

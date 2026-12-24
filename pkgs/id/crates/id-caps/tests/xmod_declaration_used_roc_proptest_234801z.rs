@@ -222,7 +222,11 @@ proptest! {
                 prop_assert!(comp_res.is_err());
             }
         } else {
-            prop_assert_eq!(req_res.is_ok(), comp_res.is_ok());
+            // compose_capability_declarations additionally requires
+            // result metadata for every cap, so it can refuse where
+            // generate_cap_req alone succeeds; success must coincide
+            // in the other direction.
+            prop_assert!(comp_res.is_err() || req_res.is_ok());
             if let (Ok(req), Ok(res), Ok(Some(comp))) = (req_res, res_res, comp_res) {
                 prop_assert_eq!(comp.cap_req, req);
                 prop_assert_eq!(comp.cap_result, res);

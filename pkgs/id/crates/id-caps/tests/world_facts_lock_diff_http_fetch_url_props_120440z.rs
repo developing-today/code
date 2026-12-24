@@ -187,7 +187,7 @@ proptest! {
         // Bare host admits default scheme ports (443 for https, 80 for http) but NOT custom ports.
         let https_default = format!("https://{expected_host}/api");
         let https_custom = format!("https://{expected_host}:{port}/api");
-        prop_assert_eq!(validate_http_fetch_url(&https_default).unwrap(), expected_host);
+        prop_assert_eq!(validate_http_fetch_url(&https_default).unwrap(), expected_host.clone());
         prop_assert!(http_fetch_entry_admits(&canonical, &https_default));
         prop_assert!(!http_fetch_entry_admits(&canonical, &https_custom));
 

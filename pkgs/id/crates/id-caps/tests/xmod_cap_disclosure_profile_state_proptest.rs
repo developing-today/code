@@ -91,3 +91,4 @@ proptest! {
     // fix-forward round 3: CapabilityDisclosure now has private fields and
     // requested_not_observed() only returns Some for analyzer-certified scans,
     // which external tests cannot mint (UsedCaps certified sealing, #25003).
+}

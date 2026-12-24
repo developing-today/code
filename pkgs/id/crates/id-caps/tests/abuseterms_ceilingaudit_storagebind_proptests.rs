@@ -10,7 +10,7 @@ use id_caps::abuse_terms::{AbuseTerms, MAX_BURST, MAX_WINDOW_SECS, RateTerms};
 use id_caps::ceiling_audit::{
     audit_default_registry, audit_default_registry_with_purity_ceiling,
 };
-use id_caps::composition_purity::PurityLevel;
+use id_caps::world_caps::PurityLevel;
 use id_caps::storage_binding::{
     StoragePlane, StoreBackend, StoreDurability, bind_storage_needs, storage_plane_from_toml,
 };

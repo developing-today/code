@@ -49,6 +49,8 @@ proptest! {
         t0 in 100_u64..10_000,
         elapsed in 0_u64..600,
     ) {
+        // Production create_item refuses blank titles (BadInput).
+        prop_assume!(!title.trim().is_empty());
         let mut surfaces = WorkSurfaces::with_retention("world-ws", 2);
         let registry = RoleRegistry::new("world-ws");
         let owner = SurfaceActor::owner("owner-1");

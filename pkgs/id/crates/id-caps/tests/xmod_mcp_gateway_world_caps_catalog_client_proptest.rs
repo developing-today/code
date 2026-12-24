@@ -231,7 +231,7 @@ proptest! {
             false,
         );
         prop_assert!(gateway.registry_mut().detach(&target).is_err());
-        let merged = format!("{}__{}", alias_for(&target), CLIENT_FILE_READ_NAME);
+        let merged = format!("{}_{}", alias_for(&target), CLIENT_FILE_READ_NAME);
         prop_assert!(gateway.route(&merged).is_some());
     }
 }

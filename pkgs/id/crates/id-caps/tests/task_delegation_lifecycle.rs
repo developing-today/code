@@ -3,6 +3,9 @@
 use std::collections::BTreeSet;
 
 use id_caps::agent_delegation::AgentId;
+use id_caps::agent_quota_ledger::AgentQuotaLedger;
+use id_caps::mcp_policy::Quota;
+use id_caps::role_config::QuotaClass;
 use id_caps::role_config::RoleRegistry;
 use id_caps::task_delegation::{
     Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
@@ -59,11 +62,27 @@ fn task_delegation_create_claim_transition_and_owner_release() {
     assert!(td.assignment("work", item_id).is_some());
 
     let seen_ver = surfaces.board(&registry, &owner, "work", 101).unwrap().items.iter().find(|i| i.id == item_id).unwrap().version;
+    // Current contract: an agent's claim/transition charges the agent's
+    // own quota ledger; None is a LedgerMismatch.
+    let mut agent_ledger = AgentQuotaLedger::open(
+        agent_id.0,
+        "studio",
+        "participant",
+        QuotaClass {
+            budget: Quota {
+                frames: 100_000,
+                tool_calls: 100_000,
+                program_invocations: 100_000,
+            },
+            replenishment: None,
+        },
+        100,
+    );
     td.claim(
         &mut surfaces,
         &registry,
         &agent_actor,
-        None,
+        Some(&mut agent_ledger),
         "work",
         item_id,
         seen_ver,
@@ -77,7 +96,7 @@ fn task_delegation_create_claim_transition_and_owner_release() {
             &mut surfaces,
             &registry,
             &agent_actor,
-            None,
+            Some(&mut agent_ledger),
             "work",
             item_id,
             "in-progress",

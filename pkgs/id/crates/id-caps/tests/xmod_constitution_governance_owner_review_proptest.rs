@@ -194,7 +194,9 @@ proptest! {
         // Unknown wire names are rejected fail-closed.
         prop_assert!(GovernanceScopes::from_names(["flag", "unknown_scope"]).is_none());
         prop_assert_eq!(
-            GovernanceScopes::from_names(["flag", "hide", "close_report", "decide_appeal"]),
+            // MODERATION now spans the report/appeal/revoke
+            // neighbourhood (five actions, including "revoke").
+            GovernanceScopes::from_names(["flag", "hide", "close_report", "decide_appeal", "revoke"]),
             Some(GovernanceScopes::MODERATION)
         );
     }

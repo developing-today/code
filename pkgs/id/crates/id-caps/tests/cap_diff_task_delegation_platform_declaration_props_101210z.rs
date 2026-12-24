@@ -5,6 +5,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomputable_diff};
+use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, RESERVED_EXTENSIONS, SignedPlatformDeclaration,
     gemini_platform_declaration, roc_world_platform_declaration,
@@ -68,18 +69,14 @@ proptest! {
         prop_assert!(!RESERVED_EXTENSIONS.is_empty());
 
         let key = SigningKey::from_bytes(&key_bytes);
+        // verify_signature checks against the declaration identity's own
+        // key, so the identity must be built from the signing key.
+        let identity = ProviderIdentity(key.verifying_key().to_bytes());
+        let _ = default_surface_identity(BuiltinSurface::Gemini);
         let decl = if use_gemini {
-            gemini_platform_declaration(
-                default_surface_identity(BuiltinSurface::Gemini),
-                epoch,
-                issued_at,
-            )
+            gemini_platform_declaration(identity, epoch, issued_at)
         } else {
-            roc_world_platform_declaration(
-                default_surface_identity(BuiltinSurface::WorldSession),
-                epoch,
-                issued_at,
-            )
+            roc_world_platform_declaration(identity, epoch, issued_at)
         };
         prop_assert!(!decl.canonical_bytes().is_empty());
         prop_assert_eq!(decl.digest().len(), 64);

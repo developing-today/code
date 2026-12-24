@@ -190,7 +190,7 @@ fn plan_omission_set_equivalence_and_default_ceiling_folding() {
     // Omitted manifest fields leave live state untouched (zero steps).
     let live = WorldState {
         module_hash: Some("deadbeef".to_owned()),
-        seed: 99,
+        seed: Some(99),
         grants: vec!["time.now".to_owned(), "kv.get".to_owned()],
         ceiling: None,
         schedules: BTreeMap::from([("keep".to_owned(), 5_000)]),

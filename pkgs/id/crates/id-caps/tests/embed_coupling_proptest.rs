@@ -71,7 +71,7 @@ proptest! {
 
         prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
         prop_assert_eq!(eval.host_reducer_level, eval.envelope_level);
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected Union");
 
         let expected_warn = direction.carries_host_data() && has_egress;
         prop_assert_eq!(!eval.exfiltration_warnings.is_empty(), expected_warn);

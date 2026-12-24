@@ -30,16 +30,19 @@ proptest! {
         let upper_host = host.to_ascii_uppercase();
         prop_assert_eq!(normalize_http_fetch_host(&upper_host), host.as_str());
 
-        let entry = format!("https://{host}/");
+        // Current contract (#18746): an entry is a host with an
+        // optional port, never a URL.
+        let entry = host.clone();
         let norm_entry = validate_http_fetch_entry(&entry)
             .map_err(|err| TestCaseError::fail(format!("valid entry rejected: {err}")))?;
         let url = format!("https://{host}/{path_seg}");
         prop_assert!(validate_http_fetch_url(&url).is_ok());
         prop_assert!(http_fetch_entry_admits(&norm_entry, &url));
 
-        // Plain HTTP must be rejected by URL validation.
+        // Current contract (#1062): http URLs validate; admission is
+        // governed by the entry's port rules.
         let insecure = format!("http://{host}/{path_seg}");
-        prop_assert!(validate_http_fetch_url(&insecure).is_err());
+        prop_assert!(validate_http_fetch_url(&insecure).is_ok());
     }
 
     #[test]

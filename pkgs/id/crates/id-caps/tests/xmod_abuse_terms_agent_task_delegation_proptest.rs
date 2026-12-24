@@ -116,7 +116,9 @@ proptest! {
             del.renew(&binding, &other_key, T0 + 10, lifetime),
             Err(DelegationRefusal::NotOwner)
         );
-        let renewed = del.renew(&binding, &owner_key, T0 + 10, lifetime)?;
+        let renewed = del
+            .renew(&binding, &owner_key, T0 + 10, lifetime)
+            .map_err(|e| TestCaseError::fail(format!("owner renewal must succeed: {e:?}")))?;
         prop_assert_eq!(renewed.issued_at, T0 + 10);
         prop_assert_eq!(renewed.expires_at, (T0 + 10).saturating_add(lifetime));
         prop_assert_ne!(del.proof_ref(), renewed.proof_ref());

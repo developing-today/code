@@ -141,7 +141,7 @@ proptest! {
     ) {
         let mut surfaces = WorkSurfaces::new("world-host");
         let owner = SurfaceActor::owner("alice");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-alpha");
         let mut roles = BTreeMap::new();
         roles.insert(
             "owner".to_owned(),
@@ -156,7 +156,7 @@ proptest! {
                 &owner,
                 DocumentDefinition {
                     name: "spec".to_owned(),
-                    conflict_model: ConflictModel::Optimistic,
+                    conflict_model: ConflictModel::LastWriterWins,
                     roles,
                 },
                 t0,

@@ -10,8 +10,8 @@ fn shared_op_reports_surface_item_and_event_kind() {
     let create = SharedOp::Create {
         board: "tasks".to_owned(),
         draft: ItemDraft {
-            artifacts: Vec::new,
-            blocked_by: std::collections::BTreeSet::new,
+            artifacts: Vec::new(),
+            blocked_by: std::collections::BTreeSet::new(),
             title: "Audit".to_owned(),
             description: "Check invariants".to_owned(),
             priority: Priority::Normal,

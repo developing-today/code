@@ -75,7 +75,13 @@ proptest! {
         let d2 = a.partition_digest(&world_id, &pk);
         prop_assert_eq!(d1, d2);
         let other_world = format!("{world_id}-other");
-        prop_assert_ne!(d1, a.partition_digest(&other_world, &pk));
+        // Production binds world_id into the digest only for the
+        // PerWorldUser scope; other scopes are world-independent.
+        if a.scope == StorageScopeKind::PerWorldUser {
+            prop_assert_ne!(d1, a.partition_digest(&other_world, &pk));
+        } else {
+            prop_assert_eq!(d1, a.partition_digest(&other_world, &pk));
+        }
     }
 
     #[test]

@@ -104,7 +104,9 @@ fn document_review_transitions_state_and_edit_resets_to_draft() {
         .unwrap();
 
     surfaces
-        .review_document(&reg, &owner, "spec", ReviewState::Approved, 1_001, 1_002)
+        // reviewed_revision is the document revision (0: freshly
+        // defined, never edited), not a timestamp.
+        .review_document(&reg, &owner, "spec", ReviewState::Approved, 0, 1_002)
         .unwrap();
     let view = surfaces.document(&reg, &owner, "spec", 1_002).unwrap();
     assert_eq!(view.review, ReviewState::Approved);

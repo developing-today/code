@@ -174,10 +174,12 @@ proptest! {
     ) {
         let mut state = WorldState::default();
         let snapshot = state.clone();
+        // A non-hex module hash is the failing later step (installing
+        // with neither hash nor source now succeeds, setting the seed).
         let steps = vec![
             ApplyStep::SetGrants { grants: Vec::new() },
             ApplyStep::InstallModule {
-                hash: None,
+                hash: Some("not-a-hex-hash".to_owned()),
                 source: None,
                 seed,
             },

@@ -82,7 +82,6 @@ proptest! {
     ) {
         let (min_s, max_s) = if lo <= hi { (lo, hi) } else { (hi, lo) };
         let def = RoleDefinition {
-            powers: WorldPowers::EMPTY,
             name: "custom-role".to_owned(),
             ceiling,
             lifetime_min_secs: min_s,

@@ -82,7 +82,7 @@ proptest! {
         let encoded = facts.canonical_bytes();
         let decoded = WorldFacts::from_canonical_bytes(&encoded)
             .map_err(|err| TestCaseError::fail(format!("canonical roundtrip failed: {err:?}")))?;
-        prop_assert_eq!(decoded, facts);
+        prop_assert_eq!(decoded, facts.clone());
         prop_assert_eq!(facts.digest().len(), 64);
 
         // Short random garbage must fail closed with MalformedEncoding.

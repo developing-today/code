@@ -15,8 +15,12 @@ fn empty_world_manifest_parses_validates_and_roundtrips() {
 
 #[test]
 fn world_manifest_plan_and_apply_update_seed_and_diff() {
+    // Current plan contract: a seed-only difference emits a step only
+    // when a module is (or will be) installed; give the desired state
+    // a module hash so the seed rides its install step.
     let desired = WorldManifest {
         seed: Some(42),
+        module_hash: Some("abc123".to_owned()),
         ..WorldManifest::default()
     };
     let mut state = WorldState::default();

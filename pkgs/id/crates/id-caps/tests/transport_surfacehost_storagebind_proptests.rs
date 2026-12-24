@@ -215,7 +215,7 @@ proptest! {
         };
 
         let report = bind_storage_needs(&needs, &plane);
-        prop_assert_eq!(report.orphan_bindings, vec!["orphan_need".to_owned()]);
+        prop_assert_eq!(report.orphan_bindings.clone(), vec!["orphan_need".to_owned()]);
 
         let durability_ok = dur >= StoreDurability::SyncLocal;
         let capacity_ok = need_bytes <= cap_bytes;

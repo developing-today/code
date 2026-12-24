@@ -101,7 +101,9 @@ fn append_only_document_edits_and_review_state_transitions() {
     );
 
     surfaces
-        .review_document(&registry, &owner, "spec", ReviewState::Approved, 203, 204)
+        // reviewed_revision is the document revision (1 after the
+        // accepted edit), not a timestamp.
+        .review_document(&registry, &owner, "spec", ReviewState::Approved, 1, 204)
         .unwrap();
     let doc = surfaces.document(&registry, &owner, "spec", 204).unwrap();
     assert_eq!(doc.content, "v1");

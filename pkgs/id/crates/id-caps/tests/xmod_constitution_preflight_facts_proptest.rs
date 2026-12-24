@@ -135,7 +135,7 @@ proptest! {
             1 => PersistencePolicy::LocalDurable,
             _ => PersistencePolicy::ReplicatedDurable,
         };
-        let cap = platform.capabilities.first().cloned().unwrap_or_else(|| "time.now".to_owned());
+        let cap = platform.offered_capabilities.first().cloned().unwrap_or_else(|| "time.now".to_owned());
 
         let facts = WorldFacts {
             format_version: WORLD_FACTS_FORMAT_VERSION,

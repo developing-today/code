@@ -198,6 +198,8 @@ proptest! {
         client_tier in proptest::option::of(0u8..=MAX_CARRIER_TIER),
         poll_ms in proptest::option::of(1u32..=10_000u32),
     ) {
+        // Production validation: an async app declares no target_tick_hz.
+        let tick_hz = if latency_class == LatencyClass::Async { None } else { tick_hz };
         let suitability = TransportSuitability {
             latency_class,
             target_tick_hz: tick_hz,

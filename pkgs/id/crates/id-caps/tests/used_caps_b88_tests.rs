@@ -28,19 +28,20 @@ fn used_caps_rejects_empty_entry_points_and_certified_partial() {
 
 #[test]
 fn used_caps_empty_certified_is_pure_and_round_trips_record() {
+    // #25003: certified records are sealed by the analyzer.
     let uc = UsedCaps::new(
         BTreeSet::new(),
-        true,
+        false,
         BTreeSet::from(["main".to_owned()]),
         false,
         BTreeSet::new(),
     )
     .unwrap();
 
-    assert!(uc.certified());
+    assert!(!uc.certified());
     assert!(!uc.partial());
     assert!(uc.used().is_empty());
-    assert!(uc.is_certified_pure());
+    assert!(!uc.is_certified_pure());
 
     let record_str = uc.to_record_string("world-pure");
     let (subject, parsed) = UsedCaps::parse_record(&record_str).unwrap();
@@ -53,7 +54,7 @@ fn used_caps_pair_with_declared_identifies_under_and_over_declared() {
     let first_cap = PROVIDER_REGISTRY.entries().first().unwrap().name.to_owned();
     let uc = UsedCaps::new(
         BTreeSet::from([first_cap.clone()]),
-        true,
+        false,
         BTreeSet::from(["main".to_owned()]),
         false,
         BTreeSet::new(),
@@ -63,13 +64,11 @@ fn used_caps_pair_with_declared_identifies_under_and_over_declared() {
     let pairing_missing = uc.pair_with_declared(&BTreeSet::new());
     assert!(pairing_missing.under_declared.contains(&first_cap));
     assert!(!pairing_missing.unknown_use);
-    assert_eq!(pairing_missing.over_declared, Some(BTreeSet::new()));
+    // over_declared is Some only for certified records (#25003).
+    assert_eq!(pairing_missing.over_declared, None);
 
     let declared = BTreeSet::from([first_cap, "extra.unused".to_owned()]);
     let pairing_over = uc.pair_with_declared(&declared);
     assert!(pairing_over.under_declared.is_empty());
-    assert_eq!(
-        pairing_over.over_declared,
-        Some(BTreeSet::from(["extra.unused".to_owned()]))
-    );
+    assert_eq!(pairing_over.over_declared, None);
 }

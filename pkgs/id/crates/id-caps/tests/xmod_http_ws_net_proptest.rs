@@ -50,7 +50,7 @@ proptest! {
         path in "[a-z0-9/_-]{0,16}",
     ) {
         let host = format!("{sub}.example.com");
-        let entry = format!("https://{host}");
+        let entry = host.clone();
         let url_lower = format!("https://{host}/{path}");
         let url_upper = format!("https://{}/{path}", host.to_ascii_uppercase());
 

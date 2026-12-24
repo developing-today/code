@@ -15,7 +15,9 @@ use id_caps::agent_delegation::{
     AgentId, DEFAULT_LIFETIME_SECS, Delegation, DelegationRefusal, EdgeScopes, MAX_LIFETIME_SECS,
     MIN_LIFETIME_SECS, Role, RoleBinding, authorize_edge, verify_join,
 };
+use id_caps::agent_quota_ledger::AgentQuotaLedger;
 use id_caps::mcp_policy::Quota;
+use id_caps::role_config::QuotaClass;
 use id_caps::role_config::RoleRegistry;
 use id_caps::task_delegation::{
     Assignee, DELEGATION_STATES, DelegationError, MAX_REASON_BYTES, TaskDelegation,
@@ -104,7 +106,23 @@ proptest! {
         let item = td
             .create(&mut surfaces, &registry, &owner_actor, None, board, draft, assignee, now)
             .unwrap();
-        td.claim(&mut surfaces, &registry, &actor, None, board, item, 1, now + 1)
+        // Current contract: an agent's claim/transition charges the
+        // agent's own quota ledger; None is a LedgerMismatch.
+        let mut agent_ledger = AgentQuotaLedger::open(
+            agent_key.verifying_key().to_bytes(),
+            world,
+            &role_name,
+            QuotaClass {
+                budget: Quota {
+                    frames: 100_000,
+                    tool_calls: 100_000,
+                    program_invocations: 100_000,
+                },
+                replenishment: None,
+            },
+            now,
+        );
+        td.claim(&mut surfaces, &registry, &actor, Some(&mut agent_ledger), board, item, 1, now + 1)
             .unwrap();
 
         let target_state = DELEGATION_STATES[target_state_idx];
@@ -113,7 +131,7 @@ proptest! {
                 &mut surfaces,
                 &registry,
                 &actor,
-                None,
+                Some(&mut agent_ledger),
                 board,
                 item,
                 target_state,
