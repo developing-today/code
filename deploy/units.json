@@ -46,9 +46,7 @@
       "globs": [
         ".github/scripts/release-gate.sh",
         ".github/scripts/delivery/**",
-        ".github/workflows/fleet-delivery*.yml",
-        "scripts/check_live_workers_drift.py",
-        "scripts/test_check_live_workers_drift.py"
+        ".github/workflows/fleet-delivery*.yml"
       ],
       "explain": "Shared release gate and delivery orchestration tooling.",
       "affects": "all"
@@ -374,7 +372,12 @@
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [],
+      "tooling": [
+        ".github/workflows/tofu-cloudflare.yml",
+        ".github/scripts/check-tofu-plan-safe.py",
+        "scripts/check_live_workers_drift.py",
+        "scripts/test_check_live_workers_drift.py"
+      ],
       "iac_inputs": ["infra/cloudflare/*.tf"],
       "build": {
         "tool": "tofu",
@@ -382,8 +385,8 @@
         "remote_only": true
       },
       "test": {
-        "suite": null,
-        "registry": null
+        "suite": "fleet-delivery.tofu-import",
+        "registry": ".github/test-suite-registry.json"
       },
       "artifact": {
         "type": "tofu-plan",
@@ -406,11 +409,11 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "not-started",
+        "status": "in-progress",
         "issue": 28198,
         "exclusion_reason": null
       },
-      "workflows": [],
+      "workflows": [".github/workflows/tofu-cloudflare.yml"],
       "services_nix_target": null,
       "live_resources": [
         {

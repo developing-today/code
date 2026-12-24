@@ -389,6 +389,8 @@ function cyclePilot() {
 }
 let paused = false;
 let awaitingStart = false;
+const boroughUndo = [];
+let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {}, caveThrust;
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
@@ -769,6 +771,7 @@ const touchLabels = {
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
   "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →","C ↑","C ←","C ↓","C →","D ↑","D ←","D ↓","D →","2 riders","3 riders","4 riders"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+  "connect-four":[..."1234567"],
   "slipstream-sleds":["P1 Coast","P1 Draft","P1 Boost","P2 Coast","P2 Draft","P2 Boost"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
@@ -834,6 +837,9 @@ function controls(kind) {
     const b = document.createElement("button");
     b.dataset.key = key;
     b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
+      b.setAttribute("aria-label", "Column " + (Number(key) + 1));
+    }
     if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
@@ -855,7 +861,28 @@ function controls(kind) {
           return;
         }
       }
-      if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
+      if (id==="basalt-borough") {
+        if (key==="retry") {
+          if (!boroughRetryArmed) {
+            boroughRetryArmed=true;
+            b.textContent="Confirm retry?";
+            clearTimeout(boroughRetryTimer);
+            boroughRetryTimer=setTimeout(()=>{
+              boroughRetryArmed=false;
+              if (b.isConnected) b.textContent="Retry";
+            },4000);
+            return;
+          }
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          b.textContent="Retry";
+        } else if (boroughRetryArmed) {
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          const rb=$("keys").querySelector('[data-key="retry"]');
+          if (rb) rb.textContent="Retry";
+        }
+      }
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
@@ -1014,7 +1041,7 @@ function controls(kind) {
   }
   if (game?.playhouse) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
-      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats."+(touchUI ? "" : " B auto is for practice in the terminal."));
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
   }
   if (classic) {
     const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
@@ -1169,7 +1196,13 @@ function input(text,repeating=false,computerSeat) {
       if (["r","R","restart","reset"].includes(text)) {
         cancelHold();
         paused=awaitingStart=true;
+        document.body.removeAttribute("data-flight-over");
       }
+    }
+    if (id==="basalt-borough" && text==="undo") {
+      const prev=boroughUndo.pop();
+      if (prev) app.restore(prev);
+      return;
     }
     if (computerSeat===2 && table && table.mode()!=="shared") {
       player=computerSeat;
@@ -1184,7 +1217,16 @@ function input(text,repeating=false,computerSeat) {
       // The practice shortcut for replay tests never drives a ranked human seat.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
-      for (const event of commands(id,text,app.records())) moveGuest(player,event);
+      const before = id==="basalt-borough" ? app.snapshot() : null;
+      const evs = commands(id,text,app.records());
+      for (const event of evs) moveGuest(player,event);
+      if (id==="basalt-borough" && evs.length) {
+        if (text==="retry" || text==="descend") boroughUndo.length=0;
+        else if (before && app.snapshot()!==before) {
+          boroughUndo.push(before);
+          if (boroughUndo.length>64) boroughUndo.shift();
+        }
+      }
     } else {
       moveGuest(player,text);
       if (calculators.has(id)) lastCalculation=text;
@@ -1274,13 +1316,16 @@ function syncClocks() {
   syncComputer();
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
+  const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
-  $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
-  motion?.pause(paused || browsing || restoring || replayActive || document.hidden);
-  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  trail?.clock(paused || browsing || restoring || replayActive || document.hidden, awaitingStart);
-  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest ? [] : intervals;
+  $("pause").disabled = gameOver;
+  $("step").disabled = gameOver;
+  $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
+  motion?.pause(paused || browsing || restoring || replayActive || document.hidden || gameOver);
+  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  trail?.clock(paused || browsing || restoring || replayActive || document.hidden || gameOver, awaitingStart);
+  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest || gameOver ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -1644,7 +1689,14 @@ function paint(preserve = false, steering = false) {
   if (id === "basalt-borough") {
     const state = app.records();
     renderBorough(surface,state,input);
-    boroughTools($("keys"),state);
+    boroughTools($("keys"),state,boroughUndo.length>0);
+  }
+  if (id === "pacifism" || id === "asteroids") {
+    const over = app.records()?.phase === "lost";
+    if (over !== document.body.hasAttribute("data-flight-over")) {
+      document.body.toggleAttribute("data-flight-over", over);
+      if (over) cancelHold();
+    }
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();

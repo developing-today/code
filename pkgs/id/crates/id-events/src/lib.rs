@@ -7,15 +7,17 @@
 //! - [`groups`]: the group model and [`groups::fold`] — a deterministic
 //!   projection over the event log. Resolution/roster inside the event
 //!   store consumes the fold, so the model and fold sit below the
-//!   policy/enforcement remainder of the group layer, which follows in
-//!   step 4 (`id-groups`) and will depend on this crate.
+//!   policy/enforcement remainder of the group layer, which lives in
+//!   `id-groups` (step 4) and depends on this crate.
 //! - [`idset`]: the writer-set surface. Its only group references were
 //!   [`groups::Role`] and [`groups::fold`], both here now, so its deps
 //!   resolve downward.
 //! - [`pull_policy`], [`world_access`], [`local_claims`]: the
 //!   sync-gating value types — small leaf-like policy vocabulary the
-//!   event sync paths name. The facade's blob gate keeps its
-//!   enforcement logic and re-exports [`world_access::WorldAccess`].
+//!   event sync paths name. Blob-gate enforcement and provider wiring
+//!   now live in `id-groups` (`id_groups::blob_gate`, with
+//!   `FoldedWorlds` in `id-worlds`), and the facade re-exports them
+//!   alongside [`world_access::WorldAccess`].
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed.

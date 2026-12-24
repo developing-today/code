@@ -1053,7 +1053,7 @@ body:has(#game-dialog[open]) {
 }
 @media (max-width: 660px) {
   #scorebook form {
-    grid-template-columns: 36px minmax(60px, 1fr) auto auto;
+    grid-template-columns: minmax(44px, auto) minmax(60px, 1fr) auto auto;
   }
   #scorebook form select:first-of-type {
     grid-column: 2 / -1;
@@ -1278,14 +1278,17 @@ body:has(#game-dialog[open]) {
 [data-borough] #keys [data-key="descend"] {
   grid-column: 1 / -1;
 }
-[data-borough] #keys [data-key="retry"] {
-  grid-column: 9 / -1;
-}
 [data-borough] #keys [data-key="harvest"] {
-  grid-column: 1 / 5;
+  grid-column: 1 / 4;
 }
 [data-borough] #keys [data-key="light"] {
-  grid-column: 5 / 9;
+  grid-column: 4 / 7;
+}
+[data-borough] #keys [data-key="undo"] {
+  grid-column: 7 / 10;
+}
+[data-borough] #keys [data-key="retry"] {
+  grid-column: 10 / -1;
 }
 @media (max-height: 430px) and (min-width: 600px) {
   [data-focus] .corridor .chamber {
@@ -1361,7 +1364,8 @@ body:has(#game-dialog[open]) {
 /* Keep one playfield above the controls. The same guest text is still
    available to assistive tech and becomes visible in Text mode. Native
    buttons, focus targets, seat controls and semantic forms stay intact. */
-[data-midway] #surface:has(.atlas-art) :is(.plain-pre, .screen-grid):not(:focus-within) {
+[data-midway] #surface:has(.atlas-art) :is(.plain-pre, .screen-grid):not(:focus-within),
+[data-midway="basalt-borough"] #surface:has(.atlas-art) .district:not(:focus-within) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1401,6 +1405,10 @@ body:has(#game-dialog[open]) {
 }
 [data-midway="territory"] .atlas-art {
   touch-action: manipulation;
+}
+[data-midway="connect-four"] #keys {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 [data-midway="asteroids"] #keys,
 [data-midway="paddle-ball"] #keys {
@@ -2219,11 +2227,12 @@ body:has(#game-dialog[open]) {
    the larger targets: rows wrap instead of stretching. */
 @media (max-width: 600px) {
   button,
-  input,
+  input:not([type="checkbox"]):not([type="radio"]),
   textarea,
   select,
   summary {
     min-height: 44px;
+    min-inline-size: 44px;
   }
 
   /* The text/graphics toggle can be one pixel narrower than its height. */
@@ -2571,6 +2580,28 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #b4c1d6;
   flex: none;
   font-size: 12px;
+}
+
+/* Narrow-viewport specificity overrides (#26274): keep high-specificity
+   controls and #midway links at >= 44px touch targets while preserving the
+   base desktop rules (e.g. .vault-ac button stays 40px above 600px). */
+@media (max-width: 600px) {
+  #hold-mode-toggle {
+    min-height: 44px;
+    min-inline-size: 44px;
+  }
+
+  .vault-ac button,
+  .vault-shell .vault-ac button {
+    min-height: 44px;
+  }
+
+  #midway a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 44px;
+  }
 }
 
 /* Moved from player/run-trail.mjs for strict style-src 'self'. */

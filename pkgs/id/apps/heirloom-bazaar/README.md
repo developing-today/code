@@ -21,45 +21,45 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 
-| Account | Role | Initial Balance |
-| --- | --- | ---: |
-| `treasury` | Central reserve | `997,700 GLD` |
-| `house` | Auction fees (2% list / 5% sale) | `0 GLD` |
-| `escrow` | Active auction bid holds | `0 GLD` |
-| `player` | Collector (`@collector`) | `500 GLD` |
-| `merchant_a` | Veyra Relic Broker (`@veyra`) | `600 GLD` |
-| `merchant_b` | Kaelen Ironforge (`@kaelen`) | `600 GLD` |
-| `merchant_c` | Sable Moonveil (`@sable`) | `600 GLD` |
+| Account      | Role                             | Initial Balance |
+| ------------ | -------------------------------- | --------------: |
+| `treasury`   | Central reserve                  |   `997,700 GLD` |
+| `house`      | Auction fees (2% list / 5% sale) |         `0 GLD` |
+| `escrow`     | Active auction bid holds         |         `0 GLD` |
+| `player`     | Collector (`@collector`)         |       `500 GLD` |
+| `merchant_a` | Veyra Relic Broker (`@veyra`)    |       `600 GLD` |
+| `merchant_b` | Kaelen Ironforge (`@kaelen`)     |       `600 GLD` |
+| `merchant_c` | Sable Moonveil (`@sable`)        |       `600 GLD` |
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `mint <name> <slot>` | Mint/import a new heirloom relic (`weapon\|armor\|helm\|ring\|trinket\|tool`) |
-| `appraise <id>` | Show integer basis-point valuation with lineage, owner, deed, and demand multipliers |
-| `list <id> <ask> [buyout]` | List an owned relic on the auction house (2-day window, 2% listing fee) |
-| `bid <lot> <amt>` | Place a bid on an active lot with automatic escrow hold & prior-bidder refund |
-| `buyout <lot>` | Purchase an active lot immediately at its buyout price |
-| `cancel <lot>` | Cancel your active listing (only when zero bids exist) |
-| `settle <lot>` | Settle an expired active lot (rejects double-settle & unexpired lots) |
-| `trade <merchant> <give_id> <want_id>` | Open a two-phase swap trade with `merchant_a\|merchant_b\|merchant_c` |
-| `trade buy <merchant> <want_id> <gld>` | Open a two-phase purchase offer for a merchant relic |
-| `trade sell <merchant> <give_id> <gld>` | Open a two-phase sale offer for your relic |
-| `trade lock` | Lock both sides (Phase 1: `Open -> Locked`) |
-| `trade modify <gld>` | Modify player gold offer (resets locks/confirms & bumps revision) |
-| `trade cancel` | Cancel the active trade session |
-| `accept` | Execute two-phase lock -> confirm -> atomic `Trade.execute` & append provenance |
-| `provenance <id>` | View full heirloom lineage chain, deeds, stats, and appraisal |
-| `deed <id> <tag>` | Inscribe a verified deed onto an owned relic (increases provenance value) |
-| `market` | View all auction lots, status, escrow, and daily demand multipliers |
-| `inv` | View player relics, `id-rpg-core` bag capacity/weight, and net worth |
-| `chat` / `say <msg>` | View or post in the `id-social` `Trade` channel (rate limited) |
-| `guild` | View the Heirloom Bazaar Guild roster & merchant profiles |
-| `graph` | Toggle `id.heirloom-bazaar/v1:...` graph triples view |
-| `audit` | Verify ledger conservation, escrow exactness, inventory & provenance invariants |
-| `nextday` | Advance market day, shift slot demand multipliers, and trigger NPC bids/listings |
-| `seed <n>` | Re-initialize deterministically with seed `n` (`n % 1000000`) |
-| `help` / `legend` / `records` / `reset` | Show help, legend, toggle JSON export, or reset current seed |
+| Command                                 | Effect                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `mint <name> <slot>`                    | Mint/import a new heirloom relic (`weapon\|armor\|helm\|ring\|trinket\|tool`)        |
+| `appraise <id>`                         | Show integer basis-point valuation with lineage, owner, deed, and demand multipliers |
+| `list <id> <ask> [buyout]`              | List an owned relic on the auction house (2-day window, 2% listing fee)              |
+| `bid <lot> <amt>`                       | Place a bid on an active lot with automatic escrow hold & prior-bidder refund        |
+| `buyout <lot>`                          | Purchase an active lot immediately at its buyout price                               |
+| `cancel <lot>`                          | Cancel your active listing (only when zero bids exist)                               |
+| `settle <lot>`                          | Settle an expired active lot (rejects double-settle & unexpired lots)                |
+| `trade <merchant> <give_id> <want_id>`  | Open a two-phase swap trade with `merchant_a\|merchant_b\|merchant_c`                |
+| `trade buy <merchant> <want_id> <gld>`  | Open a two-phase purchase offer for a merchant relic                                 |
+| `trade sell <merchant> <give_id> <gld>` | Open a two-phase sale offer for your relic                                           |
+| `trade lock`                            | Lock both sides (Phase 1: `Open -> Locked`)                                          |
+| `trade modify <gld>`                    | Modify player gold offer (resets locks/confirms & bumps revision)                    |
+| `trade cancel`                          | Cancel the active trade session                                                      |
+| `accept`                                | Execute two-phase lock -> confirm -> atomic `Trade.execute` & append provenance      |
+| `provenance <id>`                       | View full heirloom lineage chain, deeds, stats, and appraisal                        |
+| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (increases provenance value)            |
+| `market`                                | View all auction lots, status, escrow, and daily demand multipliers                  |
+| `inv`                                   | View player relics, `id-rpg-core` bag capacity/weight, and net worth                 |
+| `chat` / `say <msg>`                    | View or post in the `id-social` `Trade` channel (rate limited)                       |
+| `guild`                                 | View the Heirloom Bazaar Guild roster & merchant profiles                            |
+| `graph`                                 | Toggle `id.heirloom-bazaar/v1:...` graph triples view                                |
+| `audit`                                 | Verify ledger conservation, escrow exactness, inventory & provenance invariants      |
+| `nextday`                               | Advance market day, shift slot demand multipliers, and trigger NPC bids/listings     |
+| `seed <n>`                              | Re-initialize deterministically with seed `n` (`n % 1000000`)                        |
+| `help` / `legend` / `records` / `reset` | Show help, legend, toggle JSON export, or reset current seed                         |
 
 ## Export & Save Schemas
 

@@ -789,7 +789,7 @@ test("onBatch preflight deduplicates repeated events in a batch before guardBatc
   assert.deepEqual(observedBytes, [event.bytes.length]);
 });
 
-test("the server loads its sync set once per session, not once per range flight", async () => {
+test("the server never lists its sync set to answer range flights", async () => {
   const bound = await importIdKey(new Uint8Array(32).fill(52));
   const keys = await Promise.all(Array.from({ length: 12 }, (_, i) => importIdKey(new Uint8Array(32).fill(150 + i))));
   const clientStore = makeStore();
@@ -825,6 +825,8 @@ test("the server loads its sync set once per session, not once per range flight"
   await client.sync();
   assert.deepEqual(clientStore.canonical(), serverStore.canonical());
   assert.ok(flights > 2, `expected several range flights, got ${flights}`);
-  // Before the cache, every flight but the closing one reloaded it.
-  assert.equal(loads, 1, `expected one sync-set load across ${flights} range flights, got ${loads}`);
+  // Before the cache, every flight but the closing one reloaded it;
+  // with the range index (#29782) the server never lists it at all,
+  // not even to build the index.
+  assert.equal(loads, 0, `expected no sync-set load across ${flights} range flights, got ${loads}`);
 });

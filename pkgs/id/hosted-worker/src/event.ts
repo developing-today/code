@@ -90,7 +90,17 @@ export interface SignedEvent {
 }
 
 const TEXT_ENCODER = new TextEncoder();
-const PAYLOAD_KEYS = ["tag", "document", "removes", "note", "link", "checkpoint", "rotation", "chat", "anchor"] as const;
+const PAYLOAD_KEYS = [
+  "tag",
+  "document",
+  "removes",
+  "note",
+  "link",
+  "checkpoint",
+  "rotation",
+  "chat",
+  "anchor",
+] as const;
 const REQUIRED_EXTENSION_KEYS = ["domain", "kind", "group", "after"] as const;
 const KNOWN_EXTENSION_KEYS: ReadonlySet<string> = new Set([...REQUIRED_EXTENSION_KEYS, ...PAYLOAD_KEYS]);
 
