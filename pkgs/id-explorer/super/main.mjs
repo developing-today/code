@@ -1221,7 +1221,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1861,7 +1861,7 @@ if (HAS_DOM) {
     if(roomClosed||document.hidden)return
     const now=performance.now()
     const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
-    previous=t
+    previous=Math.max(previous,t)
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
     const p=player
