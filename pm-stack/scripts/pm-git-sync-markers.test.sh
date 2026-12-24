@@ -47,6 +47,8 @@ marker1="$(head_of "$clone")"
 out="$(bash "$sync" 2>&1)" || fail "ahead-only exited non-zero: $out"
 [ "$(head_of "$clone")" = "$marker1" ] || fail "ahead-only marker was moved: $out"
 [ -z "$(git -C "$clone" tag -l)" ] || fail "ahead-only wrote a tag"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*1 commit(s) ahead' || fail "ahead-only not named in journal: $out"
+printf '%s\n' "$out" | grep -q 'amd 569' || fail "ahead-only commit not listed: $out"
 
 # 2. Origin moves: the clone is ahead and behind at once. Two empty
 #    markers are kept under tags named for them and main follows origin.
@@ -93,6 +95,8 @@ local_head="$(head_of "$clone")"
 upstream five
 if out="$(bash "$sync" 2>&1)"; then fail "a commit with a change did not refuse: $out"; fi
 printf '%s\n' "$out" | grep -q 'amd 572 changes files or is a merge' || fail "wrong refusal: $out"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*diverged: 2 commit(s)' || fail "divergence not alerted: $out"
+printf '%s\n' "$out" | grep -q 'amd 571' || fail "diverged local commits not all listed: $out"
 [ "$(head_of "$clone")" = "$local_head" ] || fail "main moved despite refusing"
 [ "$(git -C "$clone" tag -l | sort)" = "$tags_before" ] || fail "tagged despite refusing"
 [ "$(cat "$clone/flake.lock")" = lock ] || fail "local change lost"
@@ -149,5 +153,30 @@ late="$(git -C "$clone" for-each-ref --format='%(refname:short)' 'refs/tags/rebu
 [ -n "$late" ] && [ "$(git -C "$clone" log -1 --format=%s "$late")" = "amd 600" ] || fail "commit at the move not kept: $out"
 [ "$(head_of "$clone")" = "$(git -C "$clone" rev-parse origin/main)" ] || fail "main did not follow origin after a commit at the move"
 out="$(bash "$sync" 2>&1)" || fail "run after a commit at the move exited non-zero: $out"
+
+# 8. A detached HEAD (#13126) refuses by name, moves nothing, and the
+#    next run on main is ordinary again.
+git -C "$clone" checkout -q --detach HEAD
+detached_head="$(head_of "$clone")"
+if out="$(bash "$sync" 2>&1)"; then fail "a detached HEAD did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'detached HEAD' || fail "detached HEAD not named: $out"
+[ "$(head_of "$clone")" = "$detached_head" ] || fail "main moved despite a detached HEAD"
+git -C "$clone" checkout -q main
+out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
+printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
+
+# 9. A dirty tree or a clone parked off main stalls deployment the same
+#    way divergence does (#12520): both failures carry the ALERT marker
+#    the journal watch greps for, and neither pulls.
+git -C "$clone" checkout -q main
+echo dirty >>"$clone/tracked.txt"
+if out="$(bash "$sync" 2>&1)"; then fail "a dirty tree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*working tree is dirty' || fail "dirty tree not alerted: $out"
+git -C "$clone" checkout -q -- tracked.txt
+git -C "$clone" checkout -q -b parked
+if out="$(bash "$sync" 2>&1)"; then fail "a clone off main did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q "ALERT (#12520) FAIL .*on branch 'parked', not main" || fail "off-main clone not alerted: $out"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked
 
 echo "pm-git-sync markers suite passed."

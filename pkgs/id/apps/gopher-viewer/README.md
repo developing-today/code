@@ -24,9 +24,19 @@ Multi-platform RFC 1436 Gopher client state machine.
 
 ## Build & Test
 
+`core/App.roc` defines 14 inline `expect` tests.
+
 ```bash
 roc test pkgs/id/apps/gopher-viewer/core/main.roc
 bash pkgs/id/apps/gopher-viewer/program/build.sh
 bash pkgs/id/apps/gopher-viewer/web/build.sh
 bash pkgs/id/apps/gopher-viewer/stdio/build.sh
 ```
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "gopher-viewer"`, `name = "Gopher Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/gopher-viewer"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gopher-viewer-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect", "net.send"]` (`core/App.roc` `wants` returns `"{}"` while idle and emits `net.connect` / `net.send` capability requests during live `dial` fetches)

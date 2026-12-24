@@ -304,7 +304,7 @@ describe("Insert dismissal", () => {
     const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
     const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
     const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
-    expect(alt.value).toBe("cat.png");
+    expect(alt.value).toBe("cat");
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);
@@ -564,4 +564,24 @@ describe("malformed /api/images payloads", () => {
       expect(insertBtn?.disabled).toBe(true);
     });
   }
+
+  it("retries /api/images once on timeout and reports the timeout message", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const { view } = trackedView();
+      openImageBrowser(view, richSchema);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

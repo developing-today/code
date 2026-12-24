@@ -20,6 +20,14 @@ Multi-platform Lynx/w3m-style semantic TUI and sanitized HTML viewer.
 - `validate <css_or_markup>` — Validate semantic markup/CSS and contrast assertions.
 - `quit` — End session.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (web route `/html-viewer`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["http.fetch"]` (note: current `core/App.roc` returns `wants = |_model| "{}"` and does not yet issue runtime `http.fetch` capability requests)
+
 ## Build & Test
 
 ```bash

@@ -29,7 +29,7 @@ cat "$d/matches.json"
 printf 'Open this local file in your browser: %s\n' "$d/stop-board.html"
 ```
 
-The search returns `stop-a`, the exact ID you pass to `--create-favorite`. A name is not an ID: if multiple stops have the same name, choose the matching ID explicitly. A favorite keeps the stop ID and agency timezone, not the feed or a route. You can copy the favorite to another device with the board tool and a compatible local feed. `--output` only creates new files. To refresh a board, give the next file a new name.
+The search returns `stop-a`, the exact ID you pass to `--create-favorite`. A name is not an ID: if multiple stops have the same name, choose the matching ID explicitly. A favorite keeps the stop ID and agency timezone, not the feed or a route. You can copy the favorite to another device with the board tool and a compatible local feed, or query a stop directly without saving a favorite via `gtfs_stop_board [--html] [--output NEW_FILE] [--as-of YYYY-MM-DD] DIR IANA_TZ YYYY-MM-DD STOP_ID`. Flags must appear in that order (`--html`, then `--output`, then `--as-of`) before `--favorite`, `--create-favorite`, or the direct positional arguments; `--find-stop TEXT DIR` writes JSON to stdout and rejects `--html`, `--output`, and `--as-of`. `--output` only creates new files. To refresh a board, give the next file a new name.
 
 ## Read the time and coverage
 

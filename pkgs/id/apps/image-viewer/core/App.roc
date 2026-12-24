@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Image Viewer.
 ##
@@ -99,7 +100,7 @@ update = |model, _pid, raw_ev| {
     match List.first(tokens) {
         Err(_) => model
         Ok(head_bytes) => {
-            cmd = bytes_to_str(lowercase_bytes(strip_leading_slash(head_bytes)))
+            cmd = RocText.text_of(lowercase_bytes(strip_leading_slash(head_bytes)))
             arg0 = token_str_at(tokens, 1)
             arg0_low = lowercase_ascii(arg0)
             if cmd == "" {
@@ -116,7 +117,7 @@ update = |model, _pid, raw_ev| {
                 } else if arg0_low == "reset" or arg0_low == "100" {
                     100
                 } else {
-                    parsed_z = parse_u64_or(arg0, model.zoom_pct)
+                    parsed_z = RocText.digits_u64_or(arg0, 19, model.zoom_pct)
                     if parsed_z < 25 { 25 } else if parsed_z > 800 { 800 } else { parsed_z }
                 }
                 {
@@ -311,8 +312,8 @@ apply_inspect = |model, tokens| {
             set_inspect_err(model, "mime_magic_mismatch")
         } else {
             # 2. Pixel ceiling guard BEFORE decode (w * h > 100_000_000)
-            w = parse_u64_or(w_str, 0)
-            h = parse_u64_or(h_str, 0)
+            w = RocText.digits_u64_or(w_str, 19, 0)
+            h = RocText.digits_u64_or(h_str, 19, 0)
             if w == 0 or h == 0 or exceeds_pixel_ceiling(w, h) {
                 set_inspect_err(model, "pixel_ceiling_exceeded")
             } else {
@@ -420,7 +421,7 @@ compute_blake3_summary = |header_bytes, w, h| {
         (acc * 131 + b.to_u64() + (idx % 251) + 17) % prime
     })
     hex_bytes = gen_hex64(h0, 0, [])
-    bytes_to_str(hex_bytes)
+    RocText.text_of(hex_bytes)
 }
 
 gen_hex64 : U64, U64, List(U8) -> List(U8)
@@ -540,7 +541,7 @@ records = |model| {
         { key: "orientation", value: RocJson.String(model.orientation) },
     ])
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("image-viewer") },
             { key: "title", value: RocJson.String(model.title) },
@@ -559,12 +560,12 @@ records = |model| {
             { key: "inspect_error", value: RocJson.String(model.inspect_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "title", value: RocJson.String(model.title) },
@@ -586,7 +587,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -595,34 +596,34 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            fmt = json_str_or(obj, "format", "")
+            fmt = RocJson.get_string_or(obj, "format", "")
             if ver != 1 or fmt == "" {
                 init(0)
             } else {
                 z_raw = json_u64_or(obj, "zoom_pct", 100)
                 z = if z_raw < 25 { 25 } else if z_raw > 800 { 800 } else { z_raw }
-                mode = json_str_or(obj, "display_mode", "auto")
-                requested = json_str_or(obj, "ladder", "ascii")
+                mode = RocJson.get_string_or(obj, "display_mode", "auto")
+                requested = RocJson.get_string_or(obj, "ladder", "ascii")
                 clamped = mode == "text" and requested != "ascii"
                 {
-                    title: json_str_or(obj, "title", "sample.png"),
+                    title: RocJson.get_string_or(obj, "title", "sample.png"),
                     format: fmt,
-                    declared_mime: json_str_or(obj, "declared_mime", "image/png"),
+                    declared_mime: RocJson.get_string_or(obj, "declared_mime", "image/png"),
                     width: json_u64_or(obj, "width", 1920),
                     height: json_u64_or(obj, "height", 1080),
-                    color_space: json_str_or(obj, "color_space", "sRGB"),
-                    camera: json_str_or(obj, "camera", "ID Synthetic Camera v1"),
-                    orientation: json_str_or(obj, "orientation", "1 (Horizontal)"),
-                    blake3: json_str_or(obj, "blake3", default_blake3),
+                    color_space: RocJson.get_string_or(obj, "color_space", "sRGB"),
+                    camera: RocJson.get_string_or(obj, "camera", "ID Synthetic Camera v1"),
+                    orientation: RocJson.get_string_or(obj, "orientation", "1 (Horizontal)"),
+                    blake3: RocJson.get_string_or(obj, "blake3", default_blake3),
                     zoom_pct: z,
                     pan_x: json_i64_or(obj, "pan_x", 0.I64),
                     pan_y: json_i64_or(obj, "pan_y", 0.I64),
                     ladder: if clamped { "ascii" } else { requested },
                     display_mode: mode,
-                    inspect_ok: json_bool_or(obj, "inspect_ok", Bool.True),
-                    inspect_error: json_str_or(obj, "inspect_error", ""),
+                    inspect_ok: RocJson.get_bool_or(obj, "inspect_ok", Bool.True),
+                    inspect_error: RocJson.get_string_or(obj, "inspect_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { json_str_or(obj, "last_msg", "RESTORED") },
+                    last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { RocJson.get_string_or(obj, "last_msg", "RESTORED") },
                 }
             }
         }
@@ -696,7 +697,7 @@ strip_leading_slash = |bytes| {
 }
 
 token_str_at : List(List(U8)), U64 -> Str
-token_str_at = |tokens, idx| bytes_to_str(List.get(tokens, idx) ?? [])
+token_str_at = |tokens, idx| RocText.text_of(List.get(tokens, idx) ?? [])
 
 join_byte_tokens : List(List(U8)), U8 -> List(U8)
 join_byte_tokens = |tokens, sep| {
@@ -738,39 +739,10 @@ bytes_match_at = |hay, needle, pos, i, nlen| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| {
@@ -803,29 +775,8 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -836,23 +787,8 @@ json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Err(_) => fallback
 }
 
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

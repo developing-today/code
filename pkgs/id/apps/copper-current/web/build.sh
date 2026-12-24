@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # CLI: accepts no positional arguments.
-if (($# != 0)); then printf "usage: %s\n" "$0" >&2; exit 2; fi
+if (($# != 0)); then
+  printf "usage: %s\n" "$0" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -42,3 +45,5 @@ $WASM_TOOLS strip copper-current-web.wasm -o copper-current-web.wasm.stripped
 mv copper-current-web.wasm.stripped copper-current-web.wasm
 $WASM_TOOLS validate copper-current-web.wasm
 echo "Built copper-current-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget copper-current copper-current-web.wasm

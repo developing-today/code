@@ -23,6 +23,7 @@ use crate::ws_connect::{
 
 /// Existing catalog entries as full manifests. The macro generates the
 /// compatibility [`CATALOG`] view from this one source of truth.
+#[collapse_debuginfo(yes)]
 macro_rules! define_provider_registry {
     ($(
         $name:literal => {

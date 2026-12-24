@@ -275,60 +275,59 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() {
+    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() -> anyhow::Result<()> {
         use std::os::unix::fs::symlink;
 
-        let journal = tempfile::tempdir().unwrap();
+        let journal = tempfile::tempdir()?;
         let nested = journal.path().join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        std::fs::write(nested.join("event"), b"ordinary event").unwrap();
+        std::fs::create_dir(&nested)?;
+        std::fs::write(nested.join("event"), b"ordinary event")?;
 
-        let external = tempfile::tempdir().unwrap();
-        std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
-        symlink(external.path(), journal.path().join("outside")).unwrap();
-        symlink(journal.path(), nested.join("ancestor")).unwrap();
+        let external = tempfile::tempdir()?;
+        std::fs::write(external.path().join("large"), [0; 4096])?;
+        symlink(external.path(), journal.path().join("outside"))?;
+        symlink(journal.path(), nested.join("ancestor"))?;
         symlink(
             external.path().join("large"),
             journal.path().join("external-file"),
-        )
-        .unwrap();
+        )?;
 
-        assert_eq!(
-            dir_bytes(journal.path()).unwrap(),
-            b"ordinary event".len() as u64
-        );
+        assert_eq!(dir_bytes(journal.path())?, b"ordinary event".len() as u64);
+        Ok(())
     }
 
     #[test]
-    fn storage_budget_measurement_fails_on_a_missing_directory() {
-        let journal = tempfile::tempdir().unwrap();
+    fn storage_budget_measurement_fails_on_a_missing_directory() -> anyhow::Result<()> {
+        let journal = tempfile::tempdir()?;
         assert!(dir_bytes(&journal.path().join("missing")).is_err());
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn storage_budget_measurement_fails_on_an_unreadable_subtree() {
+    fn storage_budget_measurement_fails_on_an_unreadable_subtree() -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
-        let journal = tempfile::tempdir().unwrap();
+        let journal = tempfile::tempdir()?;
         let locked = journal.path().join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::write(locked.join("event"), b"hidden event").unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::create_dir(&locked)?;
+        std::fs::write(locked.join("event"), b"hidden event")?;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
 
         // Portable seam: a privileged runner (root) can still list a
         // mode-000 directory, so the failure cannot be reproduced
         // there; skip the oracle instead of asserting a lie.
         if std::fs::read_dir(&locked).is_ok() {
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-            return;
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+            return Ok(());
         }
         let measured = dir_bytes(journal.path());
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
         assert!(
             measured.is_err(),
             "an unreadable subtree measured as complete"
         );
+        Ok(())
     }
 
     #[test]
