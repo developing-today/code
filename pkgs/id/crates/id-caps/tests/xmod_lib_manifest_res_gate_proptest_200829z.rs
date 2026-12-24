@@ -11,8 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_caps::library_gate::{GateInputs, GateOutcome, check_import};
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
 use id_caps::library_resolution::{
-    ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome,
-    resolve_import,
+    ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome, resolve_import,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
