@@ -985,4 +985,56 @@ mod tests {
             "error (not-found): no such node"
         );
     }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_navigation_wire_types() {
+        assert!(
+            serde_json::from_str::<WireNode>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireEdge>(
+                r#"{"kind":"references","from":"a","to":"b","created_at":1,"extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireGraph>(
+                r#"{"nodes":[],"edges":[],"hidden":[],"bypass_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireDisputedThread>(
+                r#"{"thread":"t1","object":"o1","extra":"x"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireRequest>(
+                r#"{"op":"neighbors","target":"n1","reveal_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireNodeOut>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireTruncation>(
+                r#"{"bound":"depth","limit":1,"extra":0}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireResponse>(
+                r#"{"result":"error","code":"bad-request","message":"bad","extra":true}"#
+            )
+            .is_err()
+        );
+    }
 }
