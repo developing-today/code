@@ -900,10 +900,12 @@ mod property_tests {
                 GrantState::Expired,
             ];
             let (from, to) = (STATES[from_idx], STATES[to_idx]);
+            // The phase-3-safe subset of the §7 table: activation
+            // (PendingHold -> Active) is withheld until the phase-4
+            // clawback path exists, as `can_transition` documents.
             let table = [
                 (GrantState::Presented, GrantState::Rejected),
                 (GrantState::Presented, GrantState::PendingHold),
-                (GrantState::PendingHold, GrantState::Active),
                 (GrantState::PendingHold, GrantState::Revoked),
                 (GrantState::PendingHold, GrantState::Expired),
                 (GrantState::Active, GrantState::Spent),
