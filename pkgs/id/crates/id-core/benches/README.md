@@ -20,6 +20,13 @@ Each workload runs 64 iterations. The script subtracts a `noop` run,
 which builds the same inputs and runs nothing, so start-up and input
 construction do not count.
 
+## Where it runs
+
+The nightly `id bench` workflow (`.github/workflows/id-bench.yml`) runs
+`--check` as its last step, so a regression turns that night's run red
+without hiding the wall-time report. Dispatch the workflow by hand to
+check a commit sooner.
+
 ## Running it
 
 From `pkgs/id`, inside `nix develop` on Linux (Valgrind is in the dev
