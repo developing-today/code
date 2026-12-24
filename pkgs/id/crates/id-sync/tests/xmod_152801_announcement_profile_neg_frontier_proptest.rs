@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_events::event_store::EventStore;
 use id_core::waiting::WaitingLimits;
+use id_events::event_store::EventStore;
 use id_store::store_traits::SharedEventStore;
 use id_sync::announcement::{
     Announcement, MAX_LIFETIME_SECONDS, MAX_PACKET_BYTES, Occupancy, SignedAnnouncement, Subject,

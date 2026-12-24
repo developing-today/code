@@ -1377,9 +1377,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
         // the grant row carries no account columns, design section
         // 2.3). Its timeout covers the *remaining* window: the
         // refund window is anchored at the original redemption.
-        let remaining_window = original
-            .window_ends_at
-            .saturating_sub(reissue.created_at);
+        let remaining_window = original.window_ends_at.saturating_sub(reissue.created_at);
         PendingTransferSpec {
             id: reissue.pending_transfer_id,
             debit_account_id: grant_pool_account_id,
