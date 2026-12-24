@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MW kind/bug tranche 34 guards (#3860 #19725 #8925 #23208)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_backup_multipart_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restic_snapshot_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_rate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_starvation_guard.py' -v
+          python3 scripts/supabase_backup_multipart_guard.py
+          python3 scripts/restic_snapshot_freshness_guard.py
+          python3 scripts/reserve_burn_rate_guard.py
+          python3 scripts/queue_priority_starvation_guard.py
+          echo LANE-MW-VERIFY-PASS
       - name: lane-LW priority/low tranche 26 guards (#1888 #1890 #3142 #8821)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_book_guard.py' -v
