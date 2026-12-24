@@ -53,8 +53,10 @@ history`, and verifies `hash`; on any failure it falls back to `init(0)`.
 
 ## Manifest and capabilities
 
-In `app.toml`, `nurikabe` declares `route = "/nurikabe"`, `supported =
-["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`,
+In `app.toml`, `nurikabe` declares `primary_genre = "indie"`,
+`genres = ["indie", "strategy"]`, `route = "/nurikabe"` (`mode = "adapter"`),
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "text"`,
 `line_mode = true`, `wasm_bundle = "web/nurikabe-web.wasm"`, `purity = "pure"`,
 and `permissions = []`. `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
 

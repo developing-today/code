@@ -46,3 +46,10 @@ bash apps/futoshiki/stdio/build.sh
 ```
 
 The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `version = "0.1.0"`, `route = "/futoshiki"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (11 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)

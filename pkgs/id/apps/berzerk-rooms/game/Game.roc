@@ -3,6 +3,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # Berzerk Rooms: shoot your way through a run of robot rooms.
 #
@@ -94,17 +95,11 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 on_border : U64 -> Bool
 on_border = |i| {
@@ -171,13 +166,13 @@ Layout : { rng : U64, cells : List(U8) }
 ## Draws posts until every door can be reached from the way in.
 layout_room : U64, U64 -> Layout
 layout_room = |rng, entry| {
-    shell = List.map(indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
+    shell = List.map(RocList.indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
     drawn = List.fold(posts, { rng, cells: shell }, |acc, post| {
         d = sample(acc.rng, 4)
         { rng: d.rng, cells: set_walls(acc.cells, List.map([0, 1, 2], |k| if k == 0 { post } else if k == 1 { step(post, d.index) } else { step(step(post, d.index), d.index) })) }
     })
     way_in = pick(inside, entry)
-    seen = flood(drawn.cells, [way_in], List.map(indices(cell_count), |i| i == way_in))
+    seen = flood(drawn.cells, [way_in], List.map(RocList.indices(cell_count), |i| i == way_in))
     if List.all(inside, |c| List.get(seen, c) ?? Bool.False) { drawn } else { layout_room(drawn.rng, entry) }
 }
 
@@ -291,7 +286,7 @@ next_room = |m, door| {
 Crowd : { robots : List(U64), alive : Bool, shots : List(Shot), kills : U64, score : U64 }
 
 robots_act : Model -> Crowd
-robots_act = |m| List.fold(indices(List.len(m.robots)), { robots: m.robots, alive: m.alive, shots: m.shots, kills: m.kills, score: m.score }, |acc, i| {
+robots_act = |m| List.fold(RocList.indices(List.len(m.robots)), { robots: m.robots, alive: m.alive, shots: m.shots, kills: m.kills, score: m.score }, |acc, i| {
     r = pick(acc.robots, i)
     if r == gone or !(acc.alive) {
         acc
@@ -320,7 +315,7 @@ Flight : { robots : List(U64), alive : Bool, kills : U64, score : U64, kept : Li
 fly : List(U8), U64, Crowd -> Flight
 fly = |cells, player, crowd| List.fold(crowd.shots, { robots: crowd.robots, alive: crowd.alive, kills: crowd.kills, score: crowd.score, kept: [] }, |acc, shot| {
     strides = if shot.own == 1 { 2 } else { 1 }
-    out = List.fold(indices(strides), { shot, live: Bool.True, robots: acc.robots, alive: acc.alive, kills: acc.kills, score: acc.score }, |st, _k| {
+    out = List.fold(RocList.indices(strides), { shot, live: Bool.True, robots: acc.robots, alive: acc.alive, kills: acc.kills, score: acc.score }, |st, _k| {
         if !(st.live) or !(st.alive) {
             st
         } else {
@@ -377,7 +372,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -394,7 +389,7 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square : Model, U64 -> List(U8)
 square = |m, i| {
@@ -413,7 +408,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.join(List.map(RocList.indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 robots_left : Model -> U64
 robots_left = |m| List.len(List.keep_if(m.robots, |r| r != gone))

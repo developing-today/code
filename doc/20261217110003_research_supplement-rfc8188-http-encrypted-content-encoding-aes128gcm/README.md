@@ -29,3 +29,7 @@ RFC 8188 defines the `aes128gcm` HTTP content coding for end-to-end payload encr
 Refs #21513
 Refs #18437
 Refs #20785
+
+## Follow-up
+
+- [CHECKLIST.md](CHECKLIST.md) -- aes128gcm record-size/truncation validation checklist (#27239).

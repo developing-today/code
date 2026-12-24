@@ -9,41 +9,41 @@ Wraps three zero-dependency packages:
 
 ## Controls
 
-| Command | Alias | Turns | Description |
-| --- | --- | --- | --- |
-| `warp <sector>` | `w`, `jump`, `go` | 1 | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons |
-| `buy <good> <qty>` | `b` | 1 | Buy `ore`, `organics` (`food`), or `equipment` (`eq`) |
-| `sell <good> <qty>` | `s` | 1 | Sell cargo aboard at the current port's bid price |
-| `market` | `mkt`, `prices`, `port` | 0 | Show current port prices and best adjacent arbitrage spread |
-| `scan` | `sc` | 0 | Long-range scan of adjacent sectors + `id-star-sector` core hints |
-| `map` | `m` | 0 | Full 12-sector ASCII constellation map and shortcut lane note |
-| `route <sector>` | `r` | 0 | Shortest BFS warp path and total fuel estimate |
-| `refuel [qty]` | `fuel` | 1 | Refill fuel tank (defaults to full tank) |
-| `repair [hp]` | `rep` | 1 | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere) |
-| `upgrade <part>` | `up` | 1 | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit|withdraw <amt>]` | — | 0 | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
-| `callsign <name>` | `nick` | 0 | Change pilot handle (validated by `Identity.validate_handle`) |
-| `say <msg>` | `chat` | 0 | Post to Global subspace comms (`Chat.post`) |
-| `nextday` | `day` | 0 | Advance day, refresh 24 turns, pay savings interest, drift markets |
-| `status` | `st` | 0 | Ship upgrade levels, bank, core replay stats, recent comms & log |
-| `graph` | — | 0 | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples |
-| `legend` | — | 0 | Display map & symbol legend |
-| `help` | `?` | 0 | Display concise command reference |
-| `records` | — | 0 | Toggle JSON records output (`stdio_program` / `view`) |
-| `reset` | — | 0 | Restart fresh voyage on the same seed |
+| Command             | Alias                   | Turns | Description                                                                              |
+| ------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
+| `warp <sector>`     | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
+| `buy <good> <qty>`  | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
+| `sell <good> <qty>` | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
+| `market`            | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
+| `scan`              | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
+| `map`               | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
+| `route <sector>`    | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
+| `refuel [qty]`      | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
+| `repair [hp]`       | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
+| `upgrade <part>`    | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
+| `bank [deposit \| withdraw <amt>]` | — | 0 | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
+| `callsign <name>`   | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
+| `say <msg>`         | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
+| `nextday`           | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
+| `status`            | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
+| `graph`             | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
+| `legend`            | —                       | 0     | Display map & symbol legend                                                              |
+| `help`              | `?`                     | 0     | Display concise command reference                                                        |
+| `records`           | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
+| `reset`             | —                       | 0     | Restart fresh voyage on the same seed                                                    |
 
 ## Sector Map Legend
 
-| Symbol | Sector Type | Notes |
-| --- | --- | --- |
-| `@` | Ship location | Current sector marker on `map` |
-| `H` | Sol Hub (`S1`) | Core starport (`Sector.Port.Hub`), safe launch zone |
-| `M` | Ceres Mine (`S2`) | Core mining port (`Sector.Port.Mine`), cheap ore |
-| `G` | Eden Garden (`S3`) | Core agri port (`Sector.Port.Garden`), cheap organics |
-| `D` | Terra Stardock (`S4`) | Discount ship upgrades (`200 * level`) and repairs (`2 CR/HP`) |
-| `$` | Frontier Trade Port | `S5` Valkyrie, `S7` Ironclad, `S8` Verdant, `S10` Orion |
-| `*` | Asteroid Belt | `S6` Kestrel Drift, `S11` Redline Belt (hazard + ore + salvage beacon) |
-| `!` | Rival Patrol Zone | `S9` Saffron Nebula, `S12` Apex Terminus (skirmish risk + high beacon bounty) |
+| Symbol | Sector Type           | Notes                                                                         |
+| ------ | --------------------- | ----------------------------------------------------------------------------- |
+| `@`    | Ship location         | Current sector marker on `map`                                                |
+| `H`    | Sol Hub (`S1`)        | Core starport (`Sector.Port.Hub`), safe launch zone                           |
+| `M`    | Ceres Mine (`S2`)     | Core mining port (`Sector.Port.Mine`), cheap ore                              |
+| `G`    | Eden Garden (`S3`)    | Core agri port (`Sector.Port.Garden`), cheap organics                         |
+| `D`    | Terra Stardock (`S4`) | Discount ship upgrades (`200 * level`) and repairs (`2 CR/HP`)                |
+| `$`    | Frontier Trade Port   | `S5` Valkyrie, `S7` Ironclad, `S8` Verdant, `S10` Orion                       |
+| `*`    | Asteroid Belt         | `S6` Kestrel Drift, `S11` Redline Belt (hazard + ore + salvage beacon)        |
+| `!`    | Rival Patrol Zone     | `S9` Saffron Nebula, `S12` Apex Terminus (skirmish risk + high beacon bounty) |
 
 Every non-zero seed deterministically adds a rim shortcut lane, adjusts hazard/beacon rolls, and drifts daily market quotes while keeping all 12 sectors connected and strictly enforcing `sell < buy` at every port.
 
@@ -60,15 +60,18 @@ Ranks: `Deckhand` (`<1000`), `Courier` (`>=1000`), `Free Trader` (`>=2500`), `Sy
 
 All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require zero host clocks, RNG, or network calls. Declared in `app.toml`:
 
-- `id`: `"star-sector-bbs"`, `route`: `"/star-sector-bbs"`, `mode`: `"adapter"`
-- `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/star-sector-bbs-web.wasm"`
-- `purity`: `"pure"`, `permissions`: `["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
-- Supported surfaces: `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- `[app]`: `id = "star-sector-bbs"`, `name = "Star Sector BBS"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "economy", "strategy"]`
+- `[program]` & `[interfaces.web]`: `kind = "roc-world"`, `source = "program/"`, `mode = "adapter"`, `route = "/star-sector-bbs"`
+- Surface & bundle: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`
+- Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Supported platforms (8): `roc-world` (`program/main.roc`; no `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`; no `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
 ## Export Schemas
 
 ### `records` JSON
+
 Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_program`:
+
 - `app_result`: `{ "app_id": "star-sector-bbs", "result_kind": "score", "players": ["p1"], "score": <net_worth>, "outcome": <phase>, "summary": <str> }`
 - `conserved`: boolean from `Currency.conserved(bank)`
 - `market`: current sector quotes (`sector`, `name`, `fuel_price`, `ore`/`organics`/`equipment` `{ buy, sell }`)
@@ -76,12 +79,14 @@ Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_
 - `graph_records`: array of `id.star-sector-bbs/v1:...` triples (trade history retains up to `max_trade_history = 24` entries; ship log retains `max_log_entries = 8` entries)
 
 ### Graph Triples (`graph` view)
+
 - `id.star-sector-bbs/v1:sector:<id>|kind=<kind>|name=<name>`
 - `id.star-sector-bbs/v1:port:<id>|fuel=<p>|ore=<b>/<s>|org=<b>/<s>|eq=<b>/<s>`
 - `id.star-sector-bbs/v1:route:<a>-<b>|fuel=<cost>`
 - `id.star-sector-bbs/v1:trade:<n>|day=<d>|s=<id>|<buy|sell>=<qty>x<good>|total=<cr>`
 
 ### Canonical Snapshot (`SS1:...`)
+
 - Format: `SS1:<seed>:<pct_encoded_cmd1>;<pct_encoded_cmd2>;...`
 - Only accepted state-changing commands are stored; `;`, `%`, `\n`, and `\r` are percent-encoded.
 - `restore` validates the `SS1:` prefix, canonical 1–6 digit decimal `seed` (`< 1000000`), percent-escapes, and canonical replay equality (`snapshot(replayed) == s`), falling back to `init(0)` on any malformed input.

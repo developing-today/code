@@ -92,6 +92,13 @@ fn now_ms() -> i64 {
 /// transaction. Returns how many definitions the host now holds.
 pub fn pull_namespaces(store: &LocalStore, primary: &dyn Pipeline) -> Result<usize, SweepError> {
     let definitions = central::namespaces(primary, REGISTRY_ID)?;
+    for definition in &definitions {
+        if definition.registry_id != REGISTRY_ID {
+            return Err(SweepError::Central(CentralError::Malformed(
+                "foreign_registry_id",
+            )));
+        }
+    }
     let tx = store.connection.unchecked_transaction().map_err(sql)?;
     tx.execute("DELETE FROM kv_namespace_cache", [])
         .map_err(sql)?;
@@ -164,8 +171,8 @@ pub fn lookup(store: &LocalStore, namespace: &str) -> Result<Lookup, KvError> {
         .query_row(
             "SELECT registry_id, scope_kind, shared_scope_id, core_binding, global_flag,
                     blob_threshold, policy_epoch, blob_jurisdiction, blob_tier
-             FROM kv_namespace_cache WHERE namespace = ?1",
-            params![namespace],
+             FROM kv_namespace_cache WHERE namespace = ?1 AND registry_id = ?2",
+            params![namespace, REGISTRY_ID],
             |row| {
                 let kind: String = row.get(1)?;
                 let shared: Option<String> = row.get(2)?;
@@ -1181,5 +1188,31 @@ mod tests {
         assert_eq!(reference.bytes_len, value.len() as u64);
         assert_eq!(reference.digest, blake3::hash(&value).to_hex().as_str());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lookup_refuses_foreign_registry_cache_rows() {
+        let primary = primary();
+        let store = LocalStore::in_memory().unwrap();
+        pull_namespaces(&store, &primary).unwrap();
+        assert!(matches!(
+            lookup(&store, "status").unwrap(),
+            Lookup::Known(_)
+        ));
+
+        // A tampered or foreign-registry row in the local cache must never
+        // resolve under REGISTRY_ID.
+        store
+            .connection
+            .execute(
+                "UPDATE kv_namespace_cache SET registry_id = 'foreign-registry' WHERE namespace = 'status'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(lookup(&store, "status").unwrap(), Lookup::Unknown);
+        assert_eq!(
+            require_known(&store, "status").unwrap_err().code(),
+            "unknown_namespace"
+        );
     }
 }

@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Tape
 import lib.RocText
+import lib.RocList
 
 # Lemming Rescue: assign a few skills to a march of lemmings and save the
 # quota before time runs out.
@@ -117,9 +118,6 @@ levels = [
 
 hatches : List(U64)
 hatches = [61, 21, 41]
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 level_of : Model -> U64
 level_of = |m| m.seed % 3
@@ -273,7 +271,7 @@ step = |c, k| {
 tick : Model -> Model
 tick = |m| {
     beats = m.beats + 1
-    moved = List.fold(indices(List.len(m.lems)), { grid: m.grid, lems: m.lems, saved: m.saved, lost: m.lost }, |c, k| step(c, k))
+    moved = List.fold(RocList.indices(List.len(m.lems)), { grid: m.grid, lems: m.lems, saved: m.saved, lost: m.lost }, |c, k| step(c, k))
     fresh = { at: hatch(m), right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }
     lems = if List.len(moved.lems) < total and beats % 4 == 1 { List.append(moved.lems, fresh) } else { moved.lems }
     after = { ..m, beats: beats, grid: moved.grid, lems: lems, saved: moved.saved, lost: moved.lost, path: "${m.path}." }
@@ -285,12 +283,12 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 ## Picks the next (d) or previous (a) lemming still on the field.
 select : Model, Str -> Model
 select = |m, key| {
-    live = List.keep_if(indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
+    live = List.keep_if(RocList.indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
     found = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
     match found {
         Ok(i) => { ..m, sel: i }
@@ -381,7 +379,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.map(RocList.indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 out : Model -> U64
 out = |m| List.len(List.keep_if(m.lems, active))
@@ -467,7 +465,7 @@ expect {
 expect play(init(2), "x.....").lems == [{ at: 45, right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }, { at: 41, right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }]
 expect {
     built = play(init(2), "x.....u....")
-    List.map(indices(4), |i| cell(built.grid, 66 + i)) == [brick, brick, brick, brick] and (lem_at(built.lems, 0)).at == 49 and built.skills == [2, 1, 2, 2]
+    List.map(RocList.indices(4), |i| cell(built.grid, 66 + i)) == [brick, brick, brick, brick] and (lem_at(built.lems, 0)).at == 49 and built.skills == [2, 1, 2, 2]
 }
 expect play(init(2), "x.gg").skills == [2, 2, 1, 2] and play(init(2), "x.gg").path == "x.g" and play(init(2), "x.ff").skills == [2, 2, 2, 1] and play(init(2), "x.ff").path == "x.f"
 expect {

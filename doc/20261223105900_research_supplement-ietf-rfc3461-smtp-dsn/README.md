@@ -6,7 +6,7 @@
 
 ## 1. Purpose and Capability Advertisement
 
-Traditional SMTP bounce handling leaves the sender with no control over *when* notifications are sent, *how much* of the original message is returned, or how to correlate an asynchronous bounce back to an original envelope recipient after forwarding/aliasing.
+Traditional SMTP bounce handling leaves the sender with no control over _when_ notifications are sent, _how much_ of the original message is returned, or how to correlate an asynchronous bounce back to an original envelope recipient after forwarding/aliasing.
 
 RFC 3461 defines the `DSN` ESMTP extension (advertised as `250-DSN` in `EHLO`) adding four envelope parameters split across `MAIL FROM` and `RCPT TO`:
 
@@ -15,12 +15,12 @@ RFC 3461 defines the `DSN` ESMTP extension (advertised as `250-DSN` in `EHLO`) a
 
 ## 2. Parameter Semantics
 
-| Command | Parameter | Values / Syntax | Semantics |
-| --- | --- | --- | --- |
-| `MAIL FROM` | `RET` | `FULL` or `HDRS` | Requests whether a failed-delivery DSN returns the full message or headers only |
-| `MAIL FROM` | `ENVID` | `<xtext>` (<= 100 chars) | Opaque envelope correlation ID echoed back in the DSN's `Original-Envelope-Id` field |
-| `RCPT TO` | `NOTIFY` | `NEVER`, or comma-list of `SUCCESS`, `FAILURE`, `DELAY` | Controls which delivery outcomes trigger a DSN (`NEVER` suppresses all DSNs, including bounces) |
-| `RCPT TO` | `ORCPT` | `rfc822;<xtext>` | Preserves the original recipient address before alias/forwarding expansion so senders can match bounces |
+| Command     | Parameter | Values / Syntax                                         | Semantics                                                                                               |
+| ----------- | --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `MAIL FROM` | `RET`     | `FULL` or `HDRS`                                        | Requests whether a failed-delivery DSN returns the full message or headers only                         |
+| `MAIL FROM` | `ENVID`   | `<xtext>` (<= 100 chars)                                | Opaque envelope correlation ID echoed back in the DSN's `Original-Envelope-Id` field                    |
+| `RCPT TO`   | `NOTIFY`  | `NEVER`, or comma-list of `SUCCESS`, `FAILURE`, `DELAY` | Controls which delivery outcomes trigger a DSN (`NEVER` suppresses all DSNs, including bounces)         |
+| `RCPT TO`   | `ORCPT`   | `rfc822;<xtext>`                                        | Preserves the original recipient address before alias/forwarding expansion so senders can match bounces |
 
 Notes on `xtext` encoding: printable ASCII characters excluding `+`, `=`, and space; all other octets are hex-encoded as `+<HEX><HEX>` (e.g., `+2B` for `+`).
 

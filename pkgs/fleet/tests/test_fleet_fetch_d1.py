@@ -48,7 +48,7 @@ class FleetFetchD1Test(unittest.TestCase):
                     json.dumps(reply).encode()
                 )
                 if reply.get("results") == [execute, close]:
-                    fetch.write_sql(["SELECT 1"])
+                    self.assertEqual(fetch.write_sql(["SELECT 1"]), [{}])
                 else:
                     with self.assertRaises(RuntimeError):
                         fetch.write_sql(["SELECT 1"])
@@ -103,12 +103,47 @@ class FleetFetchD1Test(unittest.TestCase):
             ("push", "2026-12-23T08:01:00.000Z", "webhook", 1),
         )
 
+    def test_refresh_event_distinguishes_current_stale_and_failed_watermarks(self):
+        started = "2026-12-24T02:03:00.123456+00:00"
+        for reply, current in (
+            ({"rows": [[{"type": "text", "value": started}]]}, True),
+            ({"rows": [[{"type": "text", "value": "later"}]]}, False),
+            ({"rows": []}, False),
+            (RuntimeError("write failed"), False),
+        ):
+            final = reply if isinstance(reply, Exception) else [{}, reply]
+            with (
+                self.subTest(reply=reply),
+                patch.object(fetch, "REPOS", ["repo"]),
+                patch.object(fetch, "now_iso", return_value=started),
+                patch.object(fetch, "fetch_repo", return_value=(SNAP, [])),
+                patch.object(fetch, "write_sql", side_effect=[None, final]) as write,
+                patch.object(fetch, "turso_events_append") as emit,
+                patch.dict(fetch.os.environ, {"INVOCATION_ID": "fixture"}),
+                patch.object(fetch.os, "makedirs"),
+                patch("builtins.open"),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(fetch.main([]), 0 if current else 1)
+                self.assertIn("SELECT updated_at", write.call_args.args[0][1])
+                detail = emit.call_args.args[1]
+                self.assertIs(detail["watermark_current"], current)
+                self.assertTrue(detail["systemd_invocation"])
+
     def test_failed_persistence_does_not_claim_success_in_watermark(self):
         output = io.StringIO()
         with (
             patch.object(fetch, "REPOS", ["unwritten"]),
             patch.object(fetch, "fetch_repo", return_value=(SNAP, [])),
-            patch.object(fetch, "write_sql", side_effect=[RuntimeError(), None]) as sql,
+            patch.object(fetch, "now_iso", return_value="now"),
+            patch.object(
+                fetch,
+                "write_sql",
+                side_effect=[
+                    RuntimeError(),
+                    [{}, {"rows": [[{"type": "text", "value": "now"}]]}],
+                ],
+            ) as sql,
             patch.object(fetch, "turso_events_append"),
             patch.object(fetch.os, "makedirs"),
             patch("builtins.open"),

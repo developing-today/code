@@ -21,6 +21,7 @@
 ## 2. `7.3` -> `7.4` -> `8.0` Scale & Efficiency Trajectory
 
 Per Apple's `FoundationDB Release 8.0 Planning` and `7.4` engineering notes ([FoundationDB Release 8.0 Planning](https://github.com/apple/foundationdb/wiki/FoundationDB-Release-8.0-Planning); [Disk I/O Simulation / Backup V2 Note](https://medium.com/@jingyuzhou/one-little-secret-of-how-foundationdb-simulates-disk-i-o-failures-26b2436702c0)):
+
 - **Storage Engines (`Redwood` & `Sharded RocksDB`)**: Production clusters move beyond legacy SQLite to **Redwood** (prefix-compressed copy-on-write B-tree) and **Sharded RocksDB** (validated in `7.3` via Testing Storage Server / TSS, targeted production-ready in `8.0`), unlocking **Physical Shard Move**—copying raw SST files over gRPC between storage servers instead of range read/write replays, eliminating extra compactions.
 - **Backup V2 (`7.4`+) & Bulk Loading**: Dedicated backup workers pull mutations directly from `tlogs` to blob storage rather than writing backup mutations back through the transaction system (designed to double `tlog` write throughput and dramatically accelerate restores), paired with gRPC-based **Bulk Loading** bypassing the transaction pipeline.
 - **Version Vectors**: Eliminates all-to-all commit-message broadcasts from commit proxies to `tlogs`, targeting lower tail latency and higher transaction-system scalability.

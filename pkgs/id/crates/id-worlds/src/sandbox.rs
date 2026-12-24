@@ -1,14 +1,28 @@
 //! Minimal, capability-free Wasm runner for world state transitions.
 //!
-//! The guest ABI follows the Roc/Zig adapter: `plaza_init(i64) -> i32`,
-//! `plaza_update(i32, i32, i32, i32) -> i32` (model, participant, event),
-//! `plaza_records(i32) -> i32`, `plaza_view(i32) -> i32`,
-//! `plaza_out_len() -> i32`, plus `memory`, `plaza_alloc(i32) -> i32`, and
-//! `plaza_free(i32, i32)`. Each world owns one persistent Wasmtime instance;
-//! the model pointer stays inside its guest linear memory.
-//! The guest receives no imports: no WASI, filesystem, sockets, clocks, or
-//! random source. This byte ABI is deliberately separate from Roc's internal
-//! ABI; a versioned Roc platform adapter must compile to this boundary.
+//! The guest ABI follows `examples/roc-world/ABI.md` (Plaza ABI v1, 16
+//! allowlisted `plaza_*` exports plus linear `memory`):
+//! - Required core exports: `memory`, `plaza_alloc(i32) -> i32`,
+//!   `plaza_free(i32, i32)`, `plaza_init(i64) -> i32`,
+//!   `plaza_update(i32, i32, i32, i32) -> i32` (model, participant, ptr, len),
+//!   `plaza_view(i32) -> i32`, and `plaza_out_len() -> i32`.
+//! - Optional version/profile getters (validated before `plaza_init`):
+//!   `plaza_abi_version() -> i32` (must return `1` when present; absent is
+//!   admitted as legacy v1) and the paired `plaza_compiler_dialect_version()
+//!   -> i32` + `plaza_state_codec_version() -> i32` getters (both or neither;
+//!   both must return `1`).
+//! - Optional projections and persistence: `plaza_layout(i32, i64, i64) ->
+//!   i32` (falls back to `plaza_view`), `plaza_records(i32) -> i32`,
+//!   `plaza_wants(i32) -> i32` (omitted by `platform-pure.roc`), paired
+//!   `plaza_snapshot(i32) -> i32` + `plaza_restore(i32, i32) -> i32` (both or
+//!   neither), and crash diagnostics `plaza_error_ptr() -> i32` +
+//!   `plaza_error_len() -> i32` (up to 4096 bytes).
+//!
+//! Each world owns one persistent Wasmtime instance; the model pointer stays
+//! inside its guest linear memory. The guest receives no imports: no WASI,
+//! filesystem, sockets, clocks, or random source. This byte ABI is
+//! deliberately separate from Roc's internal ABI; a versioned Roc platform
+//! adapter must compile to this boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -1050,7 +1064,12 @@ impl Sandbox {
             poisoned: false,
         };
         if has_init_permit {
-            world.settle(GuestCall::Init);
+            if initialize || init_fuel > 0 {
+                world.settle(GuestCall::Init);
+            } else if let Some(permit) = lock_turn(&world.active_permit).take() {
+                // No start or ABI code ran, so there is no call to count.
+                permit.settle(0);
+            }
         }
         Ok(world)
     }
@@ -1569,6 +1588,10 @@ impl WorldInstance {
             );
             // Held where the call's quantum boundaries can yield it.
             *lock_turn(&instance.active_permit) = Some(permit);
+            // The engine ticks while this store is idle or waiting for admission.
+            // A stale deadline would yield the fresh permit at guest entry and
+            // classify even a tiny update as a long call before it ran.
+            instance.store.set_epoch_deadline(1);
             call(instance)
         };
         let result = if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
@@ -3419,6 +3442,38 @@ mod tests {
         assert_eq!(snapshot.keys["spinner"].settled_fuel, SPIN_FUEL);
         assert_eq!(snapshot.keys["spinner"].admitted, 1);
         assert_eq!(snapshot.keys["victim"].admitted, 1);
+    }
+
+    #[test]
+    fn idle_epochs_do_not_consume_the_next_guest_turn() {
+        // Drive epochs manually so no wall-clock tick can land inside ECHO.
+        let mut config = Config::new();
+        config.consume_fuel(true).epoch_interruption(true);
+        let engine = Engine::new(&config).unwrap();
+        let runner = Sandbox {
+            module: Module::new(&engine, wat::parse_str(ECHO).unwrap()).unwrap(),
+            engine,
+            pooled_pre: None,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::LegacyV1,
+        };
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(1));
+        let mut world = runner.instantiate(1).unwrap();
+        world.set_charge_key("idle".to_owned());
+        world.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        runner.engine.increment_epoch();
+        world.update(7, b"light").unwrap();
+        runner.engine.increment_epoch();
+        assert_eq!(world.view().unwrap(), b"hello");
+
+        let snapshot = budget.snapshot();
+        let key = &snapshot.keys["idle"];
+        assert_eq!(key.admitted, 2);
+        assert_eq!(key.turn_checks, 0, "{snapshot:?}");
+        assert!(!key.long_call, "{snapshot:?}");
+        assert!(key.settled_fuel > 0);
+        assert_eq!(snapshot.in_flight, 0);
     }
 
     #[test]

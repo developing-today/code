@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import kit.Record
+import lib.RocList
 
 # Gravity Gunner: an orbital shooter with no direct steering.
 #
@@ -74,9 +75,6 @@ none = { ring: 0, sector: 0 }
 missing : U64
 missing = 99
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 ## ---- orbits --------------------------------------------------------------------
 
 ## Sectors a ring moves per beat: the inner ring is the fastest.
@@ -104,7 +102,7 @@ crosses = |mover_before, mover_after, piece_before, piece_after|
     mover_after.ring == piece_after.ring and (mover_after.sector == piece_after.sector or (mover_before.sector == piece_after.sector and piece_before.sector == mover_after.sector))
 
 index_where : List(Spot), (Spot -> Bool) -> U64
-index_where = |spots, wanted| List.fold(indices(List.len(spots)), missing, |found, i| {
+index_where = |spots, wanted| List.fold(RocList.indices(List.len(spots)), missing, |found, i| {
     spot = List.get(spots, i) ?? none
     if found == missing and wanted(spot) { i } else { found }
 })
@@ -118,10 +116,7 @@ drop_at = |spots, i| List.concat(List.take_first(spots, i), List.drop_first(spot
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 Field : { satellites : List(Spot), debris : List(Spot) }
 
@@ -129,12 +124,12 @@ Field : { satellites : List(Spot), debris : List(Spot) }
 ## the sky from the ship's start; the level uses the first one, two or three.
 field_for : U64 -> Field
 field_for = |seed| {
-    placed = List.fold(indices(target_count), { rng: seed + 1, spots: [] }, |acc, _i| {
+    placed = List.fold(RocList.indices(target_count), { rng: seed + 1, spots: [] }, |acc, _i| {
         ring = sample(acc.rng, 3)
         sector = sample(ring.rng, sectors)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: sector.index }) }
     })
-    scattered = List.fold(indices(3), { rng: placed.rng, spots: [] }, |acc, _i| {
+    scattered = List.fold(RocList.indices(3), { rng: placed.rng, spots: [] }, |acc, _i| {
         ring = sample(acc.rng, 3)
         sector = sample(ring.rng, 12)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: 6 + sector.index }) }
@@ -160,7 +155,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 settle : Model -> Model
 settle = |m|
@@ -203,7 +198,7 @@ substep = |m, step| {
 
 tick : Model -> Model
 tick = |m| {
-    stepped = List.fold(indices(4), { ..m, beats: m.beats + 1, path: "${m.path}." }, |acc, step| substep(acc, step))
+    stepped = List.fold(RocList.indices(4), { ..m, beats: m.beats + 1, path: "${m.path}." }, |acc, step| substep(acc, step))
     spent = stepped.shot.ring != 0 and stepped.life <= 1
     aged = if stepped.shot.ring == 0 { stepped } else if spent { { ..stepped, shot: none, life: 0 } } else { { ..stepped, life: stepped.life - 1 } }
     settle(aged)
@@ -278,7 +273,7 @@ mark = |m, spot|
 
 orbit_line : Model, U64 -> Str
 orbit_line = |m, ring| {
-    marks = Str.join_with(List.map(indices(sectors), |s| mark(m, { ring, sector: s })), "")
+    marks = Str.join_with(List.map(RocList.indices(sectors), |s| mark(m, { ring, sector: s })), "")
     "Ring ${ring.to_str()} (${pace(ring).to_str()}/beat) ${marks}"
 }
 
@@ -336,7 +331,7 @@ expect {
     List.first(sky.satellites) == Ok({ ring: 1, sector: 17 }) and List.len(sky.satellites) == 6 and sky.debris == [{ ring: 3, sector: 14 }, { ring: 3, sector: 8 }, { ring: 2, sector: 7 }]
 }
 expect List.len(init(0).debris) == 2 and List.len(start(0, 1).debris) == 1 and List.len(start(0, 3).debris) == 3
-expect List.all(indices(seed_count), |s| List.all(field_for(s).debris, |d| d.sector >= 6 and d.sector < 18 and d.ring >= 1 and d.ring <= 3))
+expect List.all(RocList.indices(seed_count), |s| List.all(field_for(s).debris, |d| d.sector >= 6 and d.sector < 18 and d.ring >= 1 and d.ring <= 3))
 expect play(init(0), "....").beats == 0 and play(init(0), "....").path == ""
 expect {
     early = play(init(0), "w...")

@@ -1,3 +1,4 @@
+import {accountSuffix} from "./identity.mjs";
 // A guest's game name is local. A signed-in player can explicitly publish
 // a profile. Never copy an old local alias into the public record on sign-in.
 import {colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,shortID,trueColor,validHue,validName} from "./identity.mjs";
@@ -48,12 +49,14 @@ export function identity(host,id) {
       icon.className="id-swatch";
       drawAvatar(icon,profileKey,avatar,color,policy.palette);
       badge.style.color="inherit";
-      badge.replaceChildren(icon," "+entry.name+" · #"+profileKey.slice(-8));
+      badge.replaceChildren(icon," "+entry.name+accountSuffix(profileKey));
     }else{
       badge.style.color=colorCSS(color,policy.palette);
-      badge.textContent="✦ "+entry.name+(account?" · #"+profileKey.slice(-8):" · Local");
+      badge.textContent="✦ "+entry.name+(account?accountSuffix(profileKey):" · Local");
     }
   }
+  window.addEventListener("id-account-ids",paint);
+  window.addEventListener("id-streamer-mode",paint);
   function show(){
     alias.value=entry.name;
     while(tone.options.length>7)tone.remove(7);
@@ -70,7 +73,7 @@ export function identity(host,id) {
       : Number.isInteger(candidate?.code)?candidate.code:Math.floor(Math.random()*0x1000000);
     entry={name:defaultAlias(code),hue:null,code};
     if(row){
-      entry.name=row.alias||entry.name;
+      entry.name=people.resolveDisplayIdentity(row,{appId:"player"}).name||entry.name;
       entry.hue=row.hue;
     }else if(candidate&&validName(candidate.name)){
       entry.name=candidate.name;
@@ -78,7 +81,7 @@ export function identity(host,id) {
     }
     if(!account||row)write(profileKey,entry);
     show();
-    who.textContent=account?"Launchpad ID · "+shortID(account):"Guest on this device";
+    who.textContent=account?"Launchpad account":"Guest on this device";
     previous=read(profileKey+"/"+id);
     latest.textContent=typeof previous?.summary==="string"?"Last result here · "+previous.summary:"";
     save.textContent=account&&remote()?"Save public profile":"Apply";
@@ -151,7 +154,7 @@ export function identity(host,id) {
   });
   window.addEventListener("id-color-policy",paint);
   window.addEventListener("storage",e=>{
-    if(e.key===policyKey)paint();
+    if(e.key===policyKey || e.key==="id.showAccountIds" || e.key==="id.streamerMode")paint();
     if(e.key===storageKey+profileKey && profileKey==="guest" && e.newValue) {
       const value=read(profileKey);
       if(value&&validName(value.name)){entry=value;show();}

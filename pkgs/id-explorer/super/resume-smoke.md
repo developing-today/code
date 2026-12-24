@@ -8,6 +8,7 @@ From pkgs/id-explorer run `node super/resume-smoke.mjs`. Use Playwright Chromium
 4. Reopen the warning and choose **Return online**. Check the approved position, cleared recovery flag, empty pending tail, original guest ID and restored deck. The next deliberate shuffle must produce the first accepted shared revision.
 
 The test saves screenshots named super-resume-offline.png, super-resume-warning.png, super-resume-local-deck.png and super-resume-confirmed.png under target/fleet-output. A failure saves the last HUD and screen where available. This test neither evaluates account-switch behavior nor measures production latency.
+
 ## Script contract (`resume-smoke.mjs`)
 
 - **CLI & environment**: Rejects any positional arguments (`process.argv.length !== 2` throws `Error('Usage: node super/resume-smoke.mjs')`). Honors `process.env.CHROME_BIN` to select Chromium.

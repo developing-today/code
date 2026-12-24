@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Marble Roll: tilt a marble down a seeded course to the goal.
 #
@@ -83,17 +84,11 @@ track = 5
 open_edge : U64
 open_edge = 6
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
@@ -174,7 +169,7 @@ cell_of = |cells, i| List.get(cells, i) ?? missing
 find_gap : List(U64), List(U64), List(U64) -> List(U64)
 find_gap = |cells, kind, height| {
     n = List.len(cells)
-    tries = List.keep_if(indices(2 * n / 3), |i| i >= n / 3)
+    tries = List.keep_if(RocList.indices(2 * n / 3), |i| i >= n / 3)
     fits = List.keep_if(tries, |i| {
         a = cell_of(cells, i)
         b = cell_of(cells, i + 1)
@@ -315,7 +310,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Floor shows its height, # a rim, C a checkpoint, G the goal, = the moving
 ## platform and O the marble. Rows are skewed for an isometric look.
@@ -332,9 +327,9 @@ glyph = |m, c| {
 }
 
 course : Model -> Str
-course = |m| Str.join_with(List.map(indices(rows), |y| {
+course = |m| Str.join_with(List.map(RocList.indices(rows), |y| {
     lead = Str.join_with(List.repeat(" ", rows - 1 - y), "")
-    "${lead}${Str.join_with(List.map(indices(columns), |x| glyph(m, y * columns + x)), "")}"
+    "${lead}${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")}"
 }), "\n")
 
 tilt_name : Model -> Str
@@ -391,7 +386,7 @@ restore = |text| Tape.replay(text, "MR1", { seeds: seed_count, levels: 3, budget
 ## ---- tests -------------------------------------------------------------------
 
 of_kind : Model, U64 -> List(U64)
-of_kind = |m, code| List.keep_if(indices(columns * rows), |c| kind_at(m, c) == code)
+of_kind = |m, code| List.keep_if(RocList.indices(columns * rows), |c| kind_at(m, c) == code)
 
 ## Seed 0 on Normal, timed across the platform.
 route_zero : Str

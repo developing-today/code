@@ -29,11 +29,11 @@ and all counts and totals fit `U64`.
   Reversed or wholly disjoint intervals count zero; the denominator for a
   probability remains the distribution's original `total`.
 - `DiceSum.count_at_least(dist, target)` and `DiceSum.count_at_most(dist,
-  target)` query inclusive upper and lower tail counts via `count_between`.
+target)` query inclusive upper and lower tail counts via `count_between`.
 - `DiceSum.mode_count(dist)` returns the highest outcome multiplicity (mode
   frequency) in the distribution.
 - `DiceSum.modal_sums(dist)` returns `ModalSums := { ways_per_sum : U64, sums :
-  List(U64) }` with all equally likely most-common sums in ascending order.
+List(U64) }` with all equally likely most-common sums in ascending order.
   `ways_per_sum` counts each returned sum separately: 2d6 has mode 7 with six
   outcomes; 1d6 ties across all six sums with one outcome each.
 - `DiceSum.sum_at_rank(dist, rank)` maps a zero-based rank in the sorted
@@ -52,14 +52,14 @@ NoWeight, Outside]` (`InvalidCount` for empty or >128 weights, `WeightOverflow`
 on `U64` overflow, `NoWeight` when total is zero).
 
 - `WeightedTable.lookup_ticket(table, ticket)` resolves a single ticket in `[0,
-  table.total)` directly against a pre-validated `Table`, returning
+table.total)` directly against a pre-validated `Table`, returning
   `Failure.Outside` for out-of-range values instead of wrapping.
 - `WeightedTable.select(weights, ticket)` validates `weights` with `layout` and
   resolves a single ticket via `lookup_ticket`.
 - `WeightedTable.select_many(weights, tickets)` resolves up to 128 tickets
   against one validated layout, retaining order and repeated tickets, returning
   `Try(List(Try(U64, Failure)), BatchFailure)` with `BatchFailure :=
-  [TooManyTickets, InvalidWeights(Failure)]`. A ticket outside the range fails
+[TooManyTickets, InvalidWeights(Failure)]`. A ticket outside the range fails
   only its own inner result (`Failure.Outside`); invalid weights or >128
   tickets fail the outer request. An empty ticket list still validates
   `weights`.

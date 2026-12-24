@@ -162,8 +162,8 @@ pub fn parse_replica_journal(bytes: &[u8], world_id: &str) -> Result<Vec<Journal
     }
     let mut entries = Vec::new();
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-        let entry: JournalEntry =
-            serde_json::from_slice(line).map_err(|_| corrupt("a journal line does not decode"))?;
+        let entry: JournalEntry = id_core::json_unique::from_slice_without_duplicate_keys(line)
+            .map_err(|_| corrupt("a journal line does not decode"))?;
         match (entries.is_empty(), &entry) {
             (
                 true,
@@ -1593,5 +1593,91 @@ mod tests {
         server.await.unwrap();
         replica.shutdown().await.unwrap();
         writer.shutdown().await.unwrap();
+    }
+
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn parse_replica_journal_round_trips_valid_streams(
+                world_id in "[a-z][a-z0-9-]{0,20}",
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                caps in proptest::collection::vec("[a-z._]{1,16}", 0..=8),
+            ) {
+                let mut entries = vec![JournalEntry::Created {
+                    world_id: world_id.clone(),
+                    version,
+                }];
+                for cap in &caps {
+                    entries.push(JournalEntry::CapsGranted {
+                        granted: vec![cap.clone()],
+                    });
+                }
+                let bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+                let parsed = parse_replica_journal(&bytes, &world_id).unwrap();
+                prop_assert_eq!(parsed.len(), entries.len());
+            }
+
+            #[test]
+            fn parse_replica_journal_rejects_wrong_world_bad_version_and_second_header(
+                world_id in "[a-z][a-z0-9-]{0,16}",
+                other_suffix in "[a-z0-9]{1,8}",
+                version in 1u32..=MAX_JOURNAL_VERSION,
+            ) {
+                let header = journal_entry_line(&JournalEntry::Created {
+                    world_id: world_id.clone(),
+                    version,
+                });
+                let wrong_world = format!("{world_id}-{other_suffix}");
+                prop_assert!(parse_replica_journal(&header, &wrong_world).is_err());
+                prop_assert!(parse_replica_journal(&header[..header.len() - 1], &world_id).is_err());
+
+                let mut doubled = header.clone();
+                doubled.extend_from_slice(&header);
+                prop_assert!(parse_replica_journal(&doubled, &world_id).is_err());
+
+                let zero_ver = journal_entry_line(&JournalEntry::Created {
+                    world_id: world_id.clone(),
+                    version: 0,
+                });
+                prop_assert!(parse_replica_journal(&zero_ver, &world_id).is_err());
+
+                let high_ver = journal_entry_line(&JournalEntry::Created {
+                    world_id: world_id.clone(),
+                    version: MAX_JOURNAL_VERSION.saturating_add(1),
+                });
+                prop_assert!(parse_replica_journal(&high_ver, &world_id).is_err());
+            }
+
+            #[test]
+            fn parse_replica_journal_rejects_duplicate_json_keys(
+                world_id in "[a-z][a-z0-9-]{0,16}",
+                version in 1u32..=MAX_JOURNAL_VERSION,
+            ) {
+                let header = journal_entry_line(&JournalEntry::Created {
+                    world_id: world_id.clone(),
+                    version,
+                });
+                let cap_line = journal_entry_line(&JournalEntry::CapsGranted {
+                    granted: vec!["chat".to_string()],
+                });
+                let mut dup_line = br#"{"x":1,"x":2,"#.to_vec();
+                dup_line.extend_from_slice(&cap_line[1..]);
+                let mut combined = header;
+                combined.extend_from_slice(&dup_line);
+                prop_assert!(parse_replica_journal(&combined, &world_id).is_err());
+            }
+
+            #[test]
+            fn replica_freshness_serializes_exact_sequence(seq in any::<u64>()) {
+                let val = serde_json::to_value(ReplicaFreshness {
+                    verified_through_sequence: seq,
+                })
+                .unwrap();
+                prop_assert_eq!(val["verified_through_sequence"].as_u64(), Some(seq));
+            }
+        }
     }
 }

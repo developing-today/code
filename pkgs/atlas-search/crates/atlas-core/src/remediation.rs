@@ -75,6 +75,170 @@ pub struct InventoryCounts {
     pub vector_mismatch: u64,
 }
 
+/// Read-only candidate list for the future gated purge stage.
+///
+/// Constructing a plan performs no writes and does not authorize applying it.
+/// A later executor must re-inventory the source and destination immediately
+/// before mutation and require the recorded fingerprints to match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeDryRunPlan {
+    pub inventory_run_id: String,
+    pub source: String,
+    pub destination: String,
+    pub destination_fingerprint: String,
+    pub candidate_source_ids: Vec<i64>,
+}
+
+/// Build a trace-safe dry-run candidate list only after every source row and
+/// its vector have been verified at the destination. This function does not
+/// perform or authorize a purge.
+pub fn build_purge_dry_run_plan(report: &InventoryReport) -> Result<PurgeDryRunPlan> {
+    let verified_mappings = report.mappings.iter().all(|mapping| {
+        mapping.status == MappingStatus::Verified
+            && mapping.destination_chunk_id.is_some()
+            && is_sha256_hex(&mapping.source_content_hash)
+            && mapping.destination_content_hash.as_deref()
+                == Some(mapping.source_content_hash.as_str())
+            && mapping
+                .destination_content_hash
+                .as_deref()
+                .is_some_and(is_sha256_hex)
+            && mapping
+                .source_vector_fingerprint
+                .as_deref()
+                .is_some_and(|source| {
+                    is_sha256_hex(source)
+                        && mapping.destination_vector_fingerprint.as_deref() == Some(source)
+                })
+    });
+    if report.format != INVENTORY_FORMAT
+        || report.sensitivity != Sensitivity::Sensitive.name()
+        || !is_sha256_hex(&report.run_id)
+        || !is_sha256_hex(&report.destination_fingerprint)
+        || report.source.is_empty()
+        || report.destination.is_empty()
+        || report.source == report.destination
+        || !report.destination_complete()
+        || report.mappings.len() as u64 != report.counts.source
+        || report.counts.verified != report.counts.source
+        || !verified_mappings
+    {
+        return Err(Error::fatal(
+            "purge dry-run requires a complete, internally consistent destination inventory",
+        ));
+    }
+
+    let mut candidate_source_ids: Vec<_> = report
+        .mappings
+        .iter()
+        .map(|mapping| mapping.source_chunk_id)
+        .collect();
+    candidate_source_ids.sort_unstable();
+    if candidate_source_ids
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+    {
+        return Err(Error::fatal(
+            "purge dry-run inventory contains duplicate source ids",
+        ));
+    }
+
+    Ok(PurgeDryRunPlan {
+        inventory_run_id: report.run_id.clone(),
+        source: report.source.clone(),
+        destination: report.destination.clone(),
+        destination_fingerprint: report.destination_fingerprint.clone(),
+        candidate_source_ids,
+    })
+}
+
+/// Revalidate a dry-run plan against an immediate fresh inventory before an
+/// executor considers mutation. This function is intentionally read-only and
+/// does not authorize or perform a purge.
+pub fn validate_purge_dry_run_plan(
+    plan: &PurgeDryRunPlan,
+    fresh_report: &InventoryReport,
+) -> Result<Vec<i64>> {
+    let fresh_plan = build_purge_dry_run_plan(fresh_report)?;
+    if &fresh_plan != plan {
+        return Err(Error::fatal(
+            "purge dry-run plan is stale or does not match the fresh inventory",
+        ));
+    }
+
+    Ok(fresh_plan.candidate_source_ids)
+}
+
+/// Verified operational prerequisites for the #8479 mutation boundary.
+/// Each value must come from a fresh read of the linked issue's acceptance
+/// evidence; a closed issue without verified acceptance is not complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PurgeSafeguards {
+    /// #5670: live secret-class ingestion is active.
+    live_ingestion: bool,
+    /// #12406: monolith remediation and source-to-destination safeguards pass.
+    classification_remediation: bool,
+    /// #14131: the golden-311 parity check passes.
+    eval_parity: bool,
+    /// #14132: required archive and transfer artifacts are verified.
+    archive_transfer: bool,
+}
+
+impl PurgeSafeguards {
+    /// Build the gate only from issue numbers whose acceptance evidence was
+    /// freshly verified by the caller. Issue state alone is insufficient.
+    pub fn from_verified_issue_acceptance(issues: &[u32]) -> Result<Self> {
+        let verified: std::collections::BTreeSet<_> = issues.iter().copied().collect();
+        if ![5670, 12406, 14131, 14132]
+            .iter()
+            .all(|issue| verified.contains(issue))
+        {
+            return Err(Error::fatal(
+                "purge refused: required Atlas safeguard acceptance evidence is incomplete",
+            ));
+        }
+        Ok(Self {
+            live_ingestion: true,
+            classification_remediation: true,
+            eval_parity: true,
+            archive_transfer: true,
+        })
+    }
+
+    fn require_complete(self) -> Result<()> {
+        if self.live_ingestion
+            && self.classification_remediation
+            && self.eval_parity
+            && self.archive_transfer
+        {
+            return Ok(());
+        }
+        Err(Error::fatal(
+            "purge refused: one or more required Atlas safeguard checks are incomplete",
+        ))
+    }
+}
+
+/// Re-inventory at the mutation boundary, then invoke `apply` only when all
+/// prerequisite evidence is complete and the fresh inventory exactly matches
+/// the dry-run plan. The callback runs immediately after the read-only
+/// inventory and validation, with no intervening work in this function.
+///
+/// `fresh_inventory` must perform a no-write source and destination inventory
+/// against the canonical endpoints. `apply` is the caller's mutation or
+/// visibility switch; this helper never writes to either database itself.
+pub fn with_revalidated_purge_candidates<T>(
+    plan: &PurgeDryRunPlan,
+    safeguards: PurgeSafeguards,
+    fresh_inventory: impl FnOnce() -> Result<InventoryReport>,
+    apply: impl FnOnce(&[i64]) -> Result<T>,
+) -> Result<T> {
+    safeguards.require_complete()?;
+    let report = fresh_inventory()?;
+    let candidates = validate_purge_dry_run_plan(plan, &report)?;
+    apply(&candidates)
+}
+
 /// One source chunk and the destination record it maps to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingEntry {

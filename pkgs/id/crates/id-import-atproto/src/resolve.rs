@@ -56,6 +56,26 @@ pub struct ResolvedIdentity {
     pub pds_endpoint: String,
 }
 
+impl ResolvedIdentity {
+    /// True when the resolved DID document lists `at://<handle>` in
+    /// `alsoKnownAs`.
+    #[must_use]
+    pub fn claims_handle(&self, handle: &str) -> bool {
+        self.document.handles().iter().any(|h| h == handle)
+    }
+
+    /// The DID method segment (for example `"plc"` or `"web"`), if the
+    /// DID starts with `did:<method>:`.
+    #[must_use]
+    pub fn did_method(&self) -> Option<&str> {
+        self.did
+            .strip_prefix("did:")?
+            .split(':')
+            .next()
+            .filter(|method| !method.is_empty())
+    }
+}
+
 fn identity_from_document(did: &str, document: DidDocument) -> Result<ResolvedIdentity> {
     if document.id != did {
         return Err(Error::DidMismatch {
@@ -131,27 +151,52 @@ pub fn resolve_did_plc(
     identity_from_document(did, verified.document)
 }
 
+/// Compute the HTTPS DID document URL for a `did:web` identifier.
+///
+/// # Errors
+/// Returns [`Error::InvalidDid`] if `did` is not a `did:web:` identifier,
+/// has an empty host, or contains an empty path segment.
+pub fn did_web_url(did: &str) -> Result<String> {
+    let rest = did
+        .strip_prefix("did:web:")
+        .ok_or_else(|| Error::InvalidDid(format!("not a did:web: {did:?}")))?;
+    let (raw_host, path) = match rest.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    let host = raw_host.replace("%3A", ":");
+    if host.is_empty() {
+        return Err(Error::InvalidDid(format!(
+            "did:web with empty host: {did:?}"
+        )));
+    }
+    let Some(path) = path else {
+        return Ok(format!("https://{host}/.well-known/did.json"));
+    };
+    let mut url =
+        String::with_capacity("https://".len() + host.len() + 1 + path.len() + "/did.json".len());
+    url.push_str("https://");
+    url.push_str(&host);
+    for segment in path.split(':') {
+        if segment.is_empty() {
+            return Err(Error::InvalidDid(format!(
+                "did:web has empty path segment: {did:?}"
+            )));
+        }
+        url.push('/');
+        url.push_str(segment);
+    }
+    url.push_str("/did.json");
+    Ok(url)
+}
+
 /// Resolve a did:web by fetching its DID document.
 ///
 /// # Errors
 /// Returns an error on transport failure, a document whose `id` differs
 /// from the DID, or a document without the atproto key/PDS entries.
 pub fn resolve_did_web(fetcher: &mut dyn Fetcher, did: &str) -> Result<ResolvedIdentity> {
-    let rest = did
-        .strip_prefix("did:web:")
-        .ok_or_else(|| Error::InvalidDid(format!("not a did:web: {did:?}")))?;
-    let parts: Vec<&str> = rest.split(':').collect();
-    let host = parts[0].replace("%3A", ":");
-    if host.is_empty() {
-        return Err(Error::InvalidDid(format!(
-            "did:web with empty host: {did:?}"
-        )));
-    }
-    let url = if parts.len() == 1 {
-        format!("https://{host}/.well-known/did.json")
-    } else {
-        format!("https://{host}/{}/did.json", parts[1..].join("/"))
-    };
+    let url = did_web_url(did)?;
     let body = fetcher.get(&url).map_err(|message| Error::Fetch {
         url: url.clone(),
         message,
@@ -210,7 +255,7 @@ pub fn resolve_handle_identity(
 ) -> Result<ResolvedIdentity> {
     let did = resolve_handle(fetcher, dns, handle)?;
     let identity = resolve_did(fetcher, &did)?;
-    if !identity.document.handles().iter().any(|h| h == handle) {
+    if !identity.claims_handle(handle) {
         return Err(Error::Handle(format!(
             "DID document for {did} does not claim handle {handle} in alsoKnownAs"
         )));
@@ -359,5 +404,58 @@ mod tests {
             b"not a did".to_vec(),
         );
         assert!(resolve_handle(&mut fetcher, &mut dns, "bad.example.com").is_err());
+    }
+
+    /// Oracle: `did_web_url` builds the W3C did:web HTTPS URL for apex,
+    /// path-scoped, and percent-encoded-port DIDs, and rejects empty hosts
+    /// or empty path segments.
+    #[test]
+    fn did_web_url_builds_apex_path_and_port_and_rejects_malformed() {
+        assert_eq!(
+            did_web_url("did:web:example.com").unwrap(),
+            "https://example.com/.well-known/did.json"
+        );
+        assert_eq!(
+            did_web_url("did:web:example.com:users:alice").unwrap(),
+            "https://example.com/users/alice/did.json"
+        );
+        assert_eq!(
+            did_web_url("did:web:example.com%3A8443").unwrap(),
+            "https://example.com:8443/.well-known/did.json"
+        );
+        assert!(matches!(
+            did_web_url("did:plc:abc"),
+            Err(Error::InvalidDid(_))
+        ));
+        assert!(matches!(did_web_url("did:web:"), Err(Error::InvalidDid(_))));
+        assert!(matches!(
+            did_web_url("did:web:example.com:"),
+            Err(Error::InvalidDid(_))
+        ));
+        assert!(matches!(
+            did_web_url("did:web:example.com::users"),
+            Err(Error::InvalidDid(_))
+        ));
+    }
+
+    /// Oracle: `ResolvedIdentity` exposes handle-claim and DID-method
+    /// helpers, and `resolve_did_with_plc_base` rejects unsupported DID
+    /// methods before touching the fetcher.
+    #[test]
+    fn resolved_identity_helpers_and_unsupported_did_method() {
+        let mut fetcher = FakeFetcher::default();
+        fetcher.routes.insert(
+            "https://example.com/.well-known/did.json".to_owned(),
+            web_document("did:web:example.com", "alice.example.com"),
+        );
+        let identity = resolve_did_web(&mut fetcher, "did:web:example.com").unwrap();
+        assert!(identity.claims_handle("alice.example.com"));
+        assert!(!identity.claims_handle("bob.example.com"));
+        assert_eq!(identity.did_method(), Some("web"));
+
+        assert!(matches!(
+            resolve_did_with_plc_base(&mut fetcher, "did:key:z6MkTest", PLC_DIRECTORY),
+            Err(Error::InvalidDid(_))
+        ));
     }
 }
