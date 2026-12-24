@@ -5,7 +5,6 @@ use id_events::event_store::range::{
     Params, Party, all_skip, check_bounds, decode_frame, frame_entry_count, frames, simulate,
 };
 
-
 /// Build a 72-byte range key whose bytes are all `b` (the production
 /// key length grew from 40 to 72 bytes; ordering is unchanged).
 fn key(b: u8) -> [u8; 72] {
@@ -37,16 +36,8 @@ fn range_params_constants_and_budget_validation() {
 
 #[test]
 fn simulate_reconciles_disjoint_and_overlapping_parties() {
-    let p_a = Party::new(vec![
-        (key(1), [1u8; 32]),
-        (key(2), [2u8; 32]),
-    ])
-    .unwrap();
-    let p_b = Party::new(vec![
-        (key(2), [2u8; 32]),
-        (key(3), [3u8; 32]),
-    ])
-    .unwrap();
+    let p_a = Party::new(vec![(key(1), [1u8; 32]), (key(2), [2u8; 32])]).unwrap();
+    let p_b = Party::new(vec![(key(2), [2u8; 32]), (key(3), [3u8; 32])]).unwrap();
     assert_eq!(p_a.len(), 2);
     assert!(!p_a.is_empty());
 

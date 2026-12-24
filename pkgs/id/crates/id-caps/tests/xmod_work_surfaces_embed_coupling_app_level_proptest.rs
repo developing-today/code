@@ -12,9 +12,7 @@ use id_caps::composition_purity::CapabilityProfile;
 use id_caps::embed_coupling::{CouplingDirection, EmbedChannel, EmbedKind, evaluate_embed};
 use id_caps::role_config::RoleRegistry;
 use id_caps::used_caps::UsedCaps;
-use id_caps::work_surfaces::{
-    BoardDefinition, ItemDraft, Priority, SurfaceActor, WorkSurfaces,
-};
+use id_caps::work_surfaces::{BoardDefinition, ItemDraft, Priority, SurfaceActor, WorkSurfaces};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 

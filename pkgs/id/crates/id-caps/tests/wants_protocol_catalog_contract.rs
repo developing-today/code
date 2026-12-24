@@ -11,9 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::world_caps::{
     CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES, CLIENT_PROVIDER_NAMESPACE, CapError,
-    CapLedger,
-    Decision, DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, ProviderKind,
-    ProviderSide, RequiredScope, default_ceiling_names, is_known, is_sensor_cap,
+    CapLedger, Decision, DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY,
+    ProviderKind, ProviderSide, RequiredScope, default_ceiling_names, is_known, is_sensor_cap,
     validate_ceiling_names, validate_grant_names,
 };
 use proptest::prelude::*;
@@ -28,7 +27,11 @@ struct DocCatalogRow<'a> {
     annotated_sensor: bool,
 }
 
-fn section_slice<'a>(doc: &'a str, start_heading: &str, end_heading: Option<&str>) -> Option<&'a str> {
+fn section_slice<'a>(
+    doc: &'a str,
+    start_heading: &str,
+    end_heading: Option<&str>,
+) -> Option<&'a str> {
     let start = doc.find(start_heading)?;
     let rest = &doc[start + start_heading.len()..];
     match end_heading {
@@ -126,8 +129,16 @@ fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
         None => return,
     };
 
-    assert_eq!(runtime_rows.len(), 50, "Section 4.1 must list 50 runtime providers");
-    assert_eq!(platform_rows.len(), 13, "Section 4.2 must list 13 platform modules");
+    assert_eq!(
+        runtime_rows.len(),
+        50,
+        "Section 4.1 must list 50 runtime providers"
+    );
+    assert_eq!(
+        platform_rows.len(),
+        13,
+        "Section 4.2 must list 13 platform modules"
+    );
     assert_eq!(
         PRODUCTION_CATALOG_ENTRIES.len(),
         runtime_rows.len() + platform_rows.len(),

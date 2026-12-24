@@ -15,7 +15,10 @@ fn bridge_declaration_parses_valid_toml_and_rejects_zero_quota() {
     assert_eq!(MAX_MESSAGE_ID_BYTES, 128);
     assert_eq!(MAX_KNOWN_MESSAGES, 4096);
 
-    assert_eq!(BridgeDeclaration::from_app_toml("[app]\nid = \"x\"\n").unwrap(), None);
+    assert_eq!(
+        BridgeDeclaration::from_app_toml("[app]\nid = \"x\"\n").unwrap(),
+        None
+    );
 
     let valid = r##"
 [bridge]

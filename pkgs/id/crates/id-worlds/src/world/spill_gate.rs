@@ -76,11 +76,78 @@ pub enum SpillDecision {
     Deny(Vec<SpillDeny>),
 }
 
+impl SpillDeny {
+    /// Whether this denial came from the residency evaluator.
+    #[must_use]
+    pub const fn is_residency(&self) -> bool {
+        matches!(self, Self::Residency(_))
+    }
+
+    /// Whether this denial came from the single-writer lease check.
+    #[must_use]
+    pub const fn is_lease(&self) -> bool {
+        matches!(self, Self::Lease(_))
+    }
+
+    /// Whether this denial indicates the successor has not finished replaying.
+    #[must_use]
+    pub const fn is_replay_pending(&self) -> bool {
+        matches!(self, Self::ReplayPending { .. })
+    }
+
+    /// Remaining positions the successor must replay before admission, if replay-pending.
+    #[must_use]
+    pub const fn replay_lag(&self) -> Option<u64> {
+        match *self {
+            Self::ReplayPending {
+                replayed_position,
+                required_position,
+            } => Some(required_position.saturating_sub(replayed_position)),
+            Self::Residency(_) | Self::Lease(_) => None,
+        }
+    }
+}
+
 impl SpillDecision {
     /// Whether the spill may proceed.
     #[must_use]
     pub fn is_allow(&self) -> bool {
         matches!(self, SpillDecision::Allow)
+    }
+
+    /// Whether the spill was denied by at least one gate.
+    #[must_use]
+    pub fn is_deny(&self) -> bool {
+        !self.is_allow()
+    }
+
+    /// Borrow the slice of denial reasons (empty when allowed).
+    #[must_use]
+    pub fn denial_reasons(&self) -> &[SpillDeny] {
+        match self {
+            Self::Allow => &[],
+            Self::Deny(reasons) => reasons.as_slice(),
+        }
+    }
+
+    /// Whether any denial reason came from residency evaluation.
+    #[must_use]
+    pub fn has_residency_denial(&self) -> bool {
+        self.denial_reasons().iter().any(SpillDeny::is_residency)
+    }
+
+    /// Whether any denial reason came from the single-writer lease gate.
+    #[must_use]
+    pub fn has_lease_denial(&self) -> bool {
+        self.denial_reasons().iter().any(SpillDeny::is_lease)
+    }
+
+    /// Whether any denial reason indicates successor replay is still pending.
+    #[must_use]
+    pub fn has_replay_pending(&self) -> bool {
+        self.denial_reasons()
+            .iter()
+            .any(SpillDeny::is_replay_pending)
     }
 }
 
@@ -541,6 +608,41 @@ mod tests {
             decision,
             SpillDecision::Deny(vec![SpillDeny::Lease(LeaseRejectionReason::NotHolder)])
         );
+    }
+
+    #[test]
+    fn test_spill_decision_and_deny_introspection_helpers() {
+        let allow = SpillDecision::Allow;
+        assert!(allow.is_allow());
+        assert!(!allow.is_deny());
+        assert!(allow.denial_reasons().is_empty());
+        assert!(!allow.has_residency_denial());
+        assert!(!allow.has_lease_denial());
+        assert!(!allow.has_replay_pending());
+
+        let replay = SpillDeny::ReplayPending {
+            replayed_position: 3,
+            required_position: 8,
+        };
+        assert!(replay.is_replay_pending());
+        assert!(!replay.is_lease());
+        assert!(!replay.is_residency());
+        assert_eq!(replay.replay_lag(), Some(5));
+
+        let lease_deny = SpillDeny::Lease(LeaseRejectionReason::Expired);
+        assert!(lease_deny.is_lease());
+        assert_eq!(lease_deny.replay_lag(), None);
+
+        let combined = SpillDecision::Deny(vec![
+            SpillDeny::Residency(vec![DenyReason::PlaneUnknown(Plane::Processing)]),
+            lease_deny,
+            replay,
+        ]);
+        assert!(combined.is_deny());
+        assert_eq!(combined.denial_reasons().len(), 3);
+        assert!(combined.has_residency_denial());
+        assert!(combined.has_lease_denial());
+        assert!(combined.has_replay_pending());
     }
 }
 

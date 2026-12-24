@@ -11,7 +11,10 @@ fn journal_entry_charge_includes_overhead_and_constants_are_positive() {
     assert!(MAX_WORLD_MODULE_BYTES > 0);
     assert!(DEFAULT_WORLD_TOTAL_MEMORY_BYTES > WORLD_MEMORY_BASE_BYTES);
     assert_eq!(journal_entry_charge(0), JOURNAL_ENTRY_OVERHEAD_BYTES);
-    assert_eq!(journal_entry_charge(128), JOURNAL_ENTRY_OVERHEAD_BYTES + 128);
+    assert_eq!(
+        journal_entry_charge(128),
+        JOURNAL_ENTRY_OVERHEAD_BYTES + 128
+    );
 }
 
 #[test]
@@ -49,6 +52,8 @@ fn execution_profile_resolves_narrowing_and_rejects_exceeding_hard_limits() {
         wasm_fuel: Some(hard.sandbox.fuel.saturating_add(1)),
         ..WorldExecutionProfile::default()
     };
-    let clamped = too_high.resolve(hard).expect("resolve clamps, never refuses");
+    let clamped = too_high
+        .resolve(hard)
+        .expect("resolve clamps, never refuses");
     assert_eq!(clamped.sandbox.fuel, hard.sandbox.fuel);
 }

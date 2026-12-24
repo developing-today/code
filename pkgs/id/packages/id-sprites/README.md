@@ -34,7 +34,11 @@ const candidate = await library.resolve({
 await library.add(candidate);
 library.swap(base.name, candidate.name, { exactTiming: true });
 const art = library.draw(base.name);
-paint(canvas, art, frameIndex(art, elapsed), { theme: "tide", effect: "glint", time: elapsed });
+paint(canvas, art, frameIndex(art, elapsed), {
+  theme: "tide",
+  effect: "glint",
+  time: elapsed,
+});
 ```
 
 `readApprovedFile` is a host callback returning a Uint8Array. Use a map of user-selected files, an authorized graph reader, or a pack manifest. File access is never inferred from a sprite name. Call `library.resolve("sha256:"+digest)` to find installed content. A source descriptor uses `source` set to `file`, `graph`, `url` or `bytes`, a `key` (name, digest, HTTPS address or byte buffer), and an optional SHA-256 `pin`. Only trusted hosts choose network endpoints. Remote servers must allow the browser origin. The standalone browser editor can use HTTPS. Launchpad accepts local files and [public graph artwork](../../apps/sprite-studio/README.md#launchpad-public-gallery). A dedicated import worker can also download a user-entered HTTPS URL without credentials, redirects or referrer. Other editor requests stay on the Launchpad origin. [Graph adapters and materialization](web/GRAPH.md) cover native and same-origin ID stores. Hosts must opt into writes.

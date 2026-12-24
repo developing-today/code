@@ -580,7 +580,7 @@ mod proptest_invariants {
             ));
             prop_assert!(matches!(
                 SignedCollection::sign(&name, "line1
-line2", 1, Vec::new(), &key),
+    line2", 1, Vec::new(), &key),
                 Err(OperatorError::Collection(_))
             ));
             prop_assert!(matches!(

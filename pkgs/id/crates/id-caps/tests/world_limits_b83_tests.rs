@@ -43,7 +43,10 @@ fn world_memory_budget_refuses_over_limit_and_counts_refusals() {
 #[test]
 fn journal_entry_charge_adds_overhead_and_constants_hold() {
     assert_eq!(journal_entry_charge(0), JOURNAL_ENTRY_OVERHEAD_BYTES);
-    assert_eq!(journal_entry_charge(128), 128 + JOURNAL_ENTRY_OVERHEAD_BYTES);
+    assert_eq!(
+        journal_entry_charge(128),
+        128 + JOURNAL_ENTRY_OVERHEAD_BYTES
+    );
     assert_eq!(MAX_WORLD_MODULE_BYTES, 16 * 1024 * 1024);
     assert_eq!(DEFAULT_WORLD_TOTAL_MEMORY_BYTES, 64 * 1024 * 1024);
 }

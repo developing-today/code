@@ -18,8 +18,15 @@ fn sidecar_migration_verifies_double_read_and_digest_attestation() {
     let attested = LegacySourceView::attested(raw, &digest).unwrap();
     assert_eq!(attested.source_digest(), digest);
 
-    let mismatch = LegacySourceView::from_double_read(raw, br#"{"version":2,"tags":[]}"#).unwrap_err();
-    assert!(matches!(mismatch, MigrationError::InconsistentReads { first: _, second: _ }));
+    let mismatch =
+        LegacySourceView::from_double_read(raw, br#"{"version":2,"tags":[]}"#).unwrap_err();
+    assert!(matches!(
+        mismatch,
+        MigrationError::InconsistentReads {
+            first: _,
+            second: _
+        }
+    ));
     assert!(!mismatch.class().is_empty());
 
     let bad_digest = LegacySourceView::attested(raw, &[0u8; 32]).unwrap_err();

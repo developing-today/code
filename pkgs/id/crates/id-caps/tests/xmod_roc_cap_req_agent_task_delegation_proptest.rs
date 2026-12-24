@@ -8,9 +8,7 @@ use id_caps::agent_delegation::{
 };
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc};
 use id_caps::roc_cap_req::{generate_cap_req, generate_cap_result};
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DELEGATION_STATES, TaskDelegation, delegation_board};
 use id_caps::world_caps::PurityLevel;
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;

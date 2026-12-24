@@ -418,10 +418,7 @@ fn parse_proxy_authority(proxy: &str) -> Result<(&str, u16)> {
     Ok((host, port))
 }
 
-async fn connect_tcp_or_proxy(
-    endpoint: &BrokerEndpoint,
-    proxy: Option<&str>,
-) -> Result<TcpStream> {
+async fn connect_tcp_or_proxy(endpoint: &BrokerEndpoint, proxy: Option<&str>) -> Result<TcpStream> {
     match proxy {
         Some(proxy) => {
             let (proxy_host, proxy_port) = parse_proxy_authority(proxy)?;
@@ -1029,10 +1026,7 @@ mod tests {
 
     #[test]
     fn proxy_authority_and_broker_endpoint_handle_ipv6_and_reject_invalid() {
-        assert_eq!(
-            parse_proxy_authority("[::1]:8080").unwrap(),
-            ("::1", 8080)
-        );
+        assert_eq!(parse_proxy_authority("[::1]:8080").unwrap(), ("::1", 8080));
         assert_eq!(
             parse_proxy_authority("proxy.internal:3128").unwrap(),
             ("proxy.internal", 3128)
