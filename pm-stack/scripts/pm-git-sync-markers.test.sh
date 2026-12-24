@@ -95,6 +95,8 @@ local_head="$(head_of "$clone")"
 upstream five
 if out="$(bash "$sync" 2>&1)"; then fail "a commit with a change did not refuse: $out"; fi
 printf '%s\n' "$out" | grep -q 'amd 572 changes files or is a merge' || fail "wrong refusal: $out"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*diverged: 2 commit(s)' || fail "divergence not alerted: $out"
+printf '%s\n' "$out" | grep -q 'amd 571' || fail "diverged local commits not all listed: $out"
 [ "$(head_of "$clone")" = "$local_head" ] || fail "main moved despite refusing"
 [ "$(git -C "$clone" tag -l | sort)" = "$tags_before" ] || fail "tagged despite refusing"
 [ "$(cat "$clone/flake.lock")" = lock ] || fail "local change lost"

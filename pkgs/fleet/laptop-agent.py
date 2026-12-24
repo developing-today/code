@@ -66,6 +66,8 @@ def validate(argv):
             ap.error("no command given (use -- cmd...)")
         if opts.timeout <= 0:
             ap.error("--timeout must be positive")
+        if opts.cwd is not None and not opts.cwd:
+            ap.error("--cwd must not be empty")
         if not rest[i + 1]:
             ap.error("command must not be empty")
     elif sub == "fetch":
