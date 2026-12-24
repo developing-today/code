@@ -261,7 +261,7 @@ proptest! {
                 err,
                 Err(NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL })
             );
-            if let Err(e) = err {
+            if let Err(e) = &err {
                 prop_assert_eq!(e.code(), "kind_not_allowed");
             }
         }

@@ -61,7 +61,7 @@ proptest! {
         prop_assert_eq!(compact_report.stores.len(), 0);
 
         let archive_path = archive_dir.path().join("node-backup.tar.gz");
-        create_node_backup(src_dir.path(), &archive_path, &NodeBackupOptions::default()).unwrap();
+        create_node_backup(src_dir.path(), &archive_path, &NodeBackupOptions::new("p13-node", 1_700_000_000_000)).unwrap();
         verify_node_backup(&archive_path).unwrap();
 
         restore_node_backup(&archive_path, restore_dir.path(), &NodeRestoreOptions::default()).unwrap();

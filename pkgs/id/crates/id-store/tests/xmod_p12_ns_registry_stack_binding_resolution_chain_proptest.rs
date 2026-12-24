@@ -5,8 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::identity_envelope::LogicalGraphId;
-use id_store::name_candidates::{NameCandidateError, NamePath};
+use id_core::signed_envelope::LogicalGraphId;
+use id_store::name_candidates::{ComparisonProfile, NameCandidateError, NamePath};
 use id_store::namespace_binding_resolution::resolve_quorum_bindings;
 use id_store::namespace_registry::{
     MAX_CONTEXT_LEN, MutationContext, MutationKind, RegistryStateError,
@@ -95,7 +95,7 @@ proptest! {
         let policy = QuorumPolicy::new(required).unwrap();
         prop_assert_eq!(policy.required(), required);
 
-        let query = NamePath::exact(vec![seg]).unwrap();
+        let query = NamePath::new(vec![seg], ComparisonProfile::Exact).unwrap();
         // Empty upstream slice returns None under priority and Invalid under quorum (required >= 1 > 0).
         prop_assert_eq!(resolve_priority(&query, &[]).unwrap(), None);
         { let __pa = matches!(

@@ -352,7 +352,7 @@ proptest! {
             let encoded = seg.subjects.encode();
             let decoded = SubjectBloom::decode(&encoded)
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
-            prop_assert_eq!(decoded, &seg.subjects);
+            prop_assert_eq!(&decoded, &seg.subjects);
         }
         prop_assert_eq!(oversize_counted, plan_a.oversize_count());
     }

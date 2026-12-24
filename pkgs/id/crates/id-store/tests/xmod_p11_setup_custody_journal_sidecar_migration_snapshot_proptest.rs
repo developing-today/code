@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use cbor_core::Value;
 use ed25519_dalek::SigningKey;
-use id_core::content_id::{ContentId, HashProfile};
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::hash_profile::ProfileDispatch;
 use id_store::setup_custody::FileKeyCustody;
 use id_store::setup_journal::{DirGenesisPublisher, GENESIS_RECORD_EXTENSION};
@@ -50,14 +50,15 @@ proptest! {
         extra in 0u64..10_000_000,
     ) {
         let doc = LegacyMetaDoc {
+            version: 1,
             tags: vec![LegacyMetaTag {
                 subject: subject.clone(),
                 key: key.clone(),
                 value: Some(val),
+                link: None,
                 created_at,
                 modified_at: created_at.saturating_add(extra),
             }],
-            links: Vec::new(),
         };
         let bytes = serde_json::to_vec(&doc).unwrap();
         let parsed = parse_legacy(&bytes).unwrap();
@@ -82,14 +83,15 @@ proptest! {
         ); prop_assert!(__pa); };
 
         let bad_doc = LegacyMetaDoc {
+            version: 1,
             tags: vec![LegacyMetaTag {
                 subject,
                 key,
                 value: None,
+                link: None,
                 created_at: created_at.saturating_add(extra).saturating_add(1),
                 modified_at: created_at,
             }],
-            links: Vec::new(),
         };
         let bad_bytes = serde_json::to_vec(&bad_doc).unwrap();
         { let __pa = matches!(
@@ -107,7 +109,7 @@ proptest! {
         created_at in any::<u64>(),
     ) {
         let mut view = BTreeMap::new();
-        view.insert(k, Value::Text(v));
+        view.insert(k, Value::TextString(std::borrow::Cow::Owned(v)));
         let payload = encode_view(&view).unwrap();
         prop_assert_eq!(decode_view(&payload).unwrap(), view);
 

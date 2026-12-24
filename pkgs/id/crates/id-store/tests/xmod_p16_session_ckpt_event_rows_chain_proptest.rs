@@ -54,16 +54,16 @@ proptest! {
 
         let genesis = sign(&key, 0, None, Some(&body), ext.clone()).unwrap();
         let dec_gen = decode(&genesis.bytes).unwrap();
-        prop_assert_eq!(dec_gen.header.ext.kind, kind);
+        prop_assert_eq!(dec_gen.header.extensions.kind, kind);
 
         // Non-genesis operation requires a backlink.
-        let chained = sign(&key, seq_after, Some(genesis.id), Some(&body), ext.clone()).unwrap();
+        let chained = sign(&key, seq_after as u32, Some(genesis.id), Some(&body), ext.clone()).unwrap();
         let dec_chained = decode(&chained.bytes).unwrap();
-        prop_assert_eq!(dec_chained.header.seq_num, seq_after);
+        prop_assert_eq!(dec_chained.header.seq_num, seq_after as u32);
 
         // Genesis with backlink and non-genesis without backlink must fail closed.
         prop_assert!(sign(&key, 0, Some(genesis.id), Some(&body), ext.clone()).is_err());
-        prop_assert!(sign(&key, seq_after, None, Some(&body), ext).is_err());
+        prop_assert!(sign(&key, seq_after as u32, None, Some(&body), ext).is_err());
 
         let bad_ext = empty_ext(String::new(), None, vec![]);
         prop_assert!(sign(&key, 0, None, None, bad_ext).is_err());
@@ -94,24 +94,28 @@ proptest! {
             mac_key_commitment: Hash::digest(b"mac-commit"),
             mac_scope: if shared_scope { MacScope::Shared } else { MacScope::PerParticipant },
         };
-        let cp_header = SessionCheckpoint::Header(header.clone());
-        prop_assert!(check_session_checkpoint(&cp_header).is_ok());
-
         let seg = SegmentCheckpoint {
-            session_id: header.session_id,
-            segment_index: 0,
+            segment_seq: 0,
             prev_checkpoint: None,
+            root: Hash::digest(b"seg-root"),
+            event_count: frame_count,
             start_ms: started_ms,
             end_ms: started_ms + dur_ms,
-            frame_count,
-            blob: None,
-            mac: Hash::digest(b"seg-mac"),
+            audit_blob: None,
         };
-        prop_assert!(check_session_checkpoint(&SessionCheckpoint::Segment(seg)).is_ok());
+        let cp = SessionCheckpoint {
+            header: header.clone(),
+            segment: seg,
+        };
+        prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp).is_ok());
 
         // Empty participants must be rejected.
         let mut empty_participants = header;
         empty_participants.participants.clear();
-        prop_assert!(check_session_checkpoint(&SessionCheckpoint::Header(empty_participants)).is_err());
+        let bad_cp = SessionCheckpoint {
+            header: empty_participants,
+            segment: cp.segment.clone(),
+        };
+        prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &bad_cp).is_err());
     }
 }

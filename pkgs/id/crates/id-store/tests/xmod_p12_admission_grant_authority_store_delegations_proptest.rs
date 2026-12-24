@@ -130,7 +130,7 @@ proptest! {
             store.save(owner_b, &GrantSet::default()).unwrap();
         }
         let reopened = GrantStore::open(&db_path).unwrap();
-        prop_assert!(reopened.load(owner_a).unwrap().is_some());
-        prop_assert!(reopened.load(owner_b).unwrap().is_some());
+        prop_assert!(reopened.load(owner_a).unwrap().is_empty());
+        prop_assert!(reopened.load(owner_b).unwrap().is_empty());
     }
 }

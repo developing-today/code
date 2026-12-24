@@ -24,10 +24,13 @@ proptest! {
     fn prop_media_ref_verification_and_tamper_detection(
         payload in prop::collection::vec(any::<u8>(), 2..=128),
         flip_idx in any::<usize>(),
-        width in prop::option::of(1u32..4096),
-        height in prop::option::of(1u32..4096),
+        dims in prop::option::of((1u32..4096, 1u32..4096)),
         created_at in any::<u64>(),
     ) {
+        let (width, height) = match dims {
+            Some((w, h)) => (Some(w), Some(h)),
+            None => (None, None),
+        };
         prop_assert!(is_media_kind(MEDIA_KIND));
         prop_assert!(is_media_removal_kind(MEDIA_REMOVAL_KIND));
         prop_assert_eq!(MediaSort::Image.media_type_prefix(), "image/");

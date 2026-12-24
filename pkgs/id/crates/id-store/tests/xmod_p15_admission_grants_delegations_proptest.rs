@@ -133,7 +133,7 @@ proptest! {
                 Ok(())
             })
             .unwrap();
-        { let __pa = matches!(replay, PipelineOutcome::Replayed { .. }); prop_assert!(__pa); };
+        { let __pa = matches!(replay, PipelineOutcome::AlreadyCommitted { .. }); prop_assert!(__pa); };
         prop_assert_eq!(commits.load(Ordering::SeqCst), 1);
     }
 

@@ -283,6 +283,18 @@ proptest! {
             }
         };
 
+        let seed_triple = match make_cbor_triple(7, 0, graph, b"alice", b"role", b"admin") {
+            Ok(t) => t,
+            Err(err) => {
+                prop_assert!(false, "triple failed: {err}");
+                return Ok(());
+            }
+        };
+        if let Err(err) = index.rebuild(vec![seed_triple]) {
+            prop_assert!(false, "GraphIndex::rebuild failed: {err}");
+            return Ok(());
+        }
+
         let query = GraphQueryIR::new(Pattern {
             graph,
             subject: None,

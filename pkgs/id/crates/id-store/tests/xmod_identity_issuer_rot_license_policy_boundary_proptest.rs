@@ -113,7 +113,7 @@ proptest! {
         );
         prop_assert_eq!(routine.to_generation, from_gen + 1);
         prop_assert!(!routine.verify_successor_proof());
-        prop_assert!(routine.prove_successor(&succ_key).is_ok());
+        prop_assert!(routine.prove_successor(&p2panda_core::SigningKey::from_bytes(&succ_key.to_bytes())).is_ok());
         prop_assert!(routine.verify_successor_proof());
         prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &routine).is_ok());
         prop_assert!(routine.validate(&author, None).is_ok());
@@ -153,7 +153,7 @@ proptest! {
             succ,
             Some(Hash::digest(b"compromise")),
         );
-        prop_assert!(bad_routine.prove_successor(&succ_key).is_ok());
+        prop_assert!(bad_routine.prove_successor(&p2panda_core::SigningKey::from_bytes(&succ_key.to_bytes())).is_ok());
         prop_assert_eq!(
             check_rotation(ISSUER_ROTATION_KIND, &bad_routine),
             Err(RotationError::AssertedCompromiseOnRoutine)
@@ -169,7 +169,7 @@ proptest! {
             author,
             None,
         );
-        prop_assert!(self_rot.prove_successor(&author_key).is_ok());
+        prop_assert!(self_rot.prove_successor(&p2panda_core::SigningKey::from_bytes(&author_key.to_bytes())).is_ok());
         prop_assert_eq!(
             self_rot.validate(&author, None),
             Err(RotationError::RoutineSuccessorIsAuthor)
@@ -199,7 +199,7 @@ proptest! {
             succ,
             Some(Hash::digest(b"compromised-event")),
         );
-        prop_assert!(rec_rot.prove_successor(&succ_key).is_ok());
+        prop_assert!(rec_rot.prove_successor(&p2panda_core::SigningKey::from_bytes(&succ_key.to_bytes())).is_ok());
         prop_assert_eq!(
             rec_rot.validate(&recovery, None),
             Err(RotationError::RecoveryCommitmentMissing)

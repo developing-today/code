@@ -477,7 +477,7 @@ proptest! {
                 frozen: false,
             },
         );
-        backend.group_members.insert(topic, vec![(author, member_seq)]);
+        backend.group_members.insert(topic, vec![(author, member_seq.try_into().unwrap())]);
 
         let store = SharedEventStore::new(backend);
 
@@ -505,7 +505,7 @@ proptest! {
             prop_assert_eq!(heights, None);
         } else {
             let mut expected = BTreeMap::new();
-            expected.insert(ChainLog, next_seq - 1);
+            expected.insert(ChainLog, (next_seq - 1).try_into().unwrap());
             prop_assert_eq!(heights, Some(expected));
         }
 
@@ -609,7 +609,7 @@ proptest! {
         };
         let store = SharedEventStore::new(backend);
 
-        let mut stream = LogEntries::new(store.clone(), author, Some(after_seq), None, 4);
+        let mut stream = LogEntries::new(store.clone(), author, Some(after_seq.try_into().unwrap()), None, 4);
         let first_item = block_on(stream.next());
         { let __pa = matches!(first_item, Some(Err(TraitStoreError::Stalled))); prop_assert!(__pa); };
         // Once stalled, stream marks itself done and terminates cleanly.

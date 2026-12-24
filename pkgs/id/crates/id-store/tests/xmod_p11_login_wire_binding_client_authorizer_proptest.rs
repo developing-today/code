@@ -63,10 +63,7 @@ proptest! {
         let store = LoginBindingStore::new(db).unwrap();
         let auth = LoginAuthorizer::new(store, "https://example.test", 300).unwrap();
         let req = LoginRequest::Read {
-            account: AuthAccount {
-                method: AuthMethod::Opaque,
-                subject,
-            },
+            account: AuthAccount::Opaque { account_id: subject },
         };
         let resp = auth.dispatch(req, now).unwrap();
         prop_assert_eq!(resp, LoginResponse::CurrentBinding(None));

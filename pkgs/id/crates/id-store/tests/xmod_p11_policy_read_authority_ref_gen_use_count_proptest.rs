@@ -71,7 +71,7 @@ proptest! {
             prop_assert_eq!(resolved.access.clone(), expected);
         } else {
             prop_assert_eq!(resolved.level, ReadLevel::Public);
-            prop_assert_eq!(resolved.access, NoteAccess::Public);
+            prop_assert_eq!(resolved.access.clone(), NoteAccess::Public);
         }
 
         let groups = GroupRoles::default();
@@ -141,7 +141,7 @@ proptest! {
         auth.delete_object(&key0, &fence, fence_tick + grace_ticks, grace_ticks).unwrap();
 
         prop_assert_eq!(auth.phase(&canonical, 0), Ok(Some(GenerationPhase::Deleted)));
-        prop_assert_eq!(auth.phase(&canonical, 1), Some(GenerationPhase::Live));
+        prop_assert_eq!(auth.phase(&canonical, 1), Ok(Some(GenerationPhase::Live)));
         prop_assert!(!auth.key_retrievable(&key0));
         prop_assert!(auth.key_retrievable(&key1));
     }

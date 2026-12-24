@@ -13,7 +13,7 @@ use id_store::graph_live_sub::{BridgeError, decode_row_triple};
 use id_store::graph_query_ir::{
     DEFAULT_MAX_INTERMEDIATE_ROWS, HARD_MAX_INTERMEDIATE_ROWS, QueryError,
 };
-use id_store::graph_live_sub::Row;
+use id_store::Row;
 use proptest::prelude::*;
 
 proptest! {

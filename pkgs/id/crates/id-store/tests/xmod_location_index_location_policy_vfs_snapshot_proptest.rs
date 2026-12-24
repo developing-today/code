@@ -285,7 +285,7 @@ proptest! {
         manifest.offline = Some(export_a.offline.clone());
         let verified = verify_snapshot(&export_a.bytes, &manifest)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(projection_digest(&verified), manifest.projection);
+        prop_assert_eq!(projection_digest(&verified), manifest.projection.clone());
 
         // Single-byte tamper must trigger DigestMismatch.
         let mut tampered = export_a.bytes.clone();

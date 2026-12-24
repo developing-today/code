@@ -49,7 +49,8 @@ proptest! {
         prop_assert!(doc_ref.verify_content(&payload).is_ok());
 
         // Blob hash byte parity with p2panda content hash.
-        prop_assert_eq!(doc_ref.blob_hash().as_bytes(), doc_ref.content.as_bytes());
+        let hash = doc_ref.blob_hash();
+        prop_assert_eq!(hash.as_bytes(), doc_ref.content.as_bytes());
 
         // Wrong length is rejected with DocumentError::Size.
         let mut extended = payload.clone();
@@ -313,8 +314,8 @@ proptest! {
         prop_assert_eq!(redb.atomic_scope(), AtomicScope::WholeDatabase);
         prop_assert_eq!(redb.commit_ambiguity(), CommitAmbiguity::Definitive);
         prop_assert_eq!(redb.retry_rule(), RetryRule::RetryAsNewOperation);
-        prop_assert!(redb.descriptor().supports(TXN_MULTI_RECORD));
-        prop_assert!(redb.descriptor().supports(TXN_WHOLE_DATABASE));
+        prop_assert!(redb.descriptor().required_capabilities.contains(&TXN_MULTI_RECORD) || redb.descriptor().optional_capabilities.contains(&TXN_MULTI_RECORD));
+        prop_assert!(redb.descriptor().required_capabilities.contains(&TXN_WHOLE_DATABASE) || redb.descriptor().optional_capabilities.contains(&TXN_WHOLE_DATABASE));
         for scope in [
             AtomicScope::SingleRecord,
             AtomicScope::SingleNamespace,

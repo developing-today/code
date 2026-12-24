@@ -142,7 +142,8 @@ proptest! {
         prop_assert_eq!(doc.check(), Ok(()));
         prop_assert_eq!(doc.verify_content(&payload), Ok(()));
         prop_assert_eq!(doc.size, payload.len() as u64);
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let hash = doc.blob_hash();
+        prop_assert_eq!(hash.as_bytes(), doc.content.as_bytes());
 
         // Size mismatch must return DocumentError::Size.
         let mut longer = payload.clone();

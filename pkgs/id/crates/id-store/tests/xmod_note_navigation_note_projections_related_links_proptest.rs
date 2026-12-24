@@ -151,7 +151,8 @@ proptest! {
         let receipt_at = |h: &Hash| if *h == missing_hash { None } else { Some(1_000) };
         let nav_res = project_note_subgraph(&records, &links, &receipt_at, &can_read);
         if visible_ids.contains(&missing_hash) {
-            prop_assert_eq!(nav_res, Err(NoteGraphError::MissingReceiptTime(missing_hash)));
+            let missing_receipt = matches!(&nav_res, Err(NoteGraphError::MissingReceiptTime(h)) if *h == missing_hash);
+            prop_assert!(missing_receipt);
         } else {
             prop_assert!(nav_res.is_ok());
         }
@@ -402,7 +403,7 @@ proptest! {
 
         let full = outline_entries(&tree);
         prop_assert_eq!(full.len(), 1 + child_count);
-        prop_assert_eq!(folded_entries(&tree, &BTreeSet::new()), full);
+        prop_assert_eq!(folded_entries(&tree, &BTreeSet::new()), full.clone());
 
         let collapsed = BTreeSet::from([BlockId("root".to_owned())]);
         let folded = folded_entries(&tree, &collapsed);

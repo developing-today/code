@@ -175,7 +175,7 @@ proptest! {
         let mut queue = VectorJobQueue::new(max_attempts);
         let key = match queue.enqueue(content_id, source_version, pipeline.clone(), idem_key).unwrap() {
             EnqueueOutcome::Queued(k) => k,
-            EnqueueOutcome::Duplicate(_) => prop_assert!(false, "first enqueue must be Queued"),
+            EnqueueOutcome::Duplicate(_) => panic!("first enqueue must be Queued"),
         };
         prop_assert_eq!(
             queue.enqueue(content_id, source_version, pipeline.clone(), idem_key).unwrap(),

@@ -149,7 +149,7 @@ proptest! {
             last_tombstone_basis: Some(gen_val),
             last_tombstone_sequence: Some(seq_val),
         };
-        let built = LocationIndex::from_entries("ns-1", "tenant-1", good_cursor, None, Vec::new());
+        let built = LocationIndex::from_entries("ns-1", "tenant-1", good_cursor.clone(), None, Vec::new());
         prop_assert!(built.is_ok());
         if let Ok(idx) = built {
             prop_assert_eq!(idx.cursor(), good_cursor);
@@ -189,7 +189,7 @@ proptest! {
             content_id: cid,
             domain_context: String::from(TOMBSTONE_DOMAIN),
             kind: if is_deleted {
-                TombstoneKind::Deleted
+                TombstoneKind::Delete
             } else {
                 TombstoneKind::Stale
             },

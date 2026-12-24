@@ -83,10 +83,10 @@ proptest! {
     #[test]
     fn prop_identity_and_license_evidence_invariants(
         author in any::<[u8; 32]>(),
-        name in "[a-zA-Z0-9_-]{1,24}",
+        name in proptest::string::string_regex("[a-zA-Z0-9_-]{1,24}").unwrap(),
         first_seen in 0u64..10_000_000,
         delta in 0u64..10_000_000,
-        spdx in "(MIT|Apache-2\.0|BSD-3-Clause|MPL-2\.0)",
+        spdx in proptest::string::string_regex(r"(MIT|Apache-2\.0|BSD-3-Clause|MPL-2\.0)").unwrap(),
     ) {
         prop_assert!(is_identity_kind(IDENTITY_KIND));
         prop_assert!(!is_identity_kind("other.kind"));
