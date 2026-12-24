@@ -6,7 +6,7 @@
 
 ## Overview
 
-Kubernetes KEP-6012 (*CompositePodGroup API*, graduated to Beta in Kubernetes v1.38 under `scheduling.k8s.io/v1beta1`) extends Workload-Aware Scheduling (WAS) from flat single-level `PodGroup` objects to **multi-level hierarchical workloads** (such as `JobSet`, `LeaderWorkerSet`, or distributed AI training jobs with heterogeneous worker roles). Using a composite pattern, `CompositePodGroup` enables nested gang scheduling, multi-level topology constraints, and hierarchical preemption policies within `kube-scheduler`.
+Kubernetes KEP-6012 (_CompositePodGroup API_, graduated to Beta in Kubernetes v1.38 under `scheduling.k8s.io/v1beta1`) extends Workload-Aware Scheduling (WAS) from flat single-level `PodGroup` objects to **multi-level hierarchical workloads** (such as `JobSet`, `LeaderWorkerSet`, or distributed AI training jobs with heterogeneous worker roles). Using a composite pattern, `CompositePodGroup` enables nested gang scheduling, multi-level topology constraints, and hierarchical preemption policies within `kube-scheduler`.
 
 ## API Structure & Lifecycle
 

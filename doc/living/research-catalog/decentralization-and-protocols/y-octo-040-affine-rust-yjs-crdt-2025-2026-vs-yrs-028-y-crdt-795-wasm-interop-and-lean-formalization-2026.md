@@ -17,12 +17,12 @@ Built by the AFFiNE team as an independent, clean-room Rust implementation of th
 
 ## 2. Architecture & Comparison vs. `yrs 0.28.2` / `y-crdt#795`
 
-| Dimension | `y-octo` (`0.4.0`) | `yrs` (`0.28.2` → `#795`) |
-| :--- | :--- | :--- |
-| **Origin & Stewardship** | AFFiNE (`toeverything/y-octo`), driven by real-world large workspace/canvas sync in Rust/Node/Wasm | `y-crdt` community (Bartosz Sypytkowski & Kevin Jahns), canonical Rust Yjs port (~719K/mo downloads) |
-| **Wire Compatibility** | Yjs binary update format (`v1`), tested 238/238 against `yjs` + `yrs 0.28.2` ([pion-packages](https://github.com/AFK-surf/pion-packages)) | Yjs `v1` & `v2` binary formats, state vectors, subdocs, UndoManager |
-| **API Stability (Late 2026)** | Compact `0.4.x` API (`y-octo`, `y-octo-wasm`, Node N-API bindings) | Undergoing major breaking rewrite in `y-crdt#795` (dropping `Doc` locks/Observers for `Reporter`/`Node` API) |
-| **Verification & Safety** | Modeled in Lean (`crdt/y-octo`, 3,100 decls on [GigaLean](https://gigalean.org/)) | Active fuzzing/issue tracking; `0.28.2` currently has recursive-nesting DoS & `merge_updates` `#798` caveats |
+| Dimension                     | `y-octo` (`0.4.0`)                                                                                                                        | `yrs` (`0.28.2` → `#795`)                                                                                    |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **Origin & Stewardship**      | AFFiNE (`toeverything/y-octo`), driven by real-world large workspace/canvas sync in Rust/Node/Wasm                                        | `y-crdt` community (Bartosz Sypytkowski & Kevin Jahns), canonical Rust Yjs port (~719K/mo downloads)         |
+| **Wire Compatibility**        | Yjs binary update format (`v1`), tested 238/238 against `yjs` + `yrs 0.28.2` ([pion-packages](https://github.com/AFK-surf/pion-packages)) | Yjs `v1` & `v2` binary formats, state vectors, subdocs, UndoManager                                          |
+| **API Stability (Late 2026)** | Compact `0.4.x` API (`y-octo`, `y-octo-wasm`, Node N-API bindings)                                                                        | Undergoing major breaking rewrite in `y-crdt#795` (dropping `Doc` locks/Observers for `Reporter`/`Node` API) |
+| **Verification & Safety**     | Modeled in Lean (`crdt/y-octo`, 3,100 decls on [GigaLean](https://gigalean.org/))                                                         | Active fuzzing/issue tracking; `0.28.2` currently has recursive-nesting DoS & `merge_updates` `#798` caveats |
 
 ## 3. Trade-Offs & Failure Modes
 

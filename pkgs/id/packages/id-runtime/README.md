@@ -50,7 +50,7 @@ directory for the public consumer and short-trace invariants.
   - Functions: `next`, `remaining`, `total_wait`, `elapsed_wait`, `is_exhausted`, `schedule` (materializes up to 64 retry delays as `Try(List(U64), [TooManyRetries])`), `remaining_wait`, `none`, `fixed`, `cap_policy`, `delay_for` (`Try(U64, [Exhausted])`), `with_jitter`, `with_equal_jitter` (`[delay / 2, delay]`), `attempts_within`.
   - Types: `Policy := { initial, ceiling, retries }`, `Decision := [Stop, Wait(U64)]`.
 - `Debounce`
-  - Functions: `idle`, `arm`, `cancel`, `is_armed`, `is_due`, `poll`, `remaining`, `elapsed` (`[Idle, Elapsed(U64)]`), `deadline` (`Try(U64, [Idle])`), `flush` (`State -> Poll`), `arm_unless_armed`, `reschedule`, `extend` (saturating delay extension).
+  - Functions: `idle`, `arm`, `cancel`, `is_armed`, `is_due`, `poll`, `remaining`, `elapsed` (`[Idle, Elapsed(U64)]`), `deadline` (`Try(U64, [Idle])`), `flush` (`State -> Poll`), `arm_unless_armed`, `reschedule`, `extend` (saturating delay extension), `started_at` (`Try(U64, [Idle])`), `delay_of` (`Try(U64, [Idle])`), `shorten` (saturating delay reduction at 0), `arm_clamped` (clamps delay to `[min_delay, max_delay]`, or `min_delay` if inverted), `poll_or_arm` (`State, U64, U64 -> Poll`, polls if armed or arms if idle without re-arming on the firing tick).
   - Types: `State := [Idle, Armed(U64, U64)]`, `Poll := { state, fire }`.
 - `Agenda`
   - Functions: `schedule`, `cancel`, `drain : List(Job), U64 -> Batch`, `wake`, `has_key`, `find`, `due_count`, `next_delay`.

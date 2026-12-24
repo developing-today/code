@@ -10,14 +10,14 @@ The `pg_publication_rel` system catalog records the **many-to-many mapping** bet
 
 ## 2. Columns and Semantics
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier |
-| `prpubid` | `oid` | `pg_publication.oid` | Reference to the logical replication publication |
-| `prrelid` | `oid` | `pg_class.oid` | Reference to the target table relation |
-| `prexcept` | `bool` | -- | `true` when the table is excluded from the publication (`EXCEPT`) |
-| `prqual` | `pg_node_tree` | -- | Serialized (`nodeToString()`) expression tree for the table's publication row filter, or `NULL` if unfiltered |
-| `prattrs` | `int2vector` | `pg_attribute.attnum` | Array of attribute numbers identifying published columns (e.g., `1 3` for the 1st and 3rd columns), or `NULL` when all columns are published |
+| Column     | Type           | References            | Description                                                                                                                                  |
+| ---------- | -------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`      | `oid`          | --                    | Row identifier                                                                                                                               |
+| `prpubid`  | `oid`          | `pg_publication.oid`  | Reference to the logical replication publication                                                                                             |
+| `prrelid`  | `oid`          | `pg_class.oid`        | Reference to the target table relation                                                                                                       |
+| `prexcept` | `bool`         | --                    | `true` when the table is excluded from the publication (`EXCEPT`)                                                                            |
+| `prqual`   | `pg_node_tree` | --                    | Serialized (`nodeToString()`) expression tree for the table's publication row filter, or `NULL` if unfiltered                                |
+| `prattrs`  | `int2vector`   | `pg_attribute.attnum` | Array of attribute numbers identifying published columns (e.g., `1 3` for the 1st and 3rd columns), or `NULL` when all columns are published |
 
 ## 3. Operational and Query Takeaways
 
