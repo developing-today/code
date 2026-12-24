@@ -1081,3 +1081,66 @@ test("a B02 snapshot installed during prepare is honoured at commit", async () =
   assert.equal((await pushOne(doA, root, event)).status, 403);
   assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
 });
+
+test("a leg that asks for the next nonce gets one, and the next leg needs no challenge (#29731)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(81));
+  const author = await importIdKey(new Uint8Array(32).fill(82));
+  const { doA } = makeDO();
+  const events = await chainOf(author, 2);
+  const batch = encodeBatch(events.map((e) => e.bytes));
+
+  // A leg that does not ask gets no nonce back.
+  const plain = await challenge(doA, key.publicHex);
+  const heads = await doA.fetch(
+    routed("/v1/bridge/heads", key.publicHex, { headers: await proofHeaders(key, plain, "heads", new Uint8Array(0)) }),
+  );
+  assert.equal(heads.status, 200);
+  assert.equal(heads.headers.get("x-id-next-nonce"), null);
+
+  const first = await challenge(doA, key.publicHex);
+  const push = await doA.fetch(
+    routed("/v1/bridge/push", key.publicHex, {
+      method: "POST",
+      headers: { ...(await proofHeaders(key, first, "push", batch)), "x-id-want-nonce": "1" },
+      body: batch as BodyInit,
+    }),
+  );
+  assert.equal(push.status, 200);
+  const next = push.headers.get("x-id-next-nonce");
+  assert.ok(next && /^[0-9a-f]{64}$/.test(next), "the push answer carries a fresh nonce");
+  assert.notEqual(next, first);
+  assert.ok(Date.parse(push.headers.get("x-id-next-nonce-expires-at") ?? "") > Date.now());
+
+  // The handed nonce signs the pull, which hands on another one.
+  const pullBody = new TextEncoder().encode(JSON.stringify({ positions: [{ author: author.publicHex, next_seq: 0 }] }));
+  const pull = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: { ...(await proofHeaders(key, next, "pull", pullBody)), "x-id-want-nonce": "1" },
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(pull.status, 200);
+  const third = pull.headers.get("x-id-next-nonce");
+  assert.ok(third && third !== next);
+
+  // A handed nonce is single-use like any other.
+  const replay = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, next, "pull", pullBody),
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(replay.status, 403);
+
+  // A failed proof hands out nothing, even when it asks.
+  const wrong = await importIdKey(new Uint8Array(32).fill(83));
+  const bad = await doA.fetch(
+    routed("/v1/bridge/heads", key.publicHex, {
+      headers: { ...(await proofHeaders(wrong, third, "heads", new Uint8Array(0))), "x-id-want-nonce": "1" },
+    }),
+  );
+  assert.equal(bad.status, 403);
+  assert.equal(bad.headers.get("x-id-next-nonce"), null);
+});

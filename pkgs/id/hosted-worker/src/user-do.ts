@@ -165,18 +165,24 @@ export const HDR_IROH = "x-hosted-iroh-id";
  * the keying all its stored blobs already use. */
 export const HDR_CSE = "x-hosted-client-side-encryption";
 
-/** The R2 object key for a blob (spec §5.1 + §7). Plaintext
- * blobs are keyed by bare content hash, so identical bytes
- * dedupe across users. Client-encrypted blobs are scoped to the
- * owning binding, so they dedupe only per user: the service
- * never stores one user's ciphertext as another user's object,
- * and identical ciphertext uploaded by two users is two objects. */
+/** Bridge leg nonce chaining (#29731): the request asks for the
+ * next leg's nonce, the answer carries it and its expiry. */
+const HDR_WANT_NONCE = "x-id-want-nonce";
+const HDR_NEXT_NONCE = "x-id-next-nonce";
+const HDR_NEXT_NONCE_EXPIRES = "x-id-next-nonce-expires-at";
+
 /** Meta key prefix for a holder release that failed on delete and is
  * retried by the next holder sync (#29536). */
 const HOLDER_RELEASE_PENDING = "holder_release_pending:";
 /** Most plaintext hashes one holder sync call admits. */
 export const HOLDER_SYNC_PAGE = 500;
 
+/** The R2 object key for a blob (spec §5.1 + §7). Plaintext
+ * blobs are keyed by bare content hash, so identical bytes
+ * dedupe across users. Client-encrypted blobs are scoped to the
+ * owning binding, so they dedupe only per user: the service
+ * never stores one user's ciphertext as another user's object,
+ * and identical ciphertext uploaded by two users is two objects. */
 export function blobObjectKey(bindingId: string, hash: string, clientSideEncryption: boolean): string {
   return clientSideEncryption ? `cse/${bindingId}/${hash}` : hash;
 }
@@ -1616,6 +1622,20 @@ export class UserDO {
     return peer;
   }
 
+  /** A client that will sign another bridge leg asks, with
+   * `x-id-want-nonce: 1`, for that leg's nonce in this leg's answer,
+   * so it needs no challenge round trip in between (#29731). The
+   * nonce is minted only after this leg's proof verified and the leg
+   * answered 200, and it replaces the live nonce exactly as a
+   * challenge would, so it is no weaker than one. */
+  private withNextNonce(req: Request, res: Response): Response {
+    if (req.headers.get(HDR_WANT_NONCE) !== "1" || res.status !== 200) return res;
+    const { nonce, expiresAt } = issueNonce(this.bridgeStore(), Date.now());
+    res.headers.set(HDR_NEXT_NONCE, nonce);
+    res.headers.set(HDR_NEXT_NONCE_EXPIRES, new Date(expiresAt).toISOString());
+    return res;
+  }
+
   private meta(key: string): string | null {
     const rows = this.state.storage.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray();
     return rows.length === 0 ? null : String(rows[0].value);
@@ -2137,84 +2157,90 @@ export class UserDO {
       // names this binding, a monotonic sequence and a validity
       // window, and replaces the tenant's projection in one write.
       if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
-        return await this.serializedWrite(async () => {
-          const irohHex = this.requireIroh(req);
-          const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
-          if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
-          await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
-          const snapshot = parseB02SnapshotWire(body);
-          await this.admitWrite("journal_append", body.byteLength);
-          this.commitPoint();
-          const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
-          return json({
-            installed: result.installed,
-            sequence: result.sequence,
-            records: snapshot.records.length,
-            expires_at_ms: snapshot.expiresAtMs,
-          });
-        });
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+            if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+            await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+            const snapshot = parseB02SnapshotWire(body);
+            await this.admitWrite("journal_append", body.byteLength);
+            this.commitPoint();
+            const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+            return json({
+              installed: result.installed,
+              sequence: result.sequence,
+              records: snapshot.records.length,
+              expires_at_ms: snapshot.expiresAtMs,
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);
         await this.bridgeProof(req, bindingId, irohHex, "heads", new Uint8Array(0));
-        return json({ heads: await this.eventLog().store.heads() });
+        return this.withNextNonce(req, json({ heads: await this.eventLog().store.heads() }));
       }
       if (url.pathname === "/v1/bridge/push" && req.method === "POST") {
-        return await this.serializedWrite(async () => {
-          const irohHex = this.requireIroh(req);
-          const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
-          if (body === null) {
-            throw new FailClosed(
-              413,
-              "batch_too_large",
-              `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
-            );
-          }
-          const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
-          const store: SyncEventStore = this.eventLog().store;
-          const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
-          const receipt = mintVerifiedBridgeBatch(peer, body);
-          const admission = await admitHostedBridgeBatch({
-            journal: this.bridgeStore(),
-            eventStore: store,
-            receipt,
-            bindingId,
-            topic: "push",
-            wireBatch: body,
-            rawEvents,
-            nowMs: Date.now(),
-            currentTimeMs: () => Date.now(),
-            prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
-            outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
-            preflight: async (events) => {
-              // The storage ceiling is checked after strict whole-batch
-              // decode, still before prepare hooks or any retained write.
-              let newBytes = 0;
-              for (const event of events) {
-                if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
-              }
-              await this.admitEventLogWrite(newBytes);
-            },
-            beforeCommit: () => this.commitPoint(),
-            afterCommit: (committed) => {
-              if (
-                committed.some(
-                  (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
-                )
-              ) {
-                this.commit();
-              }
-            },
-          });
-          const outcomes = admission.outcomes;
-          // Fork proofs remain stored as evidence and are returned as
-          // durable conflict reports; this path never selects a branch.
-          return json({
-            outcomes: outcomes.map(serializeOutcome),
-            heads: await store.heads(),
-            conflicts: await store.conflictReports(),
-          });
-        });
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
+            if (body === null) {
+              throw new FailClosed(
+                413,
+                "batch_too_large",
+                `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
+              );
+            }
+            const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
+            const store: SyncEventStore = this.eventLog().store;
+            const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const receipt = mintVerifiedBridgeBatch(peer, body);
+            const admission = await admitHostedBridgeBatch({
+              journal: this.bridgeStore(),
+              eventStore: store,
+              receipt,
+              bindingId,
+              topic: "push",
+              wireBatch: body,
+              rawEvents,
+              nowMs: Date.now(),
+              currentTimeMs: () => Date.now(),
+              prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+              outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
+              preflight: async (events) => {
+                // The storage ceiling is checked after strict whole-batch
+                // decode, still before prepare hooks or any retained write.
+                let newBytes = 0;
+                for (const event of events) {
+                  if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
+                }
+                await this.admitEventLogWrite(newBytes);
+              },
+              beforeCommit: () => this.commitPoint(),
+              afterCommit: (committed) => {
+                if (
+                  committed.some(
+                    (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+                  )
+                ) {
+                  this.commit();
+                }
+              },
+            });
+            const outcomes = admission.outcomes;
+            // Fork proofs remain stored as evidence and are returned as
+            // durable conflict reports; this path never selects a branch.
+            return json({
+              outcomes: outcomes.map(serializeOutcome),
+              heads: await store.heads(),
+              conflicts: await store.conflictReports(),
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
@@ -2288,14 +2314,17 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return new Response(encodeBatch(batch), {
-          status: 200,
-          headers: {
-            "content-type": "application/octet-stream",
-            "x-bridge-more": more ? "1" : "0",
-            "x-bridge-heads": JSON.stringify(await store.heads()),
-          },
-        });
+        return this.withNextNonce(
+          req,
+          new Response(encodeBatch(batch), {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-bridge-more": more ? "1" : "0",
+              "x-bridge-heads": JSON.stringify(await store.heads()),
+            },
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/export" && req.method === "GET") {
         // §6 export production (slice 4b, #13157): the applied
