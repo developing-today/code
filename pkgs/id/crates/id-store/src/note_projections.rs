@@ -194,7 +194,13 @@ pub fn folded_entries<'a>(
         out.push(OutlineEntry { block, depth });
         let hide_children = collapsed.contains(&block.id);
         for child in &block.children {
-            walk(child, depth.saturating_add(1), hidden || hide_children, collapsed, out);
+            walk(
+                child,
+                depth.saturating_add(1),
+                hidden || hide_children,
+                collapsed,
+                out,
+            );
         }
     }
     for block in &tree.blocks {

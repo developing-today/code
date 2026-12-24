@@ -81,7 +81,12 @@ fn make_row(
     }
 }
 
-fn make_manifest(namespace: &str, tenant_scope: &str, epoch: EpochKey, rows: &[VfsRow]) -> ManifestBody {
+fn make_manifest(
+    namespace: &str,
+    tenant_scope: &str,
+    epoch: EpochKey,
+    rows: &[VfsRow],
+) -> ManifestBody {
     ManifestBody {
         cursor: ManifestCursor {
             head_generation: epoch.generation,
