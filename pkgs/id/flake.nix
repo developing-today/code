@@ -505,6 +505,19 @@
             };
           };
 
+        # The standard Cargo hook copies the whole release tree before
+        # checking, exhausting CI disk on deps/*.rlib (#29822). Tests use
+        # ci-check, so the release outputs are still intact at install time.
+        buildIdRuntime =
+          args:
+          pkgs.rustPlatform.buildRustPackage (
+            args
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
+              installPhase = builtins.readFile ./nix/install-runtime.sh;
+            }
+          );
+
         # Common metadata for all apps and packages
         commonMeta = {
           homepage = "https://github.com/developing-today/code";
@@ -1162,12 +1175,15 @@
                 src = ./.;
                 nativeBuildInputs = [ pkgs.biome ];
                 buildPhase = ''
+                  # The offline snapshot has byte-pinned JSON, including
+                  # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
                     --files-ignore-unknown=true \
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*' -not -path './vendor/*')
+                      -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
+                      -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1218,9 +1234,16 @@
               shfmt-check = pkgs.stdenv.mkDerivation {
                 name = "id-shfmt-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.shfmt ];
+                nativeBuildInputs = [
+                  pkgs.shfmt
+                  pkgs.python3
+                ];
                 buildPhase = ''
+                  # The recovery fixture preserves historical source bytes (#23588).
+                  # Validate its manifest instead of reformatting the archived copy.
+                  python3 -B scripts/preservation-fixture.py verify preservation/fixtures/offline-recovery-v1
                   find . -name '*.sh' -not -path '*/node_modules/*' \
+                    -not -path './preservation/fixtures/offline-recovery-v1/source/*' \
                     -exec shfmt -d -i 2 -s {} +
                 '';
                 installPhase = ''
@@ -1413,7 +1436,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id";
                 version = "0.1.0";
                 src = ./.;
@@ -1522,7 +1545,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id-lib";
                 version = "0.1.0";
                 src = ./.;

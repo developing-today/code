@@ -21,9 +21,27 @@ SPEC.loader.exec_module(parity)
 class CompareSessionsTests(unittest.TestCase):
     def test_key_sets_and_common_fields_match_reference_fixture(self):
         d1 = [
-            {"handle": "fp-secret-a", "created_at": "2026-12-11T20:00:00Z", "state": "queued", "surface": "actions", "run_id": 123},
-            {"handle": "fp-secret-b", "created_at": "2026-12-12T09:00:00Z", "state": "done", "surface": "actions", "run_id": 124},
-            {"handle": "fp-secret-c", "created_at": "2026-12-12T10:00:00Z", "state": "queued", "surface": "laptop", "run_id": None},
+            {
+                "handle": "fp-secret-a",
+                "created_at": "2026-12-11T20:00:00Z",
+                "state": "queued",
+                "surface": "actions",
+                "run_id": 123,
+            },
+            {
+                "handle": "fp-secret-b",
+                "created_at": "2026-12-12T09:00:00Z",
+                "state": "done",
+                "surface": "actions",
+                "run_id": 124,
+            },
+            {
+                "handle": "fp-secret-c",
+                "created_at": "2026-12-12T10:00:00Z",
+                "state": "queued",
+                "surface": "laptop",
+                "run_id": None,
+            },
         ]
         turso = [
             ["fp-secret-a", "2026-12-11T20:00:00Z", "queued", "actions", "123"],
@@ -55,7 +73,12 @@ class CompareSessionsTests(unittest.TestCase):
             },
         )
         rendered = json.dumps(report)
-        for secret_handle in ("fp-secret-a", "fp-secret-b", "fp-secret-c", "fp-secret-old"):
+        for secret_handle in (
+            "fp-secret-a",
+            "fp-secret-b",
+            "fp-secret-c",
+            "fp-secret-old",
+        ):
             self.assertNotIn(secret_handle, rendered)
 
     def test_small_key_unions_match_set_algebra_oracle(self):
@@ -79,7 +102,9 @@ class CompareSessionsTests(unittest.TestCase):
                 self.assertEqual(report["turso_count"], len(turso_keys))
                 self.assertEqual(report["common_handles"], len(d1_keys & turso_keys))
                 self.assertEqual(report["d1_only_handles"], len(d1_keys - turso_keys))
-                self.assertEqual(report["turso_only_handles"], len(turso_keys - d1_keys))
+                self.assertEqual(
+                    report["turso_only_handles"], len(turso_keys - d1_keys)
+                )
 
     def test_build_report_uses_read_only_key_queries_and_emits_aggregates(self):
         secrets = {
@@ -90,7 +115,9 @@ class CompareSessionsTests(unittest.TestCase):
 
         def d1_read(sql, token, _post):
             reads.append(("d1", sql, token))
-            return [{"handle": "d1-private-handle", "created_at": "2026-12-12T00:00:00Z"}]
+            return [
+                {"handle": "d1-private-handle", "created_at": "2026-12-12T00:00:00Z"}
+            ]
 
         def turso_read(sql, token, _post):
             reads.append(("turso", sql, token))
@@ -118,7 +145,10 @@ class CompareSessionsTests(unittest.TestCase):
         self.assertEqual(report["comparison"]["turso_only_handles"], 1)
 
     def test_snapshot_receipt_matches_count_and_privacy_oracles(self):
-        receipt = Path(__file__).resolve().parents[2] / "doc/evidence/2026-12-13_fleet-queue-placement-sessions-key-snapshot.json"
+        receipt = (
+            Path(__file__).resolve().parents[2]
+            / "doc/evidence/2026-12-13_fleet-queue-placement-sessions-key-snapshot.json"
+        )
         report = json.loads(receipt.read_text())
         comparison = report["comparison"]
 

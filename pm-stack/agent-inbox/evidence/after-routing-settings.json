@@ -1,1 +1,18 @@
-{"result":{"id":"d9632853730f95d9c252c7c637051fe7","tag":"d9632853730f95d9c252c7c637051fe7","name":"security.cab","enabled":false,"created":"2026-10-10T00:43:59.338325Z","modified":"2026-10-23T22:59:25.404646Z","skip_wizard":false,"support_subaddress":false,"synced":true,"admin_locked":false,"status":"unconfigured"},"success":true,"errors":[],"messages":[]}
+{
+  "result": {
+    "id": "d9632853730f95d9c252c7c637051fe7",
+    "tag": "d9632853730f95d9c252c7c637051fe7",
+    "name": "security.cab",
+    "enabled": false,
+    "created": "2026-10-10T00:43:59.338325Z",
+    "modified": "2026-10-23T22:59:25.404646Z",
+    "skip_wizard": false,
+    "support_subaddress": false,
+    "synced": true,
+    "admin_locked": false,
+    "status": "unconfigured"
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

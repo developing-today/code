@@ -114,9 +114,12 @@ pub mod host_drill_schedule;
 pub mod host_opener;
 pub mod host_snapshots;
 pub mod input_framing;
+pub mod instance_persistence;
+pub mod instance_pool;
 pub mod kitty_fastpath;
 pub mod kitty_graphics;
 pub mod kitty_still;
+pub mod multi_node_session;
 pub mod multi_transport;
 #[cfg(unix)]
 pub mod node_control;

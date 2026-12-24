@@ -71,4 +71,67 @@ Outbox := {}.{
         }
     }
 
+    ## Create an empty outbox starting at sequence watermark `0`.
+    empty : U64 -> Queue(payload)
+    empty = |capacity| { through: 0, pending: [], capacity }
+
+    ## Number of unacknowledged items retained in the queue.
+    pending_count : Queue(payload) -> U64
+    pending_count = |queue| List.len(queue.pending)
+
+    ## Whether the queue holds zero unacknowledged items.
+    is_empty : Queue(payload) -> Bool
+    is_empty = |queue| List.len(queue.pending) == 0
+
+    ## Whether the queue has reached or exceeded its configured capacity.
+    is_full : Queue(payload) -> Bool
+    is_full = |queue| List.len(queue.pending) >= queue.capacity
+
+    ## Number of additional items that can be enqueued before hitting `Full`.
+    remaining_capacity : Queue(payload) -> U64
+    remaining_capacity = |queue| {
+        used = List.len(queue.pending)
+        if queue.capacity > used { queue.capacity - used } else { 0 }
+    }
+
+    ## Highest sequence number currently queued (`through + pending_count`).
+    tail_sequence : Queue(payload) -> Try(U64, [Exhausted])
+    tail_sequence = |queue| {
+        used = List.len(queue.pending)
+        if used > 18446744073709551615 - queue.through { Err(Exhausted) }
+        else { Ok(queue.through + used) }
+    }
+
+    ## Count of pending items after the caller's local `sent_through` watermark.
+    unsent_count : Queue(payload), U64 -> Try(U64, [BeyondTail])
+    unsent_count = |queue, sent_through| {
+        used = List.len(queue.pending)
+        skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
+        if skipped > used { Err(BeyondTail) }
+        else { Ok(used - skipped) }
+    }
+}
+
+expect {
+    q0 : Outbox.Queue(Str)
+    q0 = Outbox.empty(2)
+    Outbox.is_empty(q0)
+        and !Outbox.is_full(q0)
+        and Outbox.pending_count(q0) == 0
+        and Outbox.remaining_capacity(q0) == 2
+        and Outbox.tail_sequence(q0) == Ok(0)
+        and Outbox.unsent_count(q0, 0) == Ok(0)
+}
+expect match Outbox.restore(10, ["a", "b"], 2) {
+    Ok(q) =>
+        !Outbox.is_empty(q)
+            and Outbox.is_full(q)
+            and Outbox.pending_count(q) == 2
+            and Outbox.remaining_capacity(q) == 0
+            and Outbox.tail_sequence(q) == Ok(12)
+            and Outbox.unsent_count(q, 10) == Ok(2)
+            and Outbox.unsent_count(q, 11) == Ok(1)
+            and Outbox.unsent_count(q, 12) == Ok(0)
+            and Outbox.unsent_count(q, 13) == Err(BeyondTail)
+    Err(_) => Bool.False
 }

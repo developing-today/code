@@ -54,7 +54,19 @@ final class PlayerHistory {
         return id != null && id.equals(current()) ? "/try/player/?app=" + id : null;
     }
 
+    String peekPrevious() {
+        return ids.size() < 2 ? null : ids.get(ids.size() - 2);
+    }
+
     boolean canGoBack() { return ids.size() >= 2; }
+
+    boolean isEmpty() { return ids.isEmpty(); }
+
+    boolean isInstalled(String appId) { return appId != null && installed.contains(appId); }
+
+    boolean contains(String appId) { return appId != null && ids.contains(appId); }
+
+    void clear() { ids.clear(); }
 
     int size() { return ids.size(); }
 

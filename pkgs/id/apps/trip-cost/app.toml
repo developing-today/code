@@ -3,6 +3,8 @@ id = "trip-cost"
 name = "Trip Cost"
 version = "0.1.0"
 description = "Estimate fuel use and split the cost of a drive down to the last cent."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

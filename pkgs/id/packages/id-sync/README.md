@@ -112,3 +112,22 @@ node examples/roc-web-wasm/test/ordered-log.mjs
 Set `ID_LOG_BASELINE` to a directory containing both prior `*-web.wasm` files
 to run the same checks against them for smaller inputs. Timings are single
 samples for inspection and do not gate correctness.
+
+## Exported functions and nominal types
+
+- `Cursor`
+  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`.
+- `LogicalClock`
+  - Types: `Stamp := { tick : U64, writer : U64 }`.
+  - Functions: `zero`, `advance`, `reserve`, `receive`, `compare`, `is_before`, `is_after`, `max`, `min`, `same_writer`, `is_zero`, `tick_delta`.
+- `OrderedLog`
+  - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
+- `Outbox`
+  - Types: `Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }`, `Batch(payload) := { first : U64, items : List(payload) }`.
+  - Functions: `empty`, `restore`, `enqueue`, `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`.
+- `Reconcile`
+  - Types: `Conflict := { base : Str, local : Str, remote : Str }`.
+  - Functions: `field`, `resolve`, `has_conflict`, `resolve_local`, `resolve_remote`, `fields`.
+- `Register`
+  - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
+  - Functions: `present`, `deleted`, `is_deleted`, `value`, `text_bytes`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).

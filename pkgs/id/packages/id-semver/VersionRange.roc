@@ -42,9 +42,72 @@ VersionRange := {}.{
         Err(_) => Err(InvalidRange)
         Ok(rules) => match Semver.parse(candidate) {
             Err(_) => Err(InvalidVersion)
-            Ok(version) => if List.any(rules, |rule| matches_rule(rule, version)) { Ok(Explanation.Matched) }
-                else if List.any(rules, |rule| matches_bounds(rule, version)) { Ok(Explanation.PrereleaseExcluded) }
-                else { Ok(Explanation.OutsideRange) }
+            Ok(version) => Ok(classify(rules, version))
+        }
+    }
+
+    ExplainedCandidate := { candidate : Str, explanation : Explanation }.{}
+
+    ## Parse the range once, check the candidate budget, then explain each
+    ## candidate in input order. A malformed input refuses the entire batch.
+    explain_bounded : Str, List(Str), U64 -> Try(List(ExplainedCandidate), CandidateBudgetFailure)
+    explain_bounded = |range, candidates, maximum| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => if List.len(candidates) > maximum { Err(CandidateBudgetExceeded) }
+            else {
+                List.fold_until(candidates, Ok([]), |acc, candidate| match acc {
+                    Err(problem) => Break(Err(problem))
+                    Ok(rows) => match Semver.parse(candidate) {
+                        Err(_) => Break(Err(InvalidVersion))
+                        Ok(version) => Continue(Ok(List.append(rows, { candidate, explanation: classify(rules, version) })))
+                    }
+                })
+            }
+    }
+
+    ComparedCandidate := { candidate : Str, before_matches : Bool, after_matches : Bool }.{}
+    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{}
+
+    ## Compare acceptance over the supplied candidates, not over the space
+    ## of all possible versions. Never return a partial comparison.
+    compare_bounded : Str, Str, List(Str), U64 -> Try(List(ComparedCandidate), CompareFailure)
+    compare_bounded = |before, after, candidates, maximum| match parse_alternatives(before) {
+        Err(_) => Err(CompareFailure.InvalidBefore)
+        Ok(before_rules) => match parse_alternatives(after) {
+            Err(_) => Err(CompareFailure.InvalidAfter)
+            Ok(after_rules) => if List.len(candidates) > maximum { Err(CompareFailure.CandidateLimit) }
+                else {
+                    List.fold_until(candidates, Ok([]), |acc, candidate| match acc {
+                        Err(reason) => Break(Err(reason))
+                        Ok(rows) => match Semver.parse(candidate) {
+                            Err(_) => Break(Err(CompareFailure.InvalidCandidate))
+                            Ok(version) => Continue(Ok(List.append(rows, {
+                                candidate,
+                                before_matches: List.any(before_rules, |rule| matches_rule(rule, version)),
+                                after_matches: List.any(after_rules, |rule| matches_rule(rule, version)),
+                            })))
+                        }
+                    })
+                }
+        }
+    }
+
+    ComparisonCounts := { added : U64, removed : U64, retained : U64, excluded : U64 }.{}
+
+    ## Count how the two ranges treat supplied candidates. Duplicates
+    ## count separately; this is not a proof of general range compatibility.
+    compare_counts_bounded : Str, Str, List(Str), U64 -> Try(ComparisonCounts, CompareFailure)
+    compare_counts_bounded = |before, after, candidates, maximum| match compare_bounded(before, after, candidates, maximum) {
+        Err(reason) => Err(reason)
+        Ok(rows) => {
+            zero : ComparisonCounts
+            zero = { added: 0, removed: 0, retained: 0, excluded: 0 }
+            Ok(List.fold(rows, zero, |counts, row| match (row.before_matches, row.after_matches) {
+                (Bool.False, Bool.True) => { ..counts, added: counts.added + 1 }
+                (Bool.True, Bool.False) => { ..counts, removed: counts.removed + 1 }
+                (Bool.True, Bool.True) => { ..counts, retained: counts.retained + 1 }
+                (Bool.False, Bool.False) => { ..counts, excluded: counts.excluded + 1 }
+            }))
         }
     }
 
@@ -101,8 +164,62 @@ VersionRange := {}.{
     lowest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
     lowest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.True)
 
+    ## Select the lowest matching candidate for a single range expression.
+    lowest : Str, List(Str) -> Try(Selection, Failure)
+    lowest = |range, candidates| match parse_range(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rule) => select_matching([rule], candidates, Bool.True)
+    }
 
+    ## True when the range (including " || " alternatives) parses cleanly.
+    is_valid_range : Str -> Bool
+    is_valid_range = |range| match parse_alternatives(range) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Count how many candidates satisfy at least one range alternative.
+    count_matching : Str, List(Str) -> Try(U64, Failure)
+    count_matching = |range, candidates| match matching_any(range, candidates) {
+        Ok(found) => Ok(List.len(found))
+        Err(problem) => Err(problem)
+    }
+
+    ## True when at least one candidate satisfies the range expression.
+    has_match : Str, List(Str) -> Try(Bool, Failure)
+    has_match = |range, candidates| match highest_any(range, candidates) {
+        Ok(Found(_)) => Ok(Bool.True)
+        Ok(NoMatch) => Ok(Bool.False)
+        Err(problem) => Err(problem)
+    }
+
+    ## True when the range parses cleanly and every candidate satisfies at least one branch.
+    all_match : Str, List(Str) -> Try(Bool, Failure)
+    all_match = |range, candidates| match partition_any(range, candidates) {
+        Ok(groups) => Ok(List.is_empty(groups.excluded))
+        Err(problem) => Err(problem)
+    }
+
+    ## Return every valid candidate excluded by the range in original input order.
+    excluding_any : Str, List(Str) -> Try(List(Str), Failure)
+    excluding_any = |range, candidates| match partition_any(range, candidates) {
+        Ok(groups) => Ok(groups.excluded)
+        Err(problem) => Err(problem)
+    }
+
+    ## Return the number of " || " alternatives (1..8) in a valid range expression.
+    alternative_count : Str -> Try(U64, [InvalidRange])
+    alternative_count = |range| match parse_alternatives(range) {
+        Ok(rules) => Ok(List.len(rules))
+        Err(InvalidRange) => Err(InvalidRange)
+    }
 }
+
+classify : List(Rule), Version -> VersionRange.Explanation
+classify = |rules, version|
+    if List.any(rules, |rule| matches_rule(rule, version)) { VersionRange.Explanation.Matched }
+    else if List.any(rules, |rule| matches_bounds(rule, version)) { VersionRange.Explanation.PrereleaseExcluded }
+    else { VersionRange.Explanation.OutsideRange }
 
 partition_candidates : List(Rule), List(Str) -> Try(Partition, Failure)
 partition_candidates = |rules, candidates|
@@ -364,3 +481,18 @@ select_matching = |rules, candidates, prefer_older| {
         Ok(Chosen(best)) => Ok(Found(best.text))
     }
 }
+
+expect VersionRange.is_valid_range("^1.2.0 || ~2.0.0") == Bool.True
+expect VersionRange.is_valid_range("not-a-range") == Bool.False
+expect VersionRange.lowest("^1.2.0", ["1.9.0", "1.2.1", "2.0.0"]) == Ok(Found("1.2.1"))
+expect VersionRange.count_matching("^1.0.0", ["0.9.0", "1.0.0", "1.5.2", "2.0.0"]) == Ok(2)
+expect VersionRange.has_match("^2.0.0", ["1.0.0", "1.9.9"]) == Ok(Bool.False)
+expect VersionRange.has_match("^2.0.0", ["1.0.0", "2.1.0"]) == Ok(Bool.True)
+
+expect VersionRange.all_match("^1.0.0", ["1.0.0", "1.4.2"]) == Ok(Bool.True)
+expect VersionRange.all_match("^1.0.0", ["1.0.0", "2.0.0"]) == Ok(Bool.False)
+expect VersionRange.all_match("^1.0.0", []) == Ok(Bool.True)
+expect VersionRange.all_match("not-a-range", []) == Err(InvalidRange)
+expect VersionRange.excluding_any("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"]) == Ok(["0.9.0", "2.0.0"])
+expect VersionRange.alternative_count("^1.0.0 || ~2.1.0 || >=3.0.0") == Ok(3)
+expect VersionRange.alternative_count("bad || ^1.0.0") == Err(InvalidRange)

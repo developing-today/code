@@ -3,6 +3,8 @@ id = "url-codec"
 name = "URL and Percent-Encoding Workbench"
 version = "0.1.0"
 description = "Parse a URL into scheme, host, path, query and fragment, and percent-encode or decode components."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

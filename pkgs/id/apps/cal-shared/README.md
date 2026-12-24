@@ -1,6 +1,6 @@
 # Shared Calendar (cal-shared)
 
-A multi-writer shared calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the second app of the Starter Conformance Library calendar family (#21552).
+A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, and the second app of the Starter Conformance Library calendar family (#21552).
 
 ## Features
 

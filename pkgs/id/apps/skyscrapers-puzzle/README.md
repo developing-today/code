@@ -52,3 +52,21 @@ solution never appears in the records or the view.
 A snapshot holds the seed, every accepted command and the hash. Restoring
 replays the commands and refuses the snapshot when the replay hash does not
 match.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with
+`default_surface = "text"`, `line_mode = true`, web route `/skyscrapers-puzzle`,
+`wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`, `purity = "pure"`, and
+`permissions = []` (empty `wants` envelope).
+
+Run these commands in the pinned ID build environment, starting in this app's
+directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
