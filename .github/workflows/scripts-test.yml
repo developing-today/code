@@ -164,6 +164,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run hkdf-domain/content-disposition/cargo-resolver3/jwt-alg tests (#23709 #23716 #24269 #24737 lane-MS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hkdf_domain_separation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_content_disposition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_resolver3_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_jwt_alg_allowlist_guard.py' -v
+          python3 scripts/hkdf_domain_separation_guard.py
+          python3 scripts/content_disposition_guard.py
+          python3 scripts/cargo_resolver3_guard.py
+          python3 scripts/jwt_alg_allowlist_guard.py
       - name: Run bedside release/guest-claim, cert publish gate, ctx attribution tests (#9371 #11754 #13723 #14191 lane-MP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bedside_release_evidence_guard.py' -v
