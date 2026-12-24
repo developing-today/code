@@ -141,6 +141,14 @@ def check_acl(path, gid, perm, user):
 
 def check_store(db, watermark):
     # URI mode=ro must never create or mutate db.sqlite, even when absent.
+    # O_NOFOLLOW guards only the final component: a symlinked
+    # parent directory would redirect both the watermark read
+    # and write outside the state dir. A symlinked grandparent
+    # (the state dir above fleet/) redirects it just as surely
+    # while the parent itself reads as a plain directory.
+    # Refuse either outright.
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     with sqlite3.connect(
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
@@ -191,6 +199,8 @@ def check_store(db, watermark):
     if count * 4 < high * 3:
         return f"nix-store-collapse-FAILED(validpaths={count},watermark={high})"
     watermark.parent.mkdir(parents=True, exist_ok=True)
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     # Keeper invocations are serialized by the integration's flock.
     # The temp name is unique (mkstemp, O_EXCL): a pre-planted
     # symlink or directory at the old predictable ".tmp" name can
