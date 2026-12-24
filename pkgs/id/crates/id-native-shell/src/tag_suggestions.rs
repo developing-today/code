@@ -1188,8 +1188,10 @@ mod tests {
 
     #[test]
     fn disclosure_suggestion_and_selected_file_helpers() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("notes.md");
+        let dir = std::env::temp_dir()
+            .join(format!("id-tag-suggestion-helpers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("notes.md");
         std::fs::write(&file, b"# hello world")?;
         let (selected, disclosure) = SelectedFile::prepare(
             &file,
@@ -1232,6 +1234,7 @@ mod tests {
             value: "ok".into(),
         };
         assert!(!long_key.is_valid());
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }
