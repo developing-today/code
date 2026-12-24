@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run monitor-digest/content-throttle/queue-sampling/idempotency guard tests (#2154 #2227 #9204 #9513 lane-HR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_monitor_digest.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_content_throttle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_sampling.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_idempotency_receipts.py' -v
+          python3 scripts/monitor_digest.py
+          python3 scripts/content_throttle.py
+          python3 scripts/queue_sampling.py
+          python3 scripts/idempotency_receipts.py
       - name: Run graphql-caps/parcel-constitution/cold-compaction/wgps-sync tests (#21451 #21495 #21512 #21531 lane-HZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_graphql_ast_caps.py' -v
