@@ -51,14 +51,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Business days are Monday to Friday, minus your holidays. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
 
 ## `mode` is 0 before any result, 1 for the span between dates `a` and `b`,
 ## and 2 for `a` moved by `n` days. A move goes back when `back` is true and
