@@ -192,7 +192,10 @@ impl ReplayError {
     /// rather than an invalid or replayed caller envelope.
     #[must_use]
     pub const fn is_capacity_or_clock_fault(&self) -> bool {
-        matches!(self, Self::LedgerSaturated { .. } | Self::ClockRegressed { .. })
+        matches!(
+            self,
+            Self::LedgerSaturated { .. } | Self::ClockRegressed { .. }
+        )
     }
 }
 
@@ -364,7 +367,6 @@ impl ReplayGuard {
             .retain(|_, binding| now <= window.fresh_until(binding.issued_at));
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -197,6 +197,38 @@ impl CapStateEvent {
     pub fn optional_granted(&self, id: &str) -> bool {
         self.optional.get(id).is_some_and(|opt| opt.granted)
     }
+
+    /// Number of granted capabilities in this bootstrap state.
+    #[must_use]
+    pub fn granted_count(&self) -> usize {
+        self.granted.len()
+    }
+
+    /// Number of optional clauses recorded in this bootstrap state.
+    #[must_use]
+    pub fn optional_count(&self) -> usize {
+        self.optional.len()
+    }
+
+    /// Narrowed parameters for a granted capability, if granted.
+    #[must_use]
+    pub fn granted_params(&self, cap: &str) -> Option<&BTreeMap<String, ParamVal>> {
+        self.granted.get(cap)
+    }
+
+    /// Machine-readable shortfall reason for an ungranted optional clause.
+    #[must_use]
+    pub fn optional_reason(&self, id: &str) -> Option<ShortfallReason> {
+        self.optional.get(id).and_then(|opt| opt.reason)
+    }
+
+    /// Manifest degrade note for an ungranted optional clause, if present.
+    #[must_use]
+    pub fn optional_degrade_note(&self, id: &str) -> Option<&str> {
+        self.optional
+            .get(id)
+            .and_then(|opt| opt.degrade_note.as_deref())
+    }
 }
 
 /// The first reason in a shortfall tree, depth first in AST order.
@@ -460,5 +492,60 @@ expr = { cap = "fs.sandbox.write" }
             CapStateEvent::from_json(contradictory_note),
             Err(CapStateError::Json(_))
         ));
+    }
+
+    #[test]
+    fn cap_state_query_helpers_inspect_grants_and_optional_degradation() {
+        let mut granted = BTreeMap::new();
+        let mut params = BTreeMap::new();
+        params.insert("max_keys".to_owned(), ParamVal::Int(16));
+        granted.insert("kv.set".to_owned(), params);
+
+        let mut optional = BTreeMap::new();
+        optional.insert(
+            "cache".to_owned(),
+            CapStateOptional {
+                granted: false,
+                reason: Some(ShortfallReason::NotOfferedByHost),
+                degrade_note: Some("runs without local cache".to_owned()),
+            },
+        );
+        optional.insert(
+            "audio".to_owned(),
+            CapStateOptional {
+                granted: true,
+                reason: None,
+                degrade_note: None,
+            },
+        );
+
+        let event = CapStateEvent {
+            agreement_hash: "abcd".to_owned(),
+            granted,
+            kind: CAP_STATE_KIND.to_owned(),
+            optional,
+            version: CAP_STATE_VERSION,
+        };
+
+        assert_eq!(event.granted_count(), 1);
+        assert_eq!(event.optional_count(), 2);
+        assert_eq!(
+            event
+                .granted_params("kv.set")
+                .and_then(|p| p.get("max_keys")),
+            Some(&ParamVal::Int(16))
+        );
+        assert!(event.granted_params("chat.say").is_none());
+        assert_eq!(
+            event.optional_reason("cache"),
+            Some(ShortfallReason::NotOfferedByHost)
+        );
+        assert_eq!(
+            event.optional_degrade_note("cache"),
+            Some("runs without local cache")
+        );
+        assert_eq!(event.optional_reason("audio"), None);
+        assert_eq!(event.optional_degrade_note("audio"), None);
+        assert_eq!(event.optional_reason("missing"), None);
     }
 }

@@ -77,9 +77,11 @@ pub fn subsumes(covering: &str, covered: &str) -> bool {
         | (CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE)
         | (CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES | CLASS_LAYOUT_BACKGROUND)
         | (CLASS_LAYOUT_PAGES, CLASS_LAYOUT_BACKGROUND) => true,
-        (narrow, CLASS_NET_OUT) => {
-            narrow.len() > "net.host.".len() && narrow.starts_with("net.host.")
-        }
+        (narrow, CLASS_NET_OUT) => narrow.strip_prefix("net.host.").is_some_and(|host| {
+            !host.is_empty()
+                && !host.contains('*')
+                && !host.chars().any(|c| c.is_control() || c.is_whitespace())
+        }),
         _ => false,
     }
 }
@@ -715,5 +717,27 @@ mod tests {
         assert!(!uncomputable.is_silent());
         assert_eq!(uncomputable.len(), 1);
         assert!(uncomputable.has_unknown());
+    }
+
+    #[test]
+    fn net_out_does_not_subsume_malformed_whitespace_control_or_wildcard_hosts() {
+        assert!(subsumes(CLASS_NET_OUT, "net.host.api.example.com"));
+        for malformed in [
+            "net.host.",
+            "net.host. ",
+            "net.host.*",
+            "net.host.*.example.com",
+            "net.host.bad host",
+            "net.host.evil\n.example.com",
+            "net.host.evil\u{0085}.example.com",
+        ] {
+            assert!(
+                !subsumes(CLASS_NET_OUT, malformed),
+                "net.out must not subsume malformed host class {malformed:?}"
+            );
+            let baseline = classes(&[CLASS_NET_OUT]);
+            let new = classes(&[malformed]);
+            assert!(compare(&baseline, &new).triggers());
+        }
     }
 }
