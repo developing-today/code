@@ -141,6 +141,10 @@ build_apk() {
     exit 1
   }
   bash "$idroot/android/check-android-shell.sh"
+  # Android 15+ devices may use 16 KB pages; refuse an APK whose native
+  # libraries would not load or install on them (#29451).
+  python3 -m unittest discover -s "$idroot/android/tests"
+  python3 "$idroot/android/check-16kb-alignment.py" "$apk"
 }
 
 start_host() {

@@ -158,7 +158,6 @@ pub enum FilingExportError {
     Write(serde_json::Error),
 }
 
-
 /// One row of a local filing batch preview, without source bytes.
 pub struct FilingBatchPreviewRow<'a> {
     entry: &'a ManifestEntry,
@@ -549,7 +548,10 @@ impl LocalFilingBook {
                 self.labels.get(&key).cloned().map(|entry| (key, entry))
             })
             .collect();
-        Ok(FilingExportProposal { scope: self.scope, rows })
+        Ok(FilingExportProposal {
+            scope: self.scope,
+            rows,
+        })
     }
 
     /// Write precisely the reviewed metadata if the selected revisions are
@@ -567,7 +569,11 @@ impl LocalFilingBook {
             return Err(FilingExportError::WrongScope);
         }
         for (index, (key, shown)) in proposal.rows.iter().enumerate() {
-            if self.labels.get(key).is_none_or(|row| row.revision != shown.revision) {
+            if self
+                .labels
+                .get(key)
+                .is_none_or(|row| row.revision != shown.revision)
+            {
                 return Err(FilingExportError::Changed { index });
             }
         }
@@ -588,12 +594,14 @@ fn write_filed_json<'a>(
 ) -> serde_json::Result<()> {
     let entries: Vec<_> = rows
         .into_iter()
-        .map(|row| serde_json::json!({
-            "path": row.relative_path,
-            "blake3": crate::hex_digest(&row.blake3_digest),
-            "title": row.label.title(),
-            "tag": row.label.tag(),
-        }))
+        .map(|row| {
+            serde_json::json!({
+                "path": row.relative_path,
+                "blake3": crate::hex_digest(&row.blake3_digest),
+                "title": row.label.title(),
+                "tag": row.label.tag(),
+            })
+        })
         .collect();
     serde_json::to_writer(
         sink,
@@ -792,7 +800,13 @@ mod tests {
         book.confirm(&second, label.clone()).unwrap();
         let selection = [second.clone(), first.clone(), second.clone()];
         let shown = book.prepare_export(&selection).unwrap();
-        assert_eq!(shown.rows().map(|row| row.relative_path).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+        assert_eq!(
+            shown
+                .rows()
+                .map(|row| row.relative_path)
+                .collect::<Vec<_>>(),
+            ["a.txt", "b.txt"]
+        );
 
         book.confirm(&unrelated, label.clone()).unwrap();
         let mut direct = Vec::new();

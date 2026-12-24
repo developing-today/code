@@ -8,6 +8,10 @@
 # The matrix's two Roc-compile negative fixtures (missing module,
 # wrong signature) are the roc-cap-demo tests, run separately by
 # roc-test.sh; this script covers the rows the gate decides.
+#
+# ABI boundary: enforces package-import capability admission upstream of guest
+# instantiation (see `../roc-world/ABI.md`, Capability protocol) and complements
+# `../roc-cap-demo/roc-cap-demo-test.sh`; invokes no `plaza_*` Wasm exports.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

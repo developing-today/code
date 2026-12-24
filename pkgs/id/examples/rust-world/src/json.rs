@@ -69,7 +69,11 @@ impl Value {
 }
 
 /// A valid JSON number lexeme: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+/// Inputs longer than [`MAX_DECODE_BYTES`] are rejected.
 pub fn valid_number_lexeme(text: &str) -> bool {
+    if text.len() > MAX_DECODE_BYTES {
+        return false;
+    }
     let b = text.as_bytes();
     let mut i = 0;
     if i < b.len() && b[i] == b'-' {
@@ -267,8 +271,8 @@ impl<'a> Parser<'a> {
                                 let scalar = 0x1_0000
                                     + (((u32::from(code) - 0xD800) << 10)
                                         | (u32::from(low) - 0xDC00));
-                                let ch = char::from_u32(scalar)
-                                    .ok_or("json: invalid surrogate pair")?;
+                                let ch =
+                                    char::from_u32(scalar).ok_or("json: invalid surrogate pair")?;
                                 out.push(ch);
                             } else if (0xDC00..=0xDFFF).contains(&code) {
                                 return Err("json: lone low surrogate".into());

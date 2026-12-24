@@ -16,6 +16,10 @@ fn json_constants_number_lexemes_and_round_trip() {
     assert!(!valid_number_lexeme(""));
     assert!(!valid_number_lexeme("01"));
     assert!(!valid_number_lexeme("1."));
+    // Oracle: valid_number_lexeme enforces MAX_DECODE_BYTES directly even
+    // when called outside decode/encode.
+    assert!(valid_number_lexeme(&"9".repeat(MAX_DECODE_BYTES)));
+    assert!(!valid_number_lexeme(&"9".repeat(MAX_DECODE_BYTES + 1)));
 
     let val = decode(r#"{"a":1,"a":2,"ok":true,"msg":"hi"}"#).expect("valid json");
     assert_eq!(val.get("a").and_then(Value::as_u64), Some(1));

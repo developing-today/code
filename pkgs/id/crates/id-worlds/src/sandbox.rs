@@ -1050,7 +1050,12 @@ impl Sandbox {
             poisoned: false,
         };
         if has_init_permit {
-            world.settle(GuestCall::Init);
+            if initialize || init_fuel > 0 {
+                world.settle(GuestCall::Init);
+            } else if let Some(permit) = lock_turn(&world.active_permit).take() {
+                // No start or ABI code ran, so there is no call to count.
+                permit.settle(0);
+            }
         }
         Ok(world)
     }

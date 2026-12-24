@@ -217,15 +217,19 @@ pub fn update_recency(facts: &ListingFacts, now_ms: u64) -> UpdateRecency {
 /// [`TransparencyCompleteness`]. Pure.
 #[must_use]
 pub fn transparency_completeness(facts: &ListingFacts) -> TransparencyCompleteness {
-    let logged = facts
-        .worlds
-        .iter()
-        .filter(|world| facts.transparency_worlds.contains(world))
-        .count() as u64;
+    let worlds = u64::try_from(facts.worlds.len()).unwrap_or(u64::MAX);
+    let logged = u64::try_from(
+        facts
+            .worlds
+            .iter()
+            .filter(|world| facts.transparency_worlds.contains(world))
+            .count(),
+    )
+    .unwrap_or(u64::MAX);
     TransparencyCompleteness {
-        worlds: facts.worlds.len() as u64,
+        worlds,
         logged_worlds: logged,
-        complete: logged == facts.worlds.len() as u64,
+        complete: logged == worlds,
     }
 }
 
@@ -302,6 +306,8 @@ pub fn verify_served(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const NOW: u64 = 1_795_000_000_000;
@@ -504,5 +510,133 @@ mod tests {
             compute_signals(&reviewed, NOW),
             compute_signals(&fixture(), NOW)
         );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_signals_are_deterministic_and_independent_of_under_review(
+            first_listed_at_ms in any::<u64>(),
+            mut pub_times in proptest::collection::vec(any::<u64>(), 0..24),
+            worlds in proptest::collection::vec("[a-z0-9-]{1,12}", 0..10),
+            transparency_worlds in proptest::collection::vec("[a-z0-9-]{1,12}", 0..10),
+            now_ms in any::<u64>(),
+        ) {
+            pub_times.sort_unstable();
+            let mut facts = fixture();
+            facts.first_listed_at_ms = first_listed_at_ms;
+            facts.publication_times_ms = pub_times;
+            facts.worlds = worlds;
+            facts.transparency_worlds = transparency_worlds;
+            facts.under_review = false;
+
+            let s_false = compute_signals(&facts, now_ms);
+            facts.under_review = true;
+            let s_true = compute_signals(&facts, now_ms);
+
+            prop_assert_eq!(s_false, s_true);
+            prop_assert_eq!(verify_served(&s_false, &facts, now_ms), Ok(()));
+
+            let wire_facts = serde_json::to_string(&facts).unwrap();
+            let round_facts: ListingFacts = serde_json::from_str(&wire_facts).unwrap();
+            prop_assert_eq!(round_facts, facts);
+
+            let wire_signals = serde_json::to_string(&s_false).unwrap();
+            let round_signals: PlacementSignals = serde_json::from_str(&wire_signals).unwrap();
+            prop_assert_eq!(round_signals, s_false);
+        }
+
+        #[test]
+        fn prop_continuity_and_recency_respect_window_and_threshold_invariants(
+            first_listed_at_ms in any::<u64>(),
+            mut pub_times in proptest::collection::vec(any::<u64>(), 0..24),
+            now_ms in any::<u64>(),
+        ) {
+            pub_times.sort_unstable();
+            let mut facts = fixture();
+            facts.first_listed_at_ms = first_listed_at_ms;
+            facts.publication_times_ms = pub_times.clone();
+
+            let cont = publication_continuity(&facts, now_ms);
+            prop_assert_eq!(cont.window_days, CONTINUITY_WINDOW_DAYS);
+            prop_assert!(cont.longest_gap_days <= CONTINUITY_WINDOW_DAYS);
+            prop_assert_eq!(
+                cont.continuous,
+                cont.listed_before_window && cont.longest_gap_days <= CONTINUITY_MAX_GAP_DAYS
+            );
+
+            let rec = update_recency(&facts, now_ms);
+            match rec.age_days {
+                None => {
+                    prop_assert!(pub_times.is_empty());
+                    prop_assert_eq!(rec.recency, Recency::Stale);
+                }
+                Some(age) => {
+                    prop_assert!(!pub_times.is_empty());
+                    let expected = if age <= RECENCY_FRESH_DAYS {
+                        Recency::Fresh
+                    } else if age <= RECENCY_RECENT_DAYS {
+                        Recency::Recent
+                    } else {
+                        Recency::Stale
+                    };
+                    prop_assert_eq!(rec.recency, expected);
+                }
+            }
+        }
+
+        #[test]
+        fn prop_transparency_bounds_and_extra_logged_worlds_invariance(
+            worlds in proptest::collection::vec("[a-z]{1,8}", 0..12),
+            transparency_worlds in proptest::collection::vec("[a-z]{1,8}", 0..12),
+            extra_worlds in proptest::collection::vec("[0-9]{1,8}", 0..8),
+        ) {
+            let mut facts = fixture();
+            facts.worlds = worlds;
+            facts.transparency_worlds = transparency_worlds;
+
+            let tc = transparency_completeness(&facts);
+            prop_assert!(tc.logged_worlds <= tc.worlds);
+            prop_assert_eq!(tc.complete, tc.logged_worlds == tc.worlds);
+
+            facts.transparency_worlds.extend(extra_worlds);
+            prop_assert_eq!(transparency_completeness(&facts), tc);
+        }
+
+        #[test]
+        fn prop_verify_served_reports_exact_mismatched_subset_in_order(
+            flip_cont in any::<bool>(),
+            flip_rec in any::<bool>(),
+            flip_trans in any::<bool>(),
+        ) {
+            let facts = fixture();
+            let exact = compute_signals(&facts, NOW);
+            let mut served = exact;
+            let mut expected = Vec::new();
+            if flip_cont {
+                served.continuity.continuous = !served.continuity.continuous;
+                expected.push(SignalKind::Continuity);
+            }
+            if flip_rec {
+                served.update_recency.recency = Recency::Stale;
+                expected.push(SignalKind::UpdateRecency);
+            }
+            if flip_trans {
+                served.transparency.complete = !served.transparency.complete;
+                expected.push(SignalKind::Transparency);
+            }
+
+            let result = verify_served(&served, &facts, NOW);
+            if expected.is_empty() {
+                prop_assert_eq!(result, Ok(()));
+            } else {
+                let err = result.unwrap_err();
+                prop_assert_eq!(&err.mismatched, &expected);
+                prop_assert_eq!(&err.recomputed, &exact);
+                prop_assert_eq!(&err.served, &served);
+                let json = serde_json::to_string(&err).unwrap();
+                let round: Discrepancy = serde_json::from_str(&json).unwrap();
+                prop_assert_eq!(round, err);
+            }
+        }
     }
 }

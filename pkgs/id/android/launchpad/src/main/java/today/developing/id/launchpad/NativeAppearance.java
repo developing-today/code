@@ -106,7 +106,37 @@ final class NativeAppearance {
     }
 
     static int link(Activity host) {
+        if (host == null) return AppearanceChoice.DEFAULT.palette(true).link;
         return palette(host).link;
+    }
+
+    /** Classifies a native text view into its appearance typography role. */
+    static Role classifyRole(boolean isButton, boolean isEditText, boolean isBold, boolean selectable, float sp) {
+        boolean label = !(isButton || isEditText);
+        if (label && isBold) return Role.TITLE;
+        if (label && (selectable || sp <= 12.5f)) return Role.CODE;
+        return Role.BODY;
+    }
+
+    /** Remaps an authored base-palette surface color into the target palette. */
+    static int remapFill(int fill, Palette base, Palette target) {
+        if (base == null || target == null) return fill;
+        if (fill == base.background) return target.background;
+        if (fill == base.raised) return target.raised;
+        if (fill == base.panel) return target.panel;
+        if (fill == base.accent) return target.accent;
+        return fill;
+    }
+
+    /** Remaps an authored base-palette foreground color into the target palette. */
+    static int remapForeground(int foreground, boolean isEditText, Role role, Palette base, Palette target) {
+        if (base == null || target == null) return foreground;
+        if (foreground == base.background) return target.onAccent;
+        if (foreground == base.muted) return target.muted;
+        if (foreground == base.link) return target.link;
+        if (foreground == base.accent) return role == Role.CODE && target.terminal ? target.warm : target.accent;
+        if (foreground == base.text || isEditText) return target.text;
+        return foreground;
     }
 
     static void apply(Activity host) {
@@ -183,10 +213,12 @@ final class NativeAppearance {
                     : (metrics.scaledDensity > 0f ? text.getTextSize() / metrics.scaledDensity : text.getTextSize());
             typeface = text.getTypeface();
             foreground = text.getCurrentTextColor();
-            boolean label = !(text instanceof Button || text instanceof EditText);
-            if (label && typeface != null && typeface.isBold()) role = Role.TITLE;
-            else if (label && (text.isTextSelectable() || sp <= 12.5f)) role = Role.CODE;
-            else role = Role.BODY;
+            role = classifyRole(
+                    text instanceof Button,
+                    text instanceof EditText,
+                    typeface != null && typeface.isBold(),
+                    text.isTextSelectable(),
+                    sp);
         }
 
         void apply(View view, Drawable background, TextView text, Palette p) {
@@ -201,8 +233,7 @@ final class NativeAppearance {
             if (ink != appliedForeground) foreground = ink;
             lastColors = p;
             lastChoice = choice;
-            appliedFill = fill == BASE.background ? p.background : fill == BASE.raised ? p.raised
-                    : fill == BASE.panel ? p.panel : fill == BASE.accent ? p.accent : fill;
+            appliedFill = remapFill(fill, BASE, p);
             float density = view.getResources().getDisplayMetrics().density;
             if (card != null && (fill == BASE.panel || fill == BASE.raised || fill == BASE.accent
                     || fill == BASE.background)) {
@@ -216,10 +247,7 @@ final class NativeAppearance {
                 ((ColorDrawable)background).setColor(appliedFill);
             }
             if (text == null) return;
-            appliedForeground = foreground == BASE.background ? p.onAccent
-                    : foreground == BASE.muted ? p.muted : foreground == BASE.link ? p.link
-                    : foreground == BASE.accent ? (role == Role.CODE && p.terminal ? p.warm : p.accent)
-                    : foreground == BASE.text || text instanceof EditText ? p.text : foreground;
+            appliedForeground = remapForeground(foreground, text instanceof EditText, role, BASE, p);
             text.setTextColor(appliedForeground);
             if (text instanceof EditText) text.setHintTextColor(p.muted);
             String selected = choice.font(role, p);

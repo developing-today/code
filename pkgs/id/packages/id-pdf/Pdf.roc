@@ -239,6 +239,39 @@ Pdf := {}.{
             }
     }
 
+    PageRange := { first : U64, last : U64 }.{}
+    PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)].{}
+
+    ## Validate ordered one-based inclusive ranges from a picker and convert
+    ## them into zero-based indices for render_pages. Overlaps are refused.
+    indices_from_ranges : U64, List(PageRange) -> Try(List(U64), PageRangesFailure)
+    indices_from_ranges = |page_count, ranges| {
+        if List.is_empty(ranges) { Err(PageRangesFailure.InvalidRange) }
+        else if List.len(ranges) > 64 { Err(PageRangesFailure.TooManyPages) }
+        else {
+            initial : Try({ last : U64, indices : List(U64) }, PageRangesFailure)
+            initial = Ok({ last: 0, indices: [] })
+            match List.fold_until(ranges, initial, |progress, selection| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(prior) => if selection.first <= prior.last or selection.last < selection.first {
+                    Break(Err(PageRangesFailure.InvalidRange))
+                } else if selection.last > page_count {
+                    Break(Err(PageRangesFailure.Outside(page_count)))
+                } else {
+                    count = selection.last - selection.first + 1
+                    if count > 64 - List.len(prior.indices) { Break(Err(PageRangesFailure.TooManyPages)) }
+                    else {
+                        indices = List.map_with_index(List.repeat(Bool.True, count), |_, i| selection.first - 1 + i)
+                        Continue(Ok({ last: selection.last, indices: List.concat(prior.indices, indices) }))
+                    }
+                }
+            }) {
+                Err(reason) => Err(reason)
+                Ok(result) => Ok(result.indices)
+            }
+        }
+    }
+
     PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)].{}
 
     ## Render 1–64 distinct, strictly increasing zero-based page indices.

@@ -1,3 +1,4 @@
+#![cfg(feature = "sandbox-exec")]
 //! Cross-guest parity test executing the checked-in `roc-counter`,
 //! `rust-counter`, and `zig-counter` `.wasm` modules through `id-worlds`'
 //! Wasmtime `Sandbox` and `WorldProgram` interface.
@@ -141,7 +142,9 @@ fn counter_twins_match_byte_for_byte_on_canonical_trace() -> Result<(), Box<dyn 
         let prog: &mut dyn WorldProgram = &mut instance;
         prog.update(&ev_inc)?;
         prog.update(&ev_trimmed_inc)?;
-        let view = prog.view(&viewer)?.ok_or(format!("{label}: missing view"))?;
+        let view = prog
+            .view(&viewer)?
+            .ok_or(format!("{label}: missing view"))?;
         let snap = prog
             .snapshot()?
             .ok_or(format!("{label}: missing snapshot"))?;
@@ -170,12 +173,16 @@ fn counter_twins_restore_whitespace_behavior_is_explicitly_checked() -> Result<(
 
         let mut ascii = sandbox.instantiate(7)?;
         ascii.restore(b" 2 ")?;
-        let ascii_snap = ascii.snapshot()?.ok_or(format!("{label}: missing snapshot"))?;
+        let ascii_snap = ascii
+            .snapshot()?
+            .ok_or(format!("{label}: missing snapshot"))?;
         ascii_results.push((label, String::from_utf8(ascii_snap)?));
 
         let mut nbsp = sandbox.instantiate(7)?;
         nbsp.restore("\u{00a0}2".as_bytes())?;
-        let nbsp_snap = nbsp.snapshot()?.ok_or(format!("{label}: missing snapshot"))?;
+        let nbsp_snap = nbsp
+            .snapshot()?
+            .ok_or(format!("{label}: missing snapshot"))?;
         nbsp_results.push((label, String::from_utf8(nbsp_snap)?));
     }
 
