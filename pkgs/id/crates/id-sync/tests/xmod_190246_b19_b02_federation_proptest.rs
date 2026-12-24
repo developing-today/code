@@ -77,10 +77,11 @@ proptest! {
         // Retention exceeding cap is rejected with UnboundedRetention.
         let over_cap = issued_at + max_retention + 1;
         let over_cap_result = issuer.retain_until(payload_digest, &scope, over_cap, ctx);
-        prop_assert!(matches!(
+        let over_cap_rejected = matches!(
             over_cap_result,
             Err(ReceiptError::UnboundedRetention { .. })
-        ));
+        );
+        prop_assert!(over_cap_rejected);
 
         // Presence receipt verifies for exact content and rejects mutated content.
         let present = issuer
@@ -146,10 +147,11 @@ proptest! {
         };
         prop_assert!(!inverted.interval_valid());
         let inverted_result = registry.apply_revocation(inverted);
-        prop_assert!(matches!(
+        let inverted_rejected = matches!(
             inverted_result,
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        );
+        prop_assert!(inverted_rejected);
 
         // Valid bounded revocation blocks key_a inside [effective_from, effective_until)
         // and leaves unrelated key_b allowed.
