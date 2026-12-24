@@ -1,6 +1,9 @@
 // Usage: node loomdeep.mjs after the three Loomdeep host builds.
 // Oracles: hand-calculated openings, invariant checks, a single-step
 // reference for batching, and equality across independent Roc hosts.
+// ABI parity contracts: ../ABI.md (web_* ABI v1 via WebWasmApp.instantiate),
+// ../../roc-world/ABI.md (plaza_* ABI v1 aliased to web_*), and
+// ../../roc-stdio/platform.roc (native x64musl stdio build).
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";

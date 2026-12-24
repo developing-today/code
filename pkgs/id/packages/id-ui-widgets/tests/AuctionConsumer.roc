@@ -31,3 +31,16 @@ expect match (
         Err(AuctionTicker.Failure.DuplicateId), Err(AuctionTicker.Failure.TooManyRows)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    AuctionTicker.project(AuctionTicker.Phase.Open,
+        [{ id: "a", amount: 9 }, { id: "b", amount: 8 }, { id: "c", amount: 9 }, { id: "d", amount: 9 }]),
+    AuctionTicker.project(AuctionTicker.Phase.Closed, [{ id: "a", amount: 9 }, { id: "b", amount: 8 }]),
+    AuctionTicker.project(AuctionTicker.Phase.Closed, []),
+) {
+    (Ok(tied), Ok(single), Ok(empty_panel)) =>
+        List.map(AuctionTicker.leading_rows(tied), |row| row.id) == ["a", "c", "d"]
+            and List.map(AuctionTicker.leading_rows(single), |row| row.id) == ["a"]
+            and List.is_empty(AuctionTicker.leading_rows(empty_panel))
+    _ => Bool.False
+}

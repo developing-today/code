@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Wireworld Lab: a 24 by 12 circuit board on the Wireworld rules. Each cell is
 # empty, a conductor, an electron head or an electron tail. On every tick a
@@ -327,7 +328,7 @@ probe_text = |model|
 hash : Model -> U64
 hash = |model| {
     pairs = List.map_with_index(model.cells, |cell, i| U64.bitwise_or(cell.to_u64(), U64.shl_wrap(i + 1, 8)))
-    List.fold(pairs, xorshift(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| xorshift(U64.bitwise_xor(h, word)))
+    List.fold(pairs, Rng.step(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word)))
 }
 
 view : Model -> Str
@@ -409,14 +410,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 cell_at : List(U8), U64 -> U8
 cell_at = |cells, index| List.get(cells, index) ?? 0
