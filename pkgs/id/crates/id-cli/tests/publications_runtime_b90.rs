@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, ensure};
-use id_cli::publications::{Placement, Publication};
+use id_cli::publications::{Placement, Publication, Registry};
 use id_cli::publications_runtime::{
     ListenerFactory, LiveListener, MountSink, PublicationManager,
 };
@@ -19,13 +19,13 @@ impl LiveListener for FakeListener {
         self.addr
     }
 
-    fn shutdown(self: Box<Self>) {}
+    fn close(self: Box<Self>) {}
 }
 
 struct FakeFactory;
 
 impl ListenerFactory for FakeFactory {
-    fn bind(&self, _world: &str, addr: SocketAddr) -> Result<Box<dyn LiveListener>> {
+    fn bind(&mut self, _world: &str, addr: SocketAddr) -> Result<Box<dyn LiveListener>> {
         let actual = if addr.port() == 0 {
             SocketAddr::new(addr.ip(), 41234)
         } else {
@@ -41,7 +41,11 @@ struct FakeMountSink {
 }
 
 impl MountSink for FakeMountSink {
-    fn mount(&self, world: &str, path: &str) -> Result<()> {
+    fn has_explorer(&self) -> bool {
+        true
+    }
+
+    fn mount(&mut self, world: &str, path: &str) -> Result<()> {
         self.mounts
             .lock()
             .unwrap()
@@ -49,7 +53,7 @@ impl MountSink for FakeMountSink {
         Ok(())
     }
 
-    fn unmount(&self, path: &str) -> Result<()> {
+    fn unmount(&mut self, path: &str) -> Result<()> {
         let removed = self.mounts.lock().unwrap().remove(path);
         ensure!(removed.is_some(), "not mounted: {path}");
         Ok(())
@@ -61,7 +65,7 @@ fn publication_manager_publishes_lists_and_unpublishes_path_mount() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
     let sink = FakeMountSink::default();
-    let mut mgr = PublicationManager::new(reg_path, FakeFactory, sink.clone()).unwrap();
+    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, sink.clone());
     assert!(mgr.list().is_empty());
 
     let pub_item = Publication {
@@ -89,7 +93,7 @@ fn publication_manager_publishes_lists_and_unpublishes_path_mount() {
 fn publication_manager_binds_listener_and_records_actual_addr() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
-    let mut mgr = PublicationManager::new(reg_path, FakeFactory, FakeMountSink::default()).unwrap();
+    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, FakeMountSink::default());
 
     let placement = Placement::Listener {
         addr: "127.0.0.1:0".parse().unwrap(),
@@ -113,7 +117,7 @@ fn publication_manager_binds_listener_and_records_actual_addr() {
 fn publication_manager_restore_is_quiet_for_empty_registry() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
-    let mut mgr = PublicationManager::new(reg_path, FakeFactory, FakeMountSink::default()).unwrap();
+    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, FakeMountSink::default());
     assert!(mgr.restore().unwrap().is_empty());
     assert!(mgr.registry().list().is_empty());
 }

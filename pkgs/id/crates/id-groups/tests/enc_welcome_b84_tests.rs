@@ -15,9 +15,15 @@ fn welcome_chunk_constants_respect_frame_cap() {
 }
 
 #[test]
-fn empty_reassembly_finish_is_ok() {
+fn empty_reassembly_finish_is_incomplete() {
     let reassembly = Reassembly::default();
-    assert!(reassembly.finish().is_ok());
+    assert!(matches!(
+        reassembly.finish(),
+        Err(WelcomeError::Incomplete {
+            received: 0,
+            total: 0
+        })
+    ));
 }
 
 #[test]

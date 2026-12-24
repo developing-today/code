@@ -1,6 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
+use id_cli::boundary_evidence::AppEvidenceVerifier;
 use id_cli::server_config::{Boundaries, ScopesInPlay, ServerConfig};
+use id_core::boundary::CapabilityKind;
+use id_core::residency::EvidenceVerifier;
 
 #[test]
 fn default_boundaries_have_no_trust_roots_and_no_declarations() {
@@ -17,7 +22,11 @@ fn boundaries_inputs_resolves_for_server_scope() {
         world: None,
         account: None,
     };
-    let inputs = b.inputs(&scopes);
+    let verifier: Arc<dyn EvidenceVerifier + Send + Sync> =
+        Arc::new(AppEvidenceVerifier::new(|| 1_700_000_000));
+    let inputs = b
+        .inputs(CapabilityKind::Residency, scopes, verifier)
+        .unwrap();
     assert_eq!(inputs.version, 0);
 }
 

@@ -8,14 +8,12 @@ use id_import_notion::export::{
 
 #[test]
 fn parse_csv_handles_quoted_commas_and_escaped_quotes() {
-    let rows = parse_csv("Name,Note
-"Alice, A.","Says ""hi"""
-").unwrap();
+    let rows = parse_csv("Name,Note\n\"Alice, A.\",\"Says \"\"hi\"\"\"\n").unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0], vec!["Name".to_owned(), "Note".to_owned()]);
     assert_eq!(
         rows[1],
-        vec!["Alice, A.".to_owned(), "Says "hi"".to_owned()]
+        vec!["Alice, A.".to_owned(), "Says \"hi\"".to_owned()]
     );
 }
 

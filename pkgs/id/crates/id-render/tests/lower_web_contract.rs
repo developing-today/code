@@ -8,7 +8,7 @@ use id_render::{parse, validate};
 
 #[test]
 fn lower_web_succeeds_for_web_target_and_rejects_non_web() {
-    let src = r#"<document version="1"><section><heading level="1">Title</heading></section></document>"#;
+    let src = r#"<document version="1"><page title="T"><section><heading level="1">Title</heading></section></page></document>"#;
     let doc = parse(src).unwrap();
     validate(&doc).unwrap();
 

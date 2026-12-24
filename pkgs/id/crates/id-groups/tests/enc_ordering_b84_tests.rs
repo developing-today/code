@@ -2,7 +2,8 @@
 //! Integration tests for `id_groups::encryption::ordering` (Refs #10192).
 
 use id_groups::encryption::ordering::{MAX_PARENTS, Orderer, OrdererError};
-use id_groups::encryption::{SCHEME_V1, key_of, new_keys};
+use id_groups::encryption::SCHEME_V1;
+use p2panda_core::SigningKey;
 
 #[test]
 fn orderer_max_parents_and_error_messages_are_well_formed() {
@@ -21,8 +22,7 @@ fn orderer_max_parents_and_error_messages_are_well_formed() {
 
 #[test]
 fn orderer_init_builds_serializable_initial_state() {
-    let keys = new_keys();
-    let vk = key_of(&keys);
+    let vk = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
     let state = Orderer::init(vk, SCHEME_V1);
     let encoded = serde_json::to_string(&state).expect("OrdererState serializes");
     assert!(!encoded.is_empty());
@@ -30,8 +30,7 @@ fn orderer_init_builds_serializable_initial_state() {
 
 #[test]
 fn orderer_init_is_repeatable_for_same_key_and_scheme() {
-    let keys = new_keys();
-    let vk = key_of(&keys);
+    let vk = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
     let a = serde_json::to_string(&Orderer::init(vk, SCHEME_V1)).expect("ser a");
     let b = serde_json::to_string(&Orderer::init(vk, SCHEME_V1)).expect("ser b");
     assert_eq!(a, b);

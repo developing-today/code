@@ -3,12 +3,14 @@
 use std::sync::Arc;
 
 use id_cli::boundary_evidence::AppEvidenceVerifier;
+use id_core::residency::EvidenceVerifier;
 use id_cli::boundary_gate::ServerBoundaryGate;
 use id_cli::server_config::Boundaries;
 
 #[test]
 fn server_boundary_gate_constructs_with_and_without_hop_evidence() {
-    let verifier = Arc::new(AppEvidenceVerifier::new(|| 1_700_000_000));
+    let verifier: Arc<dyn EvidenceVerifier + Send + Sync> =
+        Arc::new(AppEvidenceVerifier::new(|| 1_700_000_000));
     let gate_no_hop = ServerBoundaryGate::without_hop_evidence(
         Boundaries::default(),
         "srv-main".to_owned(),

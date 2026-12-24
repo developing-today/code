@@ -43,6 +43,7 @@ fn runs_validate_and_load_app_capability_contract() {
                 optional: vec!["notes.write".to_owned()],
             },
             pages: Pages::default(),
+            transport: None,
             root: None,
         },
     );

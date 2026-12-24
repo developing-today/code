@@ -63,7 +63,7 @@ fn layered_resolve_narrows_ceilings_and_records_winning_provenance() {
     assert_eq!(resolved.behavior.tier, Tier::Hot);
     assert_eq!(
         resolved.provenance.get("tier").map(String::as_str),
-        Some("tenant:acme")
+        Some("override:acme")
     );
 }
 

@@ -5,7 +5,7 @@
     missing_docs
 )]
 
-use id_core::residency::{Evidence, EvidenceVerifier, ResourceId, Scope};
+use id_core::residency::{Evidence, EvidenceVerifier, Plane, Policy, ResourceId, Scope};
 use id_events::residency_routes::{
     FederationGate, MetadataGate, MetadataKind, RelayGate, RouteDecision, RouteDeny,
     TransportRequirement,
@@ -35,9 +35,23 @@ fn federation_gate_denies_empty_projection_and_allows_unscoped_non_empty() {
         verifier: Arc::new(AlwaysValidVerifier),
     };
 
+    // The empty-projection denial applies to a scoped gate: an unscoped
+    // gate is disabled entirely (Scope::Unscoped "disables the gate",
+    // residency_routes.rs FederationGate::scope). The scoped gate denies
+    // the empty projection before any evidence evaluation.
+    let scoped_gate = FederationGate {
+        scope: Scope::Scoped(
+            Policy::new(["operator-ca".to_owned()])
+                .allow(Plane::Storage, &["eu"], &["store-eu-1"]),
+        ),
+        destination_store: ResourceId("store-eu-1".to_owned()),
+        destination_evidence: Vec::new(),
+        cross_boundary: None,
+        verifier: Arc::new(AlwaysValidVerifier),
+    };
     let empty = BTreeSet::new();
     assert_eq!(
-        gate.admit_replication(&empty, 1_000),
+        scoped_gate.admit_replication(&empty, 1_000),
         RouteDecision::Deny(RouteDeny::EmptyProjection)
     );
 

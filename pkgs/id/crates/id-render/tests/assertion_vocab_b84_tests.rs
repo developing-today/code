@@ -17,7 +17,7 @@ fn assertion_vocabulary_exports_version_dimensions_and_spacing() {
 
 #[test]
 fn parse_assert_slot_accepts_valid_pairs() {
-    let parsed = parse_assert_slot("tone:surface-base pad:space-4").expect("valid slot");
+    let parsed = parse_assert_slot("tone surface-base, pad space-4").expect("valid slot");
     assert_eq!(parsed.len(), 2);
     assert_eq!(parsed[0].dimension, "tone");
     assert_eq!(parsed[0].token, "surface-base");
@@ -27,12 +27,12 @@ fn parse_assert_slot_accepts_valid_pairs() {
 
 #[test]
 fn parse_assert_slot_rejects_duplicate_dimensions_and_raw_values() {
-    let dup = parse_assert_slot("tone:surface-base tone:surface-raised");
+    let dup = parse_assert_slot("tone surface-base, tone surface-raised");
     assert!(dup.is_err());
 
-    let raw = parse_assert_slot("tone:#ff0000");
+    let raw = parse_assert_slot("tone #ff0000");
     assert!(raw.is_err());
 
-    let unknown = parse_assert_slot("madeup:token");
+    let unknown = parse_assert_slot("madeup token");
     assert!(unknown.is_err());
 }

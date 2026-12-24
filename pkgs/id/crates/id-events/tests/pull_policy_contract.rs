@@ -17,8 +17,12 @@ struct StaticAccess {
 }
 
 impl WorldAccess for StaticAccess {
-    fn is_member(&self, world: &str, peer: &EndpointId) -> bool {
+    fn is_current_member(&self, world: &str, peer: &EndpointId) -> bool {
         world == "alpha" && *peer == self.allowed
+    }
+
+    fn worlds_referencing(&self, _hash: &iroh_blobs::Hash) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -28,6 +32,10 @@ struct SinglePeerBlock {
 }
 
 impl BlockList for SinglePeerBlock {
+    fn is_blocked(&self, kind: BlockKind, key: &[u8]) -> bool {
+        matches!(self.lookup(kind, key), BlockLookup::Blocked)
+    }
+
     fn lookup(&self, kind: BlockKind, key: &[u8]) -> BlockLookup {
         if kind == BlockKind::PeerKey && key == self.blocked.as_bytes() {
             BlockLookup::Blocked

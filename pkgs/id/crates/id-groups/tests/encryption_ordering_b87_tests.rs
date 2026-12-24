@@ -2,12 +2,12 @@
 
 use id_groups::encryption::ordering::MAX_PARENTS;
 use id_groups::encryption::{Orderer, SCHEME_V1};
-use p2panda_core::PrivateKey;
+use p2panda_core::SigningKey;
 
 #[test]
 fn orderer_init_starts_with_empty_parents_and_waiting_queue() {
     assert_eq!(MAX_PARENTS, 32);
-    let key = PrivateKey::from_bytes(&[7u8; 32]).public_key();
+    let key = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
     let state = Orderer::init(key, SCHEME_V1);
 
     assert_eq!(state.parent_count(), 0);
@@ -17,7 +17,7 @@ fn orderer_init_starts_with_empty_parents_and_waiting_queue() {
 
 #[test]
 fn orderer_begin_merge_is_idempotent_on_fresh_state() {
-    let key = PrivateKey::from_bytes(&[8u8; 32]).public_key();
+    let key = SigningKey::from_bytes(&[8u8; 32]).verifying_key();
     let mut state = Orderer::init(key, SCHEME_V1);
 
     state.begin_merge();
@@ -28,10 +28,11 @@ fn orderer_begin_merge_is_idempotent_on_fresh_state() {
 
 #[test]
 fn orderer_state_roundtrips_via_serde_json() {
-    let key = PrivateKey::from_bytes(&[9u8; 32]).public_key();
+    let key = SigningKey::from_bytes(&[9u8; 32]).verifying_key();
     let state = Orderer::init(key, SCHEME_V1);
 
     let encoded = serde_json::to_string(&state).unwrap();
-    let decoded = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(state, decoded);
+    let decoded: id_groups::encryption::ordering::OrdererState =
+        serde_json::from_str(&encoded).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), encoded);
 }

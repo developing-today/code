@@ -38,7 +38,7 @@ fn pds_client_describe_repo_and_get_record_construct_xrpc_urls() {
         .unwrap();
 
     assert_eq!(fetcher.urls.len(), 2);
-    assert!(fetcher.urls[0].contains("/xrpc/com.atproto.repo.describeRepo?repo=did%3Aplc%3Apdsb87"));
+    assert!(fetcher.urls[0].contains("/xrpc/com.atproto.repo.describeRepo?did=did%3Aplc%3Apdsb87"));
     assert!(fetcher.urls[1].contains("/xrpc/com.atproto.repo.getRecord?"));
     assert!(fetcher.urls[1].contains("rkey=r1"));
 }

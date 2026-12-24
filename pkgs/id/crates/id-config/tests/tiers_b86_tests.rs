@@ -45,7 +45,7 @@ fn default_tiers_and_placement_constants_behave_as_expected() {
 fn custom_tier_lookup_distinguishes_mapped_from_held_in_default() {
     let raw = doc_with_tiers(
         r#"{
-            "archive": {"placement": "local_only", "retention": "30d"}
+            "archive": {"placement": "local", "retention": "30d"}
         }"#,
     );
     let resolved = ConfigDocument::parse(&raw).unwrap().resolve().unwrap();
@@ -55,7 +55,7 @@ fn custom_tier_lookup_distinguishes_mapped_from_held_in_default() {
     assert!(matches!(mapped, TierLookup::Mapped(_)));
     assert!(mapped.allows_placement_dependent_operation());
     assert_eq!(mapped.policy().retention_days(), Some(30));
-    assert_eq!(mapped.policy().placement, Placement::LocalOnly);
+    assert_eq!(mapped.policy().placement, Placement::Local);
 
     let unknown = resolved.tiers.lookup("missing-tier");
     assert!(matches!(unknown, TierLookup::HeldInDefault(_)));
@@ -65,9 +65,9 @@ fn custom_tier_lookup_distinguishes_mapped_from_held_in_default() {
 #[test]
 fn invalid_tier_retention_or_oversized_tier_id_is_rejected() {
     let bad_ret = doc_with_tiers(r#"{"temp": {"retention": "0d"}}"#);
-    assert!(ConfigDocument::parse(&bad_ret).is_err());
+    assert!(ConfigDocument::parse(&bad_ret).unwrap().resolve().is_err());
 
     let long_id = "t".repeat(MAX_TIER_ID_LEN + 1);
     let bad_id = doc_with_tiers(&format!(r#"{{"{long_id}": {{"retention": "7d"}}}}"#));
-    assert!(ConfigDocument::parse(&bad_id).is_err());
+    assert!(ConfigDocument::parse(&bad_id).unwrap().resolve().is_err());
 }

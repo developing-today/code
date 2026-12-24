@@ -9,7 +9,7 @@ fn missing_writer_set_queries_return_none() {
     let dir = tempfile::tempdir().unwrap();
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 1_000).unwrap();
 
-    let missing = Hash::new(b"unknown-writer-set");
+    let missing = Hash::digest(b"unknown-writer-set");
     assert!(store.writer_set_body(&missing).unwrap().is_none());
     assert!(store.stored_writer_set(&missing).unwrap().is_none());
     assert!(store.stored_rescind(&missing).unwrap().is_none());
@@ -20,7 +20,8 @@ fn discover_writer_sets_is_empty_for_empty_store() {
     let dir = tempfile::tempdir().unwrap();
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 1_000).unwrap();
 
-    let discovered = store.discover_writer_sets().unwrap();
+    let resolution = Hash::from_bytes([0; 32]);
+    let discovered = store.discover_writer_sets(None, &resolution).unwrap();
     assert!(discovered.is_empty());
 }
 

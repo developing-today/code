@@ -22,7 +22,7 @@ fn group_log_open_nonexistent_starts_empty_with_clean_projection() {
     let log = GroupLog::open(&path).expect("open nonexistent log");
     assert!(log.events().is_empty());
     let proj = log.projection().expect("empty projection folds");
-    assert!(proj.groups.is_empty());
+    assert_eq!(proj.groups().count(), 0);
 }
 
 #[test]

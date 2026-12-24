@@ -21,7 +21,7 @@ fn empty_data() -> ComposeData {
 
 #[test]
 fn lower_web_emits_html_root_and_sorted_class_set() {
-    let src = r#"<document version="1"><page title="Dash" assert="tone:surface-base pad:space-4"><text>Hi</text></page></document>"#;
+    let src = r#"<document version="1"><page title="Dash" assert="tone surface-base, pad space-4"><text>Hi</text></page></document>"#;
     let doc = parse_and_validate(src).expect("valid");
     let target = TargetSpec {
         name: "web".to_owned(),

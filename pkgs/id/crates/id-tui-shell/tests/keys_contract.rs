@@ -17,6 +17,11 @@ fn keys_cycles_focus_and_edits_prompt_buffer() {
     assert_eq!(keys.handle(Key::BackTab).unwrap(), Action::Redraw);
     assert_eq!(keys.prompt.focus, Focus::Selector);
 
+    // Character input edits the prompt only under Chat focus; the
+    // selector consumes keys as redraws (keys.rs handle focus routing).
+    assert_eq!(keys.handle(Key::BackTab).unwrap(), Action::Redraw);
+    assert_eq!(keys.prompt.focus, Focus::Chat);
+
     assert_eq!(keys.handle(Key::Char('h')).unwrap(), Action::Redraw);
     assert_eq!(keys.handle(Key::Char('i')).unwrap(), Action::Redraw);
     assert_eq!(keys.prompt.text, "hi");

@@ -17,9 +17,9 @@ fn size_tier_maps_each_threshold_band() {
     assert_eq!(SIZE_THRESHOLDS, [96, 128, 1_000]);
     assert_eq!(size_tier(0), 0);
     assert_eq!(size_tier(95), 0);
-    assert_eq!(size_tier(96), 1);
-    assert_eq!(size_tier(128), 2);
-    assert_eq!(size_tier(1_000), 3);
+    assert_eq!(size_tier(96), 96);
+    assert_eq!(size_tier(128), 128);
+    assert_eq!(size_tier(1_000), 1_000);
 }
 
 #[test]

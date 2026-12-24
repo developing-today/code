@@ -88,6 +88,6 @@ fn resolve_handle_reads_dns_txt_atproto_record() {
     )]));
     let mut fetcher = MapFetcher(BTreeMap::new());
 
-    let did = resolve_handle(&mut dns, &mut fetcher, "alice.example.com").unwrap();
+    let did = resolve_handle(&mut fetcher, &mut dns, "alice.example.com").unwrap();
     assert_eq!(did, "did:plc:aliceb87");
 }

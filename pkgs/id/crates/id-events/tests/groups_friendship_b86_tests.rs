@@ -35,12 +35,12 @@ fn delegate_and_device_kind_constants_are_well_defined() {
 
     let del = Delegate {
         grantee: [4u8; 32],
-        scope: Role::Member,
+        scope: Role::Read,
         can_redelegate: false,
         expires_at: Some(1_800_000_000),
     };
     assert_eq!(del.grantee, [4u8; 32]);
-    assert_eq!(del.scope, Role::Member);
+    assert_eq!(del.scope, Role::Read);
     assert!(!del.can_redelegate);
     assert_eq!(del.expires_at, Some(1_800_000_000));
 }

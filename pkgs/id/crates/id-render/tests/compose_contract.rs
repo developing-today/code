@@ -26,7 +26,7 @@ fn target_spec_and_element_path_behave_as_documented() {
 
 #[test]
 fn compose_emits_warning_for_override_targeting_missing_path() {
-    let src = r#"<document version="1"><section><heading level="1">Hi</heading></section></document>"#;
+    let src = r#"<document version="1"><page title="T"><section><heading level="1">Hi</heading></section></page></document>"#;
     let doc = parse(src).unwrap();
     validate(&doc).unwrap();
 

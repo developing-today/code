@@ -2,11 +2,11 @@
 //! Integration tests for `id_groups::encryption::notice` (Refs #10192).
 
 use id_groups::encryption::notice::{NO_SCHEME, SCHEME_KEY, metadata, scheme_value, status};
-use id_groups::groups::{Policy, Scheme, Template};
+use id_groups::groups::{Policy, Scheme};
 
 #[test]
 fn notice_reports_none_when_policy_has_no_scheme() {
-    let mut policy = Policy::from_template(Template::Small);
+    let mut policy = Policy::default();
     policy.scheme = None;
     assert_eq!(scheme_value(&policy), NO_SCHEME);
     assert_eq!(metadata(&policy), vec![(SCHEME_KEY, NO_SCHEME.to_owned())]);
@@ -15,7 +15,7 @@ fn notice_reports_none_when_policy_has_no_scheme() {
 
 #[test]
 fn notice_formats_present_scheme_in_metadata_and_status() {
-    let mut policy = Policy::from_template(Template::Small);
+    let mut policy = Policy::default();
     policy.scheme = Some(Scheme {
         name: "data-scheme".to_owned(),
         version: 1,

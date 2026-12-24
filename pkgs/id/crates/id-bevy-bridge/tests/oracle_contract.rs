@@ -32,7 +32,7 @@ fn replay_oracle_confirms_live_world_matches_journal_replay() {
     }
 
     let live_state = canonical_state(&mut live);
-    let replayed = replay(&schema, &journal, None).unwrap();
+    let replayed = replay(&schema, &journal, Some(1)).unwrap();
     compare(&live_state, &replayed).unwrap();
     check_replay(&mut live, &schema, &journal).unwrap();
 }

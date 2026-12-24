@@ -54,8 +54,14 @@ fn grant_set_authorizes_revokes_and_consumes_snapshot_once() {
     set.insert_root(make_read_grant("g-snap", Duration::SnapshotOnce))
         .unwrap();
     assert!(set.is_live(&snap_id, 100));
+    assert_eq!(set.authorize(&req_ok), Decision::Allow(snap_id.clone()));
     assert!(set.consume_snapshot(&snap_id));
-    assert!(!set.is_live(&snap_id, 100));
+    // Consumption is not liveness: is_live answers lineage/expiry only
+    // (id-grants lib.rs is_live doc); the served snapshot stops
+    // authorizing and stops counting as live-consumable.
+    assert!(set.is_live(&snap_id, 100));
+    assert_eq!(set.consumed_count(), 1);
+    assert_eq!(set.authorize(&req_ok), Decision::Deny);
 }
 
 #[test]

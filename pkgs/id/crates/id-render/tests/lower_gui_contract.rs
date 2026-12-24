@@ -8,7 +8,7 @@ use id_render::{parse, validate};
 
 #[test]
 fn lower_gui_lowers_gui_target_and_rejects_non_gui() {
-    let src = r#"<document version="1"><section><heading level="1">GUI</heading></section></document>"#;
+    let src = r#"<document version="1"><page title="T"><section><heading level="1">GUI</heading></section></page></document>"#;
     let doc = parse(src).unwrap();
     validate(&doc).unwrap();
 

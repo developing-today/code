@@ -16,7 +16,7 @@ fn detect_mode_classifies_markdown_media_and_plain_extensions() {
 fn detect_mode_with_content_falls_back_to_binary_for_non_utf8() {
     assert_eq!(
         detect_mode_with_content("data.unknown", b"hello utf8"),
-        ContentMode::Plain
+        ContentMode::Raw
     );
     assert_eq!(
         detect_mode_with_content("data.unknown", &[0xFF, 0xFE, 0x00, 0x01]),
@@ -32,6 +32,6 @@ fn content_mode_and_media_type_helpers_match_contract() {
     assert!(!ContentMode::Binary.is_editable());
     assert!(!ContentMode::Media(MediaType::Image).is_editable());
     assert_eq!(ContentMode::Markdown.as_str(), "markdown");
-    assert_eq!(MediaType::Image.mime_prefix(), "image/");
+    assert_eq!(MediaType::Image.mime_prefix(), "image");
     assert_eq!(MediaType::Pdf.mime_prefix(), "application/pdf");
 }

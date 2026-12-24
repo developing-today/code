@@ -15,9 +15,7 @@ fn curator_declaration_and_outline_extraction() {
     assert_eq!(MAX_TITLE_CHARS, 256);
 
     assert_eq!(
-        CuratorDeclaration::from_app_toml("[app]
-id = "plain"
-").unwrap(),
+        CuratorDeclaration::from_app_toml("[app]\nid = \"plain\"\n").unwrap(),
         None
     );
 

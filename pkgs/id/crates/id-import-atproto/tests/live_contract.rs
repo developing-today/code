@@ -19,18 +19,31 @@ fn subscription_url_builders_format_cursor_and_wanted_dids() {
 
 #[test]
 fn parse_jetstream_event_and_live_follow_apply_create_and_dedupe() {
-    let msg = br#"{
+    // The follow now verifies the op: the record's canonical CBOR must
+    // hash to the op CID (live.rs apply path), so the event carries the
+    // CID of the record it carries.
+    let record_value =
+        id_import_atproto::cbor::Value::from_json(&serde_json::json!({"text": "live hello"}))
+            .unwrap();
+    let cid = id_import_atproto::cid::Cid::for_bytes(
+        &record_value.encode_canonical().unwrap(),
+    );
+    let msg = format!(
+        r#"{{
         "did": "did:plc:alice",
         "time_us": 1700000000,
         "kind": "commit",
-        "commit": {
+        "commit": {{
             "rev": "3k2a",
             "operation": "create",
             "collection": "app.bsky.feed.post",
             "rkey": "post1",
-            "record": {"text": "live hello"}
-        }
-    }"#;
+            "cid": "{cid}",
+            "record": {{"text": "live hello"}}
+        }}
+    }}"#
+    );
+    let msg = msg.as_bytes();
 
     let ev = parse_jetstream_event(msg).unwrap();
     assert_eq!(ev.kind, LiveEventKind::Commit);

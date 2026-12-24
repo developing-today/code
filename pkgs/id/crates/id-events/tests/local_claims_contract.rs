@@ -6,7 +6,7 @@
 )]
 
 use id_events::local_claims::{FILE_NAME, LocalClaims, scope_prefix_error, split_scope_prefix};
-use iroh_blobs::Hash;
+use p2panda_core::Hash;
 use tempfile::tempdir;
 
 #[test]
@@ -26,7 +26,7 @@ fn scope_prefix_parsing_and_empty_local_error() {
 fn local_claims_persist_and_clear_round_trip() {
     let dir = tempdir().expect("create tempdir");
     let author = [0x44u8; 32];
-    let subject = Hash::new(b"subject-note-1");
+    let subject = Hash::digest(b"subject-note-1");
 
     let mut store = LocalClaims::open(dir.path()).expect("open local claims");
     assert!(store.path().ends_with(FILE_NAME));

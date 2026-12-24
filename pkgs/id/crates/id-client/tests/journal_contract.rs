@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_client::{ClientJournal, SyncReport, SyncState};
 
 #[tokio::test]

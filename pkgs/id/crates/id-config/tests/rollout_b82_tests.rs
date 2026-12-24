@@ -5,6 +5,25 @@ use id_config::rollout::{
 };
 use id_config::{ConfigDocument, SyncScope, Tier};
 
+fn sample_document(revision: u64) -> ConfigDocument {
+    let json = format!(
+        r#"{{
+            "schema_version": 1,
+            "config_id": "cfg-b82-rollout",
+            "revision": {revision},
+            "mode": "hosted-tenant",
+            "protocol_versions": ["id/1"],
+            "ceilings": {{
+                "max_hops": 4,
+                "max_bytes": 65536,
+                "max_time_ms": 5000,
+                "max_fan_out": 8
+            }}
+        }}"#
+    );
+    ConfigDocument::parse(&json).unwrap()
+}
+
 fn sample_resolved(revision: u64) -> id_config::ResolvedConfig {
     let json = format!(
         r#"{{
@@ -51,13 +70,13 @@ fn rollout_stage_commit_and_abort_lifecycle() {
     assert!(rollout.active().is_none());
     assert!(rollout.staged().is_none());
 
-    rollout.stage(sample_resolved(1), &adapters).unwrap();
+    rollout.stage(&sample_document(1), &adapters).unwrap();
     assert!(rollout.staged().is_some());
     let aborted = rollout.abort_staged();
     assert!(aborted.is_some());
     assert!(rollout.staged().is_none());
 
-    rollout.stage(sample_resolved(1), &adapters).unwrap();
+    rollout.stage(&sample_document(1), &adapters).unwrap();
     let rec = rollout.commit().unwrap();
     assert_eq!(rec.revision(), 1);
     assert_eq!(rec.config_id(), "cfg-b82-rollout");
@@ -69,10 +88,10 @@ fn rollout_rollback_reports_irreversible_effects() {
     let adapters = matching_adapters();
     let mut rollout = Rollout::new();
 
-    rollout.stage(sample_resolved(1), &adapters).unwrap();
+    rollout.stage(&sample_document(1), &adapters).unwrap();
     rollout.commit().unwrap();
 
-    rollout.stage(sample_resolved(2), &adapters).unwrap();
+    rollout.stage(&sample_document(2), &adapters).unwrap();
     rollout.commit().unwrap();
 
     rollout

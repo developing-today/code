@@ -9,9 +9,9 @@ use p2panda_core::Hash;
 fn aliases_rows_respect_pet_name_and_primary_precedence() {
     assert_eq!(ALIAS_NAME, "alias");
 
-    let s1 = Hash::new(b"subject-one");
-    let s2 = Hash::new(b"subject-two");
-    let s3 = Hash::new(b"subject-three");
+    let s1 = Hash::digest(b"subject-one");
+    let s2 = Hash::digest(b"subject-two");
+    let s3 = Hash::digest(b"subject-three");
 
     let named = vec![
         Named {

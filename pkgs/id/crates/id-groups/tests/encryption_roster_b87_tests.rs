@@ -3,11 +3,11 @@
 use id_groups::encryption::{
     DATASCHEME, MAX_HELD_BYTES, MAX_HELD_MESSAGES, Roster, SCHEME_V1,
 };
-use p2panda_core::{Hash, PrivateKey, VerifyingKey};
+use p2panda_core::{Hash, SigningKey, VerifyingKey};
 use p2panda_encryption::traits::GroupMembership;
 
 fn vkey(seed: u8) -> VerifyingKey {
-    PrivateKey::from_bytes(&[seed; 32]).public_key()
+    SigningKey::from_bytes(&[seed; 32]).verifying_key()
 }
 
 #[test]
@@ -26,8 +26,8 @@ fn roster_create_add_remove_and_welcome_preserve_membership() {
     let alice = vkey(1);
     let bob = vkey(2);
     let carol = vkey(3);
-    let op_add = Hash::new(b"op-add-b87");
-    let op_rem = Hash::new(b"op-rem-b87");
+    let op_add = Hash::digest(b"op-add-b87");
+    let op_rem = Hash::digest(b"op-rem-b87");
 
     let state = Roster::create(alice, &[alice, bob]).unwrap();
     let state = Roster::add(state, alice, carol, op_add).unwrap();

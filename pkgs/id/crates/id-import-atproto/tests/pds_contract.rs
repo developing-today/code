@@ -42,7 +42,7 @@ fn pds_client_builds_expected_xrpc_endpoints() {
     let _ = client.get_blob("did:plc:alice", &blob_cid).unwrap();
 
     assert_eq!(fetcher.urls.len(), 5);
-    assert!(fetcher.urls[0].contains("com.atproto.repo.describeRepo?repo=did%3Aplc%3Aalice"));
+    assert!(fetcher.urls[0].contains("com.atproto.repo.describeRepo?did=did%3Aplc%3Aalice"));
     assert!(fetcher.urls[1].contains("limit=25&cursor=cur1"));
     assert!(fetcher.urls[2].contains("com.atproto.repo.getRecord"));
     assert!(fetcher.urls[3].contains("com.atproto.sync.getRepo"));

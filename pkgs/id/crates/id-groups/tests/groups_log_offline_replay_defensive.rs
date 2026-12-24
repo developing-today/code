@@ -203,8 +203,7 @@ fn newline_terminated_invalid_utf8_and_mid_log_corruption_are_fatal() {
     let path = dir.path().join(FILE_NAME);
 
     // Complete line containing invalid UTF-8 bytes terminated by '\n' must fail open().
-    std::fs::write(&path, [0xff, 0xfe, b'
-']).unwrap();
+    std::fs::write(&path, [0xff, 0xfe, b'\n']).unwrap();
     assert!(GroupLog::open(&path).is_err());
 
     // Valid line followed by newline-terminated corrupt JSON followed by valid line must fail.

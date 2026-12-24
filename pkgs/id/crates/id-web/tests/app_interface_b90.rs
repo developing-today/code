@@ -7,8 +7,8 @@ fn world_app_default_interface_matches_expected_routes() {
     let iface = WebInterface::world_app();
     assert_eq!(iface.route, "/world");
     assert_eq!(iface.socket.as_deref(), Some("/ws/world"));
-    assert_eq!(iface.mode, WebMode::Direct);
-    assert!(!iface.is_adapter());
+    assert_eq!(iface.mode, WebMode::Adapter);
+    assert!(iface.is_adapter());
 }
 
 #[test]

@@ -33,7 +33,7 @@ fn lower_semantic_emits_html_terminal_gopher_and_gemini() {
     let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
     assert!(html.contains("All Systems Nominal"));
 
-    let term = lower_semantic_terminal(&doc, &TerminalLowerOptions::default());
+    let term = lower_semantic_terminal(&doc, TerminalLowerOptions::default());
     assert!(term.text.contains("All Systems Nominal"));
 
     let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());

@@ -7,7 +7,7 @@ fn endpoint_config_and_role_grant_roundtrip_via_json() {
     assert!(!Privilege::Select.name().is_empty());
 
     let grant = RoleGrant {
-        kind: ObjectKind::Table,
+        kind: ObjectKind::Relation,
         object: "items".to_owned(),
         privilege: Privilege::Select,
     };

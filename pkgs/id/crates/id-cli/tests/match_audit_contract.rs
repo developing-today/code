@@ -17,12 +17,12 @@ fn match_audit_header_hash_and_chain_entry_are_deterministic() {
         match_id: "m-1".to_owned(),
         world_id: "w-1".to_owned(),
         program_id: TIC_TAC_TOE_REFERENCE_ID.to_owned(),
-        program_hash: Hash::new(b"prog"),
-        rules_hash: Hash::new(b"rules"),
+        program_hash: Hash::digest(b"prog"),
+        rules_hash: Hash::digest(b"rules"),
         tick_rate: 60,
         rng_algorithm: U64_LE_RNG_V0.to_owned(),
-        seed_commitment: Hash::new(b"seed"),
-        initial_state_hash: Hash::new(b"init"),
+        seed_commitment: Hash::digest(b"seed"),
+        initial_state_hash: Hash::digest(b"init"),
         players: vec![PlayerV0 {
             id: [1u8; 32],
             role: "x".to_owned(),
@@ -38,7 +38,7 @@ fn match_audit_header_hash_and_chain_entry_are_deterministic() {
         h1,
         EntryBodyV0::Checkpoint(CheckpointV0 {
             tick: 10,
-            state_hash: Hash::new(b"state-10"),
+            state_hash: Hash::digest(b"state-10"),
             snapshot: None,
         }),
     )

@@ -28,9 +28,9 @@ fn idset_constants_and_kind_predicates() {
 fn writer_set_derive_id_and_encode_decode_round_trip() {
     let owner = [0x11u8; 32];
     let member = [0x22u8; 32];
-    let set_id = WriterSet::derive_set_id(&owner, "editors");
-    assert_eq!(set_id, WriterSet::derive_set_id(&owner, "editors"));
-    assert_ne!(set_id, WriterSet::derive_set_id(&owner, "admins"));
+    let set_id = WriterSet::derive_set_id(&owner, "docs/spec");
+    assert_eq!(set_id, WriterSet::derive_set_id(&owner, "docs/spec"));
+    assert_ne!(set_id, WriterSet::derive_set_id(&owner, "docs/other"));
 
     let entry = Entry::Key {
         author: member,

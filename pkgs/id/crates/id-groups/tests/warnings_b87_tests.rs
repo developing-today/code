@@ -21,7 +21,7 @@ fn size_tier_maps_member_counts_to_thresholds() {
 #[test]
 fn evaluator_warns_once_per_size_threshold_and_skips_non_client_groups() {
     let mut eval = Evaluator::default();
-    let group = Hash::new(b"group-size-b87");
+    let group = Hash::digest(b"group-size-b87");
 
     // Server-provisioned group never warns.
     let server_obs = Observation {
@@ -59,7 +59,7 @@ fn evaluator_warns_on_churn_burst_and_rearms_after_clear() {
     assert_eq!(CHURN_CLEAR, 2);
 
     let mut eval = Evaluator::default();
-    let group = Hash::new(b"group-churn-b87");
+    let group = Hash::digest(b"group-churn-b87");
     let now = CHURN_WINDOW_SECS + 100;
     let burst = [now - 40, now - 30, now - 20, now - 10];
 

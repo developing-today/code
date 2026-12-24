@@ -9,7 +9,7 @@ fn empty_store_reports_unknown_validity_for_absent_hashes() {
     let dir = tempfile::tempdir().unwrap();
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 1_000).unwrap();
 
-    let absent = Hash::new(b"not-present");
+    let absent = Hash::digest(b"not-present");
     assert_eq!(store.validity_now(&absent).unwrap(), Validity::Unknown);
     assert!(!store.event_applied(&absent).unwrap());
     assert!(store.event_by_id(&absent).unwrap().is_none());

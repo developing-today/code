@@ -8,7 +8,8 @@ use id_cli::publications::{
 #[test]
 fn canonicalize_mount_path_and_shadow_detection() {
     assert!(!KNOWN_EXPLORER_ROUTES.is_empty());
-    assert_eq!(canonicalize_mount_path("/app/").unwrap(), "/app");
+    assert_eq!(canonicalize_mount_path("/app").unwrap(), "/app");
+    assert!(canonicalize_mount_path("/app/").is_err());
     assert!(canonicalize_mount_path("no-leading-slash").is_err());
     assert!(shadowed_explorer_route("/custom-app", &["/api", "/ws"]).is_none());
     assert_eq!(

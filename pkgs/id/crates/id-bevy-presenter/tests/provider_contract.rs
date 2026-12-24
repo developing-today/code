@@ -7,7 +7,7 @@ fn surface_providers_manifest_and_grants_match_contract() {
     assert_eq!(Surface::ALL.len(), 3);
     assert_eq!(Surface::Render.provider(), "Screen");
     assert_eq!(Surface::Input.provider(), "Key");
-    assert_eq!(Surface::AudioOut.provider(), "speech.synthesize");
+    assert_eq!(Surface::AudioOut.provider(), "AudioOut");
     assert_eq!(Surface::Render.label(), "render");
     assert_eq!(Surface::Input.label(), "input");
     assert_eq!(Surface::AudioOut.label(), "audio_out");

@@ -8,7 +8,7 @@ use id_render::{parse, validate};
 
 #[test]
 fn lower_native_lowers_mac_and_rejects_web_target() {
-    let src = r#"<document version="1"><section><heading level="1">Native</heading></section></document>"#;
+    let src = r#"<document version="1"><page title="T"><section><heading level="1">Native</heading></section></page></document>"#;
     let doc = parse(src).unwrap();
     validate(&doc).unwrap();
 

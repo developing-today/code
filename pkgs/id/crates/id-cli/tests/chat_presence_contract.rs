@@ -19,7 +19,7 @@ fn presence_heartbeat_sign_verify_and_frame_roundtrip() {
 
     let key = SigningKey::from_bytes(&[7u8; 32]);
     let node = key.verifying_key().to_bytes();
-    let ch = Hash::new(b"general");
+    let ch = Hash::digest(b"general");
 
     let mut hb = PresenceHeartbeat::new(node, vec![ch], vec![ch], 1_000);
     assert!(!hb.verify());

@@ -22,8 +22,8 @@ fn app_initializes_with_capability_and_optional_module_identity() {
 fn app_handles_quit_and_host_closed_inputs() {
     let mut app = App::new("cap-alpha");
     let steps = app.handle(Input::Key(Key::Esc)).unwrap();
-    assert_eq!(steps, vec![Step::Quit]);
+    assert_eq!(steps, Step::Quit);
 
-    let closed_steps = app.handle(Input::HostClosed).unwrap();
-    assert!(closed_steps.contains(&Step::Reconnect));
+    let closed_step = app.handle(Input::HostClosed).unwrap();
+    assert_eq!(closed_step, Step::Reconnect);
 }

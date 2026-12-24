@@ -77,6 +77,17 @@ fn layer_cannot_widen_ceiling_or_exceed_authority() {
 
     let mut unauth = base_input();
     unauth.authority_sync_scopes = vec![SyncScope::Metadata];
+    // An explicit layer asking for Full exceeds Metadata-only authority
+    // (mode defaults are clamped to authority; explicit layers are not).
+    unauth.tenant = Some(LayerOverride {
+        name: "tenant-unauth".to_owned(),
+        behavior: Behavior {
+            max_hops: None,
+            sync_scope: Some(SyncScope::Full),
+            tier: None,
+        },
+        ceilings: CeilingOverride::default(),
+    });
     assert!(matches!(
         resolve(&unauth),
         Err(ResolveError::AuthorityExceeded { .. })

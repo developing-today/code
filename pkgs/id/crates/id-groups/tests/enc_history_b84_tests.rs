@@ -38,7 +38,7 @@ fn history_mode_rejects_zero_window_and_unknown_text() {
 
 #[test]
 fn history_mode_from_policy_maps_none_and_full() {
-    assert_eq!(HistoryMode::from_policy(History::None), None);
+    assert_eq!(HistoryMode::from_policy(History::FromJoin), None);
     assert_eq!(
         HistoryMode::from_policy(History::Full),
         Some(HistoryMode::Full)

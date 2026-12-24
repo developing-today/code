@@ -6,8 +6,8 @@ use serde_json::json;
 #[test]
 fn verify_module_info_returns_none_when_no_module_build_present() {
     let frame = json!({
-        "type": "info",
-        "world": "demo"
+        "type": "module_info",
+        "active_module_hash": null
     });
     let res = verify_module_info(&frame).unwrap();
     assert!(res.is_none());
@@ -16,8 +16,9 @@ fn verify_module_info_returns_none_when_no_module_build_present() {
 #[test]
 fn verify_module_info_rejects_malformed_module_build_object() {
     let frame = json!({
-        "type": "info",
-        "module_build": {
+        "type": "module_info",
+        "active_module_hash": "not-a-valid-release",
+        "active_module_provenance": {
             "module_hash": "not-a-valid-release"
         }
     });

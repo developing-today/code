@@ -39,7 +39,7 @@ fn open_truncates_torn_final_line_and_preserves_valid_events() {
         .append(true)
         .open(&path)
         .expect("append");
-    file.write_all(b"{"partial": true").expect("write torn");
+    file.write_all(br#"{"partial": true"#).expect("write torn");
     file.sync_all().expect("sync");
 
     let reopened = GroupLog::open(&path).expect("reopen after torn tail");

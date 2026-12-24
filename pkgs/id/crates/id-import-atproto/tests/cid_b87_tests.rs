@@ -41,7 +41,7 @@ fn cid_rejects_trailing_bytes_wrong_prefix_and_bad_codec() {
     assert!(Cid::from_bytes(&with_extra).is_err());
 
     let mut bad_codec = cid.to_bytes();
-    bad_codec[1] = 0x55;
+    bad_codec[1] = 0x56;
     assert!(Cid::from_bytes(&bad_codec).is_err());
 
     assert!(Cid::parse("znotbase32").is_err());

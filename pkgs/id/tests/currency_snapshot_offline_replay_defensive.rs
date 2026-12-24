@@ -85,7 +85,6 @@ fn build_fixture() -> Fixture {
         currency: c,
         amount: 20,
         seq_ref: 0,
-        memo: None,
     };
     let burn = sign_burn(&bob, 0, None, &burn_body, vec![send.id]).unwrap();
 

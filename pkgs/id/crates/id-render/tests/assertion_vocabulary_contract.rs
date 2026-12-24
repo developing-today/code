@@ -21,12 +21,12 @@ fn assertion_vocabulary_dimensions_and_spacing_tokens_are_consistent() {
 #[test]
 fn parse_assert_slot_parses_valid_entries_and_rejects_unknown_tokens() {
     let first = &DIMENSIONS[0];
-    let spec = format!("{}:{}", first.name, first.tokens[0]);
+    let spec = format!("{} {}", first.name, first.tokens[0]);
     let parsed = parse_assert_slot(&spec).unwrap();
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].dimension, first.name);
     assert_eq!(parsed[0].token, first.tokens[0]);
 
-    let bad = parse_assert_slot("unknown-dim:bogus-token");
+    let bad = parse_assert_slot("unknown-dim bogus-token");
     assert!(bad.is_err());
 }

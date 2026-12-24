@@ -45,7 +45,7 @@ fn resolve_applies_layer_overrides_and_records_provenance() {
     assert_eq!(resolved.behavior.sync_scope, SyncScope::Metadata);
     assert_eq!(resolved.behavior.tier, Tier::Cold);
     assert_eq!(resolved.ceilings.max_hops, 3);
-    assert!(resolved.provenance.contains_key("behavior.max_hops"));
+    assert!(resolved.provenance.contains_key("max_hops"));
 }
 
 #[test]
@@ -56,7 +56,17 @@ fn resolve_rejects_empty_authority_and_authority_exceeded() {
 
     let mut narrow_auth = base_input();
     narrow_auth.authority_sync_scopes = vec![SyncScope::Metadata];
-    // HostedTenant defaults to SyncScope::Full, exceeding Metadata-only authority
+    // An explicit layer asking for Full exceeds Metadata-only authority
+    // (mode defaults are clamped to authority; explicit layers are not).
+    narrow_auth.tenant = Some(LayerOverride {
+        name: "tenant:full".to_owned(),
+        behavior: Behavior {
+            max_hops: None,
+            sync_scope: Some(SyncScope::Full),
+            tier: None,
+        },
+        ceilings: CeilingOverride::default(),
+    });
     assert!(matches!(
         resolve(&narrow_auth),
         Err(ResolveError::AuthorityExceeded { .. })

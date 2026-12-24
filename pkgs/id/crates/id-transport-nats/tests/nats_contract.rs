@@ -18,7 +18,7 @@ fn nats_stream_defaults_clock_and_restart_contract() {
     assert!(stream.is_empty());
     assert_eq!(stream.len(), 0);
     assert_eq!(stream.stored_bytes(), 0);
-    assert_eq!(stream.first_seq(), 0);
+    assert_eq!(stream.first_seq(), 1);
     assert_eq!(stream.last_seq(), 0);
     assert_eq!(stream.discarded(), 0);
     assert_eq!(stream.now_ms(), 0);

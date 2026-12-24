@@ -98,9 +98,9 @@ fn file_store_blob_put_and_has_blob_roundtrip() {
     let mut store = FileRecordStore::open(&dir.0).unwrap();
     let did = "did:plc:blobfileb87";
     let payload = b"binary-blob-b87";
-    let cid = Cid::for_bytes(payload);
+    let cid = Cid::for_blob_bytes(payload);
 
-    assert!(!store.has_blob(did, &cid).unwrap());
+    assert!(store.get_blob(did, &cid).unwrap().is_none());
     store.put_blob(did, &cid, payload).unwrap();
-    assert!(store.has_blob(did, &cid).unwrap());
+    assert!(store.get_blob(did, &cid).unwrap().is_some());
 }

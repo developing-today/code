@@ -109,8 +109,8 @@ fn reassembly_rejects_out_of_sequence_other_welcome_and_incomplete() {
 
     let mut oos = Reassembly::default();
     assert_eq!(
-        oos.push(&chunks1[1]),
-        Err(WelcomeError::OutOfSequence {
+        oos.push(&chunks1[1]).err(),
+        Some(WelcomeError::OutOfSequence {
             expected: 0,
             got: 1,
         })
@@ -118,7 +118,7 @@ fn reassembly_rejects_out_of_sequence_other_welcome_and_incomplete() {
 
     let mut mixed = Reassembly::default();
     assert!(mixed.push(&chunks1[0]).expect("chunk 0").is_none());
-    assert_eq!(mixed.push(&chunks2[1]), Err(WelcomeError::OtherWelcome));
+    assert_eq!(mixed.push(&chunks2[1]).err(), Some(WelcomeError::OtherWelcome));
 
     assert_eq!(
         mixed.finish(),
