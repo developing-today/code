@@ -93,6 +93,10 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
      kind         TEXT NOT NULL,
      published_at TEXT NOT NULL
    )`,
+  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant
+     ON publish_index_entry (tenant_id, published_at DESC, content_hash)`,
+  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant_kind
+     ON publish_index_entry (tenant_id, kind, published_at DESC, content_hash)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -154,12 +158,46 @@ export interface PublishIndexEntry {
   publishedAt: string;
 }
 
+export const DEFAULT_PUBLISH_LIST_LIMIT = 100;
+export const MAX_PUBLISH_LIST_LIMIT = 500;
+const BATCH_LOOKUP_CHUNK_SIZE = 100;
+
+export interface PublishListCursor {
+  publishedAt: string;
+  contentHash: string;
+}
+
+export interface PublishListOptions {
+  kind?: string;
+  cursor?: PublishListCursor;
+  limit?: number;
+}
+
+export interface PublishListPage {
+  items: PublishIndexEntry[];
+  hasMore: boolean;
+  nextCursor: PublishListCursor | null;
+}
+
+export interface TenantPublishStats {
+  tenantId: string;
+  liveEntries: number;
+  byKind: Record<string, number>;
+}
+
+export interface PublishIndexStats {
+  liveEntries: number;
+  distinctTenants: number;
+  byKind: Record<string, number>;
+}
+
 const PREIMAGE_DOMAIN = "id/hosted-tenancy/publish/v1";
 const TEXT_ENCODER = new TextEncoder();
 const PREIMAGE_DOMAIN_BYTES = TEXT_ENCODER.encode(PREIMAGE_DOMAIN);
 const PUBLISH_KIND_SET: ReadonlySet<string> = new Set(PUBLISH_KINDS);
 const EVEN_HEX_RE = /^(?:[0-9a-fA-F]{2})*$/;
 const CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
+const DIGEST_HEX_RE = /^[0-9a-fA-F]{64}$/;
 
 /**
  * The canonical signed preimage: domain-separated, every field the
@@ -272,11 +310,13 @@ export async function publish(
 
   // (4) Semantic validation: the declared digest must match the
   // presented bytes, the content hash must be a content address,
-  // and the kind must be in the closed vocabulary.
+  // and the kind must be in the closed vocabulary. Reject malformed
+  // hex digests before hashing potentially large artifact payloads.
   if (
     !CONTENT_HASH_RE.test(input.contentHash) ||
     !PUBLISH_KIND_SET.has(input.kind) ||
     !artifact.envelopeId ||
+    !DIGEST_HEX_RE.test(artifact.digest) ||
     artifact.digest.toLowerCase() !== (await sha256Hex(artifact.artifactBytes))
   )
     return { ok: false, reason: "invalid_artifact" };
@@ -317,25 +357,22 @@ export async function publish(
   )
     return { ok: false, reason: "gate_refused" };
 
-  // (6) Replay: an admitted envelope id is spent, and content this
-  // tenant already has live in the public plane is already granted —
-  // a second grant for it is a replay, not a new publish.
-  if (one(sql, "SELECT publish_id FROM publish_record WHERE publish_id = ? LIMIT 1", artifact.envelopeId))
-    return { ok: false, reason: "replay" };
-  if (
-    one(
+  // (6) Replay + atomic commit: consolidate the three replay probes
+  // into a single EXISTS query inside the transaction so concurrent
+  // publishes cannot race between replay verification and insertion.
+  const admitted = atomically(sql, () => {
+    const replay = one(
       sql,
-      "SELECT publish_id FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL LIMIT 1",
+      `SELECT 1 AS hit
+       WHERE EXISTS (SELECT 1 FROM publish_record WHERE publish_id = ?)
+          OR EXISTS (SELECT 1 FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL)
+          OR EXISTS (SELECT 1 FROM publish_index_entry WHERE content_hash = ?)`,
+      artifact.envelopeId,
       input.tenantId,
       input.contentHash,
-    ) ||
-    one(sql, "SELECT publish_id FROM publish_index_entry WHERE content_hash = ? LIMIT 1", input.contentHash)
-  )
-    return { ok: false, reason: "replay" };
-
-  // Admitted: the record and the index entry commit together or
-  // not at all.
-  atomically(sql, () => {
+      input.contentHash,
+    );
+    if (replay) return false;
     sql.exec(
       "INSERT INTO publish_record (publish_id, tenant_id, content_hash, kind, signed_artifact, published_at, retracted_at, policy_version) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
       artifact.envelopeId,
@@ -354,7 +391,9 @@ export async function publish(
       input.kind,
       nowIso,
     );
+    return true;
   });
+  if (!admitted) return { ok: false, reason: "replay" };
   return { ok: true, publishId: artifact.envelopeId, contentHash: input.contentHash, publishedAt: nowIso };
 }
 
@@ -384,27 +423,27 @@ export type RetractResult =
  * commit in one transaction; every refusal writes nothing.
  */
 export function retract(sql: PublishIndexSql, input: RetractInput, deps: PublishIndexDeps = {}): RetractResult {
-  const record = one(sql, "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?", input.publishId);
-  if (!record) return { ok: false, reason: "not_found" };
-  if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
-  const grant = one(
-    sql,
-    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
-    input.publisherBindingId,
-    record.tenant_id as string,
-  );
-  if (!grant) return { ok: false, reason: "not_publisher" };
+  return atomically(sql, (): RetractResult => {
+    const record = one(sql, "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?", input.publishId);
+    if (!record) return { ok: false, reason: "not_found" };
+    if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
+    const grant = one(
+      sql,
+      "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
+      input.publisherBindingId,
+      record.tenant_id as string,
+    );
+    if (!grant) return { ok: false, reason: "not_publisher" };
 
-  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
-  atomically(sql, () => {
+    const nowIso = (deps.now ?? (() => new Date()))().toISOString();
     sql.exec(
       "UPDATE publish_record SET retracted_at = ? WHERE publish_id = ? AND retracted_at IS NULL",
       nowIso,
       input.publishId,
     );
     sql.exec("DELETE FROM publish_index_entry WHERE publish_id = ?", input.publishId);
+    return { ok: true, publishId: input.publishId, retractedAt: nowIso };
   });
-  return { ok: true, publishId: input.publishId, retractedAt: nowIso };
 }
 
 /**
@@ -413,6 +452,16 @@ export function retract(sql: PublishIndexSql, input: RetractInput, deps: Publish
  * live (retraction itself is a follow-on slice; the read side
  * honours the marker from the start).
  */
+function rowToPublishEntry(row: Record<string, unknown>): PublishIndexEntry {
+  return {
+    contentHash: row.content_hash as string,
+    publishId: row.publish_id as string,
+    tenantId: row.tenant_id as string,
+    kind: row.kind as string,
+    publishedAt: row.published_at as string,
+  };
+}
+
 export function lookupPublish(sql: PublishIndexSql, contentHash: string): PublishIndexEntry | null {
   const row = one(
     sql,
@@ -423,11 +472,167 @@ export function lookupPublish(sql: PublishIndexSql, contentHash: string): Publis
     contentHash,
   );
   if (!row) return null;
+  return rowToPublishEntry(row);
+}
+
+/**
+ * Batched live lookup across multiple content hashes. Chunked to stay well
+ * below SQLite's bind-parameter ceiling while avoiding N sequential queries
+ * when hydrating feeds or index views.
+ */
+export function lookupPublishBatch(
+  sql: PublishIndexSql,
+  contentHashes: readonly string[],
+): Map<string, PublishIndexEntry> {
+  const out = new Map<string, PublishIndexEntry>();
+  const unique = [...new Set(contentHashes)];
+  if (unique.length === 0) return out;
+  for (let i = 0; i < unique.length; i += BATCH_LOOKUP_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + BATCH_LOOKUP_CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const rows = sql
+      .exec(
+        `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+         FROM publish_index_entry e
+         JOIN publish_record r ON r.publish_id = e.publish_id
+         WHERE e.content_hash IN (${placeholders}) AND r.retracted_at IS NULL`,
+        ...chunk,
+      )
+      .toArray();
+    for (const row of rows) {
+      const entry = rowToPublishEntry(row);
+      out.set(entry.contentHash, entry);
+    }
+  }
+  return out;
+}
+
+/**
+ * Keyset-paginated listing of live published entries for one tenant,
+ * newest first (`published_at DESC, content_hash ASC`), backed by
+ * `publish_index_entry_by_tenant`.
+ */
+export function listPublishedByTenant(
+  sql: PublishIndexSql,
+  tenantId: string,
+  opts: PublishListOptions = {},
+): PublishListPage {
+  const limit = opts.limit ?? DEFAULT_PUBLISH_LIST_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PUBLISH_LIST_LIMIT) {
+    throw new Error(`publish list limit must be an integer in 1..=${MAX_PUBLISH_LIST_LIMIT}`);
+  }
+  if (opts.kind !== undefined && !PUBLISH_KIND_SET.has(opts.kind)) {
+    throw new Error(`unknown publish kind: ${opts.kind}`);
+  }
+  const where: string[] = ["e.tenant_id = ?", "r.retracted_at IS NULL"];
+  const params: (string | number | null)[] = [tenantId];
+  if (opts.kind !== undefined) {
+    where.push("e.kind = ?");
+    params.push(opts.kind);
+  }
+  if (opts.cursor !== undefined) {
+    where.push("(e.published_at < ? OR (e.published_at = ? AND e.content_hash > ?))");
+    params.push(opts.cursor.publishedAt, opts.cursor.publishedAt, opts.cursor.contentHash);
+  }
+  params.push(limit + 1);
+  const rows = sql
+    .exec(
+      `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY e.published_at DESC, e.content_hash ASC
+       LIMIT ?`,
+      ...params,
+    )
+    .toArray();
+  const hasMore = rows.length > limit;
+  const items = (hasMore ? rows.slice(0, limit) : rows).map(rowToPublishEntry);
+  const last = items[items.length - 1];
+  const nextCursor = hasMore && last ? { publishedAt: last.publishedAt, contentHash: last.contentHash } : null;
+  return { items, hasMore, nextCursor };
+}
+
+/** Aggregate live entry telemetry for public-plane observability in a single join scan. */
+export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
+  const rows = sql
+    .exec(
+      `SELECT e.tenant_id, e.kind, COUNT(*) AS n
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE r.retracted_at IS NULL
+       GROUP BY e.tenant_id, e.kind`,
+    )
+    .toArray();
+  const byKind: Record<string, number> = {};
+  const tenants = new Set<string>();
+  let liveEntries = 0;
+  for (const row of rows) {
+    const n = Number(row.n ?? 0);
+    if (n <= 0) continue;
+    const kind = String(row.kind);
+    tenants.add(String(row.tenant_id));
+    byKind[kind] = (byKind[kind] ?? 0) + n;
+    liveEntries += n;
+  }
   return {
-    contentHash: row.content_hash as string,
-    publishId: row.publish_id as string,
-    tenantId: row.tenant_id as string,
-    kind: row.kind as string,
-    publishedAt: row.published_at as string,
+    liveEntries,
+    distinctTenants: tenants.size,
+    byKind,
   };
+}
+
+/**
+ * Count live published entries for a single tenant (optionally filtered by kind)
+ * using the tenant-scoped composite index instead of scanning the global index.
+ */
+export function countPublishedByTenant(sql: PublishIndexSql, tenantId: string, kind?: string): number {
+  if (kind !== undefined && !PUBLISH_KIND_SET.has(kind)) {
+    throw new Error(`unknown publish kind: ${kind}`);
+  }
+  const row =
+    kind !== undefined
+      ? one(
+          sql,
+          `SELECT COUNT(*) AS n
+           FROM publish_index_entry e
+           JOIN publish_record r ON r.publish_id = e.publish_id
+           WHERE e.tenant_id = ? AND e.kind = ? AND r.retracted_at IS NULL`,
+          tenantId,
+          kind,
+        )
+      : one(
+          sql,
+          `SELECT COUNT(*) AS n
+           FROM publish_index_entry e
+           JOIN publish_record r ON r.publish_id = e.publish_id
+           WHERE e.tenant_id = ? AND r.retracted_at IS NULL`,
+          tenantId,
+        );
+  const count = Number(row?.n ?? 0);
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
+
+/** Per-tenant live entry breakdown backed by `publish_index_entry_by_tenant`. */
+export function publishIndexStatsForTenant(sql: PublishIndexSql, tenantId: string): TenantPublishStats {
+  const rows = sql
+    .exec(
+      `SELECT e.kind, COUNT(*) AS n
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE e.tenant_id = ? AND r.retracted_at IS NULL
+       GROUP BY e.kind`,
+      tenantId,
+    )
+    .toArray();
+  const byKind: Record<string, number> = {};
+  let liveEntries = 0;
+  for (const row of rows) {
+    const n = Number(row.n ?? 0);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const kind = String(row.kind);
+    byKind[kind] = (byKind[kind] ?? 0) + n;
+    liveEntries += n;
+  }
+  return { tenantId, liveEntries, byKind };
 }

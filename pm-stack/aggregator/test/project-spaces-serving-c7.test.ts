@@ -232,7 +232,7 @@ describe("project spaces serving (#12351)", () => {
     const src = liveSource(
       loadConfig({ ...Bun.env, PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile, PM_PROJECTOR_URL: "off" }),
     );
-    expect(await src.projectsAvailable()).toBe(true);
+    expect(await src.projectsAvailable?.()).toBe(true);
     expect((await src.projects()).map((item) => item.ref)).toContain("developing-today/code#9501");
   });
 

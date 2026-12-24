@@ -13,6 +13,7 @@ import tet.PieceCells
 import tet.Replay
 import tet.Score
 import tet.Well
+import lib.RocText
 
 Model : {
     seed : U64,
@@ -846,15 +847,11 @@ parse_moves = |raw| {
 
 tokenize_lower : Str -> List(Str)
 tokenize_lower = |raw| {
-    lower = ascii_lower(Str.trim(raw))
+    lower = RocText.lowercase(Str.trim(raw))
     # Normalize tabs/newlines/CR to spaces before splitting.
-    spaced = bytes_to_str(List.map(Str.to_utf8(lower), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b }))
+    spaced = RocText.text_of(List.map(Str.to_utf8(lower), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b }))
     List.keep_if(Str.split_on(spaced, " "), |tok| tok != "")
 }
-
-ascii_lower : Str -> Str
-ascii_lower = |s|
-    bytes_to_str(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 parse_u64_strict : Str -> Try(U64, [Invalid])
 parse_u64_strict = |raw| {
@@ -899,17 +896,11 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    bytes_to_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # ---------------------------------------------------------------------------
 # Test Equality Helpers (for nominal types without derived is_eq)

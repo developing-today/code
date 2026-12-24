@@ -5,6 +5,11 @@ app [program] {
 
 import auction.BidTable
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, parses `|`-delimited rows with
+## `u32`-bounded numbers (`<= 4294967295`), and emits plain text from `view`.
+
 Model : { bids : List(BidTable.Bid), offset : U64, limit : U64, reply : Str }
 program = { init, update, view }
 

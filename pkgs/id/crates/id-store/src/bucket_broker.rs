@@ -522,6 +522,7 @@ mod port_tests {
     };
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn shared_bucket_is_an_isolated_object_bucket_port() {
         let bucket = BucketRef {
             bucket_id: "shared-prod".into(),
