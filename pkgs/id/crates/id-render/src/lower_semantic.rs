@@ -301,8 +301,9 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
          button,input,select,textarea,summary{{min-inline-size:24px;min-block-size:24px}}\
          @media (forced-colors:active){{:focus-visible{{outline-color:Highlight}}button{{border-color:ButtonText}}}}\
          @media (prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}main[data-id-surface],main[data-id-surface] *{{animation:none;transition:none;scroll-behavior:auto}}}}\
+         .id-skip-link{{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}}.id-skip-link:focus-visible{{position:static;width:auto;height:auto;overflow:visible}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
-         </head>\n<body>\n<main data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
+         </head>\n<body>\n<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>\n<main id=\"id-main\" tabindex=\"-1\" data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
         escape_html(&doc.title),
         body,
         embed_script,
@@ -1591,6 +1592,9 @@ mod tests {
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
         assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
+        assert!(full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>"));
+        assert!(full.contains("<main id=\"id-main\" tabindex=\"-1\""));
+        assert!(full.contains(".id-skip-link:focus-visible"));
         assert!(full.contains("New Topic"));
 
         let fragment = lower_semantic_html(
@@ -1602,6 +1606,7 @@ mod tests {
         );
         assert!(fragment.contains("New Topic"));
         assert!(!fragment.contains("<style>"));
+        assert!(!fragment.contains("id-skip-link"));
     }
 
     #[test]

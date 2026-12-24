@@ -58,6 +58,7 @@ impl App {
     /// report all errors to the user, but it may not be able to do so in all cases.
     pub fn build(bp: Blueprint, project_fingerprint: String) -> Result<Self, Vec<miette::Error>> {
         /// Exit early if there is at least one error.
+        #[collapse_debuginfo(yes)]
         macro_rules! exit_on_errors {
             ($var:ident) => {
                 if !$var.is_empty() {
