@@ -565,6 +565,30 @@ async function checkCatalog() {
     await page.context().close();
   }
   assert.ok(references.some(r => r.name === name && r.guest && r.id === id));
+  // A pasted revision is a lookup, even if the selected pack has no name
+  // matches. Only the explicit action may contact the public graph.
+  for (const touch of [true, false]) {
+    const recipient = await openPage(home, touch, null);
+    if (touch) await recipient.selectOption("#group", "external");
+    const reads = () => guestReads.filter(read => read.blob === id).length;
+    const beforeLookup = reads();
+    await recipient.fill("#search", id);
+    const open = recipient.getByRole("button", { name: "Open graph sprite", exact: true });
+    await open.waitFor();
+    assert.equal(reads(), beforeLookup, "typing alone does not fetch a graph object");
+    assert.equal(await recipient.locator("#count").innerText(), "Graph ID");
+    if (touch) await open.tap();
+    else await recipient.press("#search", "Enter");
+    await recipient.waitForFunction(value => document.querySelector("#assetID")?.value === value, id);
+    assert.ok(reads() > beforeLookup, "the requested revision was read");
+    await checkFrames(recipient, frames);
+    await recipient.fill("#search", "sha256:" + digest(bytes));
+    await recipient.getByRole("button", { name: "Look up SHA-256", exact: true }).waitFor();
+    await recipient.fill("#search", "content/raw-blake3-256.short");
+    await recipient.locator("#grid > small").waitFor();
+    assert.equal(await open.count(), 0, "a malformed address offers no graph lookup");
+    await recipient.context().close();
+  }
   const url = new URL(home);
   url.searchParams.set("sprite", id);
   const reopened = await openPage(url, false, null);
