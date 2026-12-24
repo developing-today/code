@@ -109,6 +109,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run view-rejection/server-file-send/content-auth-position/serve-target-routing tests (#22402 #22391 #22389 #22387 lane-MN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_view_rejection_reason_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_file_send_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_content_authorization_position_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_serve_content_target_routing_guard.py' -v
+          python3 scripts/view_rejection_reason_guard.py
+          python3 scripts/server_file_send_guard.py
+          python3 scripts/content_authorization_position_guard.py
+          python3 scripts/serve_content_target_routing_guard.py
       - name: Run focus-indicator/laptop-agent-response/nix-build-acl/rebuild-provenance tests (#22028 #16088 #12752 #12520 lane-MI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_focus_indicator_guard.py' -v
