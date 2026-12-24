@@ -16,3 +16,5 @@ mv yacht-web.wasm.opt yacht-web.wasm
 $WASM_TOOLS strip yacht-web.wasm -o yacht-web.wasm.stripped
 mv yacht-web.wasm.stripped yacht-web.wasm
 $WASM_TOOLS validate yacht-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget yacht yacht-web.wasm

@@ -476,7 +476,11 @@ pub async fn add_reader_persistent<R>(blobs: &Blobs, reader: R) -> Result<Hash>
 where
     R: AsyncRead + Send + Sync + Unpin + 'static,
 {
-    Ok(blobs.add_stream(reader_byte_stream(reader)).await.await?.hash)
+    Ok(blobs
+        .add_stream(reader_byte_stream(reader))
+        .await
+        .await?
+        .hash)
 }
 
 /// Returns the byte length of `hash` when complete in `blobs`, or `None` when
@@ -987,7 +991,10 @@ mod tests {
         let expected_hash = Hash::new(&payload);
 
         // Stream via AsyncRead helper.
-        let tag = store.add_reader_temp(std::io::Cursor::new(payload.clone())).await.unwrap();
+        let tag = store
+            .add_reader_temp(std::io::Cursor::new(payload.clone()))
+            .await
+            .unwrap();
         assert_eq!(tag.hash(), expected_hash);
         assert_eq!(store.blob_size(expected_hash).await.unwrap(), Some(50_000));
 
@@ -1013,7 +1020,10 @@ mod tests {
         // Add path temp helper.
         let src_path = dir.path().join("input.bin");
         std::fs::write(&src_path, &payload).unwrap();
-        let path_tag = store.add_path_temp(&src_path, ImportMode::Copy).await.unwrap();
+        let path_tag = store
+            .add_path_temp(&src_path, ImportMode::Copy)
+            .await
+            .unwrap();
         assert_eq!(path_tag.hash(), expected_hash);
 
         drop(tag);

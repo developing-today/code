@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocText
 
 ## Wallpaper roll estimator.
 ##
@@ -155,7 +156,7 @@ apply = |model, words| {
 }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 hundredths : U64 -> Str
 hundredths = |n| {

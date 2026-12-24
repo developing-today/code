@@ -15,3 +15,5 @@ $WASM_TOOLS strip burrow-web.wasm -o burrow-web.wasm.stripped
 mv burrow-web.wasm.stripped burrow-web.wasm
 $WASM_TOOLS validate burrow-web.wasm
 echo "Built burrow-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget burrow burrow-web.wasm

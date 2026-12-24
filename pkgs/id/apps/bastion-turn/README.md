@@ -5,7 +5,9 @@ An *Into the Breach* / *FTL*-inspired deterministic tactical squad roguelike in 
 - `pkgs/id/packages/id-bastion-turn/package.roc` (`Bastion`) — live 4×4 flood-lock forecast, valve sealing, and `Bastion.route` evacuation solver mapped onto the inner `(1..4, 1..4)` zone of the 6×6 battlefield.
 - `pkgs/id/packages/id-roguelike/package.roc` (`RunHistory`, `Progression`) — persistent run ledger, death ghost memorials across `retry`, meta-currency shards, perk unlocks, and deterministic seeded sector generation.
 
-Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`purity = "pure"`, `permissions = ["graph", "graph.read"]`).
+Manifest (`app.toml`): `id = "bastion-turn"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/bastion-turn"`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bastion-turn-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`.
+
+Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
 
 ## Controls
 
@@ -30,7 +32,7 @@ Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-g
 | `legend` | Toggle ASCII tactical symbol legend |
 | `help` | Toggle command reference |
 | `back` / `close` / `play` | Return from any overlay screen to the tactical grid |
-| `records` | *(stdio surface)* Toggle canonical JSON records view |
+| `records` | *(stdio surface)* Show canonical JSON records view until the next non-`records` command |
 
 ### Displacement & Hazard Physics
 
@@ -71,7 +73,7 @@ Clearing Sector 4 records a `Cleared` attempt in `RunHistory`, advances `max_asc
 
 ### `records` JSON
 
-`Game.program.records` (and `records` toggle in `Game.stdio_program`) emits valid JSON containing:
+`Game.program.records` (and the `records` inspection command in `Game.stdio_program`, which remains active until any other command is entered) emits valid JSON containing:
 
 - `app_id`: `"bastion-turn"`
 - `seed`, `sector`, `wave`, `turn`, `phase`, `grid_power`, `max_grid_power`, `score`, `best_score`
@@ -84,6 +86,10 @@ Clearing Sector 4 records a `Cleared` attempt in `RunHistory`, advances `max_asc
 - `graph_records`: array of triple objects with `id` prefixed `id.bastion-turn/v1:...` for sectors, outcomes, death ghosts, and tactics
 - `app_result`: `{ app_id: "bastion-turn", result_kind: "completion", players: ["p1"], score, outcome, summary }`
 
+### `wants`
+
+`Game.program.wants` (`game/Game.roc`) returns `{"v":1,"subscribe":[],"requests":[]}` — zero runtime capability subscriptions or requests. (`app.toml` declares `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.)
+
 ### `snapshot` / `restore`
 
 Canonical format:
@@ -92,7 +98,7 @@ Canonical format:
 BT1:<seed>:<fnv1a_32_hex>:<escaped-command-tape>
 ```
 
-Round-trips exact state across combat, `undo`, `retry`, `seed`, `unlock`, and overlays. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`.
+Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `seed < 1000000`, FNV-1a 32-bit hex over `"${seed}:${tape}"`, semicolon-delimited escaped command tape, and an exact `snapshot(replayed) == raw` round-trip check across combat, `undo`, `retry`, `seed`, `unlock`, and overlays. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`.
 
 ## Verified Seed-0 Run
 
@@ -161,11 +167,13 @@ Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo |
 
 ## Verification
 
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 32 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
 roc test pkgs/id/apps/bastion-turn/game/main.roc
 roc check pkgs/id/apps/bastion-turn/program/main.roc
 roc check pkgs/id/apps/bastion-turn/web/main.roc
 roc check pkgs/id/apps/bastion-turn/stdio/main.roc
+bash pkgs/id/apps/bastion-turn/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app bastion-turn
 ```

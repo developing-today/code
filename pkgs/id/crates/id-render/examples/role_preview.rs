@@ -66,17 +66,25 @@ fn run() -> Result<(), String> {
     plans.extend(native_targets.iter().map(|target| TargetPlan::new(*target)));
     let preview = preview(&source, &plans)
         .map_err(|errors| format!("fixture could not be parsed: {errors:?}"))?;
-    let Some(TargetOutcome::Rendered { artefact: Artefact::Web(web), .. }) =
-        preview.outcome("web")
+    let Some(TargetOutcome::Rendered {
+        artefact: Artefact::Web(web),
+        ..
+    }) = preview.outcome("web")
     else {
-        return Err(format!("web preview unavailable: {:?}", preview.outcome("web")));
+        return Err(format!(
+            "web preview unavailable: {:?}",
+            preview.outcome("web")
+        ));
     };
     let mut mismatched = false;
     let mut unavailable = Vec::new();
     let mut comparisons = Vec::new();
     for &native_target in native_targets {
         let outcome = preview.outcome(native_target);
-        let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) = outcome
+        let Some(TargetOutcome::Rendered {
+            artefact: Artefact::Native(native),
+            ..
+        }) = outcome
         else {
             let error = format!("{native_target} preview unavailable: {outcome:?}");
             if json {
@@ -88,14 +96,22 @@ fn run() -> Result<(), String> {
         let differences = compare_web_native_roles(web, native);
         mismatched |= !differences.is_empty();
         if json {
-            let rows = differences.iter().map(|row| serde_json::json!({
-                "path": row.path,
-                "web_role": row.web_role,
-                "native_role": row.native_role,
-            })).collect::<Vec<_>>();
+            let rows = differences
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "path": row.path,
+                        "web_role": row.web_role,
+                        "native_role": row.native_role,
+                    })
+                })
+                .collect::<Vec<_>>();
             comparisons.push(serde_json::json!({ "target": native_target, "differences": rows }));
         } else {
-            println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
+            println!(
+                "Declared roles: web vs {native_target}; {} difference(s)",
+                differences.len()
+            );
             for row in differences {
                 println!(
                     "{}\tweb: {}\t{native_target}: {}",
@@ -107,7 +123,10 @@ fn run() -> Result<(), String> {
         }
     }
     if json {
-        println!("{}", serde_json::json!({ "schema": 1, "comparisons": comparisons }));
+        println!(
+            "{}",
+            serde_json::json!({ "schema": 1, "comparisons": comparisons })
+        );
     }
     if !unavailable.is_empty() {
         return Err(unavailable.join("; "));

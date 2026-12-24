@@ -16,3 +16,5 @@ mv paint-plan-web.wasm.opt paint-plan-web.wasm
 $WASM_TOOLS strip paint-plan-web.wasm -o paint-plan-web.wasm.stripped
 mv paint-plan-web.wasm.stripped paint-plan-web.wasm
 $WASM_TOOLS validate paint-plan-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget paint-plan paint-plan-web.wasm

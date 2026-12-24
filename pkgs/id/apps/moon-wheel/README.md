@@ -17,3 +17,21 @@ The wheel has 37 pockets. Only a straight on zero wins on green. Horizontal spli
 Seed zero route `dxxxaxxax` selects Black three times, Red twice and Street 1–3 once. It ends with 22 chips.
 
 All chips are fictional, local to the run and have no monetary value. There are no purchases or external services. The seeded sequence is reproducible. Use `reset` to replay it.
+
+## Platforms and Build
+
+Declared in `app.toml`:
+
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "text"`, `line_mode = true`
+- **Web Interface:** `route = "/moon-wheel"`, `wasm_bundle = "web/moon-wheel-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 14 inline `expect` tests in `game/Game.roc`)
+
+Build and check from `pkgs/id/apps/moon-wheel/`:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

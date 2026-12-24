@@ -1,6 +1,6 @@
 # Liar's Dice (liars-dice)
 
-Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
 

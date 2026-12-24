@@ -1,3 +1,6 @@
+// Host-renderer safety tests for `../web/renderer.mjs` (`screen/1` xterm-256
+// palette bounds, `ui/1` URL scheme validation, and ANSI/C1 control-char
+// sanitization under `../ABI.md` and `../../roc-world/ABI.md`).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isSafeUrl, xtermColor, safeString, sanitizeControlChars } from "../web/renderer.mjs";

@@ -10,3 +10,5 @@ if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
 fi
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=slipstream-sleds-web.wasm
 "${WASM_TOOLS:-wasm-tools}" validate slipstream-sleds-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget slipstream-sleds slipstream-sleds-web.wasm

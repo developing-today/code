@@ -17,3 +17,5 @@ $WASM_TOOLS strip tangram-web.wasm -o tangram-web.wasm.stripped
 mv tangram-web.wasm.stripped tangram-web.wasm
 $WASM_TOOLS validate tangram-web.wasm
 echo "Built tangram-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget tangram tangram-web.wasm

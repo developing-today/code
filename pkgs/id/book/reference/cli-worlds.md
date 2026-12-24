@@ -1,6 +1,6 @@
 # World commands: joining and playing
 
-Source: `pkgs/id/crates/id-cli/src/cli/world.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
 
 Every `id world` subcommand is a client. No `world` subcommand hosts a world: hosting is `id serve --world`, covered in [serve and publications](cli-serve.md). The commands in this chapter are the participant and authoring side: minting an invite, installing and compiling a program, reading records, joining and chatting, mirroring and downloading, and the local-only commands that scaffold, fork and inspect world directories on disk. The operator side — changing capabilities and profiles, drift, fixtures, replicas and journal files — is in [World commands: administering and verifying](cli-worlds-admin.md). The runtime model behind these commands is in [Worlds and the Roc guest runtime](../concepts/worlds.md) and [Capabilities, ceilings and providers](../concepts/capabilities.md).
 
@@ -199,12 +199,15 @@ A host with an active module admits only joins that name it. Over iroh the comma
 
 ```
 id world join <NODE> --capability <CAP> [OPTIONS]
+id world join --invitation <TEXT> [--receipt <PATH>] [OPTIONS]
 ```
 
 | Flag                 | Argument                                             | Default                              | Meaning                                                                                                                                                                 |
 | -------------------- | ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
-| `--capability`       | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required unless `--invitation` is given                              | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required unless `--invitation` is given (env `ID_WORLD_CAPABILITY`)  | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--invitation`       | invitation text                                      | — (none)                                                             | One complete text invitation from `id world invite --share`; supplies target and capability without `<NODE>` / `--capability`.                                          |
+| `--receipt`          | file path                                            | — (none)                                                             | Write a private, create-only JSON receipt after the invitation joins and receives the world's first snapshot. Requires `--invitation`; conflicts with `--after`.        |
 | `--after`            | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
 | `--command-mode`     | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
 | `--json`             | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
@@ -227,7 +230,7 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     --capability toy-cap-0001 --after 40
 ```
 
-Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash`, `--receipt` without `--invitation`, or `--receipt` together with `--after` is a clap error, exit `2`.
 
 ## `id share`
 
@@ -627,6 +630,33 @@ $ id world owner ./toy-world-dir --since 12h --json
 ```
 
 Failures: a directory the invoking user does not own (and is not root for) fails the command, exit `1`. A directory without a `journal.jsonl` fails the command, exit `1`.
+
+## `program`
+
+Owner actions on a durable world directory's installed program bundle (`WorldProgramArgs` / `ProgramCommand` in `cli/world.rs`). Requires `sandbox-exec`.
+
+```
+id world program updates <DIR> [--bundle <FILE>]... [--json]
+id world program update <DIR> --bundle <FILE> [--trust-key <HEX>]... [--seed <N>] [--approve] [--json]
+id world program history <DIR> [--json]
+id world program policy <DIR> <pinned|tracking> [--json]
+```
+
+| Subcommand | Flags and arguments                                                                                          | Behaviour                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`  | `<DIR>`, repeatable `--bundle <FILE>`, `--json`                                                              | Lists which given bundle files are later releases on the world's installed program line. Changes nothing.                                                              |
+| `update`   | `<DIR>`, `--bundle <FILE>`, repeatable `--trust-key <HEX>`, `--seed <N>` (default `1`), `--approve`, `--json` | Updates the installed program to a later release while carrying running state forward. An update outside the envelope (new ABI or wider capabilities) requires `--approve`; without it nothing changes. |
+| `history`  | `<DIR>`, `--json`                                                                                            | Lists the world's bundle installs oldest first from `journal.jsonl` (version, journal sequence, policy). Read-only; does not open the world.                           |
+| `policy`   | `<DIR>`, `<pinned\|tracking>`, `--json`                                                                     | Sets how the world's bundle install follows later versions (`pinned` keeps the exact content hash; `tracking` discovers later versions on the same `(author, name)` line). Journaled across restarts. |
+
+Example:
+
+```
+$ id world program updates ./toy-world-dir --bundle ./release-v2.bundle
+$ id world program update ./toy-world-dir --bundle ./release-v2.bundle --approve --json
+```
+
+Failures: missing `journal.jsonl`, untrusted or incompatible bundles, or an out-of-envelope update without `--approve` fail the command, exit `1`.
 
 ## `list` (public directory form)
 

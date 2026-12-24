@@ -256,3 +256,48 @@ expect {
         mixed_group_parity(first_origin, second_origin, Bool.False)
             and mixed_group_parity(first_origin, second_origin, Bool.True)))
 }
+
+# Overlapping footprints deduplicate visible cells, not trace cost,
+# including when the shaped group reaches all 16 observer slots.
+expect {
+    group_bounds = { columns: 3, rows: 3 }
+    square_eye : FieldOfView.ShapedObserver
+    square_eye = { cell: { x: 1, y: 1 }, radius: 1, shape: FieldOfView.Shape.Square }
+    diamond_eye : FieldOfView.ShapedObserver
+    diamond_eye = { ..square_eye, shape: FieldOfView.Shape.Diamond }
+    max_group = List.concat(List.repeat(square_eye, 8), List.repeat(diamond_eye, 8))
+    match (
+        FieldOfView.trace_budget_many_shapes(group_bounds, max_group),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 208, |_| Bool.False),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 207, |_| crash "budget checked before visibility"),
+        FieldOfView.trace_budget_many_shapes(group_bounds, List.append(max_group, square_eye)),
+    ) {
+        (Ok(208), Ok(result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)),
+            Err(FieldOfView.GroupFailure.TooManyObservers)) =>
+            result.trace_cells == 208 and List.len(result.visible) == 9
+        _ => Bool.False
+    }
+}
+
+expect FieldOfView.max_radius == 16 and FieldOfView.max_observers == 16
+
+expect match FieldOfView.scan(bounds, at(1, 1), 1, 9, |_| Bool.False) {
+    Ok(center) =>
+        FieldOfView.visible_count(center) == 5
+            and FieldOfView.contains(center, at(1, 1))
+            and FieldOfView.contains(center, at(1, 0))
+            and !FieldOfView.contains(center, at(0, 0))
+            and FieldOfView.visible_ratio_bps(center, 0) == 0
+            and FieldOfView.visible_ratio_bps(center, 10) == 5000
+            and FieldOfView.visible_ratio_bps(center, 4) == 10000
+    Err(_) => Bool.False
+}
+
+expect FieldOfView.within_budget(bounds, at(1, 1), 1, 9)
+    and !FieldOfView.within_budget(bounds, at(1, 1), 1, 8)
+    and !FieldOfView.within_budget(bounds, at(1, 1), FieldOfView.max_radius + 1, 99999)
+    and !FieldOfView.within_budget(bounds, at(3, 0), 1, 999)
+
+expect FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 17)
+    and !FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 16)
+    and FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Diamond, 9)

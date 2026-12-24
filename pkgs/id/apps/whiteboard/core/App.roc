@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## whiteboard: a shared board of sticky notes, frames and labelled links.
 ##
@@ -158,7 +159,7 @@ stdio_update : Model, Str -> Model
 stdio_update = |model, raw| {
     cmd = Line.parse_line(raw)
     if cmd.command == "as" {
-        n = parse_u64_or(arg(words(cmd.raw), 1), 0)
+        n = RocText.digits_u64_or(arg(words(cmd.raw), 1), 12, 0)
         if n >= 1 and n <= 99 {
             { ..model, me: n, steps: model.steps + 1, last_msg: "VIEWER p${U64.to_str(n)}" }
         } else {
@@ -203,8 +204,8 @@ local_op = |model, pid, ws| {
 ## times, and rebuild the board from the whole log.
 handle_ingest : Model, List(Str) -> Model
 handle_ingest = |model, ws| {
-    clock = parse_u64_or(arg(ws, 1), 0)
-    pid = parse_u64_or(arg(ws, 2), 0)
+    clock = RocText.digits_u64_or(arg(ws, 1), 12, 0)
+    pid = RocText.digits_u64_or(arg(ws, 2), 12, 0)
     line = rest_text(ws, 3)
     op = { clock: clock, pid: pid, line: line }
     if !op_ok(clock, pid, line) {
@@ -545,7 +546,7 @@ num = |n| RocJson.Number(U64.to_str(n))
 
 ## Records carry the whole operation log, so another replica can ingest it.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("whiteboard") },
     { key: "clock", value: num(model.clock) },
     { key: "ops", value: RocJson.Array(List.map(model.ops, |o| RocJson.String(op_text(o)))) },
@@ -570,24 +571,24 @@ records = |model| encode_json_safe(RocJson.Object([
     { key: "cursors", value: RocJson.Array(List.map(model.cursors, |c| RocJson.String("${U64.to_str(c.pid)} ${I64.to_str(c.x)} ${I64.to_str(c.y)}"))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("WHITEBOARD1") },
     { key: "ops", value: RocJson.Array(List.map(model.ops, |o| RocJson.String(op_text(o)))) },
     { key: "clock", value: num(model.clock) },
     { key: "me", value: num(model.me) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## Parse one logged operation, `<clock> <author> <operation>`.
 parse_op : Str -> { ok : Bool, op : Op }
 parse_op = |text| {
     ws = words(Line.format_line(text))
-    clock = parse_u64_or(arg(ws, 0), 0)
-    pid = parse_u64_or(arg(ws, 1), 0)
+    clock = RocText.digits_u64_or(arg(ws, 0), 12, 0)
+    pid = RocText.digits_u64_or(arg(ws, 1), 12, 0)
     line = rest_text(ws, 2)
     { ok: op_ok(clock, pid, line), op: { clock: clock, pid: pid, line: line } }
 }
@@ -598,10 +599,10 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "WHITEBOARD1" {
+        if RocJson.get_string_or(obj, "v", "") != "WHITEBOARD1" {
             init(0)
         } else {
-            parsed = List.map(json_array(obj, "ops"), |v| parse_op(json_as_str(v)))
+            parsed = List.map(RocJson.get_array_or(obj, "ops", []), |v| parse_op(json_as_str(v)))
             ops = List.fold(parsed, [], |acc, p| {
                 if !p.ok or List.len(acc) >= max_ops or List.any(acc, |o| o.clock == p.op.clock and o.pid == p.op.pid) {
                     acc
@@ -611,8 +612,8 @@ restore = |raw| match RocJson.decode(raw) {
             })
             rebuilt = replay(ops)
             top = List.fold(ops, 0, |acc, o| if o.clock > acc { o.clock } else { acc })
-            saved_clock = json_u64_or(obj, "clock", 0)
-            me = json_u64_or(obj, "me", 1)
+            saved_clock = RocJson.get_u64_or(obj, "clock", 0)
+            me = RocJson.get_u64_or(obj, "me", 1)
             base = init(0)
             {
                 ..base,
@@ -621,8 +622,8 @@ restore = |raw| match RocJson.decode(raw) {
                 elements: rebuilt.board.elements,
                 votes: rebuilt.board.votes,
                 me: if me >= 1 and me <= 99 { me } else { 1 },
-                steps: json_u64_or(obj, "steps", 0),
-                last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY whiteboard")),
+                steps: RocJson.get_u64_or(obj, "steps", 0),
+                last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY whiteboard")),
             }
         }
 }
@@ -630,19 +631,13 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Helpers -------------------------------------------------------------------
 
 shout : Str -> Str
-shout = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+shout = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 holds_str : List(Str), Str -> Bool
 holds_str = |list, x| List.any(list, |y| y == x)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -656,18 +651,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 
@@ -687,43 +670,10 @@ parse_int = |text| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| match RocJson.as_string(v) {
     Ok(s) => s
     Err(_) => ""
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 # --- Tests ---------------------------------------------------------------------

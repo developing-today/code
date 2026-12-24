@@ -32,9 +32,14 @@ type NavigationDeps = {
   onMainSwapped: () => void;
 };
 
+type FetchPartialOptions = {
+  /** Skip background refreshes that would supersede an in-flight target request. */
+  skipIfInFlight?: boolean;
+};
+
 export type Navigation = {
-  fetchPartial: (url: string, targetSelector: string) => Promise<void>;
-  navigateTo: (url: string, pushUrl?: boolean) => Promise<void>;
+  fetchPartial: (url: string, targetSelector: string, options?: FetchPartialOptions) => Promise<void>;
+  navigateTo: (url: string, pushUrl?: boolean, closeEditorBeforeFetch?: boolean) => Promise<void>;
 };
 
 export function createNavigation(deps: NavigationDeps): Navigation {
@@ -48,14 +53,21 @@ export function createNavigation(deps: NavigationDeps): Navigation {
   // One slot per partial target: a newer fetch for the SAME target
   // supersedes earlier ones; other targets are independent.
   const partialTokens = new Map<string, number>();
+  // Background polling can opt out of issuing another superseding request
+  // while a target already has work in flight. User-driven fetches retain
+  // the default behavior and supersede that work.
+  const partialInFlight = new Map<string, number>();
 
   /**
    * Fetch a URL and replace the innerHTML of a target element.
    * Used for partial page updates (search, pagination, tags WS refresh, peers auto-refresh).
    */
-  async function fetchPartial(url: string, targetSelector: string): Promise<void> {
+  async function fetchPartial(url: string, targetSelector: string, options?: FetchPartialOptions): Promise<void> {
+    if (options?.skipIfInFlight && partialInFlight.has(targetSelector)) return;
+
     const token = (partialTokens.get(targetSelector) ?? 0) + 1;
     partialTokens.set(targetSelector, token);
+    partialInFlight.set(targetSelector, token);
     const generation = pageGeneration;
     const isCurrent = (): boolean => partialTokens.get(targetSelector) === token && generation === pageGeneration;
     try {
@@ -85,6 +97,10 @@ export function createNavigation(deps: NavigationDeps): Navigation {
     } catch (err) {
       if (!isCurrent()) return;
       console.error("[id] fetchPartial error:", err);
+    } finally {
+      if (partialInFlight.get(targetSelector) === token) {
+        partialInFlight.delete(targetSelector);
+      }
     }
   }
 
@@ -92,10 +108,18 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Navigate to a URL by fetching it as a partial and swapping #main content.
    * Used by [data-nav] link clicks, programmatic navigation, and popstate.
    */
-  async function navigateTo(url: string, pushUrl: boolean = true): Promise<void> {
+  async function navigateTo(
+    url: string,
+    pushUrl: boolean = true,
+    closeEditorBeforeFetch: boolean = false,
+  ): Promise<void> {
     const token = ++navigationToken;
     const isCurrent = (): boolean => token === navigationToken;
     try {
+      const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
+      if (closeEditorBeforeFetch && app?.collab) {
+        app.closeEditor();
+      }
       const response = await fetch(url, {
         headers: { "X-Partial-Request": "true" },
       });
@@ -110,13 +134,11 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (!isCurrent()) return;
       const main = document.getElementById("main");
       if (main) {
-        // Close the editor only once this navigation is known to land:
-        // a superseded navigation must not close/reopen the editor for
-        // a page that never arrives (#1462). The old page's DOM is
-        // still in place here, so the close sees the same state it did
-        // when it ran before the fetch.
-        const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
-        if (app?.collab) {
+        // Ordinary navigation closes the editor only once this page is
+        // known to land, so a superseded request cannot close it for a
+        // page that never arrives (#1462). Rename opts into an earlier
+        // close after it has flushed and moved the old file.
+        if (!closeEditorBeforeFetch && app?.collab) {
           app.closeEditor();
         }
         pageGeneration++;

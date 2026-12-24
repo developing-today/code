@@ -70,7 +70,7 @@ baselines.
 The full-size `session_fanout` workload as shipped in slice 1 could
 never complete: it sent all 100 rounds from one participant, and the
 per-participant chat rate limit (50 messages per 10 s window,
-`CHAT_RATE_BURST` in `src/world/mod.rs`) refused round 51 with
+`CHAT_RATE_BURST` in `crates/id-worlds/src/world/mod.rs`) refused round 51 with
 `chat rate exceeded; try again later`. The benchmark now rotates
 across four senders (25 rounds each), which stays under the burst
 cap while measuring the same delivery path. No production code
@@ -197,7 +197,10 @@ unchanged: they carry the reference machine class.
 The profiler is the harness itself (commit `3e2607ac1`):
 `ManyWorldsConfig::full()` accepts `ID_BENCH_MW_IDLE_WORLDS`,
 `ID_BENCH_MW_ACTIVE_WORLDS`, `ID_BENCH_MW_EVENTS_PER_SECOND`, and
-`ID_BENCH_MW_DURATION_SECS` (defaults are the committed full size),
+`ID_BENCH_MW_DURATION_SECS` (defaults are the committed full size; later
+slices also added `ID_BENCH_MW_MAX_OPEN_WORLDS`, `ID_BENCH_MW_MAX_SESSIONS`,
+`ID_BENCH_MW_GUEST_BURN_CONCURRENCY`, and `ID_BENCH_MW_JOURNAL_ACK_MODE` in
+`benches/world_bench.rs` and `src/bench_ack_mode.rs`),
 and every `many_worlds` run now prints a `profile many_worlds ...`
 line aggregating the active worlds' actor metrics — journal-append
 and command latency histograms merged across worlds (exact means,
@@ -267,7 +270,7 @@ session suites pass.
 
 Fix 2 (evaluated, rejected in this venue) — costs 2/3: cross-world
 group commit, one `syncfs` per coalesced batch (2 ms window, 512
-cap) from a per-filesystem coordinator in `world_store.rs`, with
+cap) from a per-filesystem coordinator in `crates/id-worlds/src/world_store.rs`, with
 per-append `sync_data` fallback. At quick size the journal-append
 mean regressed 41.7 ms → 147.4 ms and the run failed in the
 checkpoint phase (`world is unavailable`): on this sandbox a
@@ -444,7 +447,7 @@ taken under heavier load and are not comparable to it).
 
 While this slice was in flight, the placement fix the profile names
 landed separately as #12571 (guest calls run under
-`tokio::task::block_in_place`, `run_guest_call` in `sandbox.rs`),
+`tokio::task::block_in_place`, `run_guest_call` in `crates/id-worlds/src/sandbox.rs`),
 merged explicitly "awaiting reference-machine bench", and the
 CI-runner section below records that the 4-vCPU runner venue cannot
 decide it. This branch merged main forward, so the same instrumented

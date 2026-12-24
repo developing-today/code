@@ -7,7 +7,15 @@ central binding/account checks. It strips caller-supplied identity/context
 headers and jurisdiction/binding query overrides, then forwards a 30-second
 signed caller context through the optional `WORLD_SESSION_SERVICE` binding.
 Missing service or context configuration fails closed. The local-only
-`wrangler.toml` does not provision a production service binding or secret.
+`wrangler.toml` does not provision a production service binding or secret;
+declarative production deployment uses `wrangler.deploy.toml` and
+`.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
+`TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
+plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
+metering rollup, #29651) while omitting account-entitled bindings
+(`TENANT_WORKERS`, `BLOBS_FEDRAMP`, `WORLD_BLOBS_FEDRAMP`).
 
 The Rust session adapter must verify `x-id-world-caller-context` before
 populating the shared caller-jurisdiction guard. This package change provides
@@ -40,8 +48,11 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
-  runtime-reported jurisdiction mismatch. Routes (14 paths,
-  16 method routes): `GET /v1/state`; `GET /v1/usage` (usage,
+  runtime-reported jurisdiction mismatch. Routes (27 paths,
+  30 method routes total: 15 client/bridge paths with 18 method routes,
+  11 internal `/v1/migration/*` paths with 11 method routes, plus
+  1 internal `POST /v1/blob-holders/sync` route):
+  `GET /v1/state`; `GET /v1/custody`; `GET /v1/usage` (usage,
   ceiling, `at_cap`, `budget_step` and `watermark`); `GET
 /v1/storage` (contract version, head, backend manifest,
   capability flags, declared limits and budget — see the storage
@@ -53,10 +64,30 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   strictly from the authoritative jurisdiction and deduped within each
   bucket — except client-encrypted blobs (§7 of the #2258 spec), whose
   R2 keys are scoped to the owning binding and dedupe only per user.
-  DELETE drops only this user's reference); and the signed-object bridge routes (`GET
-/v1/bridge/challenge`, `GET /v1/bridge/heads`, `POST
-/v1/bridge/pull`, `GET /v1/bridge/export`, `GET /v1/bridge/ws`),
-  covered in the bridge section below. Storage
+  DELETE drops only this user's reference; when `BLOB_HOLDERS` is
+  bound, plaintext `PUT /v1/blobs` admits the binding in
+  `BlobHolderDO` (`src/blob-holder-do.ts` over `BlobHolderLedger` in
+  `src/blob-holder.ts`, one `<jurisdiction>:<shard>` object per
+  jurisdiction and 2-hex-char hash prefix, migration `v4` in
+  `wrangler.toml` and `wrangler.deploy.toml`) before reusing or
+  writing bytes—failing closed `503 blob_holder_unavailable` if
+  unreachable—and plaintext `DELETE /v1/blobs/<64-hex>` releases the
+  holder last, recording failed releases under
+  `holder_release_pending:<hash>` in `meta` without failing the
+  delete); the signed-object bridge
+  routes (`GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
+  `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
+  `GET /v1/bridge/export`, `GET /v1/bridge/ws`), covered in the bridge
+  section below; and the 11 `/v1/migration/*` routes (`GET /v1/migration/target`,
+  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`),
+  plus `POST /v1/blob-holders/sync` (#29536, guarded by the internal
+  `x-blob-holder: 1` header stripped at the front door; paginates up
+  to `HOLDER_SYNC_PAGE = 500` plaintext hashes via `?after=&limit=`
+  to admit them and retries pending `holder_release_pending:*`
+  releases). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
+  and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
+  behind `x-blob-holder: 1`; ledgers start dry until a backfill and
+  two dry sweeps complete. Storage
   metering and the per-user ceiling (`USER_CEILING_BYTES`) are
   implemented, not later steps. So is the per-binding request cap
   (#15485): with `USER_REQUEST_CEILING` set, requests past that many
@@ -121,8 +152,11 @@ the control plane with `WFP_PROVISIONING_ACCOUNT_ID`, the secret
 ES-module source in `TENANT_WORKER_MODULE`, and JSON jurisdiction-to-bucket names
 in `TENANT_WORKER_BLOB_BUCKETS`. Absent configuration fails closed.
 
-The deterministic PUT sends one D1 binding, its plain-text identity, the local
-SQLite UserDO namespace and only the selected jurisdiction's blob bucket. No
+The deterministic PUT (`src/tenant-worker-binding.ts`) sends five bindings:
+`TENANT_DB` (D1), `TENANT_DB_ID` (plain-text identity), `USERS` (local SQLite
+`UserDO` namespace), the selected jurisdiction's `BLOBS_*` R2 bucket, and a
+cross-script `BLOB_HOLDERS` Durable Object namespace binding to `BlobHolderDO`
+on `id-hosted-worker` (#29536). No
 account credential is included in these bindings. The upload receipt is only
 code/binding acknowledgement. TenantOps then freezes the current shared UserDO,
 imports the snapshot, verifies its staged digest, activates the matching D1
@@ -326,10 +360,11 @@ store is a sync peer — it holds signed objects and proof-carrying
 chain/fork evidence, assigns no order, re-signs nothing, and
 serves no authoritative snapshot.
 
-- `src/event.ts` + `src/blake3.ts` — the signed event as
+- `src/event.ts` + `src/ed25519.ts` — the signed event as
   `chain.rs::decode` verifies it (canonical CBOR via
-  `src/canonical-cbor.ts`, Ed25519 over the signing bytes, BLAKE3
-  operation IDs), and a signer for clients/tests.
+  `hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
+  bytes, BLAKE3 operation IDs via `hosted-primitives/src/blake3.ts`),
+  and a signer for clients/tests.
 - `src/bridge-store.ts` — native ingest semantics (accept /
   duplicate / fork / waiting / frozen, the release drain, fork
   proofs, the derived applied prefix) mirrored on the object's
@@ -373,6 +408,25 @@ serves no authoritative snapshot.
   The produced sets are pinned to
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
+
+## Scheduled triggers (#12807, #23109, #27686, #29536, #29651)
+
+`wrangler.toml` and `wrangler.deploy.toml` declare two Cloudflare Cron
+Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
+(#17373, #27686, #29651):
+
+- `41 * * * *` (`BACKGROUND_CRON`, hourly at `:41` UTC): runs only the
+  bounded background steps — `holderTick` (`src/blob-holder-backfill.ts`,
+  #29536, plaintext blob holder backfill and sweeps) and `meterTick`
+  (`src/meter-rollup.ts`, #23109, daily content-free metering rollup) —
+  covering up to 200 bindings per tick (4,800/day) and returning before
+  the publication sweep.
+- `23 */6 * * *` (every six hours at `:23` UTC): runs those same two
+  isolated background steps alongside the `PublicPlaneDO` garbage
+  collection sweep (`POST /v1/internal/publications/gc-sweep` across
+  `SUPPORTED_JURISDICTIONS` in `src/public-plane-do.ts`), ending in the
+  CDN epoch advance. Failures in `holderTick` or `meterTick` are logged
+  and never block the publication sweep.
 
 ## Tests
 

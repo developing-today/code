@@ -16,3 +16,5 @@ mv fence-post-calc-web.wasm.opt fence-post-calc-web.wasm
 $WASM_TOOLS strip fence-post-calc-web.wasm -o fence-post-calc-web.wasm.stripped
 mv fence-post-calc-web.wasm.stripped fence-post-calc-web.wasm
 $WASM_TOOLS validate fence-post-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget fence-post-calc fence-post-calc-web.wasm

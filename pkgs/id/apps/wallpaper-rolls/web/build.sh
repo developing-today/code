@@ -16,3 +16,5 @@ mv wallpaper-rolls-web.wasm.opt wallpaper-rolls-web.wasm
 $WASM_TOOLS strip wallpaper-rolls-web.wasm -o wallpaper-rolls-web.wasm.stripped
 mv wallpaper-rolls-web.wasm.stripped wallpaper-rolls-web.wasm
 $WASM_TOOLS validate wallpaper-rolls-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget wallpaper-rolls wallpaper-rolls-web.wasm
