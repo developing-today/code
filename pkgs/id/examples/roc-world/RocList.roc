@@ -1,3 +1,5 @@
+## Exposed by `package.roc` for portable pure-Roc guests compiled against
+## Plaza ABI v1 (`ABI.md`) or `roc-web-wasm` ABI v1 (`../roc-web-wasm/ABI.md`).
 ## Small list builders for portable world programs.
 ##
 ## Many apps need the list of board indices or a run of integers, and the

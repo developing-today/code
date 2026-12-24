@@ -17,3 +17,5 @@ $WASM_TOOLS strip peg-solitaire-web.wasm -o peg-solitaire-web.wasm.stripped
 mv peg-solitaire-web.wasm.stripped peg-solitaire-web.wasm
 $WASM_TOOLS validate peg-solitaire-web.wasm
 echo "Built peg-solitaire-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget peg-solitaire peg-solitaire-web.wasm

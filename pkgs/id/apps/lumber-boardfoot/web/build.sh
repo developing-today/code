@@ -16,3 +16,5 @@ mv lumber-boardfoot-web.wasm.opt lumber-boardfoot-web.wasm
 $WASM_TOOLS strip lumber-boardfoot-web.wasm -o lumber-boardfoot-web.wasm.stripped
 mv lumber-boardfoot-web.wasm.stripped lumber-boardfoot-web.wasm
 $WASM_TOOLS validate lumber-boardfoot-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget lumber-boardfoot lumber-boardfoot-web.wasm

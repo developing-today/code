@@ -16,3 +16,5 @@ mv moving-load-estimator-web.wasm.opt moving-load-estimator-web.wasm
 $WASM_TOOLS strip moving-load-estimator-web.wasm -o moving-load-estimator-web.wasm.stripped
 mv moving-load-estimator-web.wasm.stripped moving-load-estimator-web.wasm
 $WASM_TOOLS validate moving-load-estimator-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget moving-load-estimator moving-load-estimator-web.wasm

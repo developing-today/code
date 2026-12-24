@@ -17,3 +17,5 @@ $WASM_TOOLS strip pair-paths-web.wasm -o pair-paths-web.wasm.stripped
 mv pair-paths-web.wasm.stripped pair-paths-web.wasm
 $WASM_TOOLS validate pair-paths-web.wasm
 echo "Built pair-paths-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pair-paths pair-paths-web.wasm

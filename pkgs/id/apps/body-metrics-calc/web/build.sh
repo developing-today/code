@@ -16,3 +16,5 @@ mv body-metrics-calc-web.wasm.opt body-metrics-calc-web.wasm
 $WASM_TOOLS strip body-metrics-calc-web.wasm -o body-metrics-calc-web.wasm.stripped
 mv body-metrics-calc-web.wasm.stripped body-metrics-calc-web.wasm
 $WASM_TOOLS validate body-metrics-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget body-metrics-calc body-metrics-calc-web.wasm

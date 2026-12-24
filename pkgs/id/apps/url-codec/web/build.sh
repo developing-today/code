@@ -16,3 +16,5 @@ mv url-codec-web.wasm.opt url-codec-web.wasm
 $WASM_TOOLS strip url-codec-web.wasm -o url-codec-web.wasm.stripped
 mv url-codec-web.wasm.stripped url-codec-web.wasm
 $WASM_TOOLS validate url-codec-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget url-codec url-codec-web.wasm

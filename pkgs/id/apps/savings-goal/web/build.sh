@@ -16,3 +16,5 @@ mv savings-goal-web.wasm.opt savings-goal-web.wasm
 $WASM_TOOLS strip savings-goal-web.wasm -o savings-goal-web.wasm.stripped
 mv savings-goal-web.wasm.stripped savings-goal-web.wasm
 $WASM_TOOLS validate savings-goal-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget savings-goal savings-goal-web.wasm

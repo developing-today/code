@@ -17,3 +17,5 @@ $WASM_TOOLS strip canasta-web.wasm -o canasta-web.wasm.stripped
 mv canasta-web.wasm.stripped canasta-web.wasm
 $WASM_TOOLS validate canasta-web.wasm
 echo "Built canasta-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget canasta canasta-web.wasm

@@ -178,13 +178,13 @@ expect Camera.from_local({ start: 71, end: 101 }, 0) == Ok(71) and
     Camera.from_local({ start: 71, end: 101 }, 30) == Err(Invisible) and
     Camera.from_local({ start: 10, end: 10 }, 0) == Err(Invisible)
 
-expect Camera.pad({ start: 10, end: 20 }, 4, 100) == { start: 6, end: 24 } and
-    Camera.pad({ start: 2, end: 98 }, 10, 100) == { start: 0, end: 100 }
+expect (match Camera.pad({ start: 10, end: 20 }, 4, 100) { s__ => s__.start == 6 and s__.end == 24 }) and
+    (match Camera.pad({ start: 2, end: 98 }, 10, 100) { s__ => s__.start == 0 and s__.end == 100 })
 
-expect Camera.shift({ start: 10, end: 20 }, 5, 100) == { start: 15, end: 25 } and
-    Camera.shift({ start: 10, end: 20 }, -15, 100) == { start: 0, end: 10 } and
-    Camera.shift({ start: 85, end: 95 }, 20, 100) == { start: 90, end: 100 }
+expect (match Camera.shift({ start: 10, end: 20 }, 5, 100) { s__ => s__.start == 15 and s__.end == 25 }) and
+    (match Camera.shift({ start: 10, end: 20 }, -15, 100) { s__ => s__.start == 0 and s__.end == 10 }) and
+    (match Camera.shift({ start: 85, end: 95 }, 20, 100) { s__ => s__.start == 90 and s__.end == 100 })
 
-expect Camera.union({ start: 10, end: 20 }, { start: 15, end: 30 }) == { start: 10, end: 30 } and
-    Camera.union({ start: 5, end: 5 }, { start: 12, end: 18 }) == { start: 12, end: 18 } and
-    Camera.union({ start: 12, end: 18 }, { start: 20, end: 10 }) == { start: 12, end: 18 }
+expect (match Camera.union({ start: 10, end: 20 }, { start: 15, end: 30 }) { s__ => s__.start == 10 and s__.end == 30 }) and
+    (match Camera.union({ start: 5, end: 5 }, { start: 12, end: 18 }) { s__ => s__.start == 12 and s__.end == 18 }) and
+    (match Camera.union({ start: 12, end: 18 }, { start: 20, end: 10 }) { s__ => s__.start == 12 and s__.end == 18 })

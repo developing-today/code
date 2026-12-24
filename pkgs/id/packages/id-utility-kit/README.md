@@ -18,6 +18,9 @@ Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/pac
   - `to_markdown(ws)`: Markdown summary with escaped table cells.
   - `to_json(ws)`: Canonical `id.utility-workspace/v1` JSON object.
   - `to_graph_records(ws, app_id)`: Newline-delimited ID-graph triple lines (`subject<TAB>predicate<TAB>json_object`) for all presets and the latest recorded history entry, using injective percent-encoding on subject components so whitespace and punctuation cannot split lines or collide.
+- **Line-oriented save / restore (`ws1`)**:
+  - `encode_lines(command, ws) : Str, State -> Str`: Emits a `ws1` header followed by tab-separated records (`state`, `caps`, `active`, then each `preset`, `history`, `slot_a`, `slot_b`, `undo`, and `redo` snapshot) with single-line escaping.
+  - `decode_lines(text, base) : Str, State -> Try({ command : Str, state : State }, [BadSnapshot])`: Restores a save written by `encode_lines` starting from `base`. Enforces a 64 KiB (`65536`-byte) UTF-8 ceiling, requires `state`, `caps`, and `active` exactly once, and requires `next_seq >= 1` (otherwise `Err(BadSnapshot)`).
 
 ## Module: `WorkspaceCommands`
 
@@ -58,8 +61,9 @@ history entry, preset, or comparison slot. Keep the sequence from
 returns `Err(HistoryEntryNotFound)`. Once pinned, the snapshot remains
 visible after eviction.
 Choose a history cap of zero to retain no entries while still advancing
-sequence numbers. Use an app-specific snapshot/restore format for
-persistence; `Workspace.to_json` exports data but is not a restore API.
+sequence numbers. Use `Workspace.encode_lines` / `Workspace.decode_lines` (or an app-specific
+snapshot/restore format) for persistence; `Workspace.to_json` exports data
+but is not a restore API.
 
 ## Tests
 

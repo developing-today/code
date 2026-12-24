@@ -76,3 +76,7 @@ echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
+if [[ $target == web ]]; then
+  source "$id_root/examples/wasm-size-budget.sh"
+  wasm_size_budget "$id" "$out"
+fi

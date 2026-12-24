@@ -17,3 +17,5 @@ $WASM_TOOLS strip hitori-web.wasm -o hitori-web.wasm.stripped
 mv hitori-web.wasm.stripped hitori-web.wasm
 $WASM_TOOLS validate hitori-web.wasm
 echo "Built hitori-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hitori hitori-web.wasm

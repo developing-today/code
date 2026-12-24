@@ -16,3 +16,5 @@ mv rent-affordability-web.wasm.opt rent-affordability-web.wasm
 $WASM_TOOLS strip rent-affordability-web.wasm -o rent-affordability-web.wasm.stripped
 mv rent-affordability-web.wasm.stripped rent-affordability-web.wasm
 $WASM_TOOLS validate rent-affordability-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget rent-affordability rent-affordability-web.wasm
