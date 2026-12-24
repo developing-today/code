@@ -1,7 +1,9 @@
 //! Cross-module property-based tests for `snapshot_serving`, `transfer`, and `artifact`
 //! (Refs #2087, #2128, #4406, #4973, #4975, #5800, #5802, #10146).
 
-use id_sync::artifact::{LEGACY_PROFILE, ProfileError, RecordProfile, record_profile, signed_bytes};
+use id_sync::artifact::{
+    LEGACY_PROFILE, ProfileError, RecordProfile, record_profile, signed_bytes,
+};
 use id_sync::serving_limits::{OwnerAggregateLimits, ShareServingLimits};
 use id_sync::snapshot_serving::{SnapshotReadContext, SnapshotServing};
 use proptest::prelude::*;
@@ -31,7 +33,7 @@ proptest! {
         loop {
             let page = serving
                 .serve_page(&ctx, &snapshot, from)
-                .expect("serve_page succeeds within generous default rate limits");
+                .map_err(|err| TestCaseError::fail(format!("serve_page succeeds within generous default rate limits: {err:?}")))?;
             prop_assert_eq!(page.fetch.start, from);
             prop_assert_eq!(page.objects.len() as u64, page.fetch.objects);
             reassembled.extend(page.objects.iter().cloned());
@@ -51,7 +53,7 @@ proptest! {
         }
 
         prop_assert_eq!(reassembled, snapshot);
-        serving.begin_owner_fetch("owner-r20").expect("begin_owner_fetch succeeds");
+        serving.begin_owner_fetch("owner-r20").map_err(|err| TestCaseError::fail(format!("begin_owner_fetch succeeds: {err:?}")))?;
         serving.end_owner_fetch("owner-r20");
         serving.prune(now_ms.saturating_add(1_000_000));
     }
@@ -86,12 +88,12 @@ proptest! {
         prop_assert_eq!(LEGACY_PROFILE, "id-artifact-serde-json/v1");
         let body = serde_json::json!({ "ok": true, "seq": seq });
         let b1 = signed_bytes(&author, seq, &prev, &kind, &body, &after_items)
-            .expect("signed_bytes succeeds");
+            .map_err(|err| TestCaseError::fail(format!("signed_bytes succeeds: {err:?}")))?;
         let b2 = signed_bytes(&author, seq, &prev, &kind, &body, &after_items)
-            .expect("signed_bytes is deterministic");
+            .map_err(|err| TestCaseError::fail(format!("signed_bytes is deterministic: {err:?}")))?;
         prop_assert_eq!(b1.clone(), b2);
 
-        let parsed: serde_json::Value = serde_json::from_slice(&b1).expect("valid JSON");
+        let parsed: serde_json::Value = serde_json::from_slice(&b1)?;
         if after_items.is_empty() {
             prop_assert!(parsed.get("after").is_none());
         } else {

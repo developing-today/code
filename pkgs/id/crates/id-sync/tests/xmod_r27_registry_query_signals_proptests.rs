@@ -62,8 +62,7 @@ fn world_id(world_seed: u8) -> [u8; 32] {
 }
 
 fn make_registry(reg_seed: u8) -> Registry {
-    Registry::new(SigningKey::from_bytes(&[reg_seed; 32]), "open policy")
-        .expect("create registry")
+    Registry::new(SigningKey::from_bytes(&[reg_seed; 32]), "open policy").expect("create registry")
 }
 
 proptest! {

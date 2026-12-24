@@ -200,6 +200,41 @@ Selection := {}.{
     ## True when `total > 0` and the normalized selection covers every row.
     is_all : U64, [Empty, Selected(Range)] -> Bool
     is_all = |total, current| total > 0 and Selection.count(total, current) == total
+
+    ## True when the normalized selection extends upward (`cursor < anchor`).
+    is_reversed : U64, [Empty, Selected(Range)] -> Bool
+    is_reversed = |total, current| match Selection.resize(total, current) {
+        Empty => Bool.False
+        Selected(span) => span.cursor < span.anchor
+    }
+
+    ## Jump the cursor to the first (`ToStart`) or last (`ToEnd`) row,
+    ## preserving the anchor when `extend` is `Bool.True` (Home / End keys).
+    jump : U64, [Empty, Selected(Range)], [ToStart, ToEnd], Bool -> [Empty, Selected(Range)]
+    jump = |total, current, edge, extend| {
+        if total == 0 {
+            Empty
+        } else {
+            target = match edge {
+                ToStart => 0
+                ToEnd => total - 1
+            }
+            Selection.pick(total, current, target, extend)
+        }
+    }
+
+    ## Toggle a single row: clears to `Empty` if `row` is the sole selected row,
+    ## otherwise selects `row` without extending.
+    toggle : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    toggle = |total, current, row| {
+        if row >= total {
+            Selection.resize(total, current)
+        } else if Selection.is_single(total, current) and Selection.contains(total, current, row) {
+            Empty
+        } else {
+            Selected({ anchor: row, cursor: row })
+        }
+    }
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64
@@ -253,6 +288,14 @@ expect Selection.is_single(5, Selected({ anchor: 2, cursor: 2 })) == Bool.True
 expect Selection.is_single(5, Selected({ anchor: 2, cursor: 3 })) == Bool.False
 expect Selection.is_all(5, Selection.select_all(5)) == Bool.True
 expect Selection.is_all(0, Empty) == Bool.False
+expect Selection.is_reversed(5, Selected({ anchor: 3, cursor: 1 })) == Bool.True
+expect Selection.is_reversed(5, Selected({ anchor: 1, cursor: 3 })) == Bool.False
+expect Selection.is_reversed(5, Empty) == Bool.False
+expect Selection.jump(0, Empty, ToEnd, Bool.False) == Empty
+expect spans(Selection.jump(5, Selected({ anchor: 2, cursor: 2 }), ToEnd, Bool.True), 2, 4)
+expect spans(Selection.jump(5, Selected({ anchor: 2, cursor: 4 }), ToStart, Bool.False), 0, 0)
+expect Selection.toggle(5, Selected({ anchor: 2, cursor: 2 }), 2) == Empty
+expect spans(Selection.toggle(5, Selected({ anchor: 1, cursor: 3 }), 2), 2, 2)
 
 ## Test helper: whether a selection is exactly the span from `anchor` to
 ## `cursor`, since a nominal `Range` has no `==`.

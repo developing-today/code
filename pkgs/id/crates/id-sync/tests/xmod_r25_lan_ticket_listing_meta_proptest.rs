@@ -6,14 +6,14 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use ed25519_dalek::SigningKey;
 use id_core::connectivity::ConnectionPathKind;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::lan_ticket::{
     EndpointTicket, LanGameDirectory, LanTicketError, SHAPE2_TICKET_URI_PREFIX, Shape2Ticket,
     Shape2TicketPayload,
 };
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
+};
 use id_sync::meta_client::expect_ok;
 use id_sync::protocol::MetaResponse;
 use iroh::{EndpointAddr, TransportAddr};
