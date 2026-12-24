@@ -66,13 +66,17 @@ const parsesOrEmpty = (raw) => {
   }
 };
 
-// Panel records carry a top-level "message": the status line from the last
-// command, which a snapshot need not keep. Everything else must survive.
+// Records often carry a top-level status line from the last command
+// ("message" in Panel records, "last_msg" or "notice" in others), which a
+// snapshot need not keep. Everything else must survive a restore.
+const STATUS_KEYS = new Set(["message", "last_msg", "notice"]);
 function lasting(raw) {
   try {
     const value = JSON.parse(raw);
     if (value && typeof value === "object" && !Array.isArray(value)) {
-      const { message: _message, ...rest } = value;
+      const rest = Object.fromEntries(
+        Object.entries(value).filter(([key]) => !STATUS_KEYS.has(key)),
+      );
       return JSON.stringify(rest);
     }
   } catch {

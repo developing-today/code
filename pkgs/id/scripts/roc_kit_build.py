@@ -34,8 +34,12 @@ def live_page(root, web, wasm):
     script = script.replace('const embedded = "";',
                             'const embedded = "' + base64.b64encode(wasm.read_bytes()).decode() + '";')
     policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'">"""
+    # Formatters write the stylesheet link either as <link ...> or <link ... />.
+    stylesheet = [key for key in ('<link rel="stylesheet" href="./live.css">',
+                                  '<link rel="stylesheet" href="./live.css" />') if key in page]
     for key, value in {
-        '<link rel="stylesheet" href="./live.css">': policy + "<style>" + css + "</style>",
+        stylesheet[0] if len(stylesheet) == 1 else '<link rel="stylesheet" href="./live.css">':
+            policy + "<style>" + css + "</style>",
         '<script type="module" src="./live.mjs"></script>': f'<script type="module" src="{data_module(script)}"></script>',
     }.items():
         if page.count(key) != 1:
