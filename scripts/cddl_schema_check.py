@@ -55,7 +55,7 @@ PRELUDE_TYPES = {
 _RULE_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_-]*)\s*(/=|//=|=)\s*(.*)$")
 _OCCURRENCE_RE = re.compile(r"\{\s*(\d*)\s*,\s*(\d*)\s*\}")
 _RANGE_WS_RE = re.compile(r"\d\s+\.\.\.?\s*\d|\d\s*\.\.\.?\s+\d")
-_CONTROL_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*)\s*(\.[a-z]+)\s*\(")
+_CONTROL_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*)\s*(\.[a-z]+)\s*(?:\(|\")")
 
 
 @dataclass
