@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run wsopt/opamp/VAC/partition-key tests (#25046 #25093 #25270 #25430 lane-EQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_tcp_wsopt_tsopt_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_opamp_supervisor_profile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_volumeattributesclass_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_partition_key_cardinality.py' -v
+          python3 scripts/tcp_wsopt_tsopt_check.py
+          python3 scripts/opamp_supervisor_profile.py
+          python3 scripts/k8s_volumeattributesclass_check.py
+          python3 scripts/partition_key_cardinality.py
       - name: Run runtime-memo/canonical-envelope/petname-resolution/blob-dedup tests (#21997 #21548 #21508 #21506 lane-FH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_runtime_memo_cache.py' -v
