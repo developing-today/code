@@ -250,3 +250,49 @@ test("bridge export stays available at the request cap from a fresh challenge", 
     assert.equal((await usage(d)).window_requests, 2);
   });
 });
+
+test("a read does not write the request counter on its own response path", async () => {
+  const sql = fakeSql();
+  const writes: string[] = [];
+  const counting = {
+    exec(query: string, ...params: unknown[]) {
+      if (/'requests'/.test(query)) writes.push(query);
+      return sql.exec(query, ...params);
+    },
+  };
+  const state = {
+    id: { name: A },
+    storage: { sql: counting },
+    blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+  };
+  const d = new UserDO(state as never, {} as never);
+  installEmptyB02Snapshot(sql, A);
+  writes.length = 0;
+  for (let i = 0; i < 5; i++) assert.equal((await d.fetch(routed("/v1/state"))).status, 200);
+  assert.deepEqual(
+    writes.filter((q) => /'requests'/.test(q)),
+    [],
+    "five reads, no counter write yet",
+  );
+  // A usage read brings the counter up to date, itself included, in
+  // one write, as it did when every request wrote.
+  assert.equal((await usage(d)).requests, 6);
+  assert.equal(writes.filter((q) => /'requests'/.test(q)).length, 1);
+  assert.equal((await usage(d)).requests, 7);
+});
+
+test("the request counter is written within a second without another read", async () => {
+  const sql = fakeSql();
+  const state = {
+    id: { name: A },
+    storage: { sql },
+    blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+  };
+  const d = new UserDO(state as never, {} as never);
+  installEmptyB02Snapshot(sql, A);
+  for (let i = 0; i < 3; i++) assert.equal((await d.fetch(routed("/v1/state"))).status, 200);
+  const stored = () => Number(sql.exec("SELECT value FROM meta WHERE key = 'requests'").toArray()[0]?.value ?? "0");
+  assert.equal(stored(), 0);
+  await new Promise((r) => setTimeout(r, 1_100));
+  assert.equal(stored(), 3);
+});
