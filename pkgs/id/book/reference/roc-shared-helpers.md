@@ -25,6 +25,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
 | The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
 | Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
+| Keep a step out of a dispatcher that compiles too big | `RocApart.run(either, value, step)`                               |
 
 ## JSON (`lib` and `json`)
 

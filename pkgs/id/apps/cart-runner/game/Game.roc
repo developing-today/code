@@ -74,6 +74,12 @@ speed_for_ticks = |ticks| {
     if level > 4 { 4 } else { level }
 }
 
+## How long one step lasts. An obstacle moves one column a step and appears
+## 11 to 15 columns ahead, so a runner has over a second to see it coming at
+## level 1 and most of a second at level 4.
+tick_ms : Model -> U64
+tick_ms = |model| 135 - 15 * speed_for_ticks(model.ticks)
+
 init : U64 -> Model
 init = |seed| init_with_best(seed, 0)
 
@@ -126,7 +132,7 @@ input : Model, Str -> Model
 input = |model, event|
     if event == "tick" {
         tick(model)
-    } else if (event == "jump" or event == "w" or event == "j") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
+    } else if (event == "jump" or event == "w" or event == "j" or event == "x") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
         { ..model, velocity_y: 3, history: push_history(model.history, "jump") }
     } else if (event == "slide" or event == "s") and model.phase == "playing" and model.player_y == 0 {
         { ..model, slide_ticks: 4, history: push_history(model.history, "slide") }
@@ -392,7 +398,7 @@ records = |model| {
 
 wants : Model -> Str
 wants = |model|
-    if model.phase == "playing" { "{\"v\":1,\"subscribe\":[\"time.tick:17\"],\"requests\":[]}" }
+    if model.phase == "playing" { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
     else { "{}" }
 
 snapshot : Model -> Str
@@ -535,6 +541,9 @@ expect {
 }
 
 expect restore("invalid snapshot").phase == "playing"
+
+# The clock starts slow enough to react to and quickens with the speed level.
+expect tick_ms(init(0)) == 120 and tick_ms({ ..init(0), ticks: 25 }) == 105 and tick_ms({ ..init(0), ticks: 500 }) == 75
 
 # Pickup oracle: coin boosts coins/total_score; boost grants shield that absorbs a hit.
 expect {
