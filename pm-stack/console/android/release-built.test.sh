@@ -340,6 +340,14 @@ go || fail "6: $(cat "$tmp/out")"
 [ "$(cat "$serve")" = "signed by GitHub" ] || fail "6: the signed artifact was not served"
 [ "$(cat "$gh_state/pm-console-android-v21756800/assets/pm-console.apk")" = "signed by GitHub" ] || fail "6: the signed artifact was not published"
 
+# 6b. A signed artifact with the wrong certificate is never published or served.
+runs "$(run_json 981 push main example/code success "$sha_c")"
+build 981 pm-console-apk "wrongly signed by GitHub" "2026.11.27-ccccccc" 21756801
+echo "00$(printf '%s' "$right_cert" | cut -c3-)" >"$tmp/cert"
+refused "6b (wrong GitHub signing certificate)"
+grep -q "not the certificate the site lists" "$tmp/out" || fail "6b: it does not say why: $(cat "$tmp/out")"
+echo "$right_cert" >"$tmp/cert"
+
 # 7. A build whose artifact is gone (they expire) cannot be signed: that
 #    is said, it is not a failure, and it is looked at again next time.
 runs "$(run_json 990 push main example/code success "$sha_c")"
