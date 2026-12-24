@@ -78,16 +78,16 @@ impl NetworkMechanism {
     /// The mechanism's stable name, as recorded in decision logs.
     pub const fn name(self) -> &'static str {
         match self {
-            NetworkMechanism::SourceIp => "source_ip",
-            NetworkMechanism::OverlayMembership => "overlay_membership",
-            NetworkMechanism::MtlsIdentity => "mtls_identity",
-            NetworkMechanism::IdpAssertion => "idp_assertion",
+            Self::SourceIp => "source_ip",
+            Self::OverlayMembership => "overlay_membership",
+            Self::MtlsIdentity => "mtls_identity",
+            Self::IdpAssertion => "idp_assertion",
         }
     }
 
     /// Whether this mechanism is the weak, IP-only signal (§3.4).
     pub const fn is_ip(self) -> bool {
-        matches!(self, NetworkMechanism::SourceIp)
+        matches!(self, Self::SourceIp)
     }
 }
 
@@ -184,9 +184,9 @@ impl StepUpEvent {
     /// The event's stable name, as recorded in step-up logs.
     pub const fn name(self) -> &'static str {
         match self {
-            StepUpEvent::NewNetwork => "new_network",
-            StepUpEvent::PrivilegeEscalation => "privilege_escalation",
-            StepUpEvent::AdminAction => "admin_action",
+            Self::NewNetwork => "new_network",
+            Self::PrivilegeEscalation => "privilege_escalation",
+            Self::AdminAction => "admin_action",
         }
     }
 }
