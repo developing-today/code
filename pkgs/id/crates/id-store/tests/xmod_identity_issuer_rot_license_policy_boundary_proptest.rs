@@ -86,9 +86,9 @@ proptest! {
         let succ_key = key_from_u8(succ_seed);
         let recovery_key = key_from_u8(recovery_seed);
 
-        let author = issuer_id(&author_key);
-        let succ = issuer_id(&succ_key);
-        let recovery = issuer_id(&recovery_key);
+        let author = issuer_id(&p2panda_core::SigningKey::from_bytes(&author_key.to_bytes()));
+        let succ = issuer_id(&p2panda_core::SigningKey::from_bytes(&succ_key.to_bytes()));
+        let recovery = issuer_id(&p2panda_core::SigningKey::from_bytes(&recovery_key.to_bytes()));
         let currency_id = Hash::digest(&currency_seed.to_le_bytes());
         let prev = if from_gen == 0 {
             None
@@ -128,10 +128,10 @@ proptest! {
 
         // Wrong kind rejected with KindMismatch.
         if other_kind != ISSUER_ROTATION_KIND {
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 check_rotation(&other_kind, &routine),
                 Err(RotationError::KindMismatch { .. })
-            ));
+            ); prop_assert!(__pa); };
         }
 
         // Bit-flip on successor_proof rejected.

@@ -143,7 +143,7 @@ proptest! {
         let b = FileKeyCustody::new(path.clone());
         prop_assert_eq!(&a, &b);
         prop_assert_eq!(a.path(), path.as_path());
-        prop_assert!(format!("{a:?}").contains("FileKeyCustody"));
+        { let __pa = format!("{a:?}").contains("FileKeyCustody"); prop_assert!(__pa); };
     }
 }
 

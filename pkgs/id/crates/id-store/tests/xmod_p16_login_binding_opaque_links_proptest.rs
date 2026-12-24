@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use id_core::login_binding::{AuthAccount, RecoveryThreshold, ThresholdError};
+use id_core::login_binding::{AuthAccount, RecoveryThreshold};
 use id_core::opaque_login::OpaqueAccountRecord;
 use id_store::login_binding::LoginBindingStore;
 use id_store::opaque_accounts::OpaqueAccountStore;
@@ -22,8 +22,8 @@ use tempfile::tempdir;
 struct DenyRecovery;
 
 impl RecoveryThreshold for DenyRecovery {
-    fn verify(&self, _account: &AuthAccount, _proof: &[u8]) -> Result<(), ThresholdError> {
-        Err(ThresholdError::Insufficient)
+    fn authorises(&self, _account: &AuthAccount, _statement_hash: &[u8; 32], _proof: &[u8]) -> bool {
+        false
     }
 }
 
@@ -90,8 +90,8 @@ proptest! {
         prop_assert!(p.same_target(&p, PathComparison::Exact));
         prop_assert!(p.same_target(&p, PathComparison::Nfc));
 
-        prop_assert!(PathRef::new(&format!("/{seg1}")).is_err());
-        prop_assert!(PathRef::new(&format!("{seg1}/../{seg2}")).is_err());
+        { let __pa = PathRef::new(&format!("/{seg1}")).is_err(); prop_assert!(__pa); };
+        { let __pa = PathRef::new(&format!("{seg1}/../{seg2}")).is_err(); prop_assert!(__pa); };
         prop_assert!(PathRef::new("").is_err());
     }
 }

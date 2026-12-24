@@ -472,7 +472,7 @@ proptest! {
         backend.chains.insert(
             author,
             Chain {
-                next_seq,
+                next_seq: next_seq.try_into().unwrap(),
                 head: None,
                 frozen: false,
             },
@@ -525,26 +525,26 @@ proptest! {
         }
 
         // Unsupported trait operations always return TraitStoreError::Unsupported.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             block_on(store.prune_entries_tx(&verifying, &ChainLog, &0)),
             Err(TraitStoreError::Unsupported(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             block_on(store.associate_tx(&topic, &verifying, &ChainLog)),
             Err(TraitStoreError::Unsupported(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             block_on(store.remove_tx(&topic, &verifying, &ChainLog)),
             Err(TraitStoreError::Unsupported(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             block_on(store.resolve_topics(&verifying, &ChainLog)),
             Err(TraitStoreError::Unsupported(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             block_on(store.topics()),
             Err(TraitStoreError::Unsupported(_))
-        ));
+        ); prop_assert!(__pa); };
     }
 
     #[test]
@@ -611,7 +611,7 @@ proptest! {
 
         let mut stream = LogEntries::new(store.clone(), author, Some(after_seq), None, 4);
         let first_item = block_on(stream.next());
-        prop_assert!(matches!(first_item, Some(Err(TraitStoreError::Stalled))));
+        { let __pa = matches!(first_item, Some(Err(TraitStoreError::Stalled))); prop_assert!(__pa); };
         // Once stalled, stream marks itself done and terminates cleanly.
         let second_item = block_on(stream.next());
         prop_assert!(second_item.is_none());
@@ -626,10 +626,10 @@ proptest! {
         })
         .join();
 
-        prop_assert!(matches!(
+        { let __pa = matches!(
             poisoned_store.range_entries(),
             Err(TraitStoreError::Poisoned)
-        ));
+        ); prop_assert!(__pa); };
         prop_assert_eq!(
             poisoned_store.lookup(BlockKind::PeerKey, &author),
             BlockLookup::Indeterminate(BlockLookupFailure::Unavailable)

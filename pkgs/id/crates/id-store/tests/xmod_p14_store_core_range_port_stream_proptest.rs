@@ -54,11 +54,11 @@ proptest! {
 
         let be_bytes = raw_u64.to_be_bytes();
         prop_assert_eq!(be_u64(&be_bytes).unwrap(), raw_u64);
-        prop_assert!(matches!(be_u64(&be_bytes[..7]), Err(StoreError::Corrupt(_))));
+        { let __pa = matches!(be_u64(&be_bytes[..7]), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
 
         let parsed_hash = hash_of(&head_bytes).unwrap();
         prop_assert_eq!(parsed_hash, Hash::from_bytes(head_bytes));
-        prop_assert!(matches!(hash_of(&head_bytes[..31]), Err(StoreError::Corrupt(_))));
+        { let __pa = matches!(hash_of(&head_bytes[..31]), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
 
         let chain = Chain {
             next_seq: seq_num(next_seq).unwrap(),
@@ -70,8 +70,8 @@ proptest! {
 
         let mut bad_row = encoded;
         bad_row[40] = bad_flag;
-        prop_assert!(matches!(Chain::decode(&bad_row), Err(StoreError::Corrupt(_))));
-        prop_assert!(matches!(Chain::decode(&encoded[..40]), Err(StoreError::Corrupt(_))));
+        { let __pa = matches!(Chain::decode(&bad_row), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
+        { let __pa = matches!(Chain::decode(&encoded[..40]), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
     }
 
     /// `redb_profile()` and `turso_profile()` must deduplicate write policies
@@ -110,8 +110,10 @@ proptest! {
             AtomicScope::SingleNamespace,
             AtomicScope::WholeDatabase,
         ] {
-            prop_assert_eq!(local.declares_scope(scope), local.check_commit(scope).is_ok());
-            prop_assert_eq!(hosted.declares_scope(scope), hosted.check_commit(scope).is_ok());
+            for condition_met in [false, true] {
+                prop_assert_eq!(local.declares_scope(scope, condition_met), local.check_commit(scope, condition_met).is_ok());
+                prop_assert_eq!(hosted.declares_scope(scope, condition_met), hosted.check_commit(scope, condition_met).is_ok());
+            }
         }
     }
 

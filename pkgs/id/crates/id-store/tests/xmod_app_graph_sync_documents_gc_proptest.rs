@@ -147,10 +147,10 @@ proptest! {
         // Size mismatch must return DocumentError::Size.
         let mut longer = payload.clone();
         longer.push(0xAA);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             doc.verify_content(&longer),
             Err(DocumentError::Size { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         // Same-length byte flip must return DocumentError::Hash.
         let mut mutated = payload.clone();
@@ -159,19 +159,19 @@ proptest! {
         prop_assert_eq!(doc.verify_content(&mutated), Err(DocumentError::Hash));
 
         // Invalid media types: empty, non-NFC, and over MAX_MEDIA_TYPE_BYTES.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             DocumentRef::for_bytes("", &payload),
             Err(DocumentError::MediaType(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             DocumentRef::for_bytes("text/cafe\u{0301}", &payload),
             Err(DocumentError::MediaType(_))
-        ));
+        ); prop_assert!(__pa); };
         let over_media = "a".repeat(MAX_MEDIA_TYPE_BYTES + 1);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             DocumentRef::for_bytes(&over_media, &payload),
             Err(DocumentError::MediaType(_))
-        ));
+        ); prop_assert!(__pa); };
     }
 
     /// `CollectionManifest::plan` deduplicates by content keeping the larger size,
@@ -371,16 +371,16 @@ proptest! {
 
         let app = FlagshipApp::ALL[app_idx];
         let bad_fields = format!("{}x\tonly_two_fields", app.prefix());
-        prop_assert!(matches!(
+        { let __pa = matches!(
             parse_app_graph_records(app, &bad_fields),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ); prop_assert!(__pa); };
 
         let filler = "a".repeat(MAX_LINE_BYTES);
         let over_line = format!("{}x\ttitle\t\"{filler}\"", app.prefix());
-        prop_assert!(matches!(
+        { let __pa = matches!(
             parse_app_graph_records(app, &over_line),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        ); prop_assert!(__pa); };
     }
 }

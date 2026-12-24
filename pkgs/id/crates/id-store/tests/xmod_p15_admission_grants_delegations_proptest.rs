@@ -106,7 +106,7 @@ proptest! {
         // Cross-tenant context mismatch must be rejected before commit runs.
         let bad_commits = Arc::new(AtomicUsize::new(0));
         let bad_counter = Arc::clone(&bad_commits);
-        let err = pipeline.run(op_id.clone(), env.clone(), bad_ctx, move |_input| {
+        let err = pipeline.run(op_id.clone(), &env, &bad_ctx, move |_input| {
             bad_counter.fetch_add(1, Ordering::SeqCst);
             Ok(())
         });
@@ -117,23 +117,23 @@ proptest! {
         let commits = Arc::new(AtomicUsize::new(0));
         let c1 = Arc::clone(&commits);
         let first = pipeline
-            .run(op_id.clone(), env.clone(), good_ctx.clone(), move |_input| {
+            .run(op_id.clone(), &env, &good_ctx, move |_input| {
                 c1.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             })
             .unwrap();
-        prop_assert!(matches!(first, PipelineOutcome::Committed { .. }));
+        { let __pa = matches!(first, PipelineOutcome::Committed { .. }); prop_assert!(__pa); };
         prop_assert_eq!(commits.load(Ordering::SeqCst), 1);
 
         // Replaying the same OperationId must not re-run the commit step.
         let c2 = Arc::clone(&commits);
         let replay = pipeline
-            .run(op_id, env, good_ctx, move |_input| {
+            .run(op_id, &env, &good_ctx, move |_input| {
                 c2.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             })
             .unwrap();
-        prop_assert!(matches!(replay, PipelineOutcome::Replayed { .. }));
+        { let __pa = matches!(replay, PipelineOutcome::Replayed { .. }); prop_assert!(__pa); };
         prop_assert_eq!(commits.load(Ordering::SeqCst), 1);
     }
 

@@ -81,7 +81,7 @@ proptest! {
         prop_assert!(bad_link.check().is_err());
 
         let mut rate = SendRate::new(ChatRateConfig::default());
-        prop_assert!(rate.try_send(1_000).is_ok());
+        prop_assert!(rate.admit(1_000));
     }
 
     /// `PartAnchor` v1 encoding must round-trip cleanly and reject empty ranges or

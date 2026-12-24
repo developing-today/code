@@ -75,7 +75,7 @@ proptest! {
         prop_assert_eq!(live.len(), 1);
         prop_assert_eq!(
             compacted_claims(std::slice::from_ref(&applied_set), &HashMap::new()),
-            live
+            live.clone()
         );
 
         let index = TagIndex::new(&live);

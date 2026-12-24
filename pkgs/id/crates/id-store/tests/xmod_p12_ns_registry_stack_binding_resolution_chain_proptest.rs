@@ -34,10 +34,10 @@ proptest! {
             prop_assert_eq!(MutationKind::from_token(tok), Ok(kind));
             prop_assert_eq!(kind.to_string(), tok);
         }
-        prop_assert!(matches!(
+        { let __pa = matches!(
             MutationKind::from_token(&bad_token),
             Err(RegistryStateError::Invalid { field: "mutation", .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let ctx = MutationContext::new(principal.clone(), tenant.clone(), scope.clone()).unwrap();
         prop_assert_eq!(ctx.principal(), principal.as_str());
@@ -45,19 +45,19 @@ proptest! {
         prop_assert_eq!(ctx.authorization_scope(), scope.as_str());
 
         // Whitespace, empty, or over-length context fields are rejected.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             MutationContext::new("", tenant.clone(), scope.clone()),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             MutationContext::new(format!("{principal} bad"), tenant.clone(), scope.clone()),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ); prop_assert!(__pa); };
         let overlong = "x".repeat(MAX_CONTEXT_LEN + 1);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             MutationContext::new(overlong, tenant, scope),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 
     #[test]
@@ -88,25 +88,25 @@ proptest! {
         graph_bytes in any::<[u8; 32]>(),
         now in any::<u64>(),
     ) {
-        prop_assert!(matches!(
+        { let __pa = matches!(
             QuorumPolicy::new(0),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
         let policy = QuorumPolicy::new(required).unwrap();
         prop_assert_eq!(policy.required(), required);
 
         let query = NamePath::exact(vec![seg]).unwrap();
         // Empty upstream slice returns None under priority and Invalid under quorum (required >= 1 > 0).
         prop_assert_eq!(resolve_priority(&query, &[]).unwrap(), None);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             resolve_quorum(&query, &[], policy),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
 
         let ns_id = LogicalGraphId::from_bytes(graph_bytes);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             resolve_quorum_bindings(&ns_id, &query, now, &[], policy),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
     }
 }

@@ -404,7 +404,7 @@ proptest! {
                     })
                 );
             } else {
-                prop_assert_eq!(manifest.body.previous, None);
+                prop_assert!(manifest.body.previous.is_none());
             }
             manifests.push(manifest);
         }
@@ -515,6 +515,6 @@ proptest! {
             &key(),
         )
         .map_err(|err| TestCaseError::fail(err.to_string()))?;
-        prop_assert!(matches!(tampered.audit, AuditOutcome::Divergence { .. }));
+        { let __pa = matches!(tampered.audit, AuditOutcome::Divergence { .. }); prop_assert!(__pa); };
     }
 }

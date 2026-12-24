@@ -179,10 +179,10 @@ proptest! {
         // Payload length mismatch
         let mut truncated = encoded;
         truncated.pop();
-        prop_assert!(matches!(
+        { let __pa = matches!(
             SubjectBloom::decode(&truncated),
             Err(SubjectBloomDecodeError::LengthMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         // Legacy 128-byte raw [u64; 16] round-trip
         let mut legacy_bytes = Vec::with_capacity(LEGACY_BLOOM_BYTES);

@@ -154,10 +154,10 @@ proptest! {
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(book.resolve(tenant, &loc1), Ok(*cid));
             prop_assert_eq!(book.fetch(tenant, tenant, cid), Ok(Fetched::Plaintext(pt.clone())));
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 book.fetch(cotenant, tenant, cid),
                 Ok(Fetched::CiphertextOnly(_))
-            ));
+            ); prop_assert!(__pa); };
         }
 
         let ep2 = book
@@ -178,7 +178,7 @@ proptest! {
         op_mask in 0u8..32u8,
     ) {
         // Empty bucket_id or trust_domain must fail closed.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             BucketBroker::new(
                 BucketRef {
                     bucket_id: String::new(),
@@ -188,8 +188,8 @@ proptest! {
                 MemoryStorage::new(),
             ),
             Err(BrokerError::MissingIsolation(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             BucketBroker::new(
                 BucketRef {
                     bucket_id: "b1".to_owned(),
@@ -199,7 +199,7 @@ proptest! {
                 MemoryStorage::new(),
             ),
             Err(BrokerError::MissingIsolation(_))
-        ));
+        ); prop_assert!(__pa); };
 
         let mut broker = make_broker().map_err(|e| TestCaseError::fail(e.to_string()))?;
         broker.register_tenant(tenant, "domain-a");
@@ -223,14 +223,14 @@ proptest! {
             tenant: Some(tenant),
             principal: Some(String::new()),
         };
-        prop_assert!(matches!(
+        { let __pa = matches!(
             broker.authorize(&no_tenant, BucketOp::Get),
             Err(BrokerError::MissingIsolation(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             broker.authorize(&empty_principal, BucketOp::Get),
             Err(BrokerError::MissingIsolation(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // Wrong trust domain is always Unauthorized even with BucketOp::ALL granted.
         let wrong_req = BrokerRequest::new(wrong_domain_tenant, "svc");
@@ -352,7 +352,7 @@ proptest! {
             let encoded = seg.subjects.encode();
             let decoded = SubjectBloom::decode(&encoded)
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
-            prop_assert_eq!(decoded, seg.subjects);
+            prop_assert_eq!(decoded, &seg.subjects);
         }
         prop_assert_eq!(oversize_counted, plan_a.oversize_count());
     }

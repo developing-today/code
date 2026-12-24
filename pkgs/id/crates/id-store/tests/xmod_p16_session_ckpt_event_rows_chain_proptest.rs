@@ -53,16 +53,16 @@ proptest! {
         let ext = empty_ext(kind.clone(), Some(Hash::digest(b"p16-group")), after);
 
         let genesis = sign(&key, 0, None, Some(&body), ext.clone()).unwrap();
-        let dec_gen = decode(&genesis.header_bytes, genesis.body_bytes.as_deref()).unwrap();
-        prop_assert_eq!(dec_gen.ext.kind, kind);
+        let dec_gen = decode(&genesis.bytes).unwrap();
+        prop_assert_eq!(dec_gen.header.ext.kind, kind);
 
         // Non-genesis operation requires a backlink.
-        let chained = sign(&key, seq_after, Some(genesis.hash), Some(&body), ext.clone()).unwrap();
-        let dec_chained = decode(&chained.header_bytes, chained.body_bytes.as_deref()).unwrap();
-        prop_assert_eq!(dec_chained.seq_num, seq_after);
+        let chained = sign(&key, seq_after, Some(genesis.id), Some(&body), ext.clone()).unwrap();
+        let dec_chained = decode(&chained.bytes).unwrap();
+        prop_assert_eq!(dec_chained.header.seq_num, seq_after);
 
         // Genesis with backlink and non-genesis without backlink must fail closed.
-        prop_assert!(sign(&key, 0, Some(genesis.hash), Some(&body), ext.clone()).is_err());
+        prop_assert!(sign(&key, 0, Some(genesis.id), Some(&body), ext.clone()).is_err());
         prop_assert!(sign(&key, seq_after, None, Some(&body), ext).is_err());
 
         let bad_ext = empty_ext(String::new(), None, vec![]);

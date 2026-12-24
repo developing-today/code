@@ -71,7 +71,7 @@ proptest! {
         }
 
         let issuer = format!("https://{host}.example");
-        let disc = discovery_url(&issuer).unwrap();
+        let disc = discovery_url(&issuer);
         prop_assert!(disc.ends_with("/.well-known/openid-configuration"));
     }
 

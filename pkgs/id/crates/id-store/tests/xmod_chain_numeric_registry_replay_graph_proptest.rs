@@ -162,7 +162,7 @@ proptest! {
             body.as_deref(),
             plain_chain_ext(kind.clone(), group, after.clone()),
         );
-        prop_assert!(matches!(bad_seq0, Err(ChainError::UnexpectedBacklink)));
+        { let __pa = matches!(bad_seq0, Err(ChainError::UnexpectedBacklink)); prop_assert!(__pa); };
 
         // Sequence 1 rejects missing backlink.
         let bad_seq1 = sign_chain_event(
@@ -172,7 +172,7 @@ proptest! {
             body.as_deref(),
             plain_chain_ext(kind.clone(), group, after.clone()),
         );
-        prop_assert!(matches!(bad_seq1, Err(ChainError::MissingBacklink(1))));
+        { let __pa = matches!(bad_seq1, Err(ChainError::MissingBacklink(1))); prop_assert!(__pa); };
 
         // Valid 2-event chain round-trips cleanly through `chain::decode`.
         let ev0 = match sign_chain_event(
@@ -229,17 +229,17 @@ proptest! {
 
         // Validation boundaries: empty kind, overlong kind, duplicate after, too many after.
         let empty_kind = plain_chain_ext(String::new(), None, Vec::new());
-        prop_assert!(matches!(empty_kind.validate(), Err(ChainError::KindLength(0))));
+        { let __pa = matches!(empty_kind.validate(), Err(ChainError::KindLength(0))); prop_assert!(__pa); };
 
         let long_kind = plain_chain_ext("a".repeat(MAX_KIND_BYTES + 1), None, Vec::new());
-        prop_assert!(matches!(
+        { let __pa = matches!(
             long_kind.validate(),
             Err(ChainError::KindLength(len)) if len == MAX_KIND_BYTES + 1
-        ));
+        ); prop_assert!(__pa); };
 
         let dup_hash = Hash::from_bytes([0x11; 32]);
         let dup_after = plain_chain_ext(String::from("custom.dup"), None, vec![dup_hash, dup_hash]);
-        prop_assert!(matches!(dup_after.validate(), Err(ChainError::DuplicateAfter)));
+        { let __pa = matches!(dup_after.validate(), Err(ChainError::DuplicateAfter)); prop_assert!(__pa); };
 
         let too_many: Vec<Hash> = (0..=MAX_AFTER)
             .map(|i| {
@@ -249,10 +249,10 @@ proptest! {
             })
             .collect();
         let over_after = plain_chain_ext(String::from("custom.many"), None, too_many);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             over_after.validate(),
             Err(ChainError::TooManyAfter(n)) if n == MAX_AFTER + 1
-        ));
+        ); prop_assert!(__pa); };
     }
 
     #[test]
@@ -330,7 +330,7 @@ proptest! {
         prop_assert!(check_id(&lower_hex).is_ok());
         // Shortened or extended IDs fail.
         prop_assert!(check_id(&lower_hex[..63]).is_err());
-        prop_assert!(check_id(&format!("{lower_hex}0")).is_err());
+        { let __pa = check_id(&format!("{lower_hex}0")).is_err(); prop_assert!(__pa); };
         // Any uppercase hex digit fails canonical ID check.
         let upper_hex = lower_hex.to_ascii_uppercase();
         if upper_hex != lower_hex {
@@ -550,7 +550,7 @@ proptest! {
                     return Ok(());
                 }
             };
-            prop_assert_eq!(root_dup.id, root_ev.id);
+            prop_assert_eq!(root_dup.id, root_ev.id.clone());
             prop_assert_eq!(root_dup.trust, Trust::Pinned);
 
             let child_bytes = match encode_replay_envelope(

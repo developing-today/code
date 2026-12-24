@@ -38,7 +38,7 @@ proptest! {
         prop_assert!(policy.event_limit > 0);
         prop_assert!(policy.interval_ms > 0);
 
-        let signing = SigningKey::from_bytes(&key_seed);
+        let signing = p2panda_core::SigningKey::from_bytes(&key_seed);
         let author = signing.verifying_key();
         let header = SessionHeader {
             session_id: hash(1),
@@ -63,10 +63,10 @@ proptest! {
             },
         };
         prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp0).is_ok());
-        prop_assert!(matches!(
+        { let __pa = matches!(
             check_session_checkpoint("wrong.kind", &cp0),
             Err(CheckpointError::KindMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let ev0_id = hash(20);
         let ev1_id = hash(21);
@@ -164,6 +164,6 @@ proptest! {
             prop_assert!(check_id(&upper).is_err());
         }
         prop_assert!(check_id(&lower[..62]).is_err());
-        prop_assert!(check_id(&format!("{lower}00")).is_err());
+        { let __pa = check_id(&format!("{lower}00")).is_err(); prop_assert!(__pa); };
     }
 }

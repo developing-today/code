@@ -139,7 +139,7 @@ proptest! {
             };
             let target = capture_target(&projected, date, &can_read);
             if visible_ids.contains(&hash(id_byte)) {
-                prop_assert!(matches!(target, CaptureTarget::Existing { note } if note.note == hash(id_byte)));
+                { let __pa = matches!(target, CaptureTarget::Existing { note } if note.note == hash(id_byte)); prop_assert!(__pa); };
             } else {
                 prop_assert_eq!(target, CaptureTarget::Create { date });
             }
@@ -294,14 +294,14 @@ proptest! {
 
         // Invalid syntax and over-cap lengths must fail closed.
         prop_assert!(PathRef::new("").is_err());
-        prop_assert!(PathRef::new(&format!("/{joined}")).is_err());
+        { let __pa = PathRef::new(&format!("/{joined}")).is_err(); prop_assert!(__pa); };
         prop_assert!(PathRef::new("a/./b").is_err());
         prop_assert!(PathRef::new("a/../b").is_err());
         prop_assert!(PathRef::new("a//b").is_err());
 
         let over_cap = "a".repeat(MAX_PATH_REF_BYTES + 1);
         let cap_err = PathRef::new(&over_cap);
-        prop_assert!(matches!(cap_err, Err(LinkError::ResourceLimit { .. })));
+        { let __pa = matches!(cap_err, Err(LinkError::ResourceLimit { .. })); prop_assert!(__pa); };
         if let Err(err) = cap_err {
             prop_assert_eq!(err.class(), "resource_limit");
         }
@@ -376,9 +376,9 @@ proptest! {
             };
             prop_assert_eq!(res.is_dangling(), !should_exist);
             if should_exist {
-                prop_assert!(matches!(res, LinkResolution::Resolved { .. }));
+                { let __pa = matches!(res, LinkResolution::Resolved { .. }); prop_assert!(__pa); };
             } else {
-                prop_assert!(matches!(res, LinkResolution::Dangling { .. }));
+                { let __pa = matches!(res, LinkResolution::Dangling { .. }); prop_assert!(__pa); };
             }
         }
 

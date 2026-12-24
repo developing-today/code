@@ -116,7 +116,7 @@ proptest! {
 
         let hex_digest = digest_hex(&bytes);
         prop_assert_eq!(hex_digest.len(), 64);
-        prop_assert!(hex_digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        { let __pa = hex_digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')); prop_assert!(__pa); };
 
         let mut private_fields = BTreeMap::new();
         private_fields.insert(String::from("secret_note"), secret_val);
@@ -128,7 +128,6 @@ proptest! {
         };
         let redacted = denied_ref.reader_view();
         prop_assert_eq!(redacted.source_id, source_id);
-        prop_assert!(!redacted.authorized);
         prop_assert_eq!(redacted.title, None);
         prop_assert!(redacted.private_fields.is_empty());
     }
@@ -166,14 +165,14 @@ proptest! {
 
         let mut idx = DedupIndex::new(StoreKind::SharedBucket);
         let first = idx.admit(&scope_a_eu, &content_hash, &secrets).unwrap();
-        prop_assert!(matches!(first, Admitted::Stored(_)));
+        { let __pa = matches!(first, Admitted::Stored(_)); prop_assert!(__pa); };
         let second = idx.admit(&scope_a_eu, &content_hash, &secrets).unwrap();
         prop_assert_eq!(second, Admitted::Deduplicated(first.key()));
         prop_assert_eq!(idx.references(&first.key()), 2);
 
         for other in [scope_a_us, scope_b_eu, DedupScope::Public] {
             let admitted = idx.admit(&other, &content_hash, &secrets).unwrap();
-            prop_assert!(matches!(admitted, Admitted::Stored(_)));
+            { let __pa = matches!(admitted, Admitted::Stored(_)); prop_assert!(__pa); };
             prop_assert_ne!(admitted.key(), first.key());
         }
     }

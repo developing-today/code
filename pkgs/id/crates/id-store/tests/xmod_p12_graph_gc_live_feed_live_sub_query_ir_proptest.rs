@@ -13,7 +13,7 @@ use id_store::graph_live_sub::{BridgeError, decode_row_triple};
 use id_store::graph_query_ir::{
     DEFAULT_MAX_INTERMEDIATE_ROWS, HARD_MAX_INTERMEDIATE_ROWS, QueryError,
 };
-use id_store::live_sub::Row;
+use id_store::graph_live_sub::Row;
 use proptest::prelude::*;
 
 proptest! {
@@ -66,10 +66,10 @@ proptest! {
 
         // Adding a new reference advances generation and invalidates the old plan's fence.
         idx.add_reference(obj, ref_id, size_bytes, collect_tick + 1);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             idx.execute(&plan_collect),
             Err(GcError::StaleFence { .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 
     #[test]
@@ -87,7 +87,7 @@ proptest! {
         };
         // Arbitrary short byte slices either fail postcard decoding with CorruptRow or decode to a valid 4-tuple.
         if let Err(err) = decode_row_triple(&row) {
-            prop_assert!(matches!(err, BridgeError::CorruptRow));
+            { let __pa = matches!(err, BridgeError::CorruptRow); prop_assert!(__pa); };
         }
 
         // Stable machine-readable error classes across QueryError and LiveFeedError.

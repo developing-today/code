@@ -26,7 +26,7 @@ proptest! {
         cur_seed in any::<[u8; 32]>(),
         succ_seed in any::<[u8; 32]>(),
         currency_bytes in any::<[u8; 32]>(),
-        bad_kind in "[a-z]{3,12}\.[a-z]{3,12}",
+        bad_kind in r"[a-z]{3,12}\.[a-z]{3,12}",
     ) {
         prop_assume!(cur_seed != succ_seed);
         prop_assume!(bad_kind != ISSUER_ROTATION_KIND);
@@ -57,10 +57,10 @@ proptest! {
         prop_assert!(rot.verify_successor_proof());
         rot.validate(&issuer, None).unwrap();
         check_rotation(ISSUER_ROTATION_KIND, &rot).unwrap();
-        prop_assert!(matches!(
+        { let __pa = matches!(
             check_rotation(&bad_kind, &rot),
             Err(RotationError::KindMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let mut self_rot = IssuerRotation::unsigned(
             RotationMode::Routine,

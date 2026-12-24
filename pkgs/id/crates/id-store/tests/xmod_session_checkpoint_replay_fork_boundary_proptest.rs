@@ -167,27 +167,27 @@ proptest! {
 
         if other_kind != CHECKPOINT_KIND {
             prop_assert!(!is_checkpoint_kind(&other_kind));
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 check_session_checkpoint(&other_kind, &cp_ok),
                 Err(CheckpointError::KindMismatch { .. })
-            ));
+            ); prop_assert!(__pa); };
         }
 
         // Over-length purpose rejected.
         let mut cp_over_purpose = cp_ok.clone();
         cp_over_purpose.header.purpose = over_purpose;
-        prop_assert!(matches!(
+        { let __pa = matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &cp_over_purpose),
             Err(CheckpointError::Field(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // Non-NFC (NFD) purpose rejected; NFC accepted.
         let mut cp_nfd = cp_ok.clone();
         cp_nfd.header.purpose = String::from("cafe\u{0301}");
-        prop_assert!(matches!(
+        { let __pa = matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &cp_nfd),
             Err(CheckpointError::Field(_))
-        ));
+        ); prop_assert!(__pa); };
         let mut cp_nfc = cp_ok.clone();
         cp_nfc.header.purpose = String::from("caf\u{00e9}");
         prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp_nfc).is_ok());
@@ -200,10 +200,10 @@ proptest! {
                 header: over_header,
                 segment: seg_ok.clone(),
             };
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 check_session_checkpoint(CHECKPOINT_KIND, &cp_over_part),
                 Err(CheckpointError::Field(_))
-            ));
+            ); prop_assert!(__pa); };
         }
         if let Ok(dup_header) =
             make_header(String::from("ok"), started_ms, &[7, 7], MacScope::Shared)
@@ -212,10 +212,10 @@ proptest! {
                 header: dup_header,
                 segment: seg_ok.clone(),
             };
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 check_session_checkpoint(CHECKPOINT_KIND, &cp_dup),
                 Err(CheckpointError::Field(_))
-            ));
+            ); prop_assert!(__pa); };
         }
 
         // Backwards timestamps saturate duration_ms at 0 and fail validation.
@@ -224,10 +224,10 @@ proptest! {
             cp_backwards.segment.start_ms = started_ms + 10;
             cp_backwards.segment.end_ms = started_ms + 5;
             prop_assert_eq!(cp_backwards.segment.duration_ms(), 0);
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 check_session_checkpoint(CHECKPOINT_KIND, &cp_backwards),
                 Err(CheckpointError::Field(_))
-            ));
+            ); prop_assert!(__pa); };
         }
     }
 

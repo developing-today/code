@@ -44,7 +44,7 @@ proptest! {
         prop_assert_eq!(MAX_WILLOW_PATH_BYTES, 4 * 1024);
         prop_assert_eq!(WILLOW_VALUE_BYTES, 72);
 
-        let names: BTreeSet<&str> = Order::ALL.iter().map(Order::name).collect();
+        let names: BTreeSet<&str> = Order::ALL.iter().map(|o| o.name()).collect();
         prop_assert_eq!(names.len(), 3);
 
         let ka = AssertionKey { record: rec_a, index: idx_a };
@@ -81,18 +81,18 @@ proptest! {
         prop_assert_eq!(JournalPinReason::parse(wire).unwrap(), reason);
 
         let padded = format!(" {wire} ");
-        prop_assert!(matches!(
+        { let __pa = matches!(
             JournalPinReason::parse(&padded),
             Err(JournalMaintenanceError::CorruptRecord(_))
-        ));
+        ); prop_assert!(__pa); };
         let upper = wire.to_ascii_uppercase();
-        prop_assert!(matches!(
+        { let __pa = matches!(
             JournalPinReason::parse(&upper),
             Err(JournalMaintenanceError::CorruptRecord(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             JournalPinReason::parse(&unknown),
             Err(JournalMaintenanceError::CorruptRecord(_))
-        ));
+        ); prop_assert!(__pa); };
     }
 }

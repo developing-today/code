@@ -50,13 +50,13 @@ proptest! {
         prop_assert_eq!(ann.key(), key.as_str());
         prop_assert_eq!(ann.value(), val.as_slice());
 
-        prop_assert!(matches!(OperationId::new(""), Err(LifecycleRejection::InvalidLabel { .. })));
-        prop_assert!(matches!(HookId::new(""), Err(LifecycleRejection::InvalidLabel { .. })));
+        { let __pa = matches!(OperationId::new(""), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
+        { let __pa = matches!(HookId::new(""), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
         let bad = format!("bad{ctrl}label");
-        prop_assert!(matches!(OperationId::new(bad.clone()), Err(LifecycleRejection::InvalidLabel { .. })));
-        prop_assert!(matches!(HookId::new(bad.clone()), Err(LifecycleRejection::InvalidLabel { .. })));
-        prop_assert!(matches!(Annotation::new("", "k", vec![]), Err(LifecycleRejection::InvalidLabel { .. })));
-        prop_assert!(matches!(Annotation::new("ns", "", vec![]), Err(LifecycleRejection::InvalidLabel { .. })));
+        { let __pa = matches!(OperationId::new(bad.clone()), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
+        { let __pa = matches!(HookId::new(bad.clone()), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
+        { let __pa = matches!(Annotation::new("", "k", vec![]), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
+        { let __pa = matches!(Annotation::new("ns", "", vec![]), Err(LifecycleRejection::InvalidLabel { .. })); prop_assert!(__pa); };
     }
 
     /// `FilePolicyEpochSource` must preserve its configured path and never

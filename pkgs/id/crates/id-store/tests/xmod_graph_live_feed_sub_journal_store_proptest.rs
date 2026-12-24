@@ -168,7 +168,7 @@ proptest! {
         let disclosure = if disclose_unauth {
             DisclosureProfile::DiscloseUnauthorized
         } else {
-            DisclosureProfile::ConcealUnauthorized
+            DisclosureProfile::LowDisclosure
         };
         let policy = StaticReadPolicy {
             allowed,
@@ -184,7 +184,7 @@ proptest! {
 
         let sub_res = bridge.subscribe_pattern(&index, &policy, vis_key, &query, 16, None, 16);
         if !readable && disclose_unauth {
-            prop_assert!(matches!(sub_res, Err(BridgeError::UnauthorizedGraph)));
+            { let __pa = matches!(sub_res, Err(BridgeError::UnauthorizedGraph)); prop_assert!(__pa); };
             return Ok(());
         }
 
@@ -204,7 +204,7 @@ proptest! {
             object: None,
         });
         let clash = bridge.subscribe_pattern(&index, &policy, vis_key, &conflicting_query, 4, None, 4);
-        prop_assert!(matches!(clash, Err(BridgeError::VisKeyPatternMismatch)));
+        { let __pa = matches!(clash, Err(BridgeError::VisKeyPatternMismatch)); prop_assert!(__pa); };
 
         // Drain initial snapshot and check decoded row terms.
         let mut seen_rows: BTreeSet<TripleTerms> = BTreeSet::new();
@@ -234,7 +234,7 @@ proptest! {
                         break;
                     }
                 }
-                Ok(SubEvent::Idle) => break,
+                Ok(SubEvent::Heartbeat { .. }) => break,
                 Ok(_) => {}
                 Err(err) => {
                     prop_assert!(false, "poll failed: {err}");
@@ -315,10 +315,10 @@ proptest! {
 
         prop_assert!(bridge.grant_credits(sub_id, extra_credits).is_ok());
         prop_assert!(bridge.resnapshot(sub_id).is_ok());
-        prop_assert!(matches!(
+        { let __pa = matches!(
             bridge.grant_credits(sub_id.saturating_add(999), 1),
             Err(BridgeError::Sub(_))
-        ));
+        ); prop_assert!(__pa); };
 
         prop_assert!(bridge.end(sub_id, EndReason::Cancelled).is_ok());
         prop_assert!(bridge.release(sub_id));
@@ -382,13 +382,13 @@ proptest! {
             }
         };
         prop_assert!(!frames.is_empty());
-        prop_assert!(frames.iter().all(|f| matches!(
+        { let __pa = frames.iter().all(|f| matches!(
             f,
             HostFrame::Refused {
                 refusal: Refusal::Malformed | Refusal::Unavailable,
                 ..
             }
-        )));
+        )); prop_assert!(__pa); };
 
         // Closing each session returns true once and false thereafter.
         for sid in handles {

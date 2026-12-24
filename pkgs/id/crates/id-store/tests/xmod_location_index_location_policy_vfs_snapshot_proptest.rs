@@ -86,7 +86,7 @@ fn fold_index_and_presentations(
             .apply_snapshot(snap, &disp)
             .map_err(|e| e.to_string())?;
         presentations
-            .apply_snapshot(snap, &disp)
+            .apply_snapshot(snap)
             .map_err(|e| e.to_string())?;
     }
     for tomb in tombstones {
@@ -120,7 +120,7 @@ proptest! {
             decoded
                 .verify()
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
-            prop_assert_eq!(decoded, *tomb);
+            prop_assert_eq!(decoded, tomb.clone());
         }
 
         let (incremental, _) = fold_index_and_presentations(&snapshots, &tombstones)
@@ -277,10 +277,10 @@ proptest! {
         prop_assert_eq!(export_a.rows, rows.len());
 
         // Missing offline linkage must fail closed.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             verify_snapshot(&export_a.bytes, &manifest),
             Err(SnapshotError::OfflineMissing)
-        ));
+        ); prop_assert!(__pa); };
 
         manifest.offline = Some(export_a.offline.clone());
         let verified = verify_snapshot(&export_a.bytes, &manifest)
@@ -291,10 +291,10 @@ proptest! {
         let mut tampered = export_a.bytes.clone();
         let idx = flip_pos % tampered.len();
         tampered[idx] ^= 0xFF;
-        prop_assert!(matches!(
+        { let __pa = matches!(
             verify_snapshot(&tampered, &manifest),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 
     /// `orphan_scan` over Parquet snapshot rows excludes any content with a `Fresh`
@@ -426,9 +426,9 @@ proptest! {
             projection: wrong_proj,
             records: Vec::new(),
         };
-        prop_assert!(matches!(
+        { let __pa = matches!(
             export_snapshot(&layout, &manifest, &[]),
             Err(SnapshotError::ProjectionMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 }

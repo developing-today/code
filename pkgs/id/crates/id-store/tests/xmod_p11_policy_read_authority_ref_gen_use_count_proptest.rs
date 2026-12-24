@@ -62,13 +62,13 @@ proptest! {
         let resolved = resolve_read(obj.as_ref(), &defaults);
         if let Some(expected) = obj {
             prop_assert_eq!(resolved.level, ReadLevel::Object);
-            prop_assert_eq!(resolved.access, expected);
+            prop_assert_eq!(resolved.access.clone(), expected);
         } else if let Some(expected) = user {
             prop_assert_eq!(resolved.level, ReadLevel::UserDefault);
-            prop_assert_eq!(resolved.access, expected);
+            prop_assert_eq!(resolved.access.clone(), expected);
         } else if let Some(expected) = server {
             prop_assert_eq!(resolved.level, ReadLevel::ServerConfig);
-            prop_assert_eq!(resolved.access, expected);
+            prop_assert_eq!(resolved.access.clone(), expected);
         } else {
             prop_assert_eq!(resolved.level, ReadLevel::Public);
             prop_assert_eq!(resolved.access, NoteAccess::Public);
@@ -119,10 +119,10 @@ proptest! {
         prop_assert_eq!(fence.generation, 0);
         prop_assert_eq!(fence.key, key0);
         prop_assert!(!auth.is_retrievable(&canonical));
-        prop_assert!(matches!(
+        { let __pa = matches!(
             auth.ordinary_put(&canonical),
             Err(GenerationError::Tombstoned { generation: 0 })
-        ));
+        ); prop_assert!(__pa); };
 
         let key1 = auth.begin_resurrection(&canonical).unwrap();
         prop_assert_eq!(key1.generation, 1);
@@ -140,7 +140,7 @@ proptest! {
         prop_assert!(auth.deletion_enabled());
         auth.delete_object(&key0, &fence, fence_tick + grace_ticks, grace_ticks).unwrap();
 
-        prop_assert_eq!(auth.phase(&canonical, 0), Some(GenerationPhase::Deleted));
+        prop_assert_eq!(auth.phase(&canonical, 0), Ok(Some(GenerationPhase::Deleted)));
         prop_assert_eq!(auth.phase(&canonical, 1), Some(GenerationPhase::Live));
         prop_assert!(!auth.key_retrievable(&key0));
         prop_assert!(auth.key_retrievable(&key1));

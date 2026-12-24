@@ -48,20 +48,20 @@ proptest! {
     ) {
         // Empty path and empty/control components are rejected.
         let empty: [&str; 0] = [];
-        prop_assert!(matches!(
+        { let __pa = matches!(
             NamePath::new(empty, ComparisonProfile::Exact),
             Err(NameCandidateError::Invalid(_))
-        ));
-        prop_assert!(matches!(
+        ); prop_assert!(__pa); };
+        { let __pa = matches!(
             NamePath::new(["valid", ""], ComparisonProfile::Exact),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
         let mut with_ctrl = seg_a.clone();
         with_ctrl.push(ctrl_byte);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             NamePath::new([with_ctrl.as_str()], ComparisonProfile::NfkcCaseFold),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // NfkcCaseFold folds case/compatibility forms without altering stored components.
         let upper = seg_a.to_uppercase();
@@ -239,7 +239,7 @@ proptest! {
         } else {
             let err = reg.admit(int_val);
             prop_assert_eq!(
-                err,
+                err.clone(),
                 Err(NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER })
             );
             if let Err(e) = err {
@@ -271,10 +271,10 @@ proptest! {
             let at_limit = NumericValue::integer(BigInt::from_be_magnitude(false, &vec![0x7f; budget]));
             let over_limit = NumericValue::integer(BigInt::from_be_magnitude(false, &vec![0x7f; budget + 1]));
             prop_assert!(reg.admit(at_limit).is_ok());
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 reg.admit(over_limit),
                 Err(NumericRegistryError::Numeric(_))
-            ));
+            ); prop_assert!(__pa); };
         }
     }
 
@@ -283,10 +283,10 @@ proptest! {
         t_low in prop::collection::vec(0u8..120, 1..8),
         t_high in prop::collection::vec(130u8..250, 1..8),
     ) {
-        prop_assert!(matches!(
+        { let __pa = matches!(
             QuorumPolicy::new(0),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
         let q2 = match QuorumPolicy::new(2) {
             Ok(p) => p,
             Err(e) => {
@@ -305,10 +305,10 @@ proptest! {
         };
 
         // Quorum requiring more upstreams than configured fails.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             resolve_quorum(&path, &[], q2),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ); prop_assert!(__pa); };
 
         let k0 = key_from_u8(20);
         let k1a = key_from_u8(21);

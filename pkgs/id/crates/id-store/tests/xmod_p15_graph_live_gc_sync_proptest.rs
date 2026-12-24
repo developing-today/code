@@ -106,22 +106,22 @@ proptest! {
         prop_assert_eq!(&parsed[0].predicate, &pred);
 
         let wrong_ns = format!("id.foreign/v1:{item_id}\t{pred}\t\"{val}\"");
-        prop_assert!(matches!(
+        { let __pa = matches!(
             parse_app_graph_records(app, &wrong_ns),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let bad_json = format!("{}{}\t{}\t{{broken", app.prefix(), item_id, pred);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             parse_app_graph_records(app, &bad_json),
             Err(AppGraphSyncError::InvalidJson { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let oversize = format!("{}{}\t{}\t\"{}\"", app.prefix(), item_id, pred, "a".repeat(MAX_LINE_BYTES));
-        prop_assert!(matches!(
+        { let __pa = matches!(
             parse_app_graph_records(app, &oversize),
             Err(AppGraphSyncError::LineTooLong { .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 
     /// `reconcile_app_snapshots` must be commutative across replica ordering and

@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use cbor_core::Value;
 use ed25519_dalek::SigningKey;
-use id_core::content_id::{ContentId, HashProfile, ProfileDispatch};
+use id_core::content_id::{ContentId, HashProfile};
+use id_core::hash_profile::ProfileDispatch;
 use id_store::setup_custody::FileKeyCustody;
 use id_store::setup_journal::{DirGenesisPublisher, GENESIS_RECORD_EXTENSION};
 use id_store::sidecar_migration::{
@@ -69,16 +70,16 @@ proptest! {
 
         let mut altered = bytes.clone();
         altered.push(b' ');
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LegacySourceView::from_double_read(&bytes, &altered),
             Err(MigrationError::InconsistentReads { .. })
-        ));
+        ); prop_assert!(__pa); };
         let mut wrong_digest = digest;
         wrong_digest[0] ^= 0xFF;
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LegacySourceView::attested(&bytes, &wrong_digest),
             Err(MigrationError::DigestMismatch { .. })
-        ));
+        ); prop_assert!(__pa); };
 
         let bad_doc = LegacyMetaDoc {
             tags: vec![LegacyMetaTag {
@@ -91,10 +92,10 @@ proptest! {
             links: Vec::new(),
         };
         let bad_bytes = serde_json::to_vec(&bad_doc).unwrap();
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LegacySourceView::from_double_read(&bad_bytes, &bad_bytes),
             Err(MigrationError::InconsistentTag { .. })
-        ));
+        ); prop_assert!(__pa); };
     }
 
     #[test]

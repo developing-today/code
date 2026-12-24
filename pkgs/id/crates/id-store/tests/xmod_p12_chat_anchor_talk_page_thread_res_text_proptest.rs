@@ -133,9 +133,15 @@ proptest! {
         let trimmed = summary.trim().to_string();
         prop_assume!(!trimmed.is_empty());
 
-        let cmd = ThreadCommand::Propose { summary: trimmed };
-        let rendered = format_command(&cmd);
-        let parsed = parse_command(&rendered);
-        prop_assert_eq!(parsed, Some(cmd));
+        let hex = |b: u8| format!("{b:02x}").repeat(32);
+        let seed = trimmed.as_bytes()[0];
+        let line = format!(
+            "propose {}/{} base {} content {}/{} thread {}",
+            hex(seed), hex(seed.wrapping_add(1)), hex(seed.wrapping_add(2)),
+            hex(seed.wrapping_add(3)), hex(seed.wrapping_add(4)), hex(seed.wrapping_add(5))
+        );
+        let cmd = parse_command(&line).expect("valid propose line");
+        let rendered = format_command(&cmd).expect("render command");
+        prop_assert_eq!(parse_command(&rendered), Ok(cmd));
     }
 }

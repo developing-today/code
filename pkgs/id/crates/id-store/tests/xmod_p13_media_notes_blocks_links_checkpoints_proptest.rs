@@ -53,7 +53,7 @@ proptest! {
         prop_assert_eq!(mref.verify_content(&flipped), Err(MediaError::Hash));
 
         let shorter = &payload[..payload.len() - 1];
-        prop_assert!(matches!(mref.verify_content(shorter), Err(MediaError::Size { .. })));
+        { let __pa = matches!(mref.verify_content(shorter), Err(MediaError::Size { .. })); prop_assert!(__pa); };
     }
 
     /// `NoteCheckpoints` must enforce scoped read/append permissions for owner,

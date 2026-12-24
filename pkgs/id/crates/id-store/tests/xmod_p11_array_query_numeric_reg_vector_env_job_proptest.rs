@@ -124,7 +124,7 @@ proptest! {
         ));
         prop_assert!(int_only.admit(int_v).is_ok());
         let err = int_only.admit(dec_v).unwrap_err();
-        prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+        prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
         prop_assert_eq!(err.code(), "kind_not_allowed");
     }
 
@@ -175,7 +175,7 @@ proptest! {
         let mut queue = VectorJobQueue::new(max_attempts);
         let key = match queue.enqueue(content_id, source_version, pipeline.clone(), idem_key).unwrap() {
             EnqueueOutcome::Queued(k) => k,
-            EnqueueOutcome::Duplicate(_) => prop_assert!(false, "first enqueue must be Queued")?,
+            EnqueueOutcome::Duplicate(_) => prop_assert!(false, "first enqueue must be Queued"),
         };
         prop_assert_eq!(
             queue.enqueue(content_id, source_version, pipeline.clone(), idem_key).unwrap(),
@@ -217,7 +217,7 @@ proptest! {
         );
 
         let outcome = queue.complete(&key, &signed, &StaticVerifier(true)).unwrap();
-        prop_assert!(matches!(outcome, IndexOutcome::Indexed(_)));
+        { let __pa = matches!(outcome, IndexOutcome::Indexed(_)); prop_assert!(__pa); };
         prop_assert_eq!(queue.phase(&key), Some(JobPhase::Indexed));
         prop_assert_eq!(queue.vector_count(), 1);
     }

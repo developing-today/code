@@ -79,7 +79,7 @@ proptest! {
         ] {
             prop_assert_eq!(LocationState::from_token(state.token()).ok(), Some(state));
         }
-        for kind in [TombstoneKind::Stale, TombstoneKind::Deleted] {
+        for kind in [TombstoneKind::Stale, TombstoneKind::Delete] {
             prop_assert_eq!(TombstoneKind::from_token(kind.token()).ok(), Some(kind));
         }
 
@@ -120,13 +120,13 @@ proptest! {
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LocationIndex::from_entries("ns-1", "tenant-1", bad_head_cursor, None, Vec::new()),
             Err(LocationIndexError::Field {
                 field: "head_snapshot_id",
                 ..
             })
-        ));
+        ); prop_assert!(__pa); };
 
         let bad_tomb_cursor = ScopeCursor {
             head_generation: None,
@@ -134,13 +134,13 @@ proptest! {
             last_tombstone_basis: Some(gen_val),
             last_tombstone_sequence: None,
         };
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LocationIndex::from_entries("ns-1", "tenant-1", bad_tomb_cursor, None, Vec::new()),
             Err(LocationIndexError::Field {
                 field: "last_tombstone_sequence",
                 ..
             })
-        ));
+        ); prop_assert!(__pa); };
 
         // Paired tombstone cursor succeeds.
         let good_cursor = ScopeCursor {
@@ -204,18 +204,18 @@ proptest! {
         };
 
         // Wrong signing key fails with KeyMismatch.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LocationTombstoneV1::sign(body.clone(), &wrong_key),
             Err(LocationIndexError::KeyMismatch)
-        ));
+        ); prop_assert!(__pa); };
 
         // Unsupported suite fails with UnsupportedSuite.
         let mut bad_suite_body = body.clone();
         bad_suite_body.suite = String::from("rsa-pkcs1");
-        prop_assert!(matches!(
+        { let __pa = matches!(
             LocationTombstoneV1::sign(bad_suite_body, &signing_key),
             Err(LocationIndexError::UnsupportedSuite(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // Valid sign -> verify -> canonical_bytes -> decode round-trip.
         let signed = match LocationTombstoneV1::sign(body, &signing_key) {

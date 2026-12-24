@@ -55,37 +55,37 @@ proptest! {
         let mut extended = payload.clone();
         extended.push(mutated_byte);
         let size_err = doc_ref.verify_content(&extended);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             size_err,
             Err(DocumentError::Size { named, actual })
                 if named == doc_ref.size && actual == doc_ref.size.saturating_add(1)
-        ));
+        ); prop_assert!(__pa); };
 
         // Same length with a flipped byte is rejected with DocumentError::Hash.
         if !payload.is_empty() {
             let mut flipped = payload;
             flipped[0] ^= 0x01;
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 doc_ref.verify_content(&flipped),
                 Err(DocumentError::Hash)
-            ));
+            ); prop_assert!(__pa); };
         }
 
         // Empty, overlong, and non-NFC media types are rejected.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             DocumentRef::for_bytes("", &[]),
             Err(DocumentError::MediaType(_))
-        ));
+        ); prop_assert!(__pa); };
         let overlong = "a".repeat(MAX_MEDIA_TYPE_BYTES + 1);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             DocumentRef::for_bytes(&overlong, &[]),
             Err(DocumentError::MediaType(_))
-        ));
+        ); prop_assert!(__pa); };
         // NFD "e\u{0301}" is not NFC.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             DocumentRef::for_bytes("text/cafe\u{0301}", &[]),
             Err(DocumentError::MediaType(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // Document kind predicates match only exact constants.
         prop_assert!(is_document_kind(DOCUMENT_KIND));
@@ -155,16 +155,16 @@ proptest! {
         prop_assert_eq!(decoded_chain, chain);
 
         // Corrupt chain length and corrupt frozen flag are rejected as StoreError::Corrupt.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Chain::decode(&encoded_chain[..40]),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
         let mut bad_chain = encoded_chain;
         bad_chain[40] = bad_flag;
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Chain::decode(&bad_chain),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
 
         // Block round-trip and expiry boundary.
         let kinds = valid_block_kinds();
@@ -197,33 +197,33 @@ proptest! {
         prop_assert_eq!(decoded_block, block);
 
         // Empty key, unknown tag, truncated value, bad expiry flag, and non-UTF-8 reason fail.
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Block::decode(&[], &val),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
         if let Some(bad_tag) = unknown_block_tag() {
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 Block::decode(&[bad_tag], &val),
                 Err(StoreError::Corrupt(_))
-            ));
+            ); prop_assert!(__pa); };
         }
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Block::decode(&key, &val[..20]),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
         let mut bad_exp_val = val.clone();
         bad_exp_val[8] = bad_flag;
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Block::decode(&key, &bad_exp_val),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
         let mut bad_utf8 = val[..21].to_vec();
         bad_utf8[17..21].copy_from_slice(&1u32.to_be_bytes());
         bad_utf8.push(0xFF);
-        prop_assert!(matches!(
+        { let __pa = matches!(
             Block::decode(&key, &bad_utf8),
             Err(StoreError::Corrupt(_))
-        ));
+        ); prop_assert!(__pa); };
     }
 
     /// Property 3: `Refusal`/`Ingest` reason mapping, `be_u64`/`hash_of` byte
@@ -240,7 +240,7 @@ proptest! {
         // be_u64 round-trip and wrong-length rejection.
         let ts_bytes = ts_a.to_be_bytes();
         prop_assert_eq!(be_u64(&ts_bytes).ok(), Some(ts_a));
-        prop_assert!(matches!(be_u64(&ts_bytes[..7]), Err(StoreError::Corrupt(_))));
+        { let __pa = matches!(be_u64(&ts_bytes[..7]), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
 
         // hash_of round-trip and wrong-length rejection.
         let hash_a = match hash_of(&id_a) {
@@ -248,16 +248,16 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("hash_of failed: {err}"))),
         };
         prop_assert_eq!(hash_a.as_bytes(), &id_a);
-        prop_assert!(matches!(hash_of(&id_a[..31]), Err(StoreError::Corrupt(_))));
+        { let __pa = matches!(hash_of(&id_a[..31]), Err(StoreError::Corrupt(_))); prop_assert!(__pa); };
 
         // Refusal and Ingest reason classification.
         prop_assert!(Refusal::Malformed(msg.clone()).reason().is_none());
         prop_assert!(Refusal::Frozen.reason().is_some());
         prop_assert!(Refusal::WaitingFull.reason().is_some());
-        prop_assert!(Ingest::Accepted { id: hash_a, released: Vec::new() }.reason().is_none());
-        prop_assert!(Ingest::Duplicate { id: hash_a }.reason().is_none());
-        prop_assert!(Ingest::Waiting { id: hash_a }.reason().is_some());
-        prop_assert!(Ingest::Voided { id: hash_a, released: Vec::new() }.reason().is_some());
+        { let __pa = Ingest::Accepted { id: hash_a, released: Vec::new() }.reason().is_none(); prop_assert!(__pa); };
+        { let __pa = Ingest::Duplicate { id: hash_a }.reason().is_none(); prop_assert!(__pa); };
+        { let __pa = Ingest::Waiting { id: hash_a }.reason().is_some(); prop_assert!(__pa); };
+        { let __pa = Ingest::Voided { id: hash_a, released: Vec::new() }.reason().is_some(); prop_assert!(__pa); };
         prop_assert_eq!(
             Ingest::Refused(Refusal::Malformed(msg)).reason(),
             None
@@ -340,17 +340,17 @@ proptest! {
         if condition_met {
             prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, true).is_ok());
         } else {
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 turso.check_commit(AtomicScope::SingleNamespace, false),
                 Err(PortError::Conditional { capability, .. }) if capability == TXN_MULTI_RECORD
-            ));
+            ); prop_assert!(__pa); };
         }
         prop_assert!(!turso.declares_scope(AtomicScope::WholeDatabase, condition_met));
-        prop_assert!(matches!(
+        { let __pa = matches!(
             turso.check_commit(AtomicScope::WholeDatabase, condition_met),
             Err(PortError::UnsupportedCapability { capability, .. })
                 if capability == TXN_WHOLE_DATABASE
-        ));
+        ); prop_assert!(__pa); };
 
         // Outcome resolution: definitive passes through; ambiguous resolves Unknown via readback.
         for outcome in [
@@ -387,10 +387,10 @@ proptest! {
         prop_assert_eq!(profiled.enforced_write_policies().len(), 1);
         if other_policy != policy_name {
             prop_assert!(!profiled.enforces_write_policy(&other_policy));
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 profiled.check_write_policy(&other_policy),
                 Err(PortError::UnsupportedCapability { .. })
-            ));
+            ); prop_assert!(__pa); };
         }
     }
 

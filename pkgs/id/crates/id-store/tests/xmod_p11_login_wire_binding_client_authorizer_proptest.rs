@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use id_core::login_binding::{AuthAccount, AuthMethod};
+use id_core::login_binding::AuthAccount;
 use id_store::login_authorizer::{LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute};
 use id_store::login_binding::LoginBindingStore;
-use id_store::login_client::LoginHttpClient;
+use id_store::LoginHttpClient;
 use id_store::login_wire::{
     MAX_BODY_BYTES, decode_request, decode_response, encode_request, encode_response,
 };
@@ -20,9 +20,8 @@ proptest! {
     fn login_wire_read_request_and_empty_binding_response_roundtrip(
         subject in "[a-zA-Z0-9_-]{1,48}",
     ) {
-        let account = AuthAccount {
-            method: AuthMethod::Opaque,
-            subject,
+        let account = AuthAccount::Opaque {
+            account_id: subject,
         };
         let req = LoginRequest::Read {
             account: account.clone(),

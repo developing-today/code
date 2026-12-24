@@ -42,7 +42,7 @@ proptest! {
         extra in 1usize..=16usize,
         unknown_tok in "[a-z]{8,16}",
     ) {
-        prop_assert!(!LENS_VERSION.is_empty());
+        prop_assert!(LENS_VERSION >= 1);
         for kind in [
             MutationKind::Create,
             MutationKind::Update,
@@ -113,10 +113,10 @@ proptest! {
 
         if target_a != target_b {
             let entry_b = PinnedBuildEntry::new(path, LogicalObjectId::new(target_b), env_a);
-            prop_assert!(matches!(
+            { let __pa = matches!(
                 manifest.insert(entry_b),
                 Err(NamespaceStackError::ConflictingPin { .. })
-            ));
+            ); prop_assert!(__pa); };
         }
     }
 }

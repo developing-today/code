@@ -7,6 +7,7 @@ use std::fs;
 
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::EnvelopeId;
 use id_store::node_backup::{
     NodeBackupOptions, NodeRestoreOptions, compact_node_redb_stores, create_node_backup,
     restore_node_backup, verify_node_backup,
@@ -28,9 +29,9 @@ proptest! {
         let cid_a = ContentId::of_bytes(HashProfile::RawBlake3_256, &payload_a).unwrap();
         let cid_b = ContentId::of_bytes(HashProfile::RawBlake3_256, &payload_b).unwrap();
 
-        let name_a1 = snapshot_file_name(&cid_a);
-        let name_a2 = snapshot_file_name(&cid_a);
-        let name_b = snapshot_file_name(&cid_b);
+        let name_a1 = snapshot_file_name(&EnvelopeId::from_content_id(cid_a.clone()));
+        let name_a2 = snapshot_file_name(&EnvelopeId::from_content_id(cid_a.clone()));
+        let name_b = snapshot_file_name(&EnvelopeId::from_content_id(cid_b.clone()));
 
         prop_assert_eq!(&name_a1, &name_a2);
         prop_assert!(!name_a1.is_empty());
@@ -57,7 +58,7 @@ proptest! {
         fs::write(src_dir.path().join(&file_rel), &data).unwrap();
 
         let compact_report = compact_node_redb_stores(src_dir.path()).unwrap();
-        prop_assert_eq!(compact_report.stores_compacted, 0);
+        prop_assert_eq!(compact_report.stores.len(), 0);
 
         let archive_path = archive_dir.path().join("node-backup.tar.gz");
         create_node_backup(src_dir.path(), &archive_path, &NodeBackupOptions::default()).unwrap();
