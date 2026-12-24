@@ -158,3 +158,29 @@ expect {
     (io.view)(saved) == "save 7 1x" and (io.view)(back) == "board 1x" and (io.view)(loaded) == "board 1y"
         and (io.view)(bye) == "BYE toy" and (io.view)((io.update)(a, "state")) == "records 7"
 }
+
+toy_turn_update : Toy, U64, Str -> Toy
+toy_turn_update = |st, seat, key| if key == "bad" { st } else { { ..st, keys: "${st.keys}${seat.to_str()}${key}" } }
+
+toy_summary : Toy -> Str
+toy_summary = |st| "keys=${st.keys}"
+
+toy_seat : Toy -> U64
+toy_seat = |st| if Str.is_empty(st.keys) { 1 } else { 2 }
+
+## Inspect.stdio_turns answers each line with a status reply and moves for the seat on turn.
+expect {
+    io = Inspect.stdio_turns({ init: toy_init, update: toy_turn_update, records: toy_records, snapshot: toy_snapshot }, "toy", toy_summary, toy_seat)
+    m0 = (io.init)(4)
+    moved = (io.update)(m0, " a\r\n")
+    again = (io.update)(moved, "b")
+    refused = (io.update)(again, "bad")
+    (io.view)(m0) == "READY toy keys="
+        and moved.reply == "OK toy move=a keys=1a"
+        and again.reply == "OK toy move=b keys=1a2b"
+        and refused.reply == "ERR: move refused bad keys=1a2b"
+        and ((io.update)(again, "")).reply == "OK toy keys=1a2b"
+        and ((io.update)(again, "state")).reply == "records 4"
+        and ((io.update)(again, "exit")).reply == "BYE toy keys=1a2b"
+        and ((io.update)(again, "RESET")).reply == "RESET toy keys=1a2b1reset"
+}
