@@ -14,8 +14,11 @@ use id_store::vfs_rows::{
 use proptest::prelude::*;
 
 fn ident(min: usize, max: usize) -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')], min..=max)
-        .prop_map(|bytes| String::from_utf8(bytes).unwrap())
+    prop::collection::vec(
+        prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')],
+        min..=max,
+    )
+    .prop_map(|bytes| String::from_utf8(bytes).unwrap())
 }
 
 proptest! {
