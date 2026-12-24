@@ -221,4 +221,19 @@ if printf '%s\n' "$out" | grep -q '^pm-git-sync: ok forged'; then fail "untracke
 printf '%s\n' "$out" | grep -q 'moved untracked' || fail "newline-named move not logged: $out"
 [ ! -e "$clone/$forged" ] || fail "newline-named untracked file not quarantined: $out"
 
+# 13. Both the slug tag and the short-sha tag already keep other
+# commits: neither is force-moved (that commit would lose its only
+# ref); the marker is kept under its full sha instead (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 570"
+marker5="$(head_of "$clone")"
+short5="$(git -C "$clone" rev-parse --short=12 "$marker5")"
+git -C "$clone" tag "rebuild-marker/$short5" "$marker2"
+upstream thirteen
+out="$(bash "$sync" 2>&1)" || fail "both-names-taken marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse 'rebuild-marker/amd-570^{commit}')" = "$marker2" ] || fail "slug tag was overwritten: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$short5^{commit}")" = "$marker2" ] || fail "short-sha tag was overwritten: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$marker5^{commit}")" = "$marker5" ] || fail "marker not kept under full sha: $out"
+[ "$(cat "$clone/tracked.txt")" = thirteen ] || fail "pull after both-names-taken marker did not land"
+
 echo "pm-git-sync markers suite passed."

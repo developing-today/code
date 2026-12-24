@@ -148,7 +148,11 @@ def check_store(db, watermark):
         # Only a regular file is a watermark: reading a pre-planted
         # FIFO would block the keeper forever, and a symlink/dir is
         # another writer's doing, not a count to trust.
-        if not stat.S_ISREG(watermark.lstat().st_mode):
+        info = watermark.lstat()
+        # The keeper writes at most 13 bytes; a larger regular file is
+        # corruption, and reading it whole before the length check
+        # below would let a planted multi-GB file exhaust memory.
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
             raise ValueError("invalid watermark")
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
