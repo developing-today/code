@@ -42,6 +42,26 @@ expect {
 expect Tape.replay("CT1141xqx", "CT1", limits, begin, press, save) == Err(Refused)
 expect Tape.replay("bad", "CT1", limits, begin, press, save) == Err(Refused) and Tape.replay("CT1194", "CT1", limits, begin, press, save) == Err(Refused)
 
+## A seed-only save has no level digit.
+begin_seed : U64 -> Counter
+begin_seed = |seed| begin(seed, 1)
+
+save_seed : Counter -> Str
+save_seed = |m| Tape.write_seed("SG1", m.seed, m.path)
+
+expect Tape.write_seed("SG1", 0, "") == "SG110" and Tape.write_seed("SG1", 89, "xx") == "SG199xx"
+expect {
+    done = Tape.play(begin_seed(7), "xxx", press)
+    Tape.replay_seed(save_seed(done), "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Ok(done)
+}
+expect Tape.replay_seed("SG117xqx", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+expect Tape.replay_seed("XX117x", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG1", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG109", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG115", "SG1", { seeds: 5, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG114", "SG1", { seeds: 5, budget: 600 }, begin_seed, press, save_seed) == Ok(begin_seed(4))
+    and Tape.replay_seed("SG110xxx", "SG1", { seeds: 90, budget: 2 }, begin_seed, press, save_seed) == Err(Refused)
+
 won : Record.Completion
 won = {
     app_id: "window-tax", title: "Window Tax", phase: "won", level: "Normal", difficulty: 2, score: 700,
