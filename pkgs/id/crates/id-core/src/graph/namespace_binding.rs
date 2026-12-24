@@ -532,6 +532,12 @@ pub fn open(
     {
         return Err(NamespaceBindingError::WrongDomain);
     }
+    if envelope.body.subject.is_some() {
+        return Err(invalid(
+            "subject",
+            "must be absent on namespace binding envelopes",
+        ));
+    }
     if envelope.body.payload_id.content_id().profile() != NAMESPACE_BINDING_ID_PROFILE {
         return Err(NamespaceBindingError::WrongPayloadProfile);
     }
@@ -660,6 +666,6 @@ fn uint_field(
     }
 }
 
-fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
+const fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
     NamespaceBindingError::Invalid { field, problem }
 }

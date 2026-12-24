@@ -24,6 +24,39 @@ const pageTemplate = `
   <button type="button">Remove page</button>
 `;
 
+// Browser-safe mirror of GENRE_CATALOG in ../src/store.mjs (build-starter.sh
+// copies store/ standalone without src/). Keep sorted and excluding "default".
+export const GENRE_CATALOG = Object.freeze([
+  "action", "action-roguelike", "adventure", "arcade", "automation",
+  "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
+  "calculator", "card", "collaboration", "cybersecurity", "deckbuilder",
+  "dev-tool", "dice", "dungeon-crawler", "economy", "everyday-tool",
+  "falling-sand", "fighting", "indie", "logic", "maze",
+  "mmorpg", "music", "platform", "precision-platformer", "productivity",
+  "programming", "push-your-luck", "puzzle", "replay-overlay", "roguelike",
+  "rpg", "sandbox", "simulation", "social", "strategy",
+  "survivors-like", "tabletop", "tactics", "utility",
+]);
+const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+
+function isValidGenreSlug(value) {
+  return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
+    GENRE_SLUG_RE.test(value) && !RESERVED_PROTO.has(value);
+}
+
+function genreLabel(slug) {
+  const special = {
+    "bbs-door": "BBS door",
+    "beat-em-up": "Beat 'em up",
+    "dev-tool": "Dev tool",
+    "mmorpg": "MMORPG",
+    "rpg": "RPG",
+  };
+  if (Object.hasOwn(special, slug)) return special[slug];
+  return slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ");
+}
+
 const formTemplate = `
   <h2 id="publish-heading">Publish a release</h2>
   <p>Fields marked * are required. Anyone with access to this store can download the release. Public store uploads are visible to everyone.</p>
@@ -39,6 +72,12 @@ const formTemplate = `
     ${text("version", "Version *", 40, 'required placeholder="1.0.0"')}
   </div>
   ${text("title", "Display title", 100, 'dir="auto" placeholder="Defaults to the listing name"')}
+  <div class="pub-grid">
+    <label>Primary genre *<select name="primaryGenre" required>
+      <option value="">Choose a genre…</option>
+    </select></label>
+    ${text("genres", "Additional genres", 260, 'placeholder="logic, sandbox"', "Optional comma-separated slugs (up to 7 extra, 8 total).")}
+  </div>
   ${area("description", "Description *", 2000, 3, 'required placeholder="What can someone do with this release?"')}
   <label class="pub-file">Release file *
     <input type="file" name="release" required>
@@ -181,13 +220,32 @@ export function publishForm(container, data, submit, existing, apiCall) {
   for (const id of data.namespaces) {
     field("namespace").add(new Option(id === data.actor.id ? "My ID · " + id : id, id));
   }
+  const genreSelect = field("primaryGenre");
+  for (const slug of GENRE_CATALOG) {
+    genreSelect.add(new Option(genreLabel(slug), slug));
+  }
   if (existing) {
     form.querySelector("h2").textContent = "Publish a new version";
     send.textContent = "Publish new version";
     for (const input of form.elements) {
+      if (input.name === "primaryGenre" || input.name === "genres") continue;
       const value = existing[input.name];
       if (value == null || !input.name || input.type === "file") continue;
       input.value = Array.isArray(value) ? value.join(", ") : value;
+    }
+    const existingPrimary = (typeof existing.primaryGenre === "string" && existing.primaryGenre.trim())
+      ? existing.primaryGenre.trim()
+      : (Array.isArray(existing.genres) && typeof existing.genres[0] === "string" ? existing.genres[0].trim() : "");
+    if (existingPrimary) {
+      if (!GENRE_CATALOG.includes(existingPrimary) && isValidGenreSlug(existingPrimary)) {
+        genreSelect.add(new Option(genreLabel(existingPrimary), existingPrimary));
+      }
+      genreSelect.value = existingPrimary;
+    }
+    if (Array.isArray(existing.genres)) {
+      field("genres").value = existing.genres
+        .filter(g => typeof g === "string" && g.trim() && g.trim() !== existingPrimary)
+        .join(", ");
     }
     field("namespace").disabled = true;
     field("name").readOnly = true;
@@ -234,6 +292,27 @@ export function publishForm(container, data, submit, existing, apiCall) {
         "degraded", "audience", "topology", "image", "video", "launch"]) {
         listing[key] = field(key).value;
       }
+      const primaryGenre = field("primaryGenre").value.trim();
+      if (!isValidGenreSlug(primaryGenre)) {
+        invalid(field("primaryGenre"), "Choose a primary genre.");
+      }
+      const rawExtras = field("genres").value.split(",").map(item => item.trim()).filter(Boolean);
+      const seenGenres = new Set([primaryGenre]);
+      const extraGenres = [];
+      for (const slug of rawExtras) {
+        if (!isValidGenreSlug(slug)) {
+          invalid(field("genres"), "Use lowercase genre slugs separated by commas (letters, digits, single hyphens).");
+        }
+        if (!seenGenres.has(slug)) {
+          seenGenres.add(slug);
+          extraGenres.push(slug);
+        }
+      }
+      if (extraGenres.length > 7) {
+        invalid(field("genres"), "Use up to 7 additional genres (8 total including primary genre).");
+      }
+      listing.primaryGenre = primaryGenre;
+      listing.genres = [primaryGenre, ...extraGenres];
       for (const key of ["image", "video", "launch"]) {
         if (listing[key] && new URL(listing[key]).protocol !== "https:") {
           invalid(field(key), "Use an HTTPS address for hosted apps and media.");

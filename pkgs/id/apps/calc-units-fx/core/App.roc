@@ -942,13 +942,13 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        tape = List.fold(array_field(doc, "tape"), [], |acc, v| {
+        tape = List.fold(RocJson.get_array_or(doc, "tape", []), [], |acc, v| {
             input = str_field(v, "input")
             result = str_field(v, "result")
             if input == "" { acc } else { List.append(acc, { input, result }) }
         })
-        start = { table: pinned_rates, supplied: [], tape: List.take_last(tape, max_tape), steps: num_field(doc, "steps"), last_msg: "RESTORED" }
-        rated = List.fold(array_field(doc, "supplied"), start, |m, v| {
+        start = { table: pinned_rates, supplied: [], tape: List.take_last(tape, max_tape), steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED" }
+        rated = List.fold(RocJson.get_array_or(doc, "supplied", []), start, |m, v| {
             next = supply_rate(m, str_field(v, "code"), str_field(v, "per_eur"))
             if next.table != m.table {
                 { table: next.table, supplied: next.supplied, tape: m.tape, steps: m.steps, last_msg: m.last_msg }
@@ -960,15 +960,6 @@ restore = |text| match RocJson.decode(text) {
     }
 }
 
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
-
 str_field : RocJson, Str -> Str
 str_field = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_string(v) {
@@ -976,15 +967,6 @@ str_field = |doc, key| match RocJson.get(doc, key) {
         Err(_) => ""
     }
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {

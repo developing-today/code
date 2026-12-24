@@ -45,7 +45,7 @@ pub struct GqlField {
     /// [`LIST_FACTOR`] times as much.
     pub list: bool,
     /// Selection set below this field.
-    pub children: Vec<GqlField>,
+    pub children: Vec<Self>,
     /// Names of fragments spread at this point of the selection set.
     pub spreads: Vec<String>,
 }
@@ -149,7 +149,7 @@ pub enum GuardError {
 impl GuardError {
     /// A stable failure class name.
     #[must_use]
-    pub fn class(&self) -> &'static str {
+    pub const fn class(&self) -> &'static str {
         match self {
             Self::LimitExceeded(_) => "limit_exceeded",
             Self::BadFragment(_) => "bad_fragment",

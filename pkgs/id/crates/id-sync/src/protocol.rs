@@ -33,7 +33,7 @@
 //!
 //! # Usage Example
 //!
-//! ```rust,ignore
+//! ```text
 //! use id_sync::protocol::{MetaRequest, MetaResponse};
 //!
 //! // Create a request to find files matching "config"
@@ -1126,6 +1126,7 @@ pub struct ListEntry {
     pub uploaded_at: Option<u64>,
 }
 
+/// Response returned by [`MetaProtocol`] for a [`MetaRequest`].
 #[derive(Debug, Serialize, Deserialize)]
 pub enum MetaResponse {
     /// Response to [`MetaRequest::Put`].
@@ -1826,6 +1827,9 @@ impl MetaProtocol {
         Ok(ranked.finish().1)
     }
 
+    /// Accept and dispatch bidirectional meta streams on one QUIC connection,
+    /// bounding concurrency to [`MAX_META_STREAMS_PER_CONNECTION`] and each
+    /// network phase to `stream_deadline`.
     pub async fn accept_connection(
         &self,
         conn: Connection,
@@ -3159,5 +3163,227 @@ mod find_storage_error_tests {
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].name, "needle.txt");
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    use iroh_blobs::Hash;
+    use proptest::prelude::*;
+
+    use super::{
+        AbuseCountersRow, AbusePolicyView, FindMatch, MatchKind, MetaRequest, MetaResponse,
+        WirePlacement, WirePublication, WireTag, decode_meta_exact,
+        is_reserved_archive_reference_key, match_kind, ranked::FindWindow,
+    };
+
+    fn arb_hash() -> impl Strategy<Value = Hash> {
+        any::<[u8; 32]>().prop_map(Hash::from_bytes)
+    }
+
+    fn arb_match_kind() -> impl Strategy<Value = MatchKind> {
+        prop_oneof![
+            Just(MatchKind::Exact),
+            Just(MatchKind::Prefix),
+            Just(MatchKind::Contains),
+        ]
+    }
+
+    fn arb_find_window() -> impl Strategy<Value = FindWindow> {
+        prop_oneof![
+            Just(FindWindow::Count),
+            any::<u32>().prop_map(FindWindow::First),
+            any::<u32>().prop_map(FindWindow::Last),
+        ]
+    }
+
+    fn arb_wire_placement() -> impl Strategy<Value = WirePlacement> {
+        prop_oneof![
+            (any::<[u8; 4]>(), any::<u16>()).prop_map(|(octets, port)| WirePlacement::Listener {
+                addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::from(octets)), port),
+            }),
+            ".{0,32}".prop_map(|path| WirePlacement::PathMount { path }),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn match_kind_classification_and_ordering_invariants(
+            haystack in ".{0,48}",
+            needle in ".{0,24}",
+        ) {
+            prop_assert!(MatchKind::Exact < MatchKind::Prefix);
+            prop_assert!(MatchKind::Prefix < MatchKind::Contains);
+
+            let got = match_kind(&haystack, &needle);
+            if haystack == needle {
+                prop_assert_eq!(got, Some(MatchKind::Exact));
+            } else if haystack.starts_with(&needle) {
+                prop_assert_eq!(got, Some(MatchKind::Prefix));
+            } else if haystack.contains(&needle) {
+                prop_assert_eq!(got, Some(MatchKind::Contains));
+            } else {
+                prop_assert_eq!(got, None);
+            }
+        }
+
+        #[test]
+        fn wire_tag_from_strs_round_trips_and_rejects_trailing_bytes(
+            subject in ".{0,32}",
+            key in ".{0,32}",
+            value in proptest::option::of(".{0,32}"),
+            trailing in proptest::collection::vec(any::<u8>(), 1..=16),
+        ) {
+            let tag = WireTag::from_strs(&subject, &key, value.as_deref());
+            prop_assert_eq!(tag.subject.as_slice(), subject.as_bytes());
+            prop_assert_eq!(tag.key.as_slice(), key.as_bytes());
+            prop_assert_eq!(tag.value.as_deref(), value.as_deref().map(str::as_bytes));
+
+            let mut bytes = postcard::to_allocvec(&tag).unwrap();
+            let decoded: WireTag = decode_meta_exact(&bytes).unwrap();
+            prop_assert_eq!(decoded, tag);
+
+            bytes.extend_from_slice(&trailing);
+            prop_assert!(decode_meta_exact::<WireTag>(&bytes).is_err());
+        }
+
+        #[test]
+        fn meta_request_round_trips_and_classifies_writes(
+            filename in ".{0,32}",
+            to in ".{0,32}",
+            hash in arb_hash(),
+            prefer_name in any::<bool>(),
+            window in arb_find_window(),
+            placement in arb_wire_placement(),
+            ack_shadow in any::<bool>(),
+            trailing in proptest::collection::vec(any::<u8>(), 1..=8),
+        ) {
+            let cases: Vec<(MetaRequest, bool)> = vec![
+                (MetaRequest::Put { filename: filename.clone(), hash }, true),
+                (MetaRequest::PutReplacing { filename: filename.clone(), hash }, true),
+                (MetaRequest::Get { filename: filename.clone() }, false),
+                (MetaRequest::List, false),
+                (MetaRequest::Delete { filename: filename.clone() }, true),
+                (MetaRequest::Rename { from: filename.clone(), to: to.clone() }, true),
+                (MetaRequest::Copy { from: filename.clone(), to: to.clone() }, true),
+                (MetaRequest::Find { query: filename.clone(), prefer_name }, false),
+                (MetaRequest::GetTags { subject: Some(filename.as_bytes().to_vec()) }, false),
+                (MetaRequest::SearchTags { query: filename.clone() }, false),
+                (MetaRequest::MigrateTags, true),
+                (MetaRequest::ListPeers, false),
+                (MetaRequest::Whoami, false),
+                (MetaRequest::AbuseCounters, false),
+                (MetaRequest::ListPublications, false),
+                (MetaRequest::FindWindow { query: filename.clone(), prefer_name, window }, false),
+                (
+                    MetaRequest::Publish {
+                        publication: WirePublication {
+                            world: filename.clone(),
+                            placement: placement.clone(),
+                            acknowledge_shadow: ack_shadow,
+                        },
+                    },
+                    true,
+                ),
+                (MetaRequest::Unpublish { placement }, true),
+            ];
+
+            for (req, expected_write) in cases {
+                prop_assert_eq!(req.is_write(), expected_write);
+                let mut bytes = postcard::to_allocvec(&req).unwrap();
+                let decoded: MetaRequest = decode_meta_exact(&bytes).unwrap();
+                prop_assert_eq!(decoded.is_write(), expected_write);
+
+                bytes.extend_from_slice(&trailing);
+                prop_assert!(decode_meta_exact::<MetaRequest>(&bytes).is_err());
+            }
+        }
+
+        #[test]
+        fn meta_response_round_trips_and_error_message_matches_variant(
+            msg in ".{0,48}",
+            hash in arb_hash(),
+            kind in arb_match_kind(),
+            deleted in any::<u32>(),
+            total in any::<u64>(),
+            local in any::<[u8; 32]>(),
+            remote in any::<[u8; 32]>(),
+            frames in any::<u64>(),
+            bytes_count in any::<u64>(),
+            trailing in proptest::collection::vec(any::<u8>(), 1..=8),
+        ) {
+            let err_resp = MetaResponse::Error { message: msg.clone() };
+            prop_assert_eq!(err_resp.error_message(), Some(msg.as_str()));
+            let mut err_bytes = postcard::to_allocvec(&err_resp).unwrap();
+            let decoded_err: MetaResponse = decode_meta_exact(&err_bytes).unwrap();
+            prop_assert_eq!(decoded_err.error_message(), Some(msg.as_str()));
+            err_bytes.extend_from_slice(&trailing);
+            prop_assert!(decode_meta_exact::<MetaResponse>(&err_bytes).is_err());
+
+            let ok_cases = vec![
+                MetaResponse::Put { success: true },
+                MetaResponse::Get { hash: Some(hash) },
+                MetaResponse::DelTag { success: deleted > 0, deleted },
+                MetaResponse::Published { warning: Some(msg.clone()) },
+                MetaResponse::Unpublished { success: false },
+                MetaResponse::FindWindow {
+                    total,
+                    matches: vec![FindMatch {
+                        hash,
+                        name: msg,
+                        kind,
+                        is_hash_match: false,
+                    }],
+                },
+                MetaResponse::AbuseCounters {
+                    rows: vec![AbuseCountersRow {
+                        local,
+                        remote,
+                        inbound_frames: frames,
+                        inbound_bytes: bytes_count,
+                        outbound_frames: 0,
+                        outbound_bytes: 0,
+                        unattributed_frames: 0,
+                        unattributed_bytes: 0,
+                    }],
+                    policy: Some(AbusePolicyView {
+                        frames_per_sec: frames,
+                        frame_burst: frames,
+                        bytes_per_sec: bytes_count,
+                        byte_burst: bytes_count,
+                    }),
+                },
+            ];
+
+            for resp in ok_cases {
+                prop_assert_eq!(resp.error_message(), None);
+                let mut raw = postcard::to_allocvec(&resp).unwrap();
+                let decoded: MetaResponse = decode_meta_exact(&raw).unwrap();
+                prop_assert_eq!(decoded.error_message(), None);
+                raw.extend_from_slice(&trailing);
+                prop_assert!(decode_meta_exact::<MetaResponse>(&raw).is_err());
+            }
+        }
+
+        #[test]
+        fn decode_meta_exact_never_panics_on_arbitrary_bytes(
+            bytes in proptest::collection::vec(any::<u8>(), 0..=256),
+        ) {
+            let _ = decode_meta_exact::<MetaRequest>(&bytes);
+            let _ = decode_meta_exact::<MetaResponse>(&bytes);
+        }
+
+        #[test]
+        fn reserved_archive_reference_keys_are_exact_match_only(
+            key in proptest::collection::vec(any::<u8>(), 0..=32),
+        ) {
+            let expected = matches!(
+                key.as_slice(),
+                b"archive.rename" | b"archive.replace" | b"archive.owner"
+            );
+            prop_assert_eq!(is_reserved_archive_reference_key(&key), expected);
+        }
     }
 }

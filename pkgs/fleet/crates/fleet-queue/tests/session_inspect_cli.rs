@@ -1,8 +1,17 @@
 use serde_json::{Value, json};
 use std::process::Command;
 
+/// Resolves the `repo-queue` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_repo-queue` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn repo_queue_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_repo-queue")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_repo-queue")))
+}
+
 fn run(state: &std::path::Path, tail: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_repo-queue"))
+    Command::new(repo_queue_bin())
         .args(["session", "inspect"])
         .args(tail)
         .env("FLEET_PLACE_STATE", state)

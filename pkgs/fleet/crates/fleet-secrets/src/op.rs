@@ -199,9 +199,7 @@ impl OpSource {
         if let Some(op) = Self::from_config(config) {
             return Some(op);
         }
-        if op_service_account_token().is_none() {
-            return None;
-        }
+        op_service_account_token()?;
         let field = std::env::var(Self::FIELD_ENV)
             .ok()
             .map(|f| f.trim().to_string())

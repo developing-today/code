@@ -12,6 +12,7 @@ import type { Schema } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { insertPoint } from "prosemirror-transform";
+import { altTextFromFileName } from "./image-node-view";
 
 // ============================================================================
 // Constants
@@ -443,11 +444,29 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
       },
 
       handleDrop(view: EditorView, event: DragEvent): boolean {
-        const files = event.dataTransfer?.files;
+        const dataTransfer = event.dataTransfer;
+        const files = dataTransfer?.files;
         if (!files || files.length === 0) return false;
 
+        // Text and HTML drops may contain editor content alongside files.
+        // Leave those to ProseMirror so claiming an image never discards
+        // their non-image payload.
+        const hasTextPayload = Array.from(dataTransfer.types).some(
+          (type) => type === "text/plain" || type === "text/html",
+        );
+        if (hasTextPayload) return false;
+
         const { accepted, oversized } = uploadableImages(files);
-        if (accepted.length === 0) return false;
+        if (accepted.length === 0) {
+          // An oversized image-only drop has no useful editor payload. Stop
+          // the browser from opening the file while keeping paste behavior
+          // unchanged and leaving drops with other file types unclaimed.
+          if (oversized.length === files.length) {
+            event.preventDefault();
+            return true;
+          }
+          return false;
+        }
 
         if (oversized.length > 0) showOversizedNotice(view, oversized);
 
@@ -629,7 +648,8 @@ function insertUploadedImage(session: UploadSession, id: string, result: UploadR
     insertTr.setMeta(imageUploadKey, { type: "remove", id } satisfies PlaceholderAction);
     const imageNode = view.state.schema.nodes.image.create({
       src: result.url,
-      alt: result.name || session.fileName,
+      // #26259: humanized file-name alt, never the raw file name.
+      alt: altTextFromFileName(result.name || session.fileName),
     });
     insertTr.insert(pos, imageNode);
     if (lifetime && !lifetime.active) return true;

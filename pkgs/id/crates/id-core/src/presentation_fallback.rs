@@ -33,7 +33,7 @@ pub struct FallbackCandidate {
 impl FallbackCandidate {
     /// Build an asset candidate for the rich, static, or tileset rung.
     #[must_use]
-    pub fn asset(
+    pub const fn asset(
         reference: AssetRef,
         retained_tags: BTreeSet<String>,
         retained_filters: Vec<FilterRef>,
