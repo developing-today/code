@@ -382,6 +382,67 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
   assert.ok(trips <= 9 * 2 + 1, `${trips} round trips for 9 accepted events`);
 });
 
+test("a D1 release drain stores each released event in two round trips (#29899)", async () => {
+  const inner = fakeD1Binding();
+  let trips = 0;
+  let batching = false;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      const wrap: D1BoundStatement = {
+        bind(...bound) {
+          statement.bind(...bound);
+          return wrap;
+        },
+        async run() {
+          if (!batching) trips += 1;
+          return statement.run();
+        },
+        async all<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.all<T>();
+        },
+        async first<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.first<T>();
+        },
+      };
+      return wrap;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      trips += 1;
+      batching = true;
+      try {
+        return await inner.batch<T>(statements);
+      } finally {
+        batching = false;
+      }
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(53));
+  const chain: SignedEvent[] = [];
+  for (let seq = 0; seq < 10; seq++) {
+    chain.push(
+      await signEvent(key, { seq, backlink: seq === 0 ? undefined : chain[seq - 1].idBytes, kind: "message" }),
+    );
+  }
+  const d1 = new D1BridgeStore(counting);
+  // The successors arrive first and wait for the first event.
+  const held = await d1.ingestBatch(chain.slice(1), 1_000);
+  assert.ok(held.every((o) => o.kind === "waiting"));
+  trips = 0;
+  const [outcome] = await d1.ingestBatch([chain[0]], 1_000);
+  assert.equal(outcome.kind, "accepted");
+  assert.equal(outcome.kind === "accepted" ? outcome.released.length : 0, 9);
+  // The first event's probe and write, then per release the ready
+  // seek, the probe and the write, plus the batch's own reads; the
+  // last release finds nothing else waiting and ends the drain.
+  // Before the drained row stayed held while decided, each release
+  // also spent a write to take it out first.
+  assert.ok(trips <= 2 + 9 * 3 + 2, `${trips} round trips to release 9 events`);
+  assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 10, head: chain[9].id });
+});
+
 test("a D1 append decided from its probe notices the store moved and still releases (#29880)", async () => {
   const inner = fakeD1Binding();
   const queries = new WeakMap<D1BoundStatement, string>();
