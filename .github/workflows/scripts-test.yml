@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run t3-proxy/openclaw-picker/push-registry-d1/nixos-autorebuild guard tests (#17171 #9551 #15561 #18338 lane-KF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_t3_proxy_provisioning_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_picker_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_registry_d1_move_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nixos_autorebuild_health_gate.py' -v
+          python3 scripts/t3_proxy_provisioning_guard.py
+          python3 scripts/openclaw_picker_policy.py
+          python3 scripts/push_registry_d1_move_guard.py
+          python3 scripts/nixos_autorebuild_health_gate.py
       - name: Run bidi-isolation/metadata-readback/ledger-continuation/parked-revalidation guard tests (#22028 #16096 #26732 #16006 lane-KI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bidi_isolation_guard.py' -v
