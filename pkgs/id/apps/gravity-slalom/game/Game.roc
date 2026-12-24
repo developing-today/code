@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -309,10 +310,11 @@ update_event = |model, raw| match RocJson.decode(raw) {
         if string_field(doc, "cap") == "time.tick" {
             if model.phase == "flying" { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x").to_i64_wrap()
-            y = number_field(doc, "y").to_i64_wrap()
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x.to_i64_wrap()
+            y = tap.y.to_i64_wrap()
             inside = x < field_w and y < field_h
             if !valid or !inside {
                 model
