@@ -40,7 +40,8 @@ proptest! {
     ) {
         let h_a = module_hash(&a);
         prop_assert!(!h_a.is_empty());
-        prop_assert_eq!(h_a.as_str(), module_hash(&a).as_str());
+        let h_a2 = module_hash(&a);
+        prop_assert_eq!(h_a, h_a2);
 
         let msg_a = module_signing_message(&a);
         prop_assert!(msg_a.starts_with(MODULE_SIGNING_DOMAIN));
