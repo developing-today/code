@@ -35,6 +35,7 @@ fn default_sync_coordinator() -> HostedGraphSyncCoordinator {
 
 /// JSON-safe persisted pinned host entry (`host_key_hex` + label).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PersistedPinnedHost {
     pub(crate) host_key_hex: String,
     pub(crate) label: String,
@@ -43,6 +44,7 @@ pub(crate) struct PersistedPinnedHost {
 /// Persisted snapshot of hosting pool, LAN directory, custody sync, and
 /// cross-host multi-node session state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct HostingPoolInner {
     #[serde(default = "default_host_key_bytes")]
     pub(crate) host_key_bytes: [u8; 32],
