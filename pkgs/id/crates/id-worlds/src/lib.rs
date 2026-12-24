@@ -76,6 +76,27 @@
 //!   a MAC-chained local ring whose frames seal into compressed
 //!   `id.blob/v1` segments, each committed by one signed journal entry
 //!   and replayed with exact equivalence (#21503).
+//! - Hosted-world operations & persistence: [`host_snapshots`],
+//!   [`host_drill`], [`host_drill_schedule`], [`instance_persistence`],
+//!   [`instance_pool`], [`world_export`], [`world_template`],
+//!   [`world_storage`], [`world_owner_report`], [`world_doctor`],
+//!   [`release_preflight`], plus `#[cfg(unix)]` `host_control` and
+//!   `node_control`.
+//! - Transport, terminal & presentation surfaces: [`multi_transport`],
+//!   [`multi_node_session`], [`world_replication_net`], [`world_profile`],
+//!   [`world_line`], [`world_terminal`], [`world_telnet`],
+//!   [`input_framing`], [`chat_anchor_render`], [`kitty_graphics`],
+//!   [`kitty_still`], [`kitty_fastpath`], [`shell_listing`], plus
+//!   `#[cfg(feature = "ssh")]` `world_ssh` and
+//!   `#[cfg(feature = "sandbox-exec")]` `world_dev`.
+//! - Program gallery & registry: [`program_registry`],
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`], [`program_gallery_admission`],
+//!   [`program_gallery_operator`].
+//! - Metering, memoization, attachments & authorization:
+//!   [`account_charge`], [`guest_burn`], [`attachment_dispatch`],
+//!   [`runtime_memo`], [`world_memo`], [`world_memo_shared`],
+//!   [`world_blob_authorization`], [`world_caller_context`].
 //! - The directory cluster — [`directory`], [`directory_auth`],
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
