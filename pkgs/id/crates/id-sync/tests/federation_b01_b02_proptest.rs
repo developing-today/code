@@ -245,11 +245,15 @@ proptest! {
             "expected Accepted"
         );
 
-        // Swept records are non-releasable: before -> Flagged, during -> Quarantined.
+        // Swept records: before -> Flagged, during -> Quarantined.
+        // Current production contract (b02_key_revocation.rs, RecordStatus
+        // docs): a Flagged record was admitted before the effective start
+        // and is "still releasable"; only Quarantined is non-releasable
+        // (`is_releasable` = everything but Quarantined).
         let r_before = reg.find_record("rec-before").unwrap();
         let r_during = reg.find_record("rec-during").unwrap();
         prop_assert!(matches!(r_before.status, RecordStatus::Flagged { .. }), "expected Flagged");
-        prop_assert!(!r_before.status.is_releasable());
+        prop_assert!(r_before.status.is_releasable());
         prop_assert_eq!(
             r_before.status.historical_validity(),
             HistoricalValidity::Indeterminate
