@@ -72,3 +72,12 @@ but is not a restore API.
 cd pkgs/id/packages/id-utility-kit
 roc test tests/package.roc
 ```
+
+## WorkspaceLine
+
+`WorkspaceLine.apply(model, words, app_id, hooks)` is the same command set
+for apps that answer in one `message` line rather than in `extra_lines`, with
+`pin a|b` and `compare` besides. It returns `Handled(model)` or
+`NotWorkspace`. `hooks` holds the app's `snapshot`, `summary`, `active`,
+`replay` and `compare` functions; see the module header for what each
+returns.
