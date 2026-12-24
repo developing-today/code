@@ -80,6 +80,28 @@
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
 //!   persists directory state as part of the world runtime.
+//! - Runtime, multi-node, and transport plumbing: [`attachment_dispatch`]
+//!   (#12640), [`instance_persistence`], [`instance_pool`] (#6285),
+//!   [`multi_node_session`] (#20629), [`multi_transport`],
+//!   [`world_blob_authorization`], [`world_caller_context`],
+//!   [`world_profile`], and [`world_replication_net`].
+//! - Hosted-world operations, drills, and custody: [`host_snapshots`]
+//!   (#13739), [`host_drill`] (#13744), [`host_drill_schedule`] (#22982),
+//!   [`release_preflight`], [`world_export`] (#10695), [`world_template`],
+//!   [`world_storage`] (#11776), [`world_owner_report`] (#11774),
+//!   [`world_doctor`], and (`#[cfg(unix)]`) `host_control` (#10696) and
+//!   `node_control` (#10697), plus (`sandbox-exec` feature) `world_dev`.
+//! - Billing and deterministic memoisation: [`account_charge`] (#1067),
+//!   [`guest_burn`] (#1067), [`runtime_memo`], [`world_memo`] (#18747),
+//!   and [`world_memo_shared`].
+//! - Program registry and gallery: [`program_registry`] (#8281),
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`] (#10003), [`program_gallery_admission`] (#10005),
+//!   [`program_gallery_operator`] (#10004), and [`shell_listing`].
+//! - Terminal, graphics, and line-mode surfaces: [`chat_anchor_render`]
+//!   (#5873), [`input_framing`], [`kitty_graphics`] (#13623),
+//!   [`kitty_still`] (#13623), [`kitty_fastpath`] (#21541), [`world_line`],
+//!   [`world_terminal`], [`world_telnet`], and (`ssh` feature) `world_ssh`.
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed. The module
