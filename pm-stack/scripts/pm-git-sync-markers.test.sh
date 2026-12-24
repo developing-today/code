@@ -262,4 +262,18 @@ late_short="$(git -C "$clone" rev-parse --short=12 "$late_sha")"
 printf '%s\n' "$out" | grep -q 'is NOT on main' || fail "wrong message for taken unexpected tag: $out"
 out="$(bash "$sync" 2>&1)" || fail "run after taken unexpected tag exited non-zero: $out"
 
+# 15. The slug tag name is free but uncreatable: a tag beneath it
+# (rebuild-marker/amd-702/sub) makes it a directory/file conflict.
+# Creation failure walks to the short-sha candidate instead of
+# failing with main unmoved (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 702"
+marker6="$(head_of "$clone")"
+git -C "$clone" tag "rebuild-marker/amd-702/sub" "$marker2"
+upstream fifteen
+out="$(bash "$sync" 2>&1)" || fail "D/F-blocked slug marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$(git -C "$clone" rev-parse --short=12 "$marker6")^{commit}")" = "$marker6" ] ||
+  fail "D/F-blocked marker not kept under short sha: $out"
+[ "$(cat "$clone/tracked.txt")" = fifteen ] || fail "pull after D/F-blocked marker did not land"
+
 echo "pm-git-sync markers suite passed."
