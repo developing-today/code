@@ -84,6 +84,13 @@ class SelectorTests(unittest.TestCase):
             ["exec", "--", ""],
             ["exec", "--cwd", "", "--", "x"],
             ["run", "--cwd=", "--", "x"],
+            ["kill", " "],
+            ["poll", "\t"],
+            ["exec-batch", "  "],
+            ["fetch", " ", "b"],
+            ["fetch", "a", " "],
+            ["exec", "--", " "],
+            ["exec", "--cwd", " ", "--", "x"],
         ]
         for args in invalid:
             with (
