@@ -16,17 +16,9 @@ between hex, RGB and HSL, and build a palette from one colour. It runs on
 | `forget`                   | Clear the saved pairs                                              |
 | `example`, `help`, `reset` | Run the worked example, show the formats or start over             |
 
-A colour is `#RRGGBB`, `RRGGBB`, `#RGB`, `RGB`, `rgb(r,g,b)` with channels 0
-to 255, or `hsl(h,s%,l%)` (with optional `%` on `s` and `l`) with a hue of 0
-to 360 (`360` wraps to `0`). Write `rgb` and `hsl` with no spaces; tokens over
-40 UTF-8 bytes are rejected. Hex digits and the `rgb` and `hsl` names ignore
-case.
-
-Each command line is single-line only and capped at 160 UTF-8 bytes
-(`Commands.read(raw, 160)`). Empty, multiline, overly long, or malformed
-commands fail (`ok: Bool.False`) while keeping the previous result intact.
-`save` requires the current mode to be `contrast`, rejects duplicate pairs, and
-caps the saved list at 8 pairs (`max_saved = 8`).
+A colour is `#RRGGBB`, `#RGB`, `rgb(r,g,b)` with channels 0 to 255, or
+`hsl(h,s%,l%)` with a hue of 0 to 360. Write rgb and hsl with no spaces.
+Hex digits and the rgb and hsl names ignore case.
 
 ## Worked example
 
@@ -58,30 +50,28 @@ shades differ.
 
 A snapshot is the list of commands that rebuilds the state, separated by
 semicolons, for example
-`contrast #000000 #FFFFFF;save;palette #336699`. `restore` rejects empty
-strings, snapshots over 600 UTF-8 bytes, or more than 17 semicolon-separated
-steps (`2 * max_saved + 1`), and falls back to `init(0)` on any invalid or
-non-canonical snapshot.
+`contrast #000000 #FFFFFF;save;palette #336699`. Restore replays it and
+accepts only that canonical form.
 
-## Manifest and capabilities
+## Manifest and platforms
 
-`app.toml` declares `id = "color-contrast-palette"`, `version = "0.1.0"`,
-`program.kind = "roc-world"` (`source = "program/"`),
-`interfaces.web = { mode = "adapter", route = "/color-contrast-palette" }`,
-`platforms.supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
-`default_surface = "semantic"`, `line_mode = true`,
-`wasm_bundle = "web/color-contrast-palette-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. In `core/App.roc`, `wants` returns `"{}"` (no external
-capabilities).
+`app.toml` declares `id = "color-contrast-palette"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/color-contrast-palette`.
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web bundle:** `web/color-contrast-palette-web.wasm`
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:56` returns `wants = |_model| "{}"`)
 
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/color-contrast-palette/program/main.roc
-bash apps/color-contrast-palette/program/build.sh   # writes program/color-contrast-palette.wasm
-bash apps/color-contrast-palette/stdio/build.sh     # writes stdio/color-contrast-palette-stdio
-bash apps/color-contrast-palette/web/build.sh       # writes web/color-contrast-palette-web.wasm
+roc test apps/color-contrast-palette/core/main.roc
+bash apps/color-contrast-palette/program/build.sh
+bash apps/color-contrast-palette/web/build.sh
+bash apps/color-contrast-palette/stdio/build.sh
 node apps/color-contrast-palette/test-web.mjs
 ```
+
+`core/App.roc` contains 35 `expect` checks.

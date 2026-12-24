@@ -32,6 +32,8 @@ fn duplicate_source_filters_subtract_retained_multiset_counts() {
     let res = plan.resolve(Rung::Rich, &BTreeSet::new(), &source).unwrap();
     assert_eq!(res.dropped_filters, vec![f("blur@1"), f("tint@1")]);
 
-    let res_static = plan.resolve(Rung::Static, &BTreeSet::new(), &source).unwrap();
+    let res_static = plan
+        .resolve(Rung::Static, &BTreeSet::new(), &source)
+        .unwrap();
     assert_eq!(res_static.dropped_filters, source);
 }

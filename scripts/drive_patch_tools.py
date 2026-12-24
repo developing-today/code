@@ -4,6 +4,11 @@ formula protection helpers for Google Drive patch-series exchange.
 
 Pure standard-library CLI (zero network fetches). Implements guardrails from
 Epic #27621 (#27624, #27625, #27626, #27627 foundation, #27628).
+
+Argument contract (#3352):
+  Every argument is declared and parsed strictly (allow_abbrev=False) on the
+  root parser and every subparser before any file read, write, or subprocess.
+  Unknown/abbreviated flags or invalid flag combinations exit 2.
 """
 
 from __future__ import annotations
@@ -50,6 +55,14 @@ CLIPPY_DENY_PATTERNS = (
     "todo!(",
     "unimplemented!(",
     "dbg!(",
+)
+RUST_PROP_ASSERT_INLINE_FORMAT_RE = re.compile(
+    r'\bprop_assert!\(.*\bformat!\(\s*"[^"]*\{[A-Za-z_]'
+)
+RUST_PROP_ASSERT_MATCHES_BRACE_RE = re.compile(r"\bprop_assert!\(\s*matches!\([^)]*\{")
+JAVA_COLLECTION_OF_RE = re.compile(r"\b(?:Set|Map|List)\.of\(")
+JAVA_INSTANCEOF_PATTERN_RE = re.compile(
+    r"\binstanceof\s+[A-Z][A-Za-z0-9_<>]*\s+[a-z][A-Za-z0-9_]*\b"
 )
 
 
@@ -199,6 +212,35 @@ def audit_patch_bytes(
                                 f"in non-test Rust source: {added.strip()}"
                             )
                             break
+                uncommented = added.split("//", 1)[0]
+                if RUST_PROP_ASSERT_INLINE_FORMAT_RE.search(uncommented):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): inline `format!` variable capture "
+                        f"inside `prop_assert!` fails macro expansion: {added.strip()}"
+                    )
+                if RUST_PROP_ASSERT_MATCHES_BRACE_RE.search(code):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): `{{` inside `prop_assert!(matches!(...))` "
+                        f"breaks format-string expansion; bind bool first: {added.strip()}"
+                    )
+            elif (
+                current_file
+                and current_file.startswith("pkgs/id/android/")
+                and current_file.endswith(".java")
+            ):
+                jcode = added.split("//", 1)[0]
+                if JAVA_COLLECTION_OF_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 9+ Set/Map/List.of() "
+                        f"incompatible with minSdk 26: {added.strip()}"
+                    )
+                if current_file.startswith(
+                    "pkgs/id/android/app/"
+                ) and JAVA_INSTANCEOF_PATTERN_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 16+ pattern-matching instanceof "
+                        f"rejected by check-android-shell.sh -source 8: {added.strip()}"
+                    )
         elif line.startswith("-"):
             seen_old += 1
         elif line.startswith(" "):
@@ -789,13 +831,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
     )
 
     sheet_ops_checked = 0
-    if bool(args.formulas_json) != bool(args.ops_json):
+    if (args.formulas_json is not None) != (args.ops_json is not None):
         errors.append("both --formulas-json and --ops-json must be supplied together")
-    elif args.formulas_json and args.ops_json:
-        formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
-        ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
-        sheet_ops_checked = len(ops)
-        errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
+    elif args.formulas_json is not None and args.ops_json is not None:
+        if not args.formulas_json.strip() or not args.ops_json.strip():
+            errors.append(
+                "--formulas-json and --ops-json must be non-empty file paths"
+            )
+        else:
+            formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
+            ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
+            sheet_ops_checked = len(ops)
+            errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
 
     executed = 0
     if args.execute and not errors:
@@ -852,12 +899,15 @@ def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Drive patch-series exchange audit, dedupe, and landing guardrails."
+        description="Drive patch-series exchange audit, dedupe, and landing guardrails.",
+        allow_abbrev=False,
     )
     sub = p.add_subparsers(dest="command", required=True)
 
     pa = sub.add_parser(
-        "audit-patch", help="Audit .patch files and optional MANIFEST.json/SHA256SUMS."
+        "audit-patch",
+        help="Audit .patch files and optional MANIFEST.json/SHA256SUMS.",
+        allow_abbrev=False,
     )
     pa.add_argument("paths", nargs="+")
     pa.add_argument(
@@ -869,7 +919,9 @@ def build_parser() -> argparse.ArgumentParser:
     pa.set_defaults(func=cmd_audit_patch)
 
     pd = sub.add_parser(
-        "dedupe", help="Check candidates for slug, doc/ dir, and URL collisions."
+        "dedupe",
+        help="Check candidates for slug, doc/ dir, and URL collisions.",
+        allow_abbrev=False,
     )
     pd.add_argument("--repo-root", default=".")
     pd.add_argument(
@@ -883,6 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser(
         "verify-batch",
         help="Verify disjoint patches, SHA256SUMS, and cargo test targets (>0 tests).",
+        allow_abbrev=False,
     )
     pv.add_argument("--repo-root", default=".")
     pv.add_argument("--cargo-cwd")
@@ -894,6 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser(
         "check-sheet-ops",
         help="Ensure gsheets mutate batch ops never overwrite formula cells.",
+        allow_abbrev=False,
     )
     ps.add_argument("--formulas-json", required=True)
     ps.add_argument("--ops-json", required=True)
@@ -904,6 +958,7 @@ def build_parser() -> argparse.ArgumentParser:
     par = sub.add_parser(
         "archive",
         help="Verify landed merge SHAs and move Drive published/ folders to landed/ or superseded/ (dry-run by default).",
+        allow_abbrev=False,
     )
     par.add_argument("--disposition-json", required=True)
     par.add_argument("--repo-root", default=".")
@@ -924,7 +979,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "archive":
+        if not args.disposition_json.strip():
+            parser.error("--disposition-json must be a non-empty file path")
+        if args.formulas_json is not None and not args.formulas_json.strip():
+            parser.error("--formulas-json must be a non-empty file path")
+        if args.ops_json is not None and not args.ops_json.strip():
+            parser.error("--ops-json must be a non-empty file path")
+        if (args.formulas_json is not None) != (args.ops_json is not None):
+            parser.error(
+                "both --formulas-json and --ops-json must be supplied together"
+            )
     return int(args.func(args))
 
 

@@ -134,6 +134,34 @@ Settings := {}.{
             Ok(upsert_entry(baseline, key, default_value(field.kind)))
         }
     }
+
+    ## Report whether a key is declared in the settings schema.
+    has_field : List(Field), Str -> Bool
+    has_field = |schema, key| match find_field(schema, key) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Return schema-ordered keys that contribute to cohort identity.
+    cohort_keys : List(Field) -> List(Str)
+    cohort_keys = |schema| List.fold(schema, [], |acc, field|
+        if field.affects_cohort { List.append(acc, field.key) } else { acc }
+    )
+
+    ## Report whether a declared schema key affects cohort identity.
+    affects_cohort : List(Field), Str -> Bool
+    affects_cohort = |schema, key| match find_field(schema, key) {
+        Ok(field) => field.affects_cohort
+        Err(_) => Bool.False
+    }
+
+    ## Count how many declared schema fields currently differ from their defaults.
+    dirty_count : List(Field), List(Entry) -> U64
+    dirty_count = |schema, entries| List.len(Settings.dirty_keys(schema, entries))
+
+    ## Reset every declared schema field back to its default value in schema order.
+    reset_all : List(Field) -> List(Entry)
+    reset_all = |schema| Settings.defaults(schema)
 }
 
 default_value : Settings.FieldKind -> Settings.SettingValue
@@ -178,7 +206,7 @@ encode_field_json = |field| {
         EnumField(spec) => [
             { key: "type", value: RocJson.String("enum") },
             { key: "default", value: RocJson.String(spec.default) },
-            { key: "options", value: RocJson.Array(List.map(spec.options, |option| RocJson.String(option))) },
+            { key: "options", value: RocJson.from_strings(spec.options) },
         ]
         TextField(spec) => [
             { key: "type", value: RocJson.String("text") },
@@ -443,4 +471,30 @@ expect {
         Settings.dirty_keys(schema, after_reset) == ["sound"] and
         Settings.get_int(after_reset, "speed", 0) == 2 and
         unknown_err
+}
+
+# Unit expectations for has_field, cohort_keys, affects_cohort, dirty_count, and reset_all.
+expect {
+    schema : List(Settings.Field)
+    schema = [
+        { key: "sound", label: "Sound", kind: BoolField(Bool.True), affects_cohort: Bool.False },
+        { key: "speed", label: "Speed", kind: IntRangeField({ default: 2, min: 1, max: 5 }), affects_cohort: Bool.True },
+        { key: "mode", label: "Mode", kind: EnumField({ default: "classic", options: ["classic", "timed"] }), affects_cohort: Bool.True },
+    ]
+    base = Settings.defaults(schema)
+    patched = match Settings.apply_patch(schema, base, "sound=false speed=4") {
+        Ok(next) => next
+        Err(_) => base
+    }
+    wiped = Settings.reset_all(schema)
+    Settings.has_field(schema, "speed") and
+        Settings.has_field(schema, "unknown") == Bool.False and
+        Settings.cohort_keys(schema) == ["speed", "mode"] and
+        Settings.affects_cohort(schema, "mode") and
+        Settings.affects_cohort(schema, "sound") == Bool.False and
+        Settings.affects_cohort(schema, "missing") == Bool.False and
+        Settings.dirty_count(schema, base) == 0 and
+        Settings.dirty_count(schema, patched) == 2 and
+        Settings.dirty_count(schema, wiped) == 0 and
+        Settings.is_default(schema, wiped)
 }

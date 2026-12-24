@@ -190,53 +190,29 @@ Conversion := {}.{
         }
     }
 
-    ## Whether `unit` measures length rather than mass.
+    ## Return Bool.True iff the unit measures length (otherwise it measures mass).
     is_length_unit : Unit -> Bool
     is_length_unit = |unit| unit_info(unit).is_length
 
-    ## Whether `unit` measures mass rather than length.
-    is_mass_unit : Unit -> Bool
-    is_mass_unit = |unit| !unit_info(unit).is_length
-
-    ## Whether two `Unit` values share the same physical dimension (both length or both mass).
+    ## Return Bool.True iff two length/mass units share the same physical dimension.
     same_dimension : Unit, Unit -> Bool
     same_dimension = |a, b| unit_info(a).is_length == unit_info(b).is_length
 
-    ## Whether a capacity unit uses IEC binary prefixes (KiB/MiB/GiB) rather than SI decimal.
-    is_binary_capacity : CapacityUnit -> Bool
-    is_binary_capacity = |unit| match unit {
-        CapacityUnit.Kibibyte | CapacityUnit.Mebibyte | CapacityUnit.Gibibyte => Bool.True
-        CapacityUnit.Byte | CapacityUnit.Kilobyte | CapacityUnit.Megabyte | CapacityUnit.Gigabyte => Bool.False
-    }
+    ## Return Bool.True iff a reduced rational equals zero.
+    is_zero : Rational -> Bool
+    is_zero = |r| r.numerator == 0
 
-    ## Whether a data-rate unit uses IEC binary prefixes (KiB/s, MiB/s) rather than SI decimal.
-    is_binary_data_rate : DataRateUnit -> Bool
-    is_binary_data_rate = |unit| match unit {
-        DataRateUnit.KibibytePerSecond | DataRateUnit.MebibytePerSecond => Bool.True
-        DataRateUnit.BitPerSecond
-        | DataRateUnit.KilobitPerSecond
-        | DataRateUnit.MegabitPerSecond
-        | DataRateUnit.GigabitPerSecond
-        | DataRateUnit.BytePerSecond
-        | DataRateUnit.KilobytePerSecond
-        | DataRateUnit.MegabytePerSecond => Bool.False
-    }
+    ## Return Bool.True iff a reduced rational is strictly negative.
+    is_negative : Rational -> Bool
+    is_negative = |r| r.numerator < 0
 
-    ## Whether a reduced rational represents an exact integer (`denominator == 1`).
-    is_exact_integer : Rational -> Bool
-    is_exact_integer = |value| value.denominator == 1
+    ## Return Bool.True iff a reduced rational represents an exact integer.
+    is_whole : Rational -> Bool
+    is_whole = |r| r.denominator == 1
 
-    ## Whether a rational equals zero.
-    is_zero_rational : Rational -> Bool
-    is_zero_rational = |value| value.numerator == 0
-
-    ## Whether a rational is strictly negative.
-    is_negative_rational : Rational -> Bool
-    is_negative_rational = |value| value.numerator < 0
-
-    ## Whole-unit quotient truncated toward zero (returns 0 if denominator is 0).
-    truncate_whole : Rational -> I64
-    truncate_whole = |value| if value.denominator == 0 { 0 } else { value.numerator / value.denominator }
+    ## Whole-unit integer part of a rational, truncated toward zero.
+    trunc_whole : Rational -> I64
+    trunc_whole = |r| if r.denominator == 0 { 0 } else { r.numerator / r.denominator }
 }
 
 duration_factor : Conversion.DurationUnit -> I64
@@ -443,18 +419,32 @@ expect match Conversion.convert_temperature(0 - 1000000001, Conversion.Temperatu
     _ => Bool.False
 }
 
-expect Conversion.is_length_unit(Conversion.Unit.Meter) == Bool.True
-expect Conversion.is_mass_unit(Conversion.Unit.Meter) == Bool.False
-expect Conversion.is_mass_unit(Conversion.Unit.Kilogram) == Bool.True
-expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer) == Bool.True
-expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Gram) == Bool.False
-expect Conversion.is_binary_capacity(Conversion.CapacityUnit.Mebibyte) == Bool.True
-expect Conversion.is_binary_capacity(Conversion.CapacityUnit.Megabyte) == Bool.False
-expect Conversion.is_binary_data_rate(Conversion.DataRateUnit.KibibytePerSecond) == Bool.True
-expect Conversion.is_binary_data_rate(Conversion.DataRateUnit.MegabitPerSecond) == Bool.False
-expect Conversion.is_exact_integer({ numerator: 16, denominator: 1 }) == Bool.True
-expect Conversion.is_exact_integer({ numerator: 3, denominator: 2 }) == Bool.False
-expect Conversion.is_zero_rational({ numerator: 0, denominator: 1 }) == Bool.True
-expect Conversion.is_negative_rational({ numerator: 0 - 3, denominator: 2 }) == Bool.True
-expect Conversion.truncate_whole({ numerator: 7, denominator: 2 }) == 3
-expect Conversion.truncate_whole({ numerator: 0 - 7, denominator: 2 }) == 0 - 3
+expect Conversion.is_length_unit(Conversion.Unit.Meter)
+expect !Conversion.is_length_unit(Conversion.Unit.Kilogram)
+expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer)
+expect Conversion.same_dimension(Conversion.Unit.Ounce, Conversion.Unit.Gram)
+expect !Conversion.same_dimension(Conversion.Unit.Meter, Conversion.Unit.Pound)
+
+expect {
+    zero_r : Conversion.Rational
+    zero_r = { numerator: 0, denominator: 1 }
+    neg_r : Conversion.Rational
+    neg_r = { numerator: 0 - 7, denominator: 2 }
+    whole_r : Conversion.Rational
+    whole_r = { numerator: 16, denominator: 1 }
+    Conversion.is_zero(zero_r)
+        and !Conversion.is_negative(zero_r)
+        and Conversion.is_whole(zero_r)
+        and Conversion.trunc_whole(zero_r) == 0
+        and !Conversion.is_zero(neg_r)
+        and Conversion.is_negative(neg_r)
+        and !Conversion.is_whole(neg_r)
+        and Conversion.trunc_whole(neg_r) == (0 - 3)
+        and Conversion.is_whole(whole_r)
+        and Conversion.trunc_whole(whole_r) == 16
+}
+
+expect is_rational(Conversion.convert_speed(1000, Conversion.SpeedUnit.MetersPerSecond, Conversion.SpeedUnit.KilometersPerHour), 18, 5)
+expect is_rational(Conversion.convert_duration(1000, Conversion.DurationUnit.Hour, Conversion.DurationUnit.Minute), 60, 1)
+expect is_rational(Conversion.convert_capacity(1000, Conversion.CapacityUnit.Kibibyte, Conversion.CapacityUnit.Byte), 1024, 1)
+expect temperature_is(Conversion.convert_temperature_delta(10000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 18, 1)

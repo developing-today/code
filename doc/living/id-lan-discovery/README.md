@@ -7,8 +7,17 @@ a new record format or advertise a service.
 
 ## What ships
 
-The serve and peer endpoint builders in `id-cli/src/commands/{serve,peers}.rs`
-install Iroh's `MdnsAddressLookup` on the mDNS-enabled path. The CLI exposes
+On the mDNS-enabled path, `pkgs/id/crates/id-cli/src/commands/serve/discovery_wiring.rs`
+(`attach_mdns_lookup_with_pump` and `attach_mdns_lookup`) attaches Iroh's
+`MdnsAddressLookup` to the constructed `Endpoint` via
+`endpoint.address_lookup().add(mdns)` and, when gossip is enabled, spawns a
+bounded pre-subscribed event pump feeding discovered LAN peers into gossip
+(`spawn_mdns_gossip_bridge`). `pkgs/id/crates/id-cli/src/commands/serve.rs`
+calls `discovery_wiring::attach_mdns_lookup_with_pump`, while
+`pkgs/id/crates/id-cli/src/commands/peers.rs` installs
+`MdnsAddressLookup::builder()` on the endpoint builder for remote peer
+queries and uses `discovery_wiring::attach_mdns_lookup` plus
+`spawn_mdns_gossip_bridge` for direct gossip discovery. The CLI exposes
 `--no-mdns`, with parser coverage for serve and peers. This is local address
 lookup for peers. It is not a general listing of ID worlds or HTTP services;
 the ID directory and world preflight have separate meanings. An advertised

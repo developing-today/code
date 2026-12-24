@@ -31,29 +31,33 @@ host and kept in the state, so a replayed journal or a restored snapshot
 rolls exactly the same dice, hits the same blots and bears off the same
 checkers on every peer.
 
-The program is pure (`wants` returns `{}`, `permissions = []`). Records are
-published as JSON with keys `dice`, `turn`, `phase`, `moves`, `bar`
-(`{"X", "O"}`), `off` (`{"X", "O"}`), `winner`, `win_kind`, and `app_result`
-(`{app_id: "backgammon", result_kind: "match", players: ["X", "O"], outcome,
-summary}`). A snapshot is fixed width: the side to
+Records are published as JSON: the dice left, whose turn it is, the phase,
+the legal moves, the bar and borne-off counts, the winner and how it won, and
+an `app_result` block of kind `match`. A snapshot is fixed width: the side to
 move, the phase, who last could not move, the dice, both sides' checkers on
 every point, the bars, the borne-off counts, the picked checker, then the
 generator state and the seed. One that play could not leave (not fifteen
 checkers a side, a point shared by both sides, dice before a roll, no move
 left while moving, or a winner short of fifteen off) restores a new game.
 
-## Build and test
+## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
-(`default_surface = "text"`, `line_mode = true`, `wasm_bundle =
-"web/backgammon-web.wasm"`, `purity = "pure"`, `permissions = []`). All game
-logic and unit tests live in `game/Game.roc`, shared by `program/main.roc`,
-`web/main.roc`, and `stdio/main.roc`:
+`app.toml` registers `backgammon` (`primary_genre = "board"`,
+`genres = ["board", "strategy"]`) on `/backgammon` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
+`purity = "pure"`, `permissions = []`). All 33 `expect` tests live in `game/Game.roc`
+(`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not checked in yet).
 
 ```sh
+# Unit tests (game/Game.roc via game/main.roc)
 roc test game/main.roc
-(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
-(cd web && ROC=/path/to/roc ZIG=zig ./build.sh)
+
+# roc-world module (program/backgammon.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/backgammon-web.wasm)
+bash web/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

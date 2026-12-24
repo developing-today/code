@@ -1,4 +1,5 @@
 import lib.Line
+import lib.RocApart
 import roguelike.RunHistory
 import roguelike.Progression
 import rpg.Health
@@ -1170,6 +1171,12 @@ attack_boss = |m, scale_pct| match m.boss {
     _ => m
 }
 
+## Run a step as a function of its own (see RocApart). Copied into one
+## dispatcher, the commands and the enemies' turn made 5.2 MB of code in one
+## piece, and the browser needed over 1 GB of memory to compile it.
+apart : Model, (Model -> Model) -> Model
+apart = |m, step| RocApart.run(m.floor == 1, m, step)
+
 tick_enemies_and_boss : Model -> Model
 tick_enemies_and_boss = |m| {
     # 1. Tick player Health status effects (Regen, Poison, Buff, invuln frames).
@@ -1396,9 +1403,9 @@ try_step = |m, dx, dy| {
                         if with_trap.phase != "in_progress" {
                             with_trap
                         } else {
-                            with_chest = open_chest_if_here(with_trap)
-                            with_shrine = use_shrine_if_here(with_chest)
-                            check_ghost_echo(with_shrine)
+                            with_chest = apart(with_trap, open_chest_if_here)
+                            with_shrine = apart(with_chest, use_shrine_if_here)
+                            apart(with_shrine, check_ghost_echo)
                         }
                     }
                 }
@@ -1745,7 +1752,7 @@ advance_turn = |m| {
         push_frame(stepped)
     } else {
         with_npc = { ..stepped, npc: Npc.advance_to_tick(stepped.npc, stepped.total_ticks) }
-        ticked = tick_enemies_and_boss(with_npc)
+        ticked = apart(with_npc, tick_enemies_and_boss)
         push_frame(ticked)
     }
 }
@@ -1757,15 +1764,17 @@ update_core = |m, raw_line| {
     if line == "" {
         m
     } else if cmd.verb == "reset" or cmd.verb == "restart" or cmd.verb == "new" {
-        do_reset(m)
+        apart(m, do_reset)
     } else if cmd.verb == "class" {
-        do_class(m, cmd.arg)
+        apart(m, |x| do_class(x, cmd.arg))
     } else if cmd.verb == "heat" {
-        do_heat(m, cmd.arg)
+        apart(m, |x| do_heat(x, cmd.arg))
     } else if cmd.verb == "unlock" {
-        do_unlock(m, cmd.arg)
+        apart(m, |x| do_unlock(x, cmd.arg))
     } else if cmd.verb == "inv" or cmd.verb == "i" {
         { ..m, panel: Bag, notice: "Inventory (${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()} wt)." }
+    } else if cmd.verb == "map" {
+        { ..m, panel: Map, notice: "Step onto the stairs to descend." }
     } else if cmd.verb == "shop" {
         { ..m, panel: Shop, notice: "Vespera's wares (rep ${m.npc.reputation.to_str()})." }
     } else if cmd.verb == "quests" or cmd.verb == "q" {
@@ -1775,7 +1784,7 @@ update_core = |m, raw_line| {
         { ..m, panel: Ghosts, notice: "${List.len(gs).to_str()} ghost(s) on F${m.floor.to_str()}." }
     } else if cmd.verb == "ledger" or cmd.verb == "stats" or cmd.verb == "perks" {
         st = RunHistory.compute_stats(m.ledger)
-        { ..m, panel: Ledger, notice: "Ledger: ${st.total_runs.to_str()} runs, ${st.wins.to_str()}W/${st.losses.to_str()}L, ${m.profile.currency.to_str()} shards." }
+        { ..m, panel: Ledger, notice: "Run history: ${st.total_runs.to_str()} runs, ${st.wins.to_str()}W/${st.losses.to_str()}L, ${m.profile.currency.to_str()} shards." }
     } else if cmd.verb == "help" or cmd.verb == "?" {
         { ..m, panel: Help, notice: "Commands listed below." }
     } else if m.phase != "in_progress" {
@@ -1793,21 +1802,21 @@ update_core = |m, raw_line| {
     } else if cmd.verb == "x" or cmd.verb == "wait" {
         advance_turn({ ..m, panel: Map, notice: "You wait a turn." })
     } else if cmd.verb == "f" or cmd.verb == "skill" {
-        advance_turn(use_skill(m))
+        advance_turn(apart(m, use_skill))
     } else if cmd.verb == "z" {
-        advance_turn(use_consumable(m, "tonic"))
+        advance_turn(apart(m, |x| use_consumable(x, "tonic")))
     } else if cmd.verb == "use" {
-        advance_turn(use_consumable(m, cmd.arg))
+        advance_turn(apart(m, |x| use_consumable(x, cmd.arg)))
     } else if cmd.verb == "equip" {
-        do_equip(m, cmd.arg)
+        apart(m, |x| do_equip(x, cmd.arg))
     } else if cmd.verb == "unequip" {
-        do_unequip(m, cmd.arg)
+        apart(m, |x| do_unequip(x, cmd.arg))
     } else if cmd.verb == "drop" {
-        do_drop(m, cmd.arg)
+        apart(m, |x| do_drop(x, cmd.arg))
     } else if cmd.verb == "talk" {
-        do_talk(m)
+        apart(m, do_talk)
     } else if cmd.verb == "buy" {
-        do_buy(m, cmd.arg)
+        apart(m, |x| do_buy(x, cmd.arg))
     } else {
         { ..m, notice: "Unknown command '${cmd.verb}'. Try 'help'." }
     }
@@ -1999,7 +2008,7 @@ render_panel = |m| match m.panel {
         } else {
             Str.join_with(List.concat(m.profile.unlocked_perks, m.profile.unlocked_relics), ", ")
         }
-        "LEDGER: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
+        "RUN HISTORY: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
     }
     Help =>
         "WASD/arrows move & attack | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
@@ -2112,6 +2121,13 @@ expect {
         hbad.heat_level == 0 and
         score(h10) >= score(m0) and
         Str.contains(records(h10), "\"score_multiplier_bps\":25000")
+}
+
+# Oracle: browsing a panel and returning to the map never consumes a turn.
+expect {
+    before = init(77)
+    after = run_cmds(before, ["shop", "map"])
+    Str.contains(view(after), "@") and after.total_ticks == before.total_ticks and after.px == before.px and after.py == before.py
 }
 
 # Oracle: map invariants — solid border, player @, stairs >, merchant M, shrine +, enemies present.

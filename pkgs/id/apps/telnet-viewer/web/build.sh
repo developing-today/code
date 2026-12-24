@@ -19,3 +19,5 @@ mv telnet-viewer-web.wasm.opt telnet-viewer-web.wasm
 mv telnet-viewer-web.wasm.s telnet-viewer-web.wasm
 "$WASM_TOOLS" validate telnet-viewer-web.wasm
 echo "Built telnet-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget telnet-viewer telnet-viewer-web.wasm

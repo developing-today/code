@@ -4,6 +4,8 @@ app [program] {
 
 # Bloom Commons is a tile automaton. Storage, batch ordering and the UTC
 # harvest boundary belong to the host. Every tile uses the same pure rule.
+# Conforms to roc-web-wasm ABI v1 (../roc-web-wasm/ABI.md) via
+# ../roc-web-wasm/platform.roc (8-callback program and total web_restore).
 # Encode a tile as its flower (empty 0, buds 1..4, mature 5..8) plus 9
 # if today's nectar was taken. Even unused combinations have a total rule.
 Model : { tile : U64 }

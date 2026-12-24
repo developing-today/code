@@ -112,3 +112,15 @@ the starting cell's 9.
 
 Keep the grid snapshot consistent between display and any later move.
 If the map changes, validate the route again against current costs.
+
+### Grid geometry, walk-budget helpers, and exported types
+
+- **Geometry & walk helpers**:
+  - `GridPath.in_bounds(bounds, cell)` — whether `cell` lies within `[0, bounds.columns) x [0, bounds.rows)`.
+  - `GridPath.cell_count(bounds)` — total number of cells (`columns * rows`), or `0` when empty.
+  - `GridPath.manhattan_distance(a, b)` — exact L1 cardinal distance between two cells.
+  - `GridPath.is_cardinal_adjacent(a, b)` — whether `manhattan_distance(a, b) == 1`.
+  - `GridPath.step_count(cells)` — number of cardinal transitions (`len - 1`, or `0` for `0..1` cells).
+  - `GridPath.walk_fits_budget(summary)` — whether `summary.stop` is `WalkStop.Fits`.
+  - `GridPath.budget_shortfall(summary)` — additional budget required for the first unaffordable entry, or `0` when the full walk fits.
+- **Exported nominal types**: `Bounds`, `Cell`, `Failure`, `WeightedFailure`, `WeightedPath`, `Reach`, `Direction`, `Flow`, `MultiFailure`, `FlowRouteFailure`, `BatchRouteFailure`, `RouteCostFailure`, `WalkStop`, and `WalkBudget`.

@@ -3,6 +3,8 @@ id = "qotd"
 name = "Quote of the Day"
 version = "0.1.0"
 description = "Deterministic daily quote viewer with curated systems corpus, empty-corpus fallback, custom submissions, and 120-character banner truncation."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

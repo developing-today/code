@@ -7,6 +7,10 @@
 //! - **Missed tombstones.** An unfolded tombstone past the cursor
 //!   folds; one at or before the cursor is reported for re-issue
 //!   and does not fold.
+//! - **Catch-up.** One pass over several missed generations ends
+//!   with the same rows as a pass after each of them (#29406), and
+//!   a tombstone that is rejected does not hold back the snapshots
+//!   after it.
 //! - **Seal.** At the H2 §4.4 record threshold the pass seals a
 //!   generation, and the step-4 audit then matches.
 //! - **Divergence.** A bucket that no longer reproduces the sealed
@@ -206,4 +210,66 @@ fn broken_snapshot_chain_stops_the_pass() {
     .unwrap_err();
     assert_eq!(error, ReconcileError::BrokenChain { head_generation: 2 });
     assert!(harness.store.load().is_none());
+}
+
+/// Deletes issued between snapshots: S0, T(0), S1, T(1), S2.
+fn interleaved_records() -> Vec<FoldRecord> {
+    let mut producer = Producer::new();
+    let s0 = producer.snapshot(&vectors(&GENESIS));
+    let t0 = producer.tombstone(TombstoneKind::Delete, &vector("drive-shared"));
+    let s1 = producer.snapshot(&vectors(&["r2-upload"]));
+    let t1 = producer.tombstone(TombstoneKind::Stale, &vector("tar-member"));
+    let s2 = producer.snapshot(&vectors(&["r2-upload"]));
+    vec![s0, t0, s1, t1, s2]
+}
+
+#[test]
+fn one_catch_up_pass_matches_a_pass_after_each_record() {
+    let records = interleaved_records();
+    let mut stepwise = Harness::new();
+    for record in &records {
+        stepwise.publish(std::slice::from_ref(record));
+        assert!(
+            stepwise
+                .reconcile(ReconcileConfig::default())
+                .behind_cursor
+                .is_empty()
+        );
+    }
+
+    let mut catch_up = Harness::new();
+    catch_up.publish(&records);
+    let report = catch_up.reconcile(ReconcileConfig::default());
+    assert_eq!(report.snapshots_folded, 3);
+    assert_eq!(report.tombstones_folded, 2);
+    assert!(report.behind_cursor.is_empty());
+
+    let (once, each) = (
+        catch_up.store.load().unwrap(),
+        stepwise.store.load().unwrap(),
+    );
+    assert_eq!(once.rows(), each.rows());
+    assert_eq!(once.epoch(), each.epoch());
+    assert_eq!(once.outbox(), each.outbox());
+}
+
+#[test]
+fn a_rejected_tombstone_does_not_hold_back_later_snapshots() {
+    let mut producer = Producer::new();
+    let s0 = producer.snapshot(&vectors(&GENESIS));
+    // Two different deletes claim the same place in the order, so
+    // whichever comes second is rejected.
+    let first = Producer::tombstone_at(0, 0, TombstoneKind::Delete, &vector("drive-shared"));
+    let second = Producer::tombstone_at(0, 0, TombstoneKind::Delete, &vector("tar-member"));
+    let s1 = producer.snapshot(&vectors(&["r2-upload"]));
+    let mut harness = Harness::new();
+    harness.publish(&[s0, first, second, s1.clone()]);
+    let report = harness.reconcile(ReconcileConfig::default());
+    assert_eq!(report.snapshots_folded, 2);
+    assert_eq!(report.tombstones_folded, 1);
+    assert_eq!(harness.store.load().unwrap().epoch(), Some(s1.order()));
+    // The next pass names the one that could not fold.
+    let again = harness.reconcile(ReconcileConfig::default());
+    assert_eq!(again.snapshots_folded + again.tombstones_folded, 0);
+    assert_eq!(again.behind_cursor.len(), 1);
 }

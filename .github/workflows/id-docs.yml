@@ -31,9 +31,41 @@ on:
       - "pkgs/id/scripts/test_app_roster.py"
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/id-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      - "pkgs/id/book/**"
+      - "pkgs/id/book.toml"
+      - "pkgs/id/docs.nix"
+      # Main also validates the generated roster, browser targets and ID contracts.
+      - "pkgs/id/apps/**/app.toml"
+      - "pkgs/id/apps/**/web/build.sh"
+      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
+      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
+      - "pkgs/id-explorer/catalog.py"
+      - "pkgs/id-explorer/services/**/index.html"
+      - "pkgs/id-explorer/src/app-metadata.json"
+      - "pkgs/id-explorer/store/cabinet-icons/**/*.svg"
+      - "pkgs/id/scripts/app_roster.py"
+      - "pkgs/id/scripts/test_app_roster.py"
+      - "pkgs/id/contract/shell-contract.v1.json"
+      - "pkgs/id/examples/roc-gemini/platform.roc"
+      - "pkgs/id/examples/roc-gemini/demo.roc"
+      - "pkgs/id/examples/roc-world/platform.roc"
+      - "pkgs/id/crates/id-core/src/world_presentation.rs"
+      - "pkgs/id/web/src/world.ts"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+
+# Let active builds and Pages publication finish. Only the latest pending
+# main push per book is needed. Manual, nightly and PR checks are independent.
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

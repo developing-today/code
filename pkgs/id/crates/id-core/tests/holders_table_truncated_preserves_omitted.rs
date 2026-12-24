@@ -22,8 +22,7 @@ fn truncated_announcement_keeps_previously_known_omitted_hashes() {
     table.record(Some("public".to_owned()), h1, n, HeldRanges::Complete, now);
     table.record(Some("public".to_owned()), h2, n, HeldRanges::Complete, now);
 
-    let mut partial =
-        HolderAnnouncement::new(n, Some("public".to_owned()), vec![h3], 2);
+    let mut partial = HolderAnnouncement::new(n, Some("public".to_owned()), vec![h3], 2);
     partial.truncated = true;
     table.apply_announcement(&partial, now);
 

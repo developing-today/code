@@ -1,3 +1,4 @@
+import { readRunKeys } from "../club/score-proof.mjs";
 import { mountReplayLibrary } from "../replay-library.mjs";
 import { inspect } from "../replay-inspect.mjs";
 import { createLocalRunStore, mountReplayPanel } from "../replay-viewer.mjs";
@@ -72,7 +73,7 @@ function showRoutes(pin) {
 
 async function start() {
   const [registry, profile] = await Promise.all([
-    get("/.well-known/id-run-keys.json").then(r => r.json()),
+    readRunKeys(path => get(path).then(r => r.json())),
     get("/try/player/profile").then(r => r.json()).catch(() => null),
   ]);
   const key = registry.keys?.[0];
@@ -81,7 +82,7 @@ async function start() {
   document.querySelector("#public-key").textContent = key.publicKey;
   showRoutes(key.publicKey);
   status.textContent = profile?.id ? "Signed in. Deposits are public and permanent."
-    : "Browsing public replays. Sign in to deposit a copy.";
+    : "Browsing public replays. Sign in to sync your runs automatically.";
   mountReplayLibrary(document.querySelector("#objects"), {
     initialId: new URL(location.href).searchParams.get("id"),
     viewerId: profile?.id ?? null, pins: [key.publicKey], inspect,

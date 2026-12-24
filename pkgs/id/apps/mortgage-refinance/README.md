@@ -2,39 +2,34 @@
 
 Compare your mortgage payment now with the payment after refinancing, and see the month in which the lower payment wins back the closing costs. A $300,000 balance at 7% over 30 years costs $1,995.91 a month. Refinanced to 6% over 30 years it costs $1,798.65, which is $197.26 less, so $6,000 of closing costs are covered in month 31.
 
-## Host & Manifest Contract
+Enter `refi 300000 7 6 6000`: the balance, the current yearly rate, the new yearly rate and the closing costs. Add the years left on the current loan and the new loan's term, like `refi 300000 7 6 6000 25 30`. The years left default to 30, and the new term defaults to the years left. Amounts may have a leading `$` and thousands commas. The `example`, `help` and `reset` commands work across hosts.
 
-From `app.toml`:
+| Result line    | What it means                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| Now / After    | The level monthly payment of principal and interest for each loan.                         |
+| Saves or Costs | The difference between the two payments.                                                   |
+| Breaks even    | The first month in which the monthly savings added up cover the closing costs.             |
+| All payments   | Every monthly payment added up for each loan, with the closing costs added to the new one. |
 
-- **App ID / Route:** `mortgage-refinance` at `/mortgage-refinance`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **Purity / Permissions:** `pure`, `permissions = []` (no network or filesystem access; `wants` returns `"{}"`)
+Balances run from $1 to $10,000,000, closing costs from $0 to $1,000,000, rates from 0% to 25% with up to 3 decimals, and terms from 1 to 50 whole years. Both loans are fixed-rate with monthly payments; property taxes, insurance and mortgage insurance are left out, and the new loan's balance does not include costs rolled into it. A longer new term can lower the payment and still cost more in total, which the last line shows.
 
-## Commands & Input Limits
+Payments use the standard formula balance × r / (1 − (1 + r)^−n) with r the yearly rate over 12. The factor is built month by month in Roc `Dec` (18 decimal places) and the payment is rounded half up to the cent once. The totals multiply that rounded payment by the number of months, so they can differ by a few cents from a lender's schedule, which adjusts the final payment. It makes no network requests.
 
-Commands are single-line inputs up to **160 UTF-8 bytes** (`Commands.read(raw, 160)`). Multi-line input, oversized input, or invalid arguments set `ok = false` and preserve the previous result.
+## Platforms and build
 
-- `refi <balance> <old_rate> <new_rate> <closing_costs> [years_left] [new_years]` — compares the current loan against the refinanced loan (for example, `refi 300000 7 6 6000` or `refi 300000 7 6 6000 25 30`). `years_left` defaults to `30`, and `new_years` defaults to `years_left`.
-- `example` — runs `refi 300000 7 6 6000`.
-- `reset` — resets to the initial empty state (`init(0)`).
-- `help` — displays usage guidance while keeping the current result.
+Declared in `app.toml` (`id = "mortgage-refinance"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/mortgage-refinance"`):
 
-| Result line | What it means |
-| --- | --- |
-| `Now` / `After` | Level monthly principal-and-interest payment for each loan. |
-| `Saves` / `Costs` / `stays the same` | Monthly payment difference between the two loans. |
-| Break-even line | First month in which cumulative monthly savings cover closing costs (`ceil(costs / monthly_savings)`), or an explicit message when closing costs are `$0`, the new payment is not lower, or break-even exceeds the new loan term. |
-| `All payments` | Sum of all monthly payments for each loan, with closing costs added to the new loan total. |
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mortgage-refinance-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 32 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
-## Ranges, Parsing & Formulas
+From this app's directory inside the `pkgs/id` Nix development shell:
 
-- **Balances & closing costs:** Balance from `$1` to `$10,000,000` and closing costs from `$0` to `$1,000,000`, each accepting up to 2 decimal places; `$` and `,` characters are stripped before parsing.
-- **Rates & terms:** Yearly rates from `0%` to `25%` with up to 3 decimal places; loan terms from `1` to `50` whole years.
-- **Scope:** Both loans are fixed-rate with monthly principal-and-interest payments; property taxes, insurance, and mortgage insurance are excluded, and closing costs are not rolled into the new loan balance. Extending the new term can lower the monthly payment while increasing total payments.
-- **Payment calculation:** For non-zero rates, monthly payment uses `balance × r / (1 − (1 + r)^−n)` with `r = yearly_rate / 12`; the `(1 + r)^−n` factor is accumulated month by month in Roc `Dec` (18 decimal places) and rounded half up to the cent once. At `0%`, the monthly payment is `balance / months` rounded half up to the cent (`(2 * cents + months) / (2 * months)`). Total payments multiply the rounded monthly payment by the number of months, so they may differ by a few cents from a lender's amortization schedule that adjusts the final payment.
-
-## Persistence
-
-- `snapshot` emits the last accepted `refi ...` command string (or `""` before any calculation).
-- `restore` replays only strings prefixed with `refi `, falling back to `init(0)` otherwise.
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

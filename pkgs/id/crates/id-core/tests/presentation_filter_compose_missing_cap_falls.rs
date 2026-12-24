@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use id_core::presentation_asset::FilterRef;
 use id_core::presentation_filter::{
-    AppliesTo, Authority, Capability, ClientCaps, Composition, CostInputs, FilterDef,
-    FilterIssue, FilterRegistry, Target, Tier,
+    AppliesTo, Authority, Capability, ClientCaps, Composition, CostInputs, FilterDef, FilterIssue,
+    FilterRegistry, Target, Tier,
 };
 use id_core::presentation_policy::Rung;
 

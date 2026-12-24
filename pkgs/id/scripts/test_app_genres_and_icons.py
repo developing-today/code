@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -164,8 +165,18 @@ class AppGenresAndIconsTest(unittest.TestCase):
     def test_oracle_all_app_builtin_and_genre_svgs_exist_and_parse(self) -> None:
         meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
         builtin_ids = [row["id"] for row in icons.BUILTIN_APPS]
-        expected_app_ids = set(meta.keys()) | set(builtin_ids)
+        platform_ids = [row["id"] for row in icons.BUILTIN_PLATFORMS]
+        profile_ids = icons.load_platform_profile_ids()
+        self.assertEqual(set(platform_ids), set(profile_ids), "BUILTIN_PLATFORMS must match platforms/profiles.mjs")
+        expected_app_ids = (
+            set(meta.keys())
+            | set(builtin_ids)
+            | set(platform_ids)
+            | set(icons.HANDCRAFTED_BUILTIN_IDS)
+        )
         self.assertEqual(len(builtin_ids), 15)
+        self.assertEqual(len(platform_ids), 15)
+        self.assertEqual(len(icons.HANDCRAFTED_BUILTIN_IDS), 4)
 
         for app_id in sorted(expected_app_ids):
             svg_path = ICONS_DIR / f"{app_id}.svg"
@@ -174,6 +185,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
             self.assertTrue(content, f"empty SVG: {svg_path}")
             root = ET.fromstring(content)
             self.assertTrue(root.tag.endswith("svg"), f"invalid root tag in {svg_path}: {root.tag}")
+            self.assertTrue((root.attrib.get("aria-label") or "").strip(), f"missing aria-label in {svg_path}")
 
         expected_genres = set(icons.CANONICAL_GENRES)
         for row in meta.values():
@@ -186,6 +198,41 @@ class AppGenresAndIconsTest(unittest.TestCase):
             root = ET.fromstring(content)
             self.assertTrue(root.tag.endswith("svg"), f"invalid root tag in {svg_path}: {root.tag}")
 
+    def test_oracle_enrich_screenshot_gating_and_asset_validation(self) -> None:
+        manifest = {
+            "app": {"name": "Shot Test", "description": "Arcade test game"},
+            "platforms": {"default_surface": "screen", "supported": ["roc-web-wasm"], "permissions": []},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp) / "store"
+            shots_dir = store_dir / "screenshots"
+            icons_dir = store_dir / "cabinet-icons"
+            icons_dir.mkdir(parents=True)
+            (icons_dir / "zzz-shot-test.svg").write_text("<svg aria-label='Shot Test'/>", encoding="utf-8")
+            orig_shots = enrich.SCREENSHOTS_DIR
+            try:
+                enrich.SCREENSHOTS_DIR = shots_dir
+                entry_absent = enrich.classify_app("zzz-shot-test", manifest, None)
+                self.assertNotIn("screenshot", entry_absent)
+                enrich.validate_entry_assets("zzz-shot-test", entry_absent, store_dir)
+
+                shots_dir.mkdir(parents=True)
+                (shots_dir / "zzz-shot-test.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+                entry_present = enrich.classify_app("zzz-shot-test", manifest, None)
+                self.assertEqual(entry_present["screenshot"], "/try/store/screenshots/zzz-shot-test.png")
+                enrich.validate_entry_assets("zzz-shot-test", entry_present, store_dir)
+
+                for bad_url in (
+                    "/try/store/screenshots/missing.png",
+                    "/try/store/../secret.png",
+                    "https://evil.example/shot.png",
+                    "/try/store/screenshots/zzz-shot-test.png?v=1",
+                ):
+                    with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_url}"):
+                        enrich.validate_entry_assets("zzz-shot-test", {**entry_absent, "screenshot": bad_url}, store_dir)
+            finally:
+                enrich.SCREENSHOTS_DIR = orig_shots
+
     def test_oracle_catalog_validation_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             icon_dir = Path(tmp) / "cabinet-icons"
@@ -195,26 +242,118 @@ class AppGenresAndIconsTest(unittest.TestCase):
 
             # Valid baseline passes.
             catalog.validate_catalog_metadata(
-                "demo", {"primaryGenre": "arcade", "genres": ["arcade", "action"]}, icon_dir
+                "demo",
+                {
+                    "primaryGenre": "arcade",
+                    "genres": ["arcade", "action"],
+                    "cabinetIcon": "/try/store/cabinet-icons/demo.svg",
+                },
+                icon_dir,
             )
 
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", None, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "arcade", "genres": []}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "action", "genres": ["arcade", "action"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"genres": ["arcade"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "arcade", "genres": ["arcade", "arcade"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "Bad", "genres": ["Bad"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                (icon_dir / "genres" / "puzzle.svg").unlink(missing_ok=True)
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "puzzle", "genres": ["puzzle"]}, icon_dir)
+            for bad_meta in (
+                None,
+                {"primaryGenre": "arcade", "genres": []},
+                {"primaryGenre": "action", "genres": ["arcade", "action"]},
+                {"genres": ["arcade"]},
+                {"primaryGenre": "arcade", "genres": ["arcade", "arcade"]},
+                {"primaryGenre": "Bad", "genres": ["Bad"]},
+                {"primaryGenre": "puzzle", "genres": ["puzzle"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "screenshot": "/try/store/screenshots/demo.png"},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "cabinetIcon": "/try/store/../evil.svg"},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "image": "/try/store/screenshots/missing.png"},
+            ):
+                with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_meta}"):
+                    catalog.validate_catalog_metadata("demo", bad_meta, icon_dir)
             with self.assertRaises(ValueError):
                 catalog.validate_catalog_metadata("missing-icon", {"primaryGenre": "arcade", "genres": ["arcade"]}, icon_dir)
+
+    def test_oracle_all_app_toml_manifests_match_metadata_and_packaged(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        packaged = json.loads(PACKAGED_JSON.read_text(encoding="utf-8"))
+        packaged_by_id = {row["id"]: row for row in packaged}
+        manifest_paths = enrich.iter_manifest_paths()
+        self.assertGreater(len(manifest_paths), 300)
+
+        seen_ids: set[str] = set()
+        for toml_path in manifest_paths:
+            app_id = toml_path.parent.name
+            seen_ids.add(app_id)
+            self.assertIn(app_id, meta, f"{app_id}: missing from app-metadata.json")
+            manifest = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+            app = manifest.get("app", {})
+            primary = app.get("primary_genre")
+            genres = app.get("genres")
+            self.assertIsInstance(primary, str, f"{app_id}: missing app.primary_genre")
+            self.assertRegex(primary, GENRE_SLUG_RE, f"{app_id}: invalid app.primary_genre {primary!r}")
+            self.assertLessEqual(len(primary), enrich.MAX_GENRE_SLUG_LEN, f"{app_id}: app.primary_genre > 32 chars")
+            self.assertIsInstance(genres, list, f"{app_id}: missing app.genres")
+            self.assertGreaterEqual(len(genres), 1, f"{app_id}: app.genres must be non-empty")
+            self.assertLessEqual(len(genres), enrich.MAX_APP_GENRES, f"{app_id}: app.genres > 8 entries")
+            self.assertEqual(len(genres), len(set(genres)), f"{app_id}: duplicate app.genres")
+            for slug in genres:
+                self.assertRegex(slug, GENRE_SLUG_RE, f"{app_id}: invalid app.genres slug {slug!r}")
+                self.assertLessEqual(len(slug), enrich.MAX_GENRE_SLUG_LEN, f"{app_id}: app.genres slug > 32 chars")
+            self.assertEqual(primary, genres[0], f"{app_id}: app.primary_genre != app.genres[0]")
+            self.assertEqual(primary, meta[app_id]["primaryGenre"], f"{app_id}: primary_genre != app-metadata.json")
+            self.assertEqual(genres, meta[app_id]["genres"], f"{app_id}: genres != app-metadata.json")
+            if app_id in packaged_by_id:
+                self.assertEqual(primary, packaged_by_id[app_id]["primaryGenre"], f"{app_id}: primary_genre != packaged.json")
+                self.assertEqual(genres, packaged_by_id[app_id]["genres"], f"{app_id}: genres != packaged.json")
+
+        self.assertEqual(seen_ids, set(meta.keys()), "manifest IDs must match app-metadata.json keys")
+
+    def test_oracle_update_app_toml_genres_preserves_multiline_comments_and_is_idempotent(self) -> None:
+        sample = (
+            "# top comment\n"
+            "[app]\n"
+            'id = "demo"\n'
+            'name = "Demo"\n'
+            'description = """\n'
+            "[program]\n"
+            'not_a_header = \\"""quoted\\"""\n'
+            '"""\n'
+            "note = '''\n"
+            "[other]\n"
+            "'''\n"
+            'primary_genre = "old-genre" # trailing comment\n'
+            "genres = [\n"
+            '  "old-genre",\n'
+            '  "stale",\n'
+            "]\n"
+            "\n"
+            "# comment before program\n"
+            "[program]\n"
+            'kind = "roc-world"\n'
+            'source = "program/"\n'
+        )
+        updated = enrich.update_app_toml_genres(sample, "demo", "arcade", ["arcade", "puzzle"])
+        parsed = tomllib.loads(updated)
+        self.assertEqual(parsed["app"]["primary_genre"], "arcade")
+        self.assertEqual(parsed["app"]["genres"], ["arcade", "puzzle"])
+        self.assertIn("# top comment\n", updated)
+        self.assertIn("# comment before program\n[program]\n", updated)
+        self.assertIn('description = """\n[program]\nnot_a_header = \\"""quoted\\"""\n"""\n', updated)
+        self.assertIn("note = '''\n[other]\n'''\n", updated)
+        self.assertEqual(
+            updated,
+            enrich.update_app_toml_genres(updated, "demo", "arcade", ["arcade", "puzzle"]),
+            "update_app_toml_genres must be idempotent",
+        )
+        # Ensure validate_manifest_genres rejects invalid or mismatched manifests.
+        meta_row = {"primaryGenre": "arcade", "genres": ["arcade", "puzzle"]}
+        enrich.validate_manifest_genres("demo", parsed, meta_row)
+        for bad_app in (
+            {},
+            {"primary_genre": "arcade"},
+            {"genres": ["arcade", "puzzle"]},
+            {"primary_genre": "puzzle", "genres": ["arcade", "puzzle"]},
+            {"primary_genre": "arcade", "genres": ["arcade", "arcade"]},
+            {"primary_genre": "arcade", "genres": ["arcade", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"]},
+            {"primary_genre": "other", "genres": ["other"]},
+        ):
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_app}"):
+                enrich.validate_manifest_genres("demo", {"app": bad_app}, meta_row)
 
     def test_oracle_check_commands_and_strict_args(self) -> None:
         for script in (
@@ -226,6 +365,15 @@ class AppGenresAndIconsTest(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, f"{script} --check failed: {ok.stderr}")
             bad = subprocess.run([sys.executable, str(script), "--bogus"], cwd=REPO_ROOT, capture_output=True, text=True)
             self.assertEqual(bad.returncode, 2, f"{script} should reject unknown flag with exit 2")
+
+        for combo in (["--write", "--sync-manifests"], ["--check", "--sync-manifests"]):
+            bad = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "enrich_app_metadata.py"), *combo],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad.returncode, 2, f"enrich_app_metadata.py {combo} must exit 2")
 
 
 if __name__ == "__main__":

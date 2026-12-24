@@ -165,7 +165,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
   assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
-  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "serve"]);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("bill-split").surface, "semantic");
@@ -606,6 +606,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
     discovery.superDeepLink({ id: "sky-courier", namespace: "id", kind: "app", launch: "/try/haven/" }),
     "/try/super/?goto=sky-courier",
   );
+  assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
   assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");

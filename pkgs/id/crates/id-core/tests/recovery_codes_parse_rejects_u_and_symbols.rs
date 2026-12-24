@@ -12,7 +12,6 @@ fn disallowed_characters_fail_with_one_based_position_only() {
     assert_eq!(err_u, RecoveryCodeError::InvalidCharacter { position: 24 });
     assert!(!err_u.to_string().contains('U'));
 
-    let err_sym = RecoveryCode::parse("01_3456789ABCDEFGHJK")
-        .expect_err("underscore must fail");
+    let err_sym = RecoveryCode::parse("01_3456789ABCDEFGHJK").expect_err("underscore must fail");
     assert_eq!(err_sym, RecoveryCodeError::InvalidCharacter { position: 3 });
 }

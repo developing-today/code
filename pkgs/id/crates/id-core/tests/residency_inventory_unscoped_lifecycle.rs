@@ -24,7 +24,16 @@ impl EvidenceVerifier for RejectingVerifier {
 fn unscoped_world_lifecycle_always_allows() {
     let inv = Inventory::new();
     let v = RejectingVerifier;
-    assert_eq!(admit_world_create(&inv, &Scope::Unscoped, 0, &v), Decision::Allow);
-    assert_eq!(admit_world_open(&inv, &Scope::Unscoped, 0, &v), Decision::Allow);
-    assert_eq!(admit_world_restore(&inv, &Scope::Unscoped, 0, &v), Decision::Allow);
+    assert_eq!(
+        admit_world_create(&inv, &Scope::Unscoped, 0, &v),
+        Decision::Allow
+    );
+    assert_eq!(
+        admit_world_open(&inv, &Scope::Unscoped, 0, &v),
+        Decision::Allow
+    );
+    assert_eq!(
+        admit_world_restore(&inv, &Scope::Unscoped, 0, &v),
+        Decision::Allow
+    );
 }

@@ -34,7 +34,9 @@ fn filter_pattern_variants_parse_format_and_match() {
 
 #[test]
 fn malformed_filter_patterns_are_rejected() {
-    for bad in ["", "/*", "@1", "tint@0", "Tint@1", "fx/*@1", "fx//glow", "tint@abc"] {
+    for bad in [
+        "", "/*", "@1", "tint@0", "Tint@1", "fx/*@1", "fx//glow", "tint@abc",
+    ] {
         let err = bad.parse::<FilterPattern>().unwrap_err();
         assert_eq!(err, PolicyError::InvalidFilterPattern(bad.to_owned()));
         assert!(FilterPattern::try_from(bad.to_owned()).is_err());

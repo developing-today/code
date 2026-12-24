@@ -112,3 +112,32 @@ export function bindTiltNavigation(
     mapper.reset();
   };
 }
+
+/** Shared tilt-vector pipeline (#26204): pointer, gamepad stick and
+ * touch drag all normalize through the same radial dead zone and
+ * sensitivity curve, so identical deflections yield identical
+ * vectors regardless of device. */
+export type TiltVector = { x: number; y: number };
+export const TILT_DEAD_ZONE = 0.15;
+
+export function normalizeTiltVector(x: number, y: number, deadZone = TILT_DEAD_ZONE): TiltVector {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !(deadZone >= 0 && deadZone < 1)) {
+    return { x: 0, y: 0 };
+  }
+  const magnitude = Math.hypot(x, y);
+  if (magnitude <= deadZone) return { x: 0, y: 0 };
+  const scaled = Math.min(1, (magnitude - deadZone) / (1 - deadZone));
+  const curved = scaled * scaled * (3 - 2 * scaled); // smoothstep sensitivity
+  return { x: (x / magnitude) * curved, y: (y / magnitude) * curved };
+}
+
+/** Gamepad left-stick axes are already in [-1, 1]. */
+export function gamepadTiltVector(axisX: number, axisY: number): TiltVector {
+  return normalizeTiltVector(axisX, axisY);
+}
+
+/** Touch/pointer drag: pixel offset over the drag radius that means full tilt. */
+export function dragTiltVector(dxPx: number, dyPx: number, radiusPx: number): TiltVector {
+  if (!(radiusPx > 0) || !Number.isFinite(radiusPx)) return { x: 0, y: 0 };
+  return normalizeTiltVector(dxPx / radiusPx, dyPx / radiusPx);
+}

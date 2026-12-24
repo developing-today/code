@@ -607,6 +607,33 @@ impl PickStats {
     }
 }
 
+/// Add one claim call's outcome to the durable contention
+/// counters (#26841 item 3). Called once per default-pick claim
+/// call — never per lost race — so coordinator_sweep can report
+/// the interval's conflict fraction without the event store
+/// flooding exactly when contention is worst. Telemetry must
+/// never fail a claim: a counter write error is swallowed (the
+/// response still carries race_losses), matching the fail-open
+/// posture of the other claim-path summaries.
+pub(crate) fn record_claim_contention(t: &TursoBackend, claims: i64, losses: u32) {
+    if claims <= 0 && losses == 0 {
+        return;
+    }
+    let _ = t.exec(
+        "INSERT INTO claim_contention_counters \
+         (id, claims, losses, updated_at) VALUES (1, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET \
+           claims = claims + excluded.claims, \
+           losses = losses + excluded.losses, \
+           updated_at = excluded.updated_at",
+        &[
+            Arg::Int(claims.max(0)),
+            Arg::Int(i64::from(losses)),
+            Arg::Text(now_iso()),
+        ],
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_pick_once(
     stats: &mut PickStats,
@@ -1097,6 +1124,9 @@ pub(crate) fn verb_claim_batch(
     match work {
         Ok(rows) => {
             let claimed = rows.len();
+            if !handoff_pick {
+                record_claim_contention(t, claimed as i64, stats.race_losses);
+            }
             let mut env = json!({
                 "rows": rows,
                 "claimed": claimed,
@@ -1116,8 +1146,19 @@ pub(crate) fn verb_claim_batch(
             }
             ok(env)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            // Losses spent before the failure still happened;
+            // claims made before it are already on claimed events
+            // but uncounted here rather than guessed.
+            if !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 
@@ -1636,10 +1677,16 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
             let mut resp = json!({"row": row});
             if picked {
                 stats.annotate(&mut resp);
+                if !handoff_pick {
+                    record_claim_contention(t, 1, stats.race_losses);
+                }
             }
             ok(resp)
         }
         Ok(None) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
             // #3418 (#4712): surface the budget-skip summary on an
             // empty default pick so impossible-fit work escalates
             // instead of skipping silently forever. By-id and
@@ -1674,8 +1721,16 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
             }
             ok(resp)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 

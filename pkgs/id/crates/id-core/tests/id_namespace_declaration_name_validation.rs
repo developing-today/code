@@ -22,7 +22,9 @@ fn valid_namespace_names_are_lowercased() {
 
 #[test]
 fn invalid_namespace_names_are_rejected_with_bad_name() {
-    for bad in ["", "1docs", "-docs", "my_docs", "docs.v1", "docs/sub", "café"] {
+    for bad in [
+        "", "1docs", "-docs", "my_docs", "docs.v1", "docs/sub", "café",
+    ] {
         let err = NamespaceDeclaration::new(
             bad,
             CoreType::Hash,

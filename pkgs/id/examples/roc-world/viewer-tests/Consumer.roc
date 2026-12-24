@@ -2,6 +2,11 @@ import world.Viewer
 
 Consumer := {}.{}
 
+# ABI reference: verifies `../Viewer.roc` against `../ABI.md` (`Viewer
+# projection contract (pre-v2)`): distinct `Seat`, `Role` (case-sensitive),
+# `Spectator`, and `PublicArchive` variants; projection-only (not host
+# auth); ABI v1 has no viewer-scoped projection exports.
+
 # Model-based property: exhaustive pair matrix over boundary representatives.
 # The independent oracle uses fixture IDs, not Viewer equality or inspection.
 # Duplicate identities ensure equality is about values, not list positions.

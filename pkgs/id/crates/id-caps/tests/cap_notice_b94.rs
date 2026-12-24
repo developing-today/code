@@ -55,8 +55,8 @@ fn empty_diff_with_fetch_sources_produces_disclosure_without_prompt() {
 #[test]
 fn honesty_line_appears_only_for_grant_on_use_policy() {
     assert_eq!(honesty_line_for_policy("upfront"), None);
-    let line = honesty_line_for_policy("grant_on_use")
-        .or_else(|| honesty_line_for_policy("grant-on-use"));
+    let line =
+        honesty_line_for_policy("grant_on_use").or_else(|| honesty_line_for_policy("grant-on-use"));
     if let Some(text) = line {
         assert_eq!(text, GRANT_ON_USE_HONESTY_LINE);
     }

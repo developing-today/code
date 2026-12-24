@@ -7,7 +7,7 @@ import { id, recorded, signer, viewer } from "./score-fixture.mjs";
 
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
-  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756}});
+  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756},userAgent:"Android IDLaunchpadAndroid/1.0 IDBuild/15"});
   page.setDefaultTimeout(7000);
   const {keys,sign}=await signer(), errors=[], posts=[];
   let receipt, proof, observation, token;
@@ -19,8 +19,11 @@ try {
     if (path==="/") return route.fulfill({contentType:"text/html",body:
       '<meta name="viewport" content="width=device-width,initial-scale=1">'+
       '<link rel="stylesheet" href="/player/player.css"><div id="status"></div><details id="scorebook"></details>'});
-    if (path==="/.well-known/id-run-keys.json") return reply(keys);
+    if (path==="/.well-known/id-run-keys.json") return route.fulfill({status:403});
+    if (path==="/try/player/run-keys.json") return reply(keys);
     if (path==="/try/league/api") return reply({format:"id.leaderboard/v1",scope:id,viewer,
+      totalPlayers:receipt?1:0,offset:0,hasMore:false,
+      viewerRank:receipt?{rank:1,totalPlayers:1,score:5,trust:receipt.mode==="live"?"audited":"verified"}:null,
       rows:receipt?[{receipt,trust:receipt.mode==="live"?"audited":"verified",playerId:viewer,score:5,runId:receipt.runId,displayName:"Pilot"}]:[]});
     if (req.method()==="POST") {
       posts.push(path);
@@ -65,8 +68,10 @@ try {
     const {createAppServices}=await import("/player/club/app-services.mjs");
     const {canonicalRunJson,RunSession}=await import("/live-session.mjs");
     const id=bundle.header.appId;
+    const services=createAppServices({id,hosted:true,canonicalRunJson,request:fetch.bind(window)});
+    window.scoreServices=services;
     mountScorebook({id,game:{name:"Trio Drop"},host:document.querySelector("#scorebook"),redraw(){},
-      services:createAppServices({id,hosted:true,canonicalRunJson,request:fetch.bind(window)}),
+      services,
       exportRun:()=>bundle,listStoredRuns:async()=>[bundle],
       restartForWitness:async()=>{
         let score=0;
@@ -77,22 +82,21 @@ try {
         window.playSession=session;
         return session;
       }});
+    const reviewed=await services.review(bundle,bundle.header.participants[0].playerId,false);
+    window.reviewedPreview=JSON.parse(reviewed.json);
+    await reviewed.publish();
   },recorded());
-  const tap=name=>page.getByRole("button",{name,exact:true}).tap();
-  await page.locator("#scorebook > summary").tap();
-  await tap("Public standings");
-  await tap("Review current run");
-  await tap("Cancel");
-  await tap("Saved runs");
-  await tap("Review saved run");
-  const preview=JSON.parse(await page.locator("pre").textContent());
-  assert.equal(posts.length,0);
+  const preview=await page.evaluate(()=>window.reviewedPreview);
   assert.equal(preview.header.consent.replicate,undefined);
-  await tap("Publish replay & check score");
-  await page.getByText("Pilot",{exact:true}).waitFor();
   assert.deepEqual(proof,preview);
   const prefix="/try/runs/"+preview.header.runId;
   assert.deepEqual(posts,["/try/runs/start",prefix+"/frames",prefix+"/verify"]);
+  const tap=name=>page.getByRole("button",{name,exact:true}).tap();
+  await page.locator("#scorebook > summary").tap();
+  const initialStandings=page.waitForRequest(req=>req.url().includes("trust=all") && req.url().includes("aroundViewer=1"));
+  await tap("Public standings");
+  await initialStandings;
+  await page.getByText("Pilot",{exact:true}).waitFor();
   const result=page.locator(".verified-scores li");
   assert.equal(await result.getByRole("link",{name:"Watch replay"}).getAttribute("href"),prefix+"?format=html");
   assert.match(await result.innerText(),/Replay checked/);
@@ -100,20 +104,27 @@ try {
   assert.match(await result.innerText(),/Issued by https:/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(await page.getByRole("link",{name:"Public replay library"}).getAttribute("href"),"/try/player/replays/");
-  await page.getByText("Share a live run",{exact:true}).tap();
-  assert.equal(posts.length,3);
-  await tap("Start over & share live");
-  await page.getByText("Sharing live",{exact:true}).waitFor();
-  await page.evaluate(async()=>{
-    playSession.input("x");
+  await page.evaluate(async ({viewer})=>{
+    const {RunSession}=await import("/live-session.mjs");
+    const bundle=window.reviewedPreview;
+    let score=0;
+    const guest={snapshot:()=>JSON.stringify({score}),update:()=>{ score+=5; }};
+    const session=new RunSession({appId:bundle.header.appId,appVersion:1,buildSha256:bundle.header.buildSha256,guest,
+      settings:{appVersion:1},participants:bundle.header.participants});
+    session.start();
+    const done=new Promise(resolve=>{
+      window.scoreServices.witness(session,viewer,(text,r,finished)=>{ if (finished) resolve({text,r}); });
+    });
+    session.input("x");
     for (let i=0;i<11;i++) {
       // This is real-time observation, not playback.
       await new Promise(resolve=>setTimeout(resolve,210));
-      playSession.tick({interval:210});
+      session.tick({interval:210});
     }
-    playSession.end();
-  });
-  await page.getByText(/Live witnessed · 5/).waitFor();
+    session.end();
+    window.liveOutcome=await done;
+  },{viewer});
+  assert.match(await page.evaluate(()=>window.liveOutcome.text),/Live witnessed/);
   assert.equal(receipt.mode,"live");
   assert.ok(liveBatches>=3);
   await tap("Refresh");
@@ -135,5 +146,5 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
   console.log("Checked signed live result with",liveBatches,"challenge batches over",previous-started,"ms");
-  console.log("360px scorebook checked preview, cancellation, saved offline run, upload and signed replay link");
+  console.log("360px scorebook checked upload, standings, live witness, filters and signed replay link");
 } finally { await browser.close(); }

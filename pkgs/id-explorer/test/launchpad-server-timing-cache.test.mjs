@@ -75,7 +75,7 @@ function makeFakeEnv(overrides = {}) {
           { schema: "id.leaderboard/v1", items: [] },
           {
             status: 200,
-            headers: { "server-timing": "upstream;dur=4.50" },
+            headers: { "server-timing": "upstream;dur=4.50", "cache-control": "private, no-store" },
           },
         );
       },
@@ -242,7 +242,7 @@ test("oracle: withPublicEdgeCache refuses to store Set-Cookie, Vary: Cookie/Auth
   });
 });
 
-test("oracle: dynamic routes (/try/runs, /try/league/api, /try/super/, /try/player/) never touch cache and preserve existing Server-Timing", async () => {
+test("oracle: dynamic routes never touch cache; catalog routes report a separate round-trip timing", async () => {
   const mod = await loadPublicWorker();
   const worker = mod.default;
   const cache = createFakeCache();
@@ -266,6 +266,7 @@ test("oracle: dynamic routes (/try/runs, /try/league/api, /try/super/, /try/play
       const cases = [
         ["/try/runs?limit=1", null],
         ["/try/league/api?scope=midway", /upstream;dur=4\.50/],
+        ["/try/store/api", /upstream;dur=4\.50/],
         ["/try/super/", /assets;dur=2\.10/],
         ["/try/player/", /assets;dur=2\.10/],
       ];
@@ -275,6 +276,14 @@ test("oracle: dynamic routes (/try/runs, /try/league/api, /try/super/, /try/play
         assert.equal(res.headers.get("x-id-edge-cache"), null, `${pathAndQuery} must not emit x-id-edge-cache`);
         const st = res.headers.get("server-timing") ?? "";
         assert.match(st, SERVER_TIMING_COMPUTE_RE, `${pathAndQuery} must include compute;dur=...`);
+        const catalog = pathAndQuery.startsWith("/try/league/api") || pathAndQuery === "/try/store/api";
+        const timings = st.split(",").map((entry) => entry.trim());
+        const catalogEntries = timings.filter((entry) => entry.startsWith("catalog;"));
+        assert.equal(catalogEntries.length, catalog ? 1 : 0, `${pathAndQuery} catalog timing count`);
+        if (catalog) {
+          assert.match(catalogEntries[0], /^catalog;dur=\d+\.\d{2}$/);
+          assert.equal(res.headers.get("cache-control"), "private, no-store");
+        }
         if (expectedExisting) {
           assert.match(st, expectedExisting, `${pathAndQuery} must preserve existing Server-Timing token`);
         }
@@ -289,6 +298,29 @@ test("oracle: dynamic routes (/try/runs, /try/league/api, /try/super/, /try/play
     } else {
       delete globalThis.HTMLRewriter;
     }
+  }
+});
+
+test("oracle: catalog timing preserves immutable redirects and null-body responses", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  for (const original of [
+    Response.redirect("https://launchpad.test/try/store/", 302),
+    new Response(null, { status: 304, headers: { "cache-control": "private, no-store", "server-timing": "upstream;dur=4.50" } }),
+  ]) {
+    const env = makeFakeEnv({
+      STORE: { idFromName: (name) => name, get: () => ({ fetch: async () => original }) },
+    });
+    const response = await worker.fetch(new Request("https://launchpad.test/try/store/api"), env);
+    assert.equal(response.status, original.status);
+    assert.equal(response.body, null);
+    assert.equal(response.headers.get("location"), original.headers.get("location"));
+    assert.equal(response.headers.get("cache-control"), original.headers.get("cache-control"));
+    assert.equal(response.headers.get("x-id-edge-cache"), null);
+    const timing = response.headers.get("server-timing") ?? "";
+    assert.match(timing, SERVER_TIMING_COMPUTE_RE);
+    assert.match(timing, /(?:^|,\s*)catalog;dur=\d+\.\d{2}(?:,|$)/);
+    if (original.status === 304) assert.match(timing, /upstream;dur=4\.50/);
   }
 });
 

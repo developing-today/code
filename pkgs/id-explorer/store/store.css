@@ -28,11 +28,16 @@ dd {
 header {
   border-bottom: 1px solid var(--id-border, #233043);
   background: var(--id-panel, #0f1724);
+  padding-top: env(safe-area-inset-top);
 }
 header .bar,
 main {
   width: min(1230px, 94%);
   margin: auto;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+main {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 .bar,
 .rail,
@@ -449,7 +454,8 @@ dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   width: min(94%, 760px);
-  padding: clamp(16px, 3vw, 30px);
+  padding: max(clamp(16px, 3vw, 30px), env(safe-area-inset-top)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-right))
+    max(clamp(16px, 3vw, 30px), env(safe-area-inset-bottom)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-left));
   overflow-wrap: anywhere;
 }
 .actions.account-choices {
@@ -472,6 +478,9 @@ dialog {
   font-weight: 600;
   text-decoration: none;
 }
+#android-open[hidden] {
+  display: none;
+}
 #android-google {
   padding: 4px;
   color: var(--id-accent, #9aeacf);
@@ -489,6 +498,10 @@ dialog {
   user-select: all;
 }
 #android-pin {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  text-align: center;
   font:
     600 calc(1.25rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace),
     monospace;
@@ -514,14 +527,17 @@ dialog::backdrop {
 }
 #form > #google:not(:empty) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   justify-items: start;
   margin-block: 1rem;
   overflow-wrap: anywhere;
 }
-#google > div,
-#google iframe {
-  max-width: 100%;
+/* GIS adds transparent gutters outside its button. Shrinking its iframe
+   to the wrapper width cuts off the right edge of the control. */
+#form > #google > div {
+  justify-self: stretch;
+  min-width: 0;
 }
 #google > [role="status"],
 #form-error {
@@ -1648,4 +1664,305 @@ dialog::backdrop {
 .collections-status {
   color: var(--accent);
   min-height: 1.2em;
+}
+
+header .bar {
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+.discover-controls,
+.shelf-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.discover-controls {
+  margin: 14px 0;
+}
+.discover-controls > * {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 0.875rem;
+}
+#theme-prefs {
+  color: var(--accent);
+}
+.shelf-heading .because-title {
+  color: var(--ink);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+#all-races {
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+}
+.because-shelf {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 12px;
+}
+.because-card > span {
+  min-width: 0;
+}
+@media (max-width: 740px) {
+  .because-card {
+    flex-basis: min(190px, 59vw);
+    grid-template-columns: 38px minmax(0, 1fr);
+    padding: 8px;
+  }
+  .because-card .art {
+    width: 38px;
+    height: 38px;
+  }
+  .discover-controls > * {
+    max-width: calc(50% - 3px);
+    font-size: 0.8125rem;
+    padding-inline: 6px;
+  }
+}
+
+/* Public home. Keep the library and conversations one tap away. */
+.public-store header .bar {
+  flex-wrap: nowrap;
+  min-height: 3.5rem;
+  padding-block: 4px;
+  gap: 6px;
+}
+.public-store header .bar button,
+.quick-links > * {
+  min-height: 44px;
+  font-size: 0.875rem;
+  padding: 6px 10px;
+}
+.public-store #store-menu {
+  min-width: 44px;
+  font-size: 1.1rem;
+}
+.quick-links {
+  width: min(1230px, 94%);
+  margin: auto;
+  display: flex;
+  justify-content: stretch;
+  gap: 4px;
+}
+.quick-links > * {
+  flex: 1 1 auto;
+  text-decoration: none;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  font-weight: 650;
+  border-radius: 9px;
+}
+.quick-links > :is(:focus-visible, :hover) {
+  background: var(--id-raised, #243349);
+}
+.public-store .tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin: 10px 0 18px;
+}
+.public-store .tools nav {
+  grid-column: 1 / -1;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.public-store .tools nav button {
+  min-width: 0;
+  padding: 6px 1px;
+  font-size: clamp(0.76rem, 3.45vw, 0.95rem);
+}
+.public-store .tools #search {
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  height: 44px;
+}
+.store-filters {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.store-filters summary {
+  cursor: pointer;
+  line-height: 42px;
+  text-align: center;
+  padding: 0 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--accent);
+}
+.store-filters[open] {
+  grid-column: 1 / -1;
+}
+.store-filters[open] summary {
+  margin-bottom: 8px;
+}
+.public-store .store-filters select {
+  min-width: 0;
+  width: 49%;
+  max-width: 49%;
+  padding-inline: 6px;
+  font-size: 0.875rem;
+}
+.public-store .store-filters .mood-chips {
+  margin: 10px 0;
+}
+.public-store .because-shelf {
+  margin-block: 14px;
+}
+.public-store .because-card {
+  min-height: 72px;
+  background: linear-gradient(120deg, var(--panel), var(--id-raised, #1d2d42));
+}
+.public-store .because-card:hover {
+  border-color: var(--accent);
+}
+.public-store .because-card small {
+  text-transform: capitalize;
+  font-size: 0.78rem;
+}
+.store-settings {
+  margin: 18px auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 42rem;
+}
+.store-settings :is(h2, #active-profile, #id-save-status, .graph-links) {
+  grid-column: 1 / -1;
+}
+.store-settings .graph-links {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.store-settings .graph-links strong {
+  display: none;
+}
+.store-settings .graph-links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.store-settings button,
+.store-settings a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.store-sheet[open] {
+  width: min(94vw, 32rem);
+  padding: 18px;
+  max-height: 93dvh;
+}
+.store-sheet > button {
+  float: right;
+}
+.store-sheet h2 {
+  font-size: 1.2rem;
+}
+.store-sheet .store-settings {
+  clear: both;
+}
+.public-store #form .id-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.public-store #form .id-check input {
+  width: 20px;
+  min-height: 20px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.public-store #form .account-details {
+  margin: 12px 0;
+}
+.public-store #form .account-details summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.public-store #form code {
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#player.immersive[open] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow: hidden;
+}
+#player.immersive .bar {
+  position: absolute;
+  left: env(safe-area-inset-left);
+  top: 45%;
+  min-height: 0;
+  padding: 0;
+  z-index: 1;
+}
+#player.immersive #playing {
+  display: none;
+}
+#player.immersive #stop {
+  min-height: 46px;
+  min-width: 44px;
+  width: 44px;
+  font-size: 0;
+  border-radius: 0 12px 12px 0;
+  padding: 0;
+  opacity: 0.7;
+}
+#player.immersive #stop::before {
+  content: "×";
+  font-size: 1.25rem;
+}
+#player.immersive #stop:is(:focus-visible, :hover) {
+  opacity: 1;
+}
+header button,
+.bar > a,
+#form button,
+#close {
+  min-height: 44px;
+  min-width: 44px;
+}
+.match-badge {
+  display: inline-block;
+  font:
+    700 calc(1.5rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace),
+    monospace;
+  letter-spacing: 0.16em;
+  padding: 0.45rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: var(--id-raised, #17283d);
+}
+.link-meta-badge {
+  display: inline-block;
+  font-size: 0.8rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  margin-inline-start: 0.4rem;
 }

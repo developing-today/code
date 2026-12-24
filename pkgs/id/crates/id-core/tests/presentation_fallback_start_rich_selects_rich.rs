@@ -29,12 +29,20 @@ fn full_plan() -> FallbackPlan {
     FallbackPlan {
         rich: Some(asset_candidate(
             "hero@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &["fx/sparkle@1"],
         )),
         static_substitute: Some(asset_candidate(
             "hero-static@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &[],
         )),
         tileset: Some(asset_candidate(
@@ -59,7 +67,9 @@ fn resolve_from_rich_selects_rich_with_no_dropped_semantics() {
     .collect();
     let filters = vec![parse_filter("fx/sparkle@1")];
 
-    let resolved = plan.resolve(Rung::Rich, &tags, &filters).expect("resolve rich");
+    let resolved = plan
+        .resolve(Rung::Rich, &tags, &filters)
+        .expect("resolve rich");
     assert_eq!(resolved.rung, Rung::Rich);
     assert_eq!(resolved.art, RenderedArt::Asset(parse_asset("hero@1")));
     assert!(resolved.dropped_tags.is_empty());

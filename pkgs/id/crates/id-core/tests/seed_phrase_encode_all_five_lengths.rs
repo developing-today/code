@@ -7,7 +7,8 @@ use id_core::seed_phrase::{decode, encode};
 
 #[test]
 fn all_five_bip39_lengths_round_trip_with_expected_word_counts() {
-    for (byte_len, expected_words) in [(16_usize, 12_usize), (20, 15), (24, 18), (28, 21), (32, 24)] {
+    for (byte_len, expected_words) in [(16_usize, 12_usize), (20, 15), (24, 18), (28, 21), (32, 24)]
+    {
         let entropy: Vec<u8> = (0..byte_len).map(|i| (i as u8).wrapping_mul(7)).collect();
         let phrase = encode(&entropy).expect("encode entropy");
         assert_eq!(phrase.split_whitespace().count(), expected_words);

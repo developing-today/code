@@ -3,6 +3,8 @@ id = "tower-defense-grid"
 name = "Tower Defense"
 version = "0.1.0"
 description = "Build and raise towers on an 11 by 7 grid to hold six escalating waves of walkers. Every tower reroutes the walkers along the new shortest path, and a build that would wall off the exit is refused."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

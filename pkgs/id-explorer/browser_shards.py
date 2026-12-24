@@ -7,16 +7,18 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent / "id"
 WEB = ROOT / "examples/roc-web-wasm"
-# Spread large compiles across workers. New apps join the regular rotation.
+# Observed compile times on main run 51274992831 (#27967). The first
+# two apps alone cost more than a typical whole shard. Start them in the
+# first matrix wave and distribute regular work across the other six.
 HEAVY = (
     "abyss-ledger",
-    "core-arena",
-    "deck-delver",
-    "echo-spire",
     "guildhall-frontier",
+    "dragon-inn-door",
     "horde-vanguard",
-    "sand-factory",
+    "bastion-turn",
     "street-brawler",
+    "holdem",
+    "patience",
 )
 
 
@@ -28,14 +30,16 @@ def groups(root):
     )
     if not names:
         raise ValueError("empty browser catalog")
-    parts = [[] for _ in HEAVY]
-    ordinary = 0
-    for name in names:
-        if name in HEAVY:
-            parts[HEAVY.index(name)].append(name)
-        else:
-            parts[ordinary % len(parts)].append(name)
-            ordinary += 1
+    parts = [[name] if name in names else [] for name in HEAVY]
+    # If an anchor disappears, fill its slot before rotating other apps.
+    # Otherwise an empty shard would break the fixed artifact matrix.
+    empty = [i for i, group in enumerate(parts) if not group]
+    regular = [i for i, group in enumerate(parts) if i >= 2 or not group]
+    ordinary = [name for name in names if name not in HEAVY]
+    for slot, name in zip(empty, ordinary):
+        parts[slot].append(name)
+    for index, name in enumerate(ordinary[len(empty) :]):
+        parts[regular[index % len(regular)]].append(name)
     return parts
 
 

@@ -11,7 +11,8 @@ fn recovery_set_cbor_round_trips_and_enforces_identity_key() {
     let key = SigningKey::from_bytes(&[7u8; 32]);
     let other = SigningKey::from_bytes(&[8u8; 32]);
     let id = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 1; RECOVERY_SEED_LEN]);
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 1; RECOVERY_SEED_LEN]);
     let day = AdvisoryDay::from_published(SECONDS_PER_DAY * 20_000).unwrap();
 
     let set = RecoverySet::genesis(id, &codes, day);

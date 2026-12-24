@@ -10,7 +10,8 @@ use id_core::setup_statement::{
 fn genesis_artefacts_verify_for_every_custody_variant() {
     let key = SigningKey::from_bytes(&[21u8; 32]);
     let id = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 20; RECOVERY_SEED_LEN]);
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 20; RECOVERY_SEED_LEN]);
     let day = AdvisoryDay::from_published(SECONDS_PER_DAY * 20_002).unwrap();
 
     for variant in [

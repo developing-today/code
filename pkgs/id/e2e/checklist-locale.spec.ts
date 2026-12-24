@@ -51,7 +51,9 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (server?.listening) {
     server.closeAllConnections?.();
-    await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+    await new Promise<void>((resolveClose, reject) =>
+      server.close((error) => (error ? reject(error) : resolveClose())),
+    );
   }
 });
 
@@ -68,9 +70,11 @@ type ChecklistRecords = {
 
 async function records(page: import("@playwright/test").Page, sessionId: string) {
   return page.evaluate((id) => {
-    const result = (window as Window & {
-      checklistRecords: (sessionId: string) => ChecklistRecords;
-    }).checklistRecords(id);
+    const result = (
+      window as Window & {
+        checklistRecords: (sessionId: string) => ChecklistRecords;
+      }
+    ).checklistRecords(id);
     return {
       app_id: result.app_id,
       app_release: result.app_release,
@@ -85,19 +89,28 @@ async function records(page: import("@playwright/test").Page, sessionId: string)
 }
 
 async function send(page: import("@playwright/test").Page, sessionId: string, command: string) {
-  await page.evaluate(([id, cmd]) => {
-    (window as Window & {
-      checklistSend: (sessionId: string, command: string) => void;
-    }).checklistSend(id, cmd);
-  }, [sessionId, command] as const);
+  await page.evaluate(
+    ([id, cmd]) => {
+      (
+        window as Window & {
+          checklistSend: (sessionId: string, command: string) => void;
+        }
+      ).checklistSend(id, cmd);
+    },
+    [sessionId, command] as const,
+  );
 }
 
 async function expectWasmReady(page: import("@playwright/test").Page) {
   const host = page.locator("roc-wasm-app");
-  await expect.poll(() => host.evaluate((element: HTMLElement & { sessionState: string }) => ({
-    state: element.sessionState,
-    shadowText: element.shadowRoot?.textContent?.trim() ?? "",
-  }))).toMatchObject({ state: "ready" });
+  await expect
+    .poll(() =>
+      host.evaluate((element: HTMLElement & { sessionState: string }) => ({
+        state: element.sessionState,
+        shadowText: element.shadowRoot?.textContent?.trim() ?? "",
+      })),
+    )
+    .toMatchObject({ state: "ready" });
 }
 
 async function expectChecklistReady(page: import("@playwright/test").Page) {
@@ -115,8 +128,16 @@ test("Checklist browser switches the packaged guest locale and preserves identit
   await expect(page.getByText("No items yet")).toBeVisible();
   await expect(page.getByText("Locale: en-US · base catalog · checklist 0.1.0 · fluent/1")).toBeVisible();
   const baseline = await records(page, "checklist-primary");
-  expect(baseline).toMatchObject({ app_id: "checklist", app_release: "0.1.0", locale: "en-US", locale_source: "base", items: 0 });
-  console.log(`app=${baseline.app_id} release=${baseline.app_release} locale=${baseline.locale} source=${baseline.locale_source}`);
+  expect(baseline).toMatchObject({
+    app_id: "checklist",
+    app_release: "0.1.0",
+    locale: "en-US",
+    locale_source: "base",
+    items: 0,
+  });
+  console.log(
+    `app=${baseline.app_id} release=${baseline.app_release} locale=${baseline.locale} source=${baseline.locale_source}`,
+  );
 
   await page.getByRole("textbox", { name: "New task" }).fill("Morning plan");
   await page.getByRole("textbox", { name: "Task id" }).fill("task-1");
@@ -132,13 +153,19 @@ test("Checklist browser switches the packaged guest locale and preserves identit
   await page.getByRole("button", { name: "Arabic overlay (example)" }).click();
   await expect(page.getByRole("heading", { name: "قائمة التحقق: todo" })).toBeVisible();
   await expect(page.getByRole("table")).toContainText("عنصران");
-  await expect(page.getByText("Locale: ar · overlay checklist-ar-example-v1 by example:checklist-translations · checklist 0.1.0 · fluent/1")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Locale: ar · overlay checklist-ar-example-v1 by example:checklist-translations · checklist 0.1.0 · fluent/1",
+    ),
+  ).toBeVisible();
   const arabic = await records(page, "checklist-primary");
   expect(arabic).toMatchObject({ app_release: "0.1.0", locale: "ar", locale_source: "overlay", ops: 2, items: 2 });
   expect(arabic.last_msg).toBe(
     "LOCALE ar app=checklist release=0.1.0 source=overlay overlay=checklist-ar-example-v1 publisher=example:checklist-translations",
   );
-  console.log(`app=${arabic.app_id} release=${arabic.app_release} locale=${arabic.locale} source=${arabic.locale_source}`);
+  console.log(
+    `app=${arabic.app_id} release=${arabic.app_release} locale=${arabic.locale} source=${arabic.locale_source}`,
+  );
 
   // Ticking and editing under the translation keep item and event identity:
   // same ids, same op count growth as the English baseline would produce.
@@ -149,11 +176,13 @@ test("Checklist browser switches the packaged guest locale and preserves identit
   const edit = page.getByRole("textbox", { name: "Edit task" });
   await edit.fill("Afternoon plan, revised");
   await page.getByRole("button", { name: "Save edit" }).click();
-  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({
-    ops: 4,
-    items: 2,
-    last_msg: "EDITED task-2 superseded=1",
-  });
+  await expect
+    .poll(async () => records(page, "checklist-primary"))
+    .toMatchObject({
+      ops: 4,
+      items: 2,
+      last_msg: "EDITED task-2 superseded=1",
+    });
   const afterEdit = await records(page, "checklist-primary");
   expect(afterEdit.tasks).toEqual([
     { id: "task-1", text: "Morning plan", done: true },
@@ -169,12 +198,16 @@ test("Checklist browser switches the packaged guest locale and preserves identit
 
   // Protected command text is not translated by the overlay.
   await send(page, "checklist-primary", "help");
-  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({
-    last_msg: expect.stringContaining("COMMANDS: as <writer> | list <name>"),
-  });
+  await expect
+    .poll(async () => records(page, "checklist-primary"))
+    .toMatchObject({
+      last_msg: expect.stringContaining("COMMANDS: as <writer> | list <name>"),
+    });
 
   // Switching back to the English baseline restores the base catalog.
   await page.getByRole("button", { name: "English" }).click();
   await expect(page.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
-  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({ locale: "en-US", locale_source: "base" });
+  await expect
+    .poll(async () => records(page, "checklist-primary"))
+    .toMatchObject({ locale: "en-US", locale_source: "base" });
 });

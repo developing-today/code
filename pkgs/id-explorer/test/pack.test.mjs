@@ -89,7 +89,7 @@ test("noncanonical headers and a bit flip at each byte position are rejected", (
 
 test("unresolved links, conflicts and invalid inputs cannot be hidden by merging", () => {
   for (const patch of [
-    { size: false }, { size: -1 }, { size: 2 ** 30 + 1 }, { extra: true },
+    { size: false }, { size: -1 }, { size: 2 ** 53 }, { size: 1.5 }, { extra: true },
     { label: "\udfff" }, { label: "\u001c" }, { label: "🌿".repeat(257) },
     { sources: ["🌿", "\ue000"] }, { sources: ["a", "a"] }, { hash: hash.toUpperCase() },
   ]) assert.throws(() => descriptor({ ...file, ...patch }));
@@ -105,6 +105,11 @@ test("unresolved links, conflicts and invalid inputs cannot be hidden by merging
 test("browser limits count the header, deduplicate IDs and allow large references", () => {
   const large = state([{ ...file, size: 1 << 30 }]);
   assert.deepEqual(unpack(pack(large)), large);
+  // References may describe files past 1 GiB, up to the shared safe-integer limit.
+  for (const size of [2 ** 30 + 1, 5 * 2 ** 30, Number.MAX_SAFE_INTEGER]) {
+    const huge = state([{ ...file, size }]);
+    assert.deepEqual(unpack(pack(huge)), huge);
+  }
   assert.throws(() => pack(large, true), /16 MiB/);
   assert.throws(() => unpack(new Uint8Array(MAX_PACK + 1)), /16 MiB/);
   const atLimit = state(Array.from({ length: 1000 }, (_, i) => ({ ...file, label: String(i) })));

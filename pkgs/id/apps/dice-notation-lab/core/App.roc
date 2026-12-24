@@ -1,0 +1,517 @@
+import kit.Commands
+import kit.Panel
+import lib.RocList
+import lib.RocText
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+panel : Model -> Panel.Data
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.text(panel(model))
+
+records : Model -> Str
+records = |model| Panel.records(panel(model))
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: "Dice notation is NdS, then khK, klK, dhK or dlK to keep or drop dice, then +M or -M. ${help}" }
+    Reset => init(model.seed)
+    Example => example(model)
+    Submit(words) => apply(model, words)
+}
+
+## One dice expression: `count` dice with `sides` faces, keeping the `keep`
+## highest (or lowest, when `low`), then adding or subtracting `modifier`.
+Dice : { count : U64, sides : U64, low : Bool, keep : U64, minus : Bool, modifier : U64 }
+
+## `label` is the notation as entered. Rolls come from a seeded
+## Park-Miller generator: `rng` restarts from `seed` whenever the seed or
+## the dice change, so the rolls depend only on the seed, the dice and
+## `rolls`, the number made since then.
+Model : { picked : Bool, dice : Dice, label : Str, seed : U64, rng : U64, rolls : U64, last : List(U64), message : Str, ok : Bool }
+
+title = "Dice Notation & Probability Lab"
+app_id = "dice-notation-lab"
+help = "Try 4d6kh3, 2d20+5, 3d6, then roll or roll 10. Enter seed 42 to restart the rolls from a new seed."
+
+## Exact tables need every outcome counted in a U64, so the dice may have
+## at most 10^15 outcomes (8d100 is too many; 20d5 and 7d100 fit).
+max_outcomes : U64
+max_outcomes = 1000000000000000
+
+max_rolls : U64
+max_rolls = 1000000
+
+## Tables longer than this show only the summary lines.
+max_rows : U64
+max_rows = 40
+
+no_dice : Dice
+no_dice = { count: 0, sides: 0, low: Bool.False, keep: 0, minus: Bool.False, modifier: 0 }
+
+start_rng : U64 -> U64
+start_rng = |seed| seed % 2147483646 + 1
+
+init : U64 -> Model
+init = |seed| {
+    picked: Bool.False,
+    dice: no_dice,
+    label: "",
+    seed,
+    rng: start_rng(seed),
+    rolls: 0,
+    last: [],
+    message: help,
+    ok: Bool.True,
+}
+
+example : Model -> Model
+example = |model| apply(model, ["dice", "4d6kh3"])
+
+## Every accepted command leaves a message that depends only on the state,
+## so a restored snapshot reads exactly like the session that made it.
+settle : Model -> Model
+settle = |model| {
+    message = if !model.picked {
+        help
+    } else if model.rolls == 0 {
+        "Percentages are rounded to two places. Enter roll to roll these dice."
+    } else {
+        "Rolls are seeded: the same seed and dice give the same rolls."
+    }
+    { ..model, ok: Bool.True, message }
+}
+
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    command = Commands.arg(words, 0)
+    count = List.len(words)
+    if command == "dice" and count == 2 {
+        choose_dice(model, Commands.arg(words, 1))
+    } else if command == "roll" and count == 1 {
+        roll_times(model, 1)
+    } else if command == "roll" and count == 2 {
+        times = digits(Str.to_utf8(Commands.arg(words, 1)), 7)
+        if times.ok {
+            roll_times(model, times.value)
+        } else {
+            chosen = choose_dice(model, Commands.arg(words, 1))
+            if chosen.ok { roll_times(chosen, 1) } else { chosen }
+        }
+    } else if command == "seed" and count == 2 {
+        seed = digits(Str.to_utf8(Commands.arg(words, 1)), 19)
+        if seed.ok {
+            settle({ ..model, seed: seed.value, rng: start_rng(seed.value), rolls: 0, last: [] })
+        } else {
+            Commands.fail(model, "Enter a seed as a whole number of at most 19 digits.")
+        }
+    } else if count == 1 and parse_dice(command).ok {
+        choose_dice(model, command)
+    } else {
+        Commands.fail(model, help)
+    }
+}
+
+choose_dice : Model, Str -> Model
+choose_dice = |model, text| {
+    parsed = parse_dice(text)
+    if parsed.ok {
+        next = { ..model, picked: Bool.True, dice: parsed.dice, label: text, rng: start_rng(model.seed), rolls: 0, last: [] }
+        settle(next)
+    } else {
+        Commands.fail(model, parsed.why)
+    }
+}
+
+roll_times : Model, U64 -> Model
+roll_times = |model, times| {
+    if !model.picked {
+        Commands.fail(model, "Enter dice first, like 4d6kh3.")
+    } else if times == 0 {
+        Commands.fail(model, "Roll at least once.")
+    } else if model.rolls + times > max_rolls {
+        Commands.fail(model, "Make at most 1000000 rolls per seed. Enter seed to restart.")
+    } else {
+        rolled = List.fold(List.repeat(0, times), { rng: model.rng, last: model.last }, |acc, _x| roll_once(acc.rng, model.dice))
+        settle({ ..model, rng: rolled.rng, rolls: model.rolls + times, last: rolled.last })
+    }
+}
+
+roll_once : U64, Dice -> { rng : U64, last : List(U64) }
+roll_once = |rng, dice| List.fold(List.repeat(0, dice.count), { rng, last: [] }, |acc, _x| {
+    drawn = sample(acc.rng, dice.sides)
+    { rng: drawn.rng, last: List.append(acc.last, drawn.index + 1) }
+})
+
+## Park-Miller MINSTD with rejection, so every face is equally likely.
+sample : U64, U64 -> { rng : U64, index : U64 }
+sample = |rng, width| {
+    next = (rng * 48271) % 2147483647
+    raw = next - 1
+    if raw >= 2147483646 - (2147483646 % width) {
+        sample(next, width)
+    } else {
+        { rng: next, index: raw % width }
+    }
+}
+
+## ASCII digits only, at least one and at most `most` of them.
+digits : List(U8), U64 -> { ok : Bool, value : U64 }
+digits = |bytes, most| {
+    if List.is_empty(bytes) or List.len(bytes) > most {
+        { ok: Bool.False, value: 0 }
+    } else {
+        List.fold(bytes, { ok: Bool.True, value: 0 }, |acc, b| {
+            if !acc.ok or b < 48 or b > 57 {
+                { ok: Bool.False, value: 0 }
+            } else {
+                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+            }
+        })
+    }
+}
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, index| List.get(bytes, index) ?? 0
+
+## The run of digits from `index`, at most seven of them.
+take_digits : List(U8), U64, U64, U64 -> { value : U64, next : U64, count : U64 }
+take_digits = |bytes, index, value, count| {
+    b = byte_at(bytes, index)
+    if b >= 48 and b <= 57 and count < 7 {
+        take_digits(bytes, index + 1, value * 10 + (b - 48).to_u64(), count + 1)
+    } else {
+        { value, next: index, count }
+    }
+}
+
+lower : U8 -> U8
+lower = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
+
+bad_notation = "Write dice like 3d6, 4d6kh3, 4d6dl1, 2d20kl1 or 2d20+5."
+
+## NdS, an optional khK / klK / dhK / dlK, and an optional +M or -M.
+parse_dice : Str -> { ok : Bool, dice : Dice, why : Str }
+parse_dice = |text| {
+    bytes = List.map(Str.to_utf8(text), lower)
+    n = take_digits(bytes, 0, 0, 0)
+    count = if n.count == 0 { 1 } else { n.value }
+    s = take_digits(bytes, n.next + 1, 0, 0)
+    mark = byte_at(bytes, s.next)
+    side = byte_at(bytes, s.next + 1)
+    k = take_digits(bytes, s.next + 2, 0, 0)
+    selecting = (mark == 107 or mark == 100) and (side == 104 or side == 108) and k.count > 0
+    after = if selecting { k.next } else { s.next }
+    keep_high = if !selecting { Bool.True } else if mark == 107 { side == 104 } else { side == 108 }
+    dropping = selecting and mark == 100
+    sign = byte_at(bytes, after)
+    m = take_digits(bytes, after + 1, 0, 0)
+    signed = (sign == 43 or sign == 45) and m.count > 0
+    finish = if signed { m.next } else { after }
+    keep = if !selecting { count } else if dropping { if k.value < count { count - k.value } else { 0 } } else { k.value }
+    dice = { count, sides: s.value, low: !keep_high, keep, minus: signed and sign == 45, modifier: if signed { m.value } else { 0 } }
+    if byte_at(bytes, n.next) != 100 or s.count == 0 or finish != List.len(bytes) {
+        { ok: Bool.False, dice: no_dice, why: bad_notation }
+    } else if count < 1 or count > 20 {
+        { ok: Bool.False, dice: no_dice, why: "Roll from 1 to 20 dice." }
+    } else if s.value < 2 or s.value > 100 {
+        { ok: Bool.False, dice: no_dice, why: "Use dice with 2 to 100 sides." }
+    } else if keep < 1 or keep > count {
+        { ok: Bool.False, dice: no_dice, why: "Keep at least one die and no more than you roll." }
+    } else if dice.modifier > 1000 {
+        { ok: Bool.False, dice: no_dice, why: "Keep the modifier between -1000 and +1000." }
+    } else if outcomes(count, s.value) > max_outcomes {
+        { ok: Bool.False, dice: no_dice, why: "Those dice have too many outcomes to count exactly. Use fewer or smaller dice." }
+    } else {
+        { ok: Bool.True, dice, why: "" }
+    }
+}
+
+## sides^count, stopping just past max_outcomes so it cannot overflow.
+outcomes : U64, U64 -> U64
+outcomes = |count, sides| List.fold(List.repeat(0, count), 1, |acc, _x| {
+    if acc > max_outcomes / sides { max_outcomes + 1 } else { acc * sides }
+})
+
+smaller : U64, U64 -> U64
+smaller = |a, b| if a < b { a } else { b }
+
+## n choose k, exact at every step.
+choose : U64, U64 -> U64
+choose = |n, k| List.fold(RocList.indices(k), 1, |acc, i| acc * (n - i) / (i + 1))
+
+## dst[i] += ways * src[i - shift] for every i at or past `shift`.
+add_shifted : List(U64), List(U64), U64, U64 -> List(U64)
+add_shifted = |dst, src, shift, ways| List.map_with_index(dst, |x, i| {
+    if i >= shift { x + ways * (List.get(src, i - shift) ?? 0) } else { x }
+})
+
+## How many of the `sides`^`count` outcomes give each kept sum (the list
+## index), before the modifier. Faces are visited from the best end: high
+## faces first when keeping the highest dice, low faces first otherwise.
+## State n holds the sums with n dice not yet given a face; the dice
+## already placed are exactly the best ones, so the first `keep` of them
+## count. Each step places c of the remaining dice on the current face in
+## choose(n, c) ways, and the last face takes every die left.
+distribution : Dice -> List(U64)
+distribution = |dice| {
+    width = dice.keep * dice.sides + 1
+    zeros = List.repeat(0, width)
+    unit = List.set(zeros, 0, 1) ?? zeros
+    start = List.map_with_index(List.repeat(0, dice.count + 1), |_z, i| if i == dice.count { unit } else { zeros })
+    faces = List.map(RocList.indices(dice.sides), |i| if dice.low { i + 1 } else { dice.sides - i })
+    final = List.fold(faces, { states: start, step: 0 }, |acc, face| {
+        last = acc.step + 1 == dice.sides
+        next = List.fold(RocList.indices(dice.count + 1), List.repeat(zeros, dice.count + 1), |built, left| {
+            src = List.get(acc.states, left) ?? zeros
+            placed = dice.count - left
+            choices = if last { [left] } else { RocList.indices(left + 1) }
+            List.fold(choices, built, |inner, c| {
+                gained = smaller(placed + c, dice.keep) - smaller(placed, dice.keep)
+                dest = left - c
+                old = List.get(inner, dest) ?? zeros
+                List.set(inner, dest, add_shifted(old, src, face * gained, choose(left, c))) ?? inner
+            })
+        })
+        { states: next, step: acc.step + 1 }
+    })
+    List.get(final.states, 0) ?? zeros
+}
+
+## A kept sum with the modifier applied, as text that may be negative.
+total_text : Dice, U64 -> Str
+total_text = |dice, sum| {
+    if !dice.minus {
+        (sum + dice.modifier).to_str()
+    } else if sum >= dice.modifier {
+        (sum - dice.modifier).to_str()
+    } else {
+        "-${(dice.modifier - sum).to_str()}"
+    }
+}
+
+pad2 : U64 -> Str
+pad2 = |n| RocText.zero_pad(n, 2)
+
+pad3 : U64 -> Str
+pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
+
+pad4 : U64 -> Str
+pad4 = |n| if n < 10 { "000${n.to_str()}" } else if n < 100 { "00${n.to_str()}" } else if n < 1000 { "0${n.to_str()}" } else { n.to_str() }
+
+## Ten-thousandths without trailing zeros: 12.2446, 7.5, 7.
+units_text : U64 -> Str
+units_text = |units| {
+    whole = (units / 10000).to_str()
+    f = units % 10000
+    if f == 0 {
+        whole
+    } else if f % 1000 == 0 {
+        "${whole}.${(f / 1000).to_str()}"
+    } else if f % 100 == 0 {
+        "${whole}.${pad2(f / 100)}"
+    } else if f % 10 == 0 {
+        "${whole}.${pad3(f / 10)}"
+    } else {
+        "${whole}.${pad4(f)}"
+    }
+}
+
+## The exact mean rounded half up to four places, modifier included.
+mean_text : Dice, List(U64), U64 -> Str
+mean_text = |dice, counts, total| {
+    weighted = List.fold(RocList.indices(List.len(counts)), 0, |acc, i| acc + i * (List.get(counts, i) ?? 0))
+    quotient = weighted / total
+    rounded = ((weighted % total) * 10000 + total / 2) / total
+    units = quotient * 10000 + rounded
+    shift = dice.modifier * 10000
+    if !dice.minus {
+        units_text(units + shift)
+    } else if units >= shift {
+        units_text(units - shift)
+    } else {
+        "-${units_text(shift - units)}"
+    }
+}
+
+## A share of the outcomes as a percentage rounded half up to two places.
+percent_text : U64, U64 -> Str
+percent_text = |count, total| {
+    hundredths = (count * 10000 + total / 2) / total
+    "${(hundredths / 100).to_str()}.${pad2(hundredths % 100)}%"
+}
+
+kept_dice : Dice, List(U64) -> List(U64)
+kept_dice = |dice, rolled| {
+    ordered = List.sort_with(rolled, |a, b| {
+        if a == b { Same } else if (a > b) != dice.low { Before } else { After }
+    })
+    List.take_first(ordered, dice.keep)
+}
+
+spaced : List(U64) -> Str
+spaced = |values| Str.join_with(List.map(values, |v| v.to_str()), " ")
+
+lines : Model -> List(Str)
+lines = |model| {
+    if !model.picked {
+        []
+    } else {
+        dice = model.dice
+        counts = distribution(dice)
+        total = outcomes(dice.count, dice.sides)
+        sums = List.keep_if(RocList.indices(List.len(counts)), |i| (List.get(counts, i) ?? 0) > 0)
+        top = List.fold(counts, 0, |acc, c| if c > acc { c } else { acc })
+        modes = List.keep_if(sums, |i| (List.get(counts, i) ?? 0) == top)
+        lowest = dice.keep
+        highest = dice.keep * dice.sides
+        summary = [
+            "Dice: ${model.label}",
+            "Range: ${total_text(dice, lowest)} to ${total_text(dice, highest)}",
+            "Mean: ${mean_text(dice, counts, total)}",
+            "Most likely: ${Str.join_with(List.map(modes, |i| total_text(dice, i)), ", ")} (${top.to_str()}/${total.to_str()} each, ${percent_text(top, total)})",
+        ]
+        table = if List.len(sums) > max_rows {
+            ["Table: ${List.len(sums).to_str()} totals, too many to list here."]
+        } else {
+            List.map(sums, |i| {
+                c = List.get(counts, i) ?? 0
+                "${total_text(dice, i)}: ${c.to_str()}/${total.to_str()} ${percent_text(c, total)}"
+            })
+        }
+        rolled = if model.rolls == 0 {
+            []
+        } else {
+            kept = kept_dice(dice, model.last)
+            sum = List.fold(kept, 0, |acc, v| acc + v)
+            ["Roll ${model.rolls.to_str()}: ${spaced(model.last)} | kept ${spaced(kept)} | total ${total_text(dice, sum)}"]
+        }
+        List.concat(List.concat(summary, rolled), table)
+    }
+}
+
+snapshot : Model -> Str
+snapshot = |m| {
+    seed = ["seed ${m.seed.to_str()}"]
+    dice = if m.picked { ["dice ${m.label}"] } else { [] }
+    rolled = if m.rolls == 0 { [] } else { ["roll ${m.rolls.to_str()}"] }
+    Str.join_with(List.concat(List.concat(seed, dice), rolled), "; ")
+}
+
+restore : Str -> Model
+restore = |text| {
+    parts = Str.split_on(text, "; ")
+    replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
+        known = Str.starts_with(part, "seed ") or Str.starts_with(part, "dice ") or Str.starts_with(part, "roll ")
+        next = update(acc.model, 1, part)
+        { model: next, good: acc.good and known and next.ok }
+    })
+    if replayed.good { replayed.model } else { init(0) }
+}
+
+## Golden fixtures, checked by hand and by brute force over every roll:
+## 4d6 keep highest 3 has 1296 outcomes, mean 15869/1296 = 12.2446, and
+## 13 is the most likely total with 172 ways; 2d6 peaks at 7 with 6/36.
+fixture : Model
+fixture = example(init(0))
+
+expect List.take_first(lines(fixture), 4) == ["Dice: 4d6kh3", "Range: 3 to 18", "Mean: 12.2446", "Most likely: 13 (172/1296 each, 13.27%)"]
+expect distribution(parse_dice("4d6kh3").dice) == [0, 0, 0, 1, 4, 10, 21, 38, 62, 91, 122, 148, 167, 172, 160, 131, 94, 54, 21]
+expect List.fold(distribution(parse_dice("4d6kh3").dice), 0, |acc, c| acc + c) == 1296
+expect List.get(lines(fixture), 4) == Ok("3: 1/1296 0.08%") and List.last(lines(fixture)) == Ok("18: 21/1296 1.62%")
+expect List.len(lines(fixture)) == 20
+two_d6 : List(Str)
+two_d6 = lines(update(init(0), 1, "2d6"))
+expect List.get(two_d6, 2) == Ok("Mean: 7") and List.get(two_d6, 3) == Ok("Most likely: 7 (6/36 each, 16.67%)")
+expect List.get(two_d6, 9) == Ok("7: 6/36 16.67%")
+# Dropping the lowest is keeping the rest; keeping the lowest mirrors it.
+expect distribution(parse_dice("4d6dl1").dice) == distribution(parse_dice("4d6kh3").dice)
+expect distribution(parse_dice("4d6kl3").dice) == [0, 0, 0, 21, 54, 94, 131, 160, 172, 167, 148, 122, 91, 62, 38, 21, 10, 4, 1]
+expect distribution(parse_dice("4d6dh1").dice) == distribution(parse_dice("4d6kl3").dice)
+expect List.get(lines(update(init(0), 1, "4d6kl3")), 2) == Ok("Mean: 8.7554")
+# Ties list every most likely total, and modifiers shift every total.
+expect List.get(lines(update(init(0), 1, "3d6")), 3) == Ok("Most likely: 10, 11 (27/216 each, 12.50%)")
+expect List.take_first(lines(update(init(0), 1, "2d20+5")), 4) == ["Dice: 2d20+5", "Range: 7 to 45", "Mean: 26", "Most likely: 26 (20/400 each, 5.00%)"]
+expect List.take_first(lines(update(init(0), 1, "d4-10")), 4) == ["Dice: d4-10", "Range: -9 to -6", "Mean: -7.5", "Most likely: -9, -8, -7, -6 (1/4 each, 25.00%)"]
+expect List.get(lines(update(init(0), 1, "1d4-2")), 4) == Ok("-1: 1/4 25.00%")
+expect List.get(lines(update(init(0), 1, "4D6KH3")), 2) == Ok("Mean: 12.2446")
+# Big tables show the summary only.
+expect List.last(lines(update(init(0), 1, "10d20"))) == Ok("Table: 191 totals, too many to list here.")
+expect List.fold(distribution(parse_dice("7d100").dice), 0, |acc, c| acc + c) == 100000000000000
+# Seeded rolls: seed 0 rolls 1 6 6 1 first, and seed 42 rolls 1 3 5 5 then 2 3 1 6.
+expect List.get(lines(update(fixture, 1, "roll")), 4) == Ok("Roll 1: 1 6 6 1 | kept 6 6 1 | total 13")
+seeded : Model
+seeded = update(update(update(init(0), 1, "seed 42"), 1, "4d6kh3"), 1, "roll 2")
+expect List.get(lines(seeded), 4) == Ok("Roll 2: 2 3 1 6 | kept 6 3 2 | total 11")
+expect List.get(lines(update(update(init(0), 1, "seed 42"), 1, "roll 2d20+5")), 4) == Ok("Roll 1: 13 1 | kept 13 1 | total 19")
+expect List.get(lines(update(update(update(init(0), 1, "seed 42"), 1, "4d6kl3"), 1, "roll")), 4) == Ok("Roll 1: 1 3 5 5 | kept 1 3 5 | total 9")
+expect update(seeded, 1, "roll").rolls == 3 and update(update(seeded, 1, "roll"), 1, "dice 4d6kh3").rolls == 0
+# Malformed input is a typed error that keeps the previous result.
+expect update(init(0), 1, "dice 4x6").message == bad_notation
+expect !update(init(0), 1, "dice 4d").ok and !update(init(0), 1, "dice d").ok and !update(init(0), 1, "dice 4d6k3").ok
+expect !update(init(0), 1, "dice 4d6kh3+").ok and !update(init(0), 1, "dice 4d6kh3x").ok and !update(init(0), 1, "dice 4d6+1+1").ok
+expect update(init(0), 1, "dice 21d6").message == "Roll from 1 to 20 dice."
+expect update(init(0), 1, "dice 0d6").message == "Roll from 1 to 20 dice."
+expect update(init(0), 1, "dice 2d1").message == "Use dice with 2 to 100 sides."
+expect update(init(0), 1, "dice 2d101").message == "Use dice with 2 to 100 sides."
+expect update(init(0), 1, "dice 4d6kh5").message == "Keep at least one die and no more than you roll."
+expect update(init(0), 1, "dice 4d6dl4").message == "Keep at least one die and no more than you roll."
+expect update(init(0), 1, "dice 4d6kh0").message == "Keep at least one die and no more than you roll."
+expect update(init(0), 1, "dice 2d6+1001").message == "Keep the modifier between -1000 and +1000."
+expect update(init(0), 1, "dice 8d100").message == "Those dice have too many outcomes to count exactly. Use fewer or smaller dice."
+expect update(init(0), 1, "dice 20d5").ok and update(init(0), 1, "dice 2d6-1000").ok
+expect update(init(0), 1, "roll").message == "Enter dice first, like 4d6kh3."
+expect !update(fixture, 1, "roll 0").ok and !update(fixture, 1, "roll 1000001").ok
+expect !update(fixture, 1, "seed -1").ok and !update(fixture, 1, "").ok
+expect lines(update(fixture, 1, "dice nope")) == lines(fixture)
+expect lines(init(0)) == [] and init(0).ok
+# Snapshots restore the same state and view.
+expect snapshot(fixture) == "seed 0; dice 4d6kh3"
+expect restore(snapshot(fixture)) == fixture
+expect snapshot(seeded) == "seed 42; dice 4d6kh3; roll 2"
+expect restore(snapshot(seeded)) == seeded
+# A browser starts the lab with the clock as its seed, and a save keeps it.
+expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+expect restore(snapshot(init(7))) == init(7)
+expect restore("seed 0; dice 4d6kh9") == init(0) and restore("seed 0; nope") == init(0) and restore("") == init(0)
+expect view(restore(snapshot(seeded))) == view(seeded)
+expect Str.contains(view(fixture), "Dice Notation & Probability Lab") and Str.contains(records(fixture), "Mean: 12.2446")
+expect Str.contains(stdio_view(update(init(0), 1, "2d6")), "7: 6/36 16.67%")

@@ -1,6 +1,7 @@
 import lib.RocJson
 import graph.RunGraph
 import sim.SimSnapshot
+import lib.RocText
 
 # Connect Four: 7x6 2P & Deterministic Alpha-Beta AI Opponent.
 #
@@ -60,7 +61,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         { ..init(model.seed), ai: model.ai }
     } else if trimmed == "ai off" {
@@ -107,9 +108,9 @@ parse_json_cmd = |text|
     match RocJson.decode(text) {
         Err(_) => NotCmd
         Ok(doc) => {
-            kind = string_field(doc, "kind")
+            kind = RocJson.get_string_or(doc, "kind", "")
             if kind == "SetAi" {
-                lvl = string_field(doc, "level")
+                lvl = RocJson.get_string_or(doc, "level", "")
                 if lvl == "off" or lvl == "easy" or lvl == "medium" or lvl == "hard" {
                     SetAi(lvl)
                 } else {
@@ -536,16 +537,16 @@ restore_v2 = |doc|
     if u64_field(doc, "v") != 2 {
         init(0)
     } else {
-        raw_ai = string_field(doc, "ai")
+        raw_ai = RocJson.get_string_or(doc, "ai", "")
         ai = if raw_ai == "easy" or raw_ai == "medium" or raw_ai == "hard" { raw_ai } else { "off" }
         seed = u64_field_or(doc, "seed", 0)
-        adj = bool_field(doc, "adjusted")
-        board_str = string_field(doc, "board")
+        adj = RocJson.get_bool_or(doc, "adjusted", Bool.False)
+        board_str = RocJson.get_string_or(doc, "board", "")
         base_board = restore_legacy_board(board_str)
         if base_board.board != board_str {
             init(0)
         } else {
-            raw_moves = array_field(doc, "moves")
+            raw_moves = RocJson.get_array_or(doc, "moves", [])
             moves = List.fold(List.take_first(raw_moves, 42), [], |acc, item|
                 match RocJson.as_number(item) {
                     Ok(s) =>
@@ -578,25 +579,6 @@ bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
     Err(_) => fallback
 }
 
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 empty_cell : U8
 empty_cell = 45 # '-'
 
@@ -627,8 +609,8 @@ move_of = |ev| {
 click_column : Str -> U64
 click_column = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
         x = u64_field(doc, "x")
         y = u64_field(doc, "y")
         if is_click and y <= 5 and x <= 6 { x } else { 255 }
@@ -636,39 +618,12 @@ click_column = |ev| match RocJson.decode(ev) {
     Err(_) => 255
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |value, key| u64_field_or(value, key, 255)
 
 u64_field_or : RocJson, Str, U64 -> U64
 u64_field_or = |value, key, fallback|
-    match RocJson.as_number(field(value, key)) {
+    match RocJson.as_number(RocJson.get_or_null(value, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(n) => n

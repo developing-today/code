@@ -7,8 +7,7 @@ use id_core::presentation_policy::{
 
 #[test]
 fn disguise_allow_admits_plain_disguise_but_still_denies_disabled_shader() {
-    let policy =
-        PresentationPolicy::from_json(r#"{"filters":{"disguise":"allow"}}"#).unwrap();
+    let policy = PresentationPolicy::from_json(r#"{"filters":{"disguise":"allow"}}"#).unwrap();
 
     let plain_disguise = ReferenceFacts {
         user_upload: true,

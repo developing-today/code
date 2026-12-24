@@ -3,6 +3,8 @@ id = "chomper-maze"
 name = "Chomper Maze"
 version = "0.1.0"
 description = "Multi-stage 7x7 maze chase with power pellets, deterministic ghost AI, and replay overlay traces."
+primary_genre = "arcade"
+genres = ["arcade", "maze", "replay-overlay"]
 
 [program]
 kind = "roc-world"

@@ -1,4 +1,8 @@
 import lib.RocJson
+import lib.Pointer
+import rng.Rng
+import lib.RocList
+import midway.HistorySave
 
 # Nurikabe: a seeded 7x7 island puzzle. The seed grows a hidden layout of
 # islands that never touch orthogonally, keeps the sea between them one piece
@@ -115,7 +119,7 @@ neighbours = |c| {
 ## Every cell reachable from start through cells that pass ok, in index order.
 component : U64, (U64 -> Bool) -> List(U64)
 component = |start, ok| {
-    seen = flood([start], set_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
+    seen = flood([start], RocList.replace_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
     List.keep_if(all_cells, |c| List.get(seen, c) ?? Bool.False)
 }
 
@@ -127,7 +131,7 @@ flood = |frontier, seen, ok| {
         out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
             List.fold(neighbours(c), acc, |a, n| {
                 fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: set_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
+                if fresh { { seen: RocList.replace_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
             }))
         flood(out.next, out.seen, ok)
     }
@@ -187,9 +191,9 @@ try_land = |state, c| {
         { ok: Bool.False, grow: state }
     } else {
         id = if List.len(adj) == 1 { joined } else { List.len(state.sizes).to_u8_wrap() }
-        owner = set_at(state.owner, c, id)
+        owner = RocList.replace_at(state.owner, c, id)
         if sea_connected(owner) {
-            sizes = if List.len(adj) == 1 { set_at(state.sizes, joined.to_u64(), joined_size + 1) } else { List.append(state.sizes, 1) }
+            sizes = if List.len(adj) == 1 { RocList.replace_at(state.sizes, joined.to_u64(), joined_size + 1) } else { List.append(state.sizes, 1) }
             { ok: Bool.True, grow: { owner: owner, sizes: sizes } }
         } else {
             { ok: Bool.False, grow: state }
@@ -209,7 +213,7 @@ generate_depth = |puzzle, depth| {
     if outcome.done or depth >= 3 {
         finish(outcome.grow)
     } else {
-        generate_depth(xorshift(puzzle), depth + 1)
+        generate_depth(Rng.step(puzzle), depth + 1)
     }
 }
 
@@ -224,7 +228,7 @@ attempts = |r, k| {
 ## Six tries at a new island, each grown toward two to five cells.
 seed_islands : U64 -> { grow : Grow, r : U64 }
 seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: start_r }, |acc, _k| {
-    r1 = xorshift(acc.r)
+    r1 = Rng.step(acc.r)
     start = r1 % cell_count
     if owner_of(acc.grow.owner, start) != sea_owner or !list_empty(adjacent_islands(acc.grow.owner, start)) {
         { grow: acc.grow, r: r1 }
@@ -234,7 +238,7 @@ seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: sta
             { grow: acc.grow, r: r1 }
         } else {
             id = (List.len(placed.grow.sizes) - 1).to_u8_wrap()
-            r2 = xorshift(r1)
+            r2 = Rng.step(r1)
             target = 2 + r2 % 4
             List.fold(List.repeat(0, 12), { grow: placed.grow, r: r2 }, |g, _step| {
                 size = List.get(g.grow.sizes, id.to_u64()) ?? 0
@@ -247,7 +251,7 @@ seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: sta
                 if size >= target or list_empty(candidates) {
                     g
                 } else {
-                    r3 = xorshift(g.r)
+                    r3 = Rng.step(g.r)
                     pick = List.get(candidates, r3 % List.len(candidates)) ?? 0
                     tried = try_land(g.grow, pick)
                     { grow: tried.grow, r: r3 }
@@ -273,7 +277,7 @@ break_pools = |state, r, tries| {
             List.len(adj) == 1 and small
         })
         choices = if list_empty(extend) { pooled } else { extend }
-        r1 = xorshift(r)
+        r1 = Rng.step(r)
         pick = List.get(choices, r1 % List.len(choices)) ?? 0
         tried = try_land(state, pick)
         break_pools(tried.grow, r1, tries + 1)
@@ -363,7 +367,7 @@ apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
     NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
+        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
     Mark(cell, mark) => set_mark(model, cell, mark)
@@ -374,7 +378,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
+                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -391,7 +395,7 @@ set_mark = |model, cell, mark| {
     if model.won or clue_at(model, cell) > 0 or old == mark {
         model
     } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
         } else if mark == 1 {
@@ -472,9 +476,10 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Cycle((y - 1) * side + (x - 4) / 2)
         } else {
@@ -527,7 +532,7 @@ hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
     words = List.append(model.marks, won_flag)
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w.to_u64())))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w.to_u64())))
 }
 
 ## Public records hold the numbers and the player's marks, never the layout.
@@ -535,13 +540,13 @@ records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("nurikabe") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
         { key: "clues", value: RocJson.Array(List.map(clue_cells(model), |c| RocJson.String("${cell_name(c)} ${clue_at(model, c).to_str()}"))) },
         { key: "cells", value: RocJson.String(cells) },
-        { key: "islands", value: RocJson.Array(List.map(island_texts(model), |t| RocJson.String(t))) },
+        { key: "islands", value: RocJson.from_strings(island_texts(model)) },
         { key: "sea", value: RocJson.Number(sea_count(model).to_str()) },
         { key: "sea_parts", value: RocJson.Number(sea_parts(model).to_str()) },
         { key: "pools", value: RocJson.Number(pools(model).to_str()) },
@@ -558,65 +563,24 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${sea_count(model).to_str()} sea cells, ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
 list_empty = |items| List.len(items) == 0
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -633,10 +597,7 @@ layout_text = |model| Str.join_with(List.map(model.owner, |o| if o == sea_owner 
 clue_texts : Model -> List(Str)
 clue_texts = |model| List.map(clue_cells(model), |c| "${cell_name(c)} ${clue_at(model, c).to_str()}")
 
-
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect clue_texts(init(0)) == ["A4 5", "B2 4", "C5 2", "D7 4", "E2 7"]
 expect layout_text(init(0)) == "###....#..###.#..#.######.#.#...##.#...#..#.#####"
@@ -686,12 +647,12 @@ expect {
 expect {
     m = play(3, ["sea a1", "b2", "b2", "undo", "new", "d4", "dot e5"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["sea B2", "dot B2", "undo", "new", "sea D4", "dot E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 

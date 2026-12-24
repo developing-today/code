@@ -11,6 +11,9 @@ fn sub_32_byte_phrases_decode_as_entropy_but_fail_decode_key() {
         let entropy = vec![0x3c_u8; len];
         let phrase = encode(&entropy).expect("encode short entropy");
         assert!(decode(&phrase).is_ok());
-        assert!(decode_key(&phrase).is_err(), "{len}-byte phrase must not decode as key");
+        assert!(
+            decode_key(&phrase).is_err(),
+            "{len}-byte phrase must not decode as key"
+        );
     }
 }

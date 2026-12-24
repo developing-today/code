@@ -3,6 +3,8 @@ id = "env-config-audit"
 name = "Env & Config Audit Workbench"
 version = "0.1.0"
 description = "Inspect, diff, secret-scan, and generate sanitized templates from .env configuration files across named environments."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

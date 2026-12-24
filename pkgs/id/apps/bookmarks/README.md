@@ -8,10 +8,17 @@ also **clip** a page: paste its text into the bookmark, and the words stay
 searchable after the page changes or goes away. `find` searches titles,
 URLs, tags, notes and clipped text.
 
-The app is pure (L1, `permissions = ["graph", "graph.read"]`): it never
-fetches a page itself, and exposes structured ID Graph triples alongside
-its Netscape export. One `core/App.roc` drives every surface (roc-world,
-roc-web-wasm and roc-stdio, plus the line-mode text surfaces).
+The app is pure (`id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`,
+`primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`,
+`[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`,
+`route = "/bookmarks"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
+it never fetches a page itself (`core/App.roc` emits `wants = |_model| "{}"`),
+and exposes structured ID Graph triples passively in `records` and `graph export`
+alongside its Netscape export. One `core/App.roc` (51 inline `expect` tests) drives all
+eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`;
+`default_surface = "semantic"`, `line_mode = true`,
+`wasm_bundle = "web/bookmarks-web.wasm"`).
 
 ## Commands
 
@@ -36,7 +43,6 @@ roc-web-wasm and roc-stdio, plus the line-mode text surfaces).
 - Page archive bodies are omitted from graph records to keep exports concise and bounded.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
 
-
 ## URL rules
 
 - Only `http`, `https`, `gemini` and `gopher` URLs are kept. A
@@ -57,6 +63,6 @@ Restoring a snapshot re-checks every bookmark the same way.
 
 ```sh
 cd pkgs/id && nix develop . --command bash -c '
-  cd apps/bookmarks/core && roc test App.roc && cd .. &&
-  bash program/build.sh && bash stdio/build.sh && bash web/build.sh'
+  roc test apps/bookmarks/core/main.roc &&
+  bash apps/bookmarks/program/build.sh && bash apps/bookmarks/stdio/build.sh && bash apps/bookmarks/web/build.sh'
 ```

@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -126,23 +126,23 @@ async function joinVisitor(name,mobile=false) {
   await page.getByRole('button',{name:'Save',exact:true}).click()
   return visitor
 }
-async function chat(sender,receiver,text) {
+async function chat(sender,receiver,text,global=false) {
   const page=sender.page
   const start=performance.now()
   await page.locator('#talk').click()
+  if(global)await page.getByLabel('Chat channel').selectOption('global')
   await page.locator('#compose input').fill(text)
   await page.locator('#compose button[type=submit],#compose button:not([type])').click()
-  const event=await until('peer chat',()=>receiver.chat.find(m=>m.text===text))
+  const event=await until('peer chat',()=>receiver.chat.find(m=>m.text===(global?'/g ':'')+text))
   assert.equal(event.player.id,sender.id)
   assert.equal(event.player.name,sender.name)
   console.log('Chat UI to peer frame, including Playwright input (ms)',Math.round(performance.now()-start))
   await menu(receiver.page)
-  await receiver.page.locator('#content p').filter({hasText:sender.name+' · '+text}).waitFor()
+  await receiver.page.locator('#content p').filter({hasText:sender.name+(global?' [Global]':'')+' · '+text}).waitFor()
   await close(receiver.page)
 }
-async function move(page,key,field,goal,run=false) {
+async function move(page,key,field,goal) {
   const direction=['ArrowLeft','ArrowUp'].includes(key)?-1:1
-  if(run)await page.keyboard.down('Shift')
   await page.keyboard.down(key)
   try {
     await page.waitForFunction(([axis,target,d])=>{
@@ -151,7 +151,6 @@ async function move(page,key,field,goal,run=false) {
     },[field,goal,direction])
   } finally {
     await page.keyboard.up(key)
-    if(run)await page.keyboard.up('Shift')
   }
   console.log(key,await position(page))
 }
@@ -174,7 +173,8 @@ try {
   assert.equal(target.pathname,'/try/player/')
   assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super'})
   await close(page)
-  await move(page,'ArrowLeft','x',-700)
+  // Stay inside the 96 px two-way Say radius, even while facing away.
+  await move(page,'ArrowLeft','x',-600)
   await chat(a,b,'Meet me at the desk')
   await chat(b,a,'See you upstairs')
   await menu(page)
@@ -188,10 +188,14 @@ try {
     await until('peer expression '+label,()=>b.poses.some(p=>p.id===a.id&&p.emote===value))
   }
   await capture(b.page,'sticker')
+  // The solid reception partition ends at x=840. Walk around it via Hall.
+  await move(page,'ArrowDown','y',3250)
+  await move(page,'ArrowRight','x',928)
+  await move(page,'ArrowUp','y',2230)
   await move(page,'ArrowLeft','x',-786)
-  await move(page,'ArrowUp','y',1322,true)
-  await move(page,'ArrowRight','x',-12,true)
-  await move(page,'ArrowUp','y',16,true)
+  await move(page,'ArrowUp','y',1322)
+  await move(page,'ArrowRight','x',-12)
+  await move(page,'ArrowUp','y',16)
   const hint=text=>page.locator('#hint').filter({hasText:text}).waitFor()
   await hint('Tube')
   await until('peer sees warehouse arrival',()=>b.poses.some(p=>p.id===a.id&&p.y<220))
@@ -229,7 +233,7 @@ try {
   await arrived(far,'101. 2.')
   await capture(page,'arrival')
   await page.keyboard.press('x')
-  await map.locator('nav button').filter({hasText:'0. 0.'}).first().click()
+  await map.locator('nav button').filter({hasText:'0,0'}).first().click()
   await go.click()
   await arrived(home,'Tube')
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[
@@ -292,7 +296,8 @@ try {
   await press(b.page,'Confirm clear all')
   assert.doesNotMatch(await b.page.locator('#content').textContent(),/FizzyPeach77/)
   await close(b.page)
-  await chat(a,b,'Back in the lobby')
+  // The speaker is in the Warehouse and the listener in Reception.
+  await chat(a,b,'Back in the lobby',true)
   console.log('PASS · guest report boundary, room block, private restore, unblock and fresh chat')
   a.departures.length=0
   await b.context.close()

@@ -1,375 +1,750 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:">
-<title>Opening app…</title>
-<style>
-:root {
-  --bg:#f4f3ed;--card:#fffefa;--ink:#162e2d;--muted:#506664;--line:#d3dcd5;
-  --brand:#126451;--wash:#e5f0e9;--accent:#db9e4c;--error:#972e26;--warning:#fff0ea;
-  font:16px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--bg)
-}
-@media(prefers-color-scheme:dark) {
-  :root {--bg:#101c1c;--card:#1c2d2d;--ink:#eef6f2;--muted:#b4c7c2;--line:#3e5955;
-    --brand:#8bdcc0;--wash:#203e35;--error:#ffb2a5;--warning:#462b2a}
-}
-* {box-sizing:border-box}
-[hidden]{display:none!important}
-body {margin:auto;max-width:780px;padding:clamp(14px,4vw,40px);overflow-wrap:anywhere}
-header,nav,.row,.sem-doc-actions,.brand {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-header,.row {justify-content:space-between}
-header {margin-bottom:clamp(16px,4vw,36px)}
-.brand {font-weight:750;letter-spacing:.05em}
-.brand svg {color:var(--brand)}
-button,textarea,input {font:inherit;color:inherit}
-button {font-weight:610;min-height:44px;padding:9px 15px;cursor:pointer;border-radius:10px;background:var(--card);border:1px solid var(--line)}
-button:hover {border-color:var(--brand);background:var(--wash)}
-button:disabled {cursor:default;opacity:.56}
-nav button {background:transparent;color:var(--brand);padding-inline:11px;font-size:.9rem}
-:focus-visible {outline:3px solid var(--accent);outline-offset:3px}
-.sheet {border:1px solid var(--line);border-radius:20px;background:var(--card);overflow:hidden;box-shadow:0 12px 40px #16362c09}
-.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-#stage,form {padding:clamp(16px,4.6vw,36px)}
-h1 {font:600 clamp(2rem,6vw,3.1rem)/1.08 Georgia,serif;letter-spacing:-.04em;margin:0 0 23px}
-h2 {font-size:1rem;margin:20px 0 6px}
-.sem-text {margin:6px 0;white-space:pre-wrap;font-variant-numeric:tabular-nums}
-.sem-page>p:first-of-type {font-size:1.19rem;font-weight:590}
-.sem-page>p:last-child {font-size:.98rem;font-weight:400;color:var(--muted);margin-top:16px}
-.sem-doc-actions {margin-top:21px}
-.sem-button {font-size:.9rem}
-.sem-button[data-action=reset],.remove {color:var(--error)}
-.ingredient {border-bottom:1px solid var(--line);padding-block:4px}
-.ingredient span {flex:1;min-width:10ch}
-.ingredient button {font-size:.9rem;padding-inline:10px}
-#rescale {grid-column:1 / -1}
-.sem-alert,.problem {color:var(--error);padding:10px 14px;background:var(--warning);border-radius:9px}
-form {border-top:1px solid var(--line);background:var(--wash)}
-label,#entry-label {font-size:.94rem;font-weight:670}
-#grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:14px;align-items:end}
-#grid.pairs {grid-template-columns:repeat(2,minmax(0,1fr))}
-#grid label {min-width:0}
-textarea,input {display:block;min-width:0;width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:6px;font-size:1rem;font-weight:440;line-height:1.45}
-textarea {resize:vertical;min-height:74px}
-small,#meter,#notice,#feedback {font-size:.875rem;color:var(--muted)}
-#feedback {flex:1 1 160px}
-#feedback[data-error],#meter[data-error],#notice[data-error] {color:var(--error)}
-#submit {background:var(--brand);color:var(--card);padding-inline:23px;min-height:48px;border:0}
-#submit:hover {filter:brightness(1.1)}
-#notice {margin:15px 0}
-form .row:last-child {margin-top:15px}
-@media(max-width:480px) {
-  .brand span {font-size:.88rem}
-  .sem-doc-actions {display:grid;grid-template-columns:1fr 1fr}
-  .sem-button {padding-inline:6px;min-height:48px;height:100%}
-  .sem-button:last-child:nth-child(odd) {grid-column:1 / -1}
-  #submit {width:100%}
-  nav button {padding-inline:9px}
-}
-@media(min-width:350px) and (max-width:480px) {
-  #grid {grid-template-columns:repeat(2,minmax(0,1fr))}
-  #grid:not(.pairs)>label:first-child:nth-last-child(odd) {grid-column:1 / -1}
-}
-@media(max-width:349px) {
-  #grid.pairs {grid-template-columns:1fr}
-}
-</style>
-<header>
-  <div class="brand">
-    <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="currentColor" d="M2 1h19a7 7 0 0 1 7 7v16a7 7 0 0 1-7 7H2z"/><path fill="var(--card)" d="M8 9h3v14H8zm6 0h4a7 7 0 0 1 0 14h-4v-3h4a4 4 0 1 0 0-8h-4z"/><circle cx="25" cy="5" r="4" fill="var(--accent)"/></svg>
-    <span>Offline</span>
-  </div>
-  <nav aria-label="Manage data">
-    <button type="button" id="backup" disabled>Export</button>
-    <button type="button" id="open" disabled>Import</button>
-    <input id="import" type="file" accept=".json,application/json" hidden>
-  </nav>
-</header>
-<div class="sheet">
-  <div id="stage">Opening app…</div>
-  <div id="announcement" class="sr-only" role="status"></div>
-  <form aria-label="App input" hidden>
-    <div id="grid"></div>
-    <button id="rescale" type="button" hidden>Rescale all ingredients</button>
-    <div id="single">
-      <div class="row"><label for="entry" id="entry-label">Command</label><span id="meter"></span></div>
-      <textarea id="entry" rows="2" aria-describedby="feedback meter"></textarea>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src data: 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:"
+  />
+  <title>Opening app…</title>
+  <style>
+    :root {
+      --bg: #f4f3ed;
+      --card: #fffefa;
+      --ink: #162e2d;
+      --muted: #506664;
+      --line: #d3dcd5;
+      --brand: #126451;
+      --wash: #e5f0e9;
+      --accent: #db9e4c;
+      --error: #972e26;
+      --warning: #fff0ea;
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101c1c;
+        --card: #1c2d2d;
+        --ink: #eef6f2;
+        --muted: #b4c7c2;
+        --line: #3e5955;
+        --brand: #8bdcc0;
+        --wash: #203e35;
+        --error: #ffb2a5;
+        --warning: #462b2a;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      margin: auto;
+      max-width: 780px;
+      padding: clamp(14px, 4vw, 40px);
+      overflow-wrap: anywhere;
+    }
+    header,
+    nav,
+    .row,
+    .sem-doc-actions,
+    .brand {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    header,
+    .row {
+      justify-content: space-between;
+    }
+    header {
+      margin-bottom: clamp(16px, 4vw, 36px);
+    }
+    .brand {
+      font-weight: 750;
+      letter-spacing: 0.05em;
+    }
+    .brand svg {
+      color: var(--brand);
+    }
+    button,
+    textarea,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      font-weight: 610;
+      min-height: 44px;
+      padding: 9px 15px;
+      cursor: pointer;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--line);
+    }
+    button:hover {
+      border-color: var(--brand);
+      background: var(--wash);
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.56;
+    }
+    nav button {
+      background: transparent;
+      color: var(--brand);
+      padding-inline: 11px;
+      font-size: 0.9rem;
+    }
+    :focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .sheet {
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--card);
+      overflow: hidden;
+      box-shadow: 0 12px 40px #16362c09;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    #stage,
+    form {
+      padding: clamp(16px, 4.6vw, 36px);
+    }
+    h1 {
+      font:
+        600 clamp(2rem, 6vw, 3.1rem)/1.08 Georgia,
+        serif;
+      letter-spacing: -0.04em;
+      margin: 0 0 23px;
+    }
+    h2 {
+      font-size: 1rem;
+      margin: 20px 0 6px;
+    }
+    .sem-text {
+      margin: 6px 0;
+      white-space: pre-wrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .sem-page > p:first-of-type {
+      font-size: 1.19rem;
+      font-weight: 590;
+    }
+    .sem-page > p:last-child {
+      font-size: 0.98rem;
+      font-weight: 400;
+      color: var(--muted);
+      margin-top: 16px;
+    }
+    .sem-doc-actions {
+      margin-top: 21px;
+    }
+    .sem-button {
+      font-size: 0.9rem;
+    }
+    .sem-button[data-action="reset"],
+    .remove {
+      color: var(--error);
+    }
+    .ingredient {
+      border-bottom: 1px solid var(--line);
+      padding-block: 4px;
+    }
+    .ingredient span {
+      flex: 1;
+      min-width: 10ch;
+    }
+    .ingredient button {
+      font-size: 0.9rem;
+      padding-inline: 10px;
+    }
+    #rescale {
+      grid-column: 1 / -1;
+    }
+    .sem-alert,
+    .problem {
+      color: var(--error);
+      padding: 10px 14px;
+      background: var(--warning);
+      border-radius: 9px;
+    }
+    form {
+      border-top: 1px solid var(--line);
+      background: var(--wash);
+    }
+    label,
+    #entry-label {
+      font-size: 0.94rem;
+      font-weight: 670;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+      gap: 14px;
+      align-items: end;
+    }
+    #grid.pairs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #grid label {
+      min-width: 0;
+    }
+    textarea,
+    input {
+      display: block;
+      min-width: 0;
+      width: 100%;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 6px;
+      font-size: 1rem;
+      font-weight: 440;
+      line-height: 1.45;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 74px;
+    }
+    small,
+    #meter,
+    #notice,
+    #feedback {
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+    #feedback {
+      flex: 1 1 160px;
+    }
+    #feedback[data-error],
+    #meter[data-error],
+    #notice[data-error] {
+      color: var(--error);
+    }
+    #submit {
+      background: var(--brand);
+      color: var(--card);
+      padding-inline: 23px;
+      min-height: 48px;
+      border: 0;
+    }
+    #submit:hover {
+      filter: brightness(1.1);
+    }
+    #notice {
+      margin: 15px 0;
+    }
+    form .row:last-child {
+      margin-top: 15px;
+    }
+    @media (max-width: 480px) {
+      .brand span {
+        font-size: 0.88rem;
+      }
+      .sem-doc-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .sem-button {
+        padding-inline: 6px;
+        min-height: 48px;
+        height: 100%;
+      }
+      .sem-button:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+      #submit {
+        width: 100%;
+      }
+      nav button {
+        padding-inline: 9px;
+      }
+    }
+    @media (min-width: 350px) and (max-width: 480px) {
+      #grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      #grid:not(.pairs) > label:first-child:nth-last-child(odd) {
+        grid-column: 1 / -1;
+      }
+    }
+    @media (max-width: 349px) {
+      #grid.pairs {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <header>
+    <div class="brand">
+      <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M2 1h19a7 7 0 0 1 7 7v16a7 7 0 0 1-7 7H2z"
+        />
+        <path
+          fill="var(--card)"
+          d="M8 9h3v14H8zm6 0h4a7 7 0 0 1 0 14h-4v-3h4a4 4 0 1 0 0-8h-4z"
+        />
+        <circle cx="25" cy="5" r="4" fill="var(--accent)" />
+      </svg>
+      <span>Offline</span>
     </div>
-    <div class="row"><span id="feedback" role="status"></span><button id="submit">Apply</button></div>
-  </form>
-</div>
-<p id="notice" role="status"></p>
-<noscript>This app needs JavaScript and WebAssembly enabled.</noscript>
-<script type="module">
-import { WebWasmApp } from "@@RUNTIME@@";
-import { renderSurface } from "@@RENDERER@@";
-import { tools } from "@@TOOLS@@";
-const $ = id => document.getElementById(id);
-const form = document.querySelector("form");
-const entry = $("entry");
-const encode = new TextEncoder();
-const byteLength = text => encode.encode(text).length;
-const maxBackup = 65536;
-const notify = (message, error=false) => {
-  $("notice").textContent = message;
-  $("notice").toggleAttribute("data-error",error);
-};
-function fatal(error) {
-  form.hidden = true;
-  $("stage").textContent = "Unable to open this app.";
-  notify(error.message,true);
-}
-async function start() {
-  const binary = Uint8Array.from(atob("@@WASM@@"), c => c.charCodeAt(0));
-  let app = await WebWasmApp.instantiate(binary);
-  const id = app.records()?.app_id;
-  if (typeof id !== "string" || !id) throw new Error("The offline host requires Panel records with an app ID.");
-  const initial = app.snapshot();
-  const input = app.records().input;
-  const key = "roc-kit.v1." + (input ? "editor." : "app.") + id;
-  const tool = input ? null : tools.find(t => t.id === id);
-  const fields = tool ? [...tool.fields] : [];
-  const recipe = id === "recipe-scaler" && tool;
-  if (recipe) fields.push(
-    {name:"amount",label:"Amount",type:"number",example:"1.5",min:.001,max:999999.999,digits:3},
-    {name:"ingredient",label:"Unit and ingredient",type:"text",example:"cups flour"}
-  );
-  let stored = null, protectedSave = false, dirty = false, revision = 0;
-  const local = "Saved in this browser. Export a copy to keep it on another device.";
-  const archive = () => JSON.stringify({format:"roc-kit/1",app:id,snapshot:app.snapshot()});
-  function reportStorage() {
-    notify("Browser storage is unavailable. Export a copy before closing.",true);
-  }
-  async function decode(raw) {
-    if (typeof raw !== "string" || byteLength(raw)>maxBackup) throw new Error("Backup too large");
-    const data = JSON.parse(raw);
-    if (data?.format !== "roc-kit/1" || data.app !== id || typeof data.snapshot !== "string")
-      throw new Error("Unexpected backup format");
-    const candidate = await WebWasmApp.instantiate(binary);
-    candidate.restore(data.snapshot);
-    if (candidate.snapshot() !== data.snapshot || candidate.records()?.app_id !== id || !candidate.records()?.ok)
-      throw new Error("Invalid snapshot");
-    return candidate;
-  }
-  try {
-    stored = localStorage.getItem(key);
-    if (stored !== null) {
-      try {
-        app = await decode(stored);
-        notify("Restored from this browser. Export to keep a separate copy.");
-      } catch {
-        protectedSave = true;
-        notify("The saved copy could not be opened. Export new work or reset to clear the old copy.",true);
-      }
-    } else notify("Changes stay in this browser. Export to keep a separate copy.");
-  } catch { reportStorage(); }
-  function persist(reset=false) {
-    if (protectedSave && !reset) return;
-    try {
-      if (stored !== localStorage.getItem(key)) {
-        notify("Another window changed the save. Export your work before reloading.",true);
-        return;
-      }
-      const data = reset ? null : archive();
-      if (data === null) localStorage.removeItem(key);
-      else localStorage.setItem(key,data);
-      protectedSave = false;
-      stored = data;
-      notify(reset ? "Local save cleared." : local);
-    } catch { reportStorage(); }
-  }
-  function setFeedback(message, error=false) {
-    $("feedback").textContent = message;
-    $("feedback").toggleAttribute("data-error",error);
-  }
-  for (const field of fields) {
-    const label = document.createElement("label");
-    label.textContent = field.label;
-    const control = document.createElement("input");
-    control.name = field.name;
-    control.type = field.type;
-    control.placeholder = field.example;
-    control.required = true;
-    control.setAttribute("aria-describedby","feedback");
-    // Single-line HTML inputs can remove newlines before input validation.
-    control.addEventListener("paste", event => {
-      if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") || "")) {
-        event.preventDefault();
-        setFeedback("Paste one value at a time.",true);
-      }
-    });
-    if (field.type === "number") {
-      control.min = field.min;
-      control.max = field.max;
-      control.step = String(1 / 10**field.digits);
-      control.inputMode = field.digits ? "decimal" : "numeric";
-    }
-    label.append(control);
-    $("grid").append(label);
-  }
-  $("single").hidden = Boolean(tool);
-  $("grid").hidden = !tool;
-  $("grid").classList.toggle("pairs",fields.length === 4);
-  const field = name => form.elements.namedItem(name);
-  if (recipe) {
-    field("target").parentElement.after($("rescale"));
-    $("rescale").hidden = false;
-    $("rescale").onclick = () => {
-      if (!field("base").reportValidity() || !field("target").reportValidity()) return;
-      if ((field("amount").value || field("ingredient").value) && !confirm("Discard the unfinished ingredient and rescale?")) return;
-      send("servings " + field("base").value + " " + field("target").value,true);
+    <nav aria-label="Manage data">
+      <button type="button" id="backup" disabled>Export</button>
+      <button type="button" id="open" disabled>Import</button>
+      <input id="import" type="file" accept=".json,application/json" hidden />
+    </nav>
+  </header>
+  <div class="sheet">
+    <div id="stage">Opening app…</div>
+    <div id="announcement" class="sr-only" role="status"></div>
+    <form aria-label="App input" hidden>
+      <div id="grid"></div>
+      <button id="rescale" type="button" hidden>Rescale all ingredients</button>
+      <div id="single">
+        <div class="row">
+          <label for="entry" id="entry-label">Command</label
+          ><span id="meter"></span>
+        </div>
+        <textarea
+          id="entry"
+          rows="2"
+          aria-describedby="feedback meter"
+        ></textarea>
+      </div>
+      <div class="row">
+        <span id="feedback" role="status"></span
+        ><button id="submit">Apply</button>
+      </div>
+    </form>
+  </div>
+  <p id="notice" role="status"></p>
+  <noscript>This app needs JavaScript and WebAssembly enabled.</noscript>
+  <script type="module">
+    import { WebWasmApp } from "@@RUNTIME@@";
+    import { renderSurface } from "@@RENDERER@@";
+    import { tools } from "@@TOOLS@@";
+    const $ = (id) => document.getElementById(id);
+    const form = document.querySelector("form");
+    const entry = $("entry");
+    const encode = new TextEncoder();
+    const byteLength = (text) => encode.encode(text).length;
+    const maxBackup = 65536;
+    const notify = (message, error = false) => {
+      $("notice").textContent = message;
+      $("notice").toggleAttribute("data-error", error);
     };
-  }
-  $("entry-label").textContent = input?.label || "Command";
-  $("submit").textContent = input?.submit || (recipe ? "Add or update ingredient" : tool?.action) || "Run command";
-  function meter() {
-    if (tool) {
-      setFeedback(dirty ? "Apply your changes to update the result." : (tool.help || tool.note || ""));
-      return;
+    function fatal(error) {
+      form.hidden = true;
+      $("stage").textContent = "Unable to open this app.";
+      notify(error.message, true);
     }
-    const limit = input?.limit || 160;
-    const n = byteLength(entry.value);
-    const many = /[\r\n]/.test(entry.value);
-    $("meter").textContent = n + " / " + limit + " bytes";
-    $("meter").toggleAttribute("data-error", n > limit);
-    $("submit").disabled = many || n > limit || !entry.value.trim();
-    entry.setAttribute("aria-invalid",String(many || n > limit));
-    if (many) setFeedback("Enter one line at a time.", true);
-    else if (n > limit) setFeedback("Shorten the text by " + (n-limit) + " bytes.", true);
-    else setFeedback(dirty ? "Unsaved changes" : input ? "Enter saves this draft." : "Enter a command or type help.");
-  }
-  function syncFields() {
-    const saved = app.snapshot();
-    if (!tool) entry.value = app.records().input?.value || "";
-    else {
-      const [verb,...args] = saved.split("\n")[0].split(" ");
-      fields.forEach((field,index) => {
-        const value = (verb === tool.verb || (recipe && verb === "servings")) && args[index];
-        form.elements.namedItem(field.name).value = value || "";
-      });
-    }
-    dirty = false;
-  }
-  function recipeActions() {
-    // Original quantities and labels come from the canonical snapshot.
-    // Scaled and rounded display strings are never used as command inputs.
-    const rows = $("stage").querySelectorAll(".sem-page > .sem-text");
-    app.snapshot().split("\n").slice(1).forEach((line,index) => {
-      const [,,,amount,...words] = line.split(" ");
-      const label = words.join(" ");
-      const row = rows[index+1];
-      if (!row) return;
-      const title = document.createElement("span");
-      title.textContent = row.textContent;
-      row.classList.add("row","ingredient");
-      row.replaceChildren(title);
-      for (const verb of ["Edit","Remove"]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = verb.toLowerCase();
-        button.textContent = verb;
-        button.setAttribute("aria-label",verb + " " + label);
-        button.onclick = () => {
-          if (verb === "Remove") {
-            if (confirm("Remove " + label + "?")) send("remove " + label);
+    async function start() {
+      const binary = Uint8Array.from(atob("@@WASM@@"), (c) => c.charCodeAt(0));
+      let app = await WebWasmApp.instantiate(binary);
+      const id = app.records()?.app_id;
+      if (typeof id !== "string" || !id)
+        throw new Error(
+          "The offline host requires Panel records with an app ID.",
+        );
+      const initial = app.snapshot();
+      const input = app.records().input;
+      const key = "roc-kit.v1." + (input ? "editor." : "app.") + id;
+      const tool = input ? null : tools.find((t) => t.id === id);
+      const fields = tool ? [...tool.fields] : [];
+      const recipe = id === "recipe-scaler" && tool;
+      if (recipe)
+        fields.push(
+          {
+            name: "amount",
+            label: "Amount",
+            type: "number",
+            example: "1.5",
+            min: 0.001,
+            max: 999999.999,
+            digits: 3,
+          },
+          {
+            name: "ingredient",
+            label: "Unit and ingredient",
+            type: "text",
+            example: "cups flour",
+          },
+        );
+      let stored = null,
+        protectedSave = false,
+        dirty = false,
+        revision = 0;
+      const local =
+        "Saved in this browser. Export a copy to keep it on another device.";
+      const archive = () =>
+        JSON.stringify({
+          format: "roc-kit/1",
+          app: id,
+          snapshot: app.snapshot(),
+        });
+      function reportStorage() {
+        notify(
+          "Browser storage is unavailable. Export a copy before closing.",
+          true,
+        );
+      }
+      async function decode(raw) {
+        if (typeof raw !== "string" || byteLength(raw) > maxBackup)
+          throw new Error("Backup too large");
+        const data = JSON.parse(raw);
+        if (
+          data?.format !== "roc-kit/1" ||
+          data.app !== id ||
+          typeof data.snapshot !== "string"
+        )
+          throw new Error("Unexpected backup format");
+        const candidate = await WebWasmApp.instantiate(binary);
+        candidate.restore(data.snapshot);
+        if (
+          candidate.snapshot() !== data.snapshot ||
+          candidate.records()?.app_id !== id ||
+          !candidate.records()?.ok
+        )
+          throw new Error("Invalid snapshot");
+        return candidate;
+      }
+      try {
+        stored = localStorage.getItem(key);
+        if (stored !== null) {
+          try {
+            app = await decode(stored);
+            notify(
+              "Restored from this browser. Export to keep a separate copy.",
+            );
+          } catch {
+            protectedSave = true;
+            notify(
+              "The saved copy could not be opened. Export new work or reset to clear the old copy.",
+              true,
+            );
+          }
+        } else
+          notify(
+            "Changes stay in this browser. Export to keep a separate copy.",
+          );
+      } catch {
+        reportStorage();
+      }
+      function persist(reset = false) {
+        if (protectedSave && !reset) return;
+        try {
+          if (stored !== localStorage.getItem(key)) {
+            notify(
+              "Another window changed the save. Export your work before reloading.",
+              true,
+            );
             return;
           }
-          if ((field("amount").value || field("ingredient").value) && !confirm("Replace the unfinished ingredient?")) return;
-          field("amount").value = amount;
-          field("ingredient").value = label;
-          field("amount").dispatchEvent(new Event("input",{bubbles:true}));
-          field("amount").focus();
-        };
-        row.append(button);
+          const data = reset ? null : archive();
+          if (data === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, data);
+          protectedSave = false;
+          stored = data;
+          notify(reset ? "Local save cleared." : local);
+        } catch {
+          reportStorage();
+        }
       }
-    });
-  }
-  function paint(sync=true) {
-    const view = app.view();
-    document.title = JSON.parse(view).title || id;
-    const activate = action => send(action);
-    renderSurface($("stage"),view,{onAction:activate,onInput:activate});
-    const state = app.records();
-    if (recipe) recipeActions();
-    $("announcement").textContent = state.ok ? [state.lines[0],state.message].filter(Boolean).join(". ") : "";
-    if (sync) syncFields();
-    meter();
-  }
-  function send(text, submitting=false) {
-    if (typeof text !== "string") return;
-    const reset = text === "reset";
-    if (reset && (dirty || app.snapshot() !== initial || protectedSave || stored !== null)) {
-      if (!confirm("Clear this app and its local save?")) return;
-    } else if (!submitting && dirty && text !== "help" && !confirm("Discard your unsaved changes?")) return;
-    const before = app.snapshot();
-    app.update(1,text);
-    revision++;
-    const accepted = app.records().ok;
-    paint(accepted && (submitting || text !== "help"));
-    if (accepted && (reset || submitting || before !== app.snapshot())) persist(reset);
-    if (!submitting) {
-      const button = Array.from($("stage").querySelectorAll("button")).find(b=>b.dataset.action === text);
-      button?.focus({preventScroll:true});
-    }
-  }
-  form.oninput = () => {
-    dirty = true;
-    revision++;
-    if (!$("notice").hasAttribute("data-error")) {
-      notify(stored === null ? "Submit your changes to save them in this browser."
-        : input ? "Your last saved draft is unchanged." : "Your last saved result is unchanged.");
-    }
-    meter();
-  };
-  entry.onkeydown = event => {
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      if (!$("submit").disabled) form.requestSubmit();
-    }
-  };
-  form.onsubmit = event => {
-    event.preventDefault();
-    if ($("submit").disabled) return;
-    const command = tool
-      ? [tool.verb, ...fields.map(field => form.elements.namedItem(field.name).value.trim())].join(" ")
-      : (input ? input.verb + " " : "") + entry.value.trim();
-    send(command,true);
-  };
-  $("backup").onclick = () => {
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(new Blob([archive()],{type:"application/json"}));
-    link.href = url;
-    link.download = id + ".json";
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    if (dirty) notify("Exported the last accepted result. Unsubmitted edits stay here.");
-  };
-  $("open").onclick = () => $("import").click();
-  $("import").onchange = async event => {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-    const ticket = ++revision;
-    try {
-      if (file.size > maxBackup) throw new Error("Backup too large");
-      const candidate = await decode(await file.text());
-      if (ticket !== revision) return;
-      if ((dirty || app.snapshot() !== initial) && !confirm("Replace this app’s current contents with the imported copy?")) return;
-      app = candidate;
+      function setFeedback(message, error = false) {
+        $("feedback").textContent = message;
+        $("feedback").toggleAttribute("data-error", error);
+      }
+      for (const field of fields) {
+        const label = document.createElement("label");
+        label.textContent = field.label;
+        const control = document.createElement("input");
+        control.name = field.name;
+        control.type = field.type;
+        control.placeholder = field.example;
+        control.required = true;
+        control.setAttribute("aria-describedby", "feedback");
+        // Single-line HTML inputs can remove newlines before input validation.
+        control.addEventListener("paste", (event) => {
+          if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") || "")) {
+            event.preventDefault();
+            setFeedback("Paste one value at a time.", true);
+          }
+        });
+        if (field.type === "number") {
+          control.min = field.min;
+          control.max = field.max;
+          control.step = String(1 / 10 ** field.digits);
+          control.inputMode = field.digits ? "decimal" : "numeric";
+        }
+        label.append(control);
+        $("grid").append(label);
+      }
+      $("single").hidden = Boolean(tool);
+      $("grid").hidden = !tool;
+      $("grid").classList.toggle("pairs", fields.length === 4);
+      const field = (name) => form.elements.namedItem(name);
+      if (recipe) {
+        field("target").parentElement.after($("rescale"));
+        $("rescale").hidden = false;
+        $("rescale").onclick = () => {
+          if (
+            !field("base").reportValidity() ||
+            !field("target").reportValidity()
+          )
+            return;
+          if (
+            (field("amount").value || field("ingredient").value) &&
+            !confirm("Discard the unfinished ingredient and rescale?")
+          )
+            return;
+          send(
+            "servings " + field("base").value + " " + field("target").value,
+            true,
+          );
+        };
+      }
+      $("entry-label").textContent = input?.label || "Command";
+      $("submit").textContent =
+        input?.submit ||
+        (recipe ? "Add or update ingredient" : tool?.action) ||
+        "Run command";
+      function meter() {
+        if (tool) {
+          setFeedback(
+            dirty
+              ? "Apply your changes to update the result."
+              : tool.help || tool.note || "",
+          );
+          return;
+        }
+        const limit = input?.limit || 160;
+        const n = byteLength(entry.value);
+        const many = /[\r\n]/.test(entry.value);
+        $("meter").textContent = n + " / " + limit + " bytes";
+        $("meter").toggleAttribute("data-error", n > limit);
+        $("submit").disabled = many || n > limit || !entry.value.trim();
+        entry.setAttribute("aria-invalid", String(many || n > limit));
+        if (many) setFeedback("Enter one line at a time.", true);
+        else if (n > limit)
+          setFeedback("Shorten the text by " + (n - limit) + " bytes.", true);
+        else
+          setFeedback(
+            dirty
+              ? "Unsaved changes"
+              : input
+                ? "Enter saves this draft."
+                : "Enter a command or type help.",
+          );
+      }
+      function syncFields() {
+        const saved = app.snapshot();
+        if (!tool) entry.value = app.records().input?.value || "";
+        else {
+          const [verb, ...args] = saved.split("\n")[0].split(" ");
+          fields.forEach((field, index) => {
+            const value =
+              (verb === tool.verb || (recipe && verb === "servings")) &&
+              args[index];
+            form.elements.namedItem(field.name).value = value || "";
+          });
+        }
+        dirty = false;
+      }
+      function recipeActions() {
+        // Original quantities and labels come from the canonical snapshot.
+        // Scaled and rounded display strings are never used as command inputs.
+        const rows = $("stage").querySelectorAll(".sem-page > .sem-text");
+        app
+          .snapshot()
+          .split("\n")
+          .slice(1)
+          .forEach((line, index) => {
+            const [, , , amount, ...words] = line.split(" ");
+            const label = words.join(" ");
+            const row = rows[index + 1];
+            if (!row) return;
+            const title = document.createElement("span");
+            title.textContent = row.textContent;
+            row.classList.add("row", "ingredient");
+            row.replaceChildren(title);
+            for (const verb of ["Edit", "Remove"]) {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.className = verb.toLowerCase();
+              button.textContent = verb;
+              button.setAttribute("aria-label", verb + " " + label);
+              button.onclick = () => {
+                if (verb === "Remove") {
+                  if (confirm("Remove " + label + "?")) send("remove " + label);
+                  return;
+                }
+                if (
+                  (field("amount").value || field("ingredient").value) &&
+                  !confirm("Replace the unfinished ingredient?")
+                )
+                  return;
+                field("amount").value = amount;
+                field("ingredient").value = label;
+                field("amount").dispatchEvent(
+                  new Event("input", { bubbles: true }),
+                );
+                field("amount").focus();
+              };
+              row.append(button);
+            }
+          });
+      }
+      function paint(sync = true) {
+        const view = app.view();
+        document.title = JSON.parse(view).title || id;
+        const activate = (action) => send(action);
+        renderSurface($("stage"), view, {
+          onAction: activate,
+          onInput: activate,
+        });
+        const state = app.records();
+        if (recipe) recipeActions();
+        $("announcement").textContent = state.ok
+          ? [state.lines[0], state.message].filter(Boolean).join(". ")
+          : "";
+        if (sync) syncFields();
+        meter();
+      }
+      function send(text, submitting = false) {
+        if (typeof text !== "string") return;
+        const reset = text === "reset";
+        if (
+          reset &&
+          (dirty ||
+            app.snapshot() !== initial ||
+            protectedSave ||
+            stored !== null)
+        ) {
+          if (!confirm("Clear this app and its local save?")) return;
+        } else if (
+          !submitting &&
+          dirty &&
+          text !== "help" &&
+          !confirm("Discard your unsaved changes?")
+        )
+          return;
+        const before = app.snapshot();
+        app.update(1, text);
+        revision++;
+        const accepted = app.records().ok;
+        paint(accepted && (submitting || text !== "help"));
+        if (accepted && (reset || submitting || before !== app.snapshot()))
+          persist(reset);
+        if (!submitting) {
+          const button = Array.from($("stage").querySelectorAll("button")).find(
+            (b) => b.dataset.action === text,
+          );
+          button?.focus({ preventScroll: true });
+        }
+      }
+      form.oninput = () => {
+        dirty = true;
+        revision++;
+        if (!$("notice").hasAttribute("data-error")) {
+          notify(
+            stored === null
+              ? "Submit your changes to save them in this browser."
+              : input
+                ? "Your last saved draft is unchanged."
+                : "Your last saved result is unchanged.",
+          );
+        }
+        meter();
+      };
+      entry.onkeydown = (event) => {
+        if (event.key === "Enter" && !event.isComposing) {
+          event.preventDefault();
+          if (!$("submit").disabled) form.requestSubmit();
+        }
+      };
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        if ($("submit").disabled) return;
+        const command = tool
+          ? [
+              tool.verb,
+              ...fields.map((field) =>
+                form.elements.namedItem(field.name).value.trim(),
+              ),
+            ].join(" ")
+          : (input ? input.verb + " " : "") + entry.value.trim();
+        send(command, true);
+      };
+      $("backup").onclick = () => {
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(
+          new Blob([archive()], { type: "application/json" }),
+        );
+        link.href = url;
+        link.download = id + ".json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (dirty)
+          notify(
+            "Exported the last accepted result. Unsubmitted edits stay here.",
+          );
+      };
+      $("open").onclick = () => $("import").click();
+      $("import").onchange = async (event) => {
+        const file = event.target.files[0];
+        event.target.value = "";
+        if (!file) return;
+        const ticket = ++revision;
+        try {
+          if (file.size > maxBackup) throw new Error("Backup too large");
+          const candidate = await decode(await file.text());
+          if (ticket !== revision) return;
+          if (
+            (dirty || app.snapshot() !== initial) &&
+            !confirm(
+              "Replace this app’s current contents with the imported copy?",
+            )
+          )
+            return;
+          app = candidate;
+          paint();
+          persist();
+        } catch {
+          if (ticket === revision)
+            notify(
+              "Choose a valid backup for this app. Your current work is unchanged.",
+              true,
+            );
+        }
+      };
       paint();
-      persist();
-    } catch {
-      if (ticket === revision) notify("Choose a valid backup for this app. Your current work is unchanged.", true);
+      form.hidden = false;
+      $("backup").disabled = $("open").disabled = false;
+      window.addEventListener("beforeunload", (event) => {
+        if (dirty) {
+          event.preventDefault();
+          event.returnValue = true;
+        }
+      });
     }
-  };
-  paint();
-  form.hidden = false;
-  $("backup").disabled = $("open").disabled = false;
-  window.addEventListener("beforeunload",event=>{
-    if (dirty) { event.preventDefault(); event.returnValue = true; }
-  });
-}
-start().catch(fatal);
-</script>
+    start().catch(fatal);
+  </script>
 </html>

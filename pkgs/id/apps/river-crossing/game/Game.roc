@@ -1,4 +1,9 @@
 import lib.RocCap
+import kit.Tape
+import rng.Rng
+import lib.RocText
+import kit.Record
+import lib.RocList
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -59,15 +64,6 @@ seed_count = 90
 missing : U64
 missing = 99
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- lanes ---------------------------------------------------------------------
 
 ## L is a log, T a turtle, C a car; ~ is water and . open road.
@@ -113,7 +109,7 @@ cell = |m, row, col| {
     shift = m.beat / period(row, m.difficulty)
     offset = List.get(m.phases, lane_slot(row)) ?? 0
     i = if rightward(row) { (col + columns - shift % columns + offset) % columns } else { (col + shift + offset) % columns }
-    found = as_text(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
+    found = RocText.text_of(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
     if found == "T" and diving(m) { "~" } else { found }
 }
 
@@ -122,27 +118,15 @@ bay_at = |col| if col == 1 { 0 } else if col == 5 { 1 } else if col == 9 { 2 } e
 
 ## ---- seeded start --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    lanes = List.fold(indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
-        pick = sample(acc.rng, columns)
+    lanes = List.fold(RocList.indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
+        pick = Rng.park_miller_sample(acc.rng, columns)
         { rng: pick.rng, picks: List.append(acc.picks, pick.index) }
     })
-    dive = sample(lanes.rng, 12)
-    fly = sample(dive.rng, 3)
+    dive = Rng.park_miller_sample(lanes.rng, 12)
+    fly = Rng.park_miller_sample(dive.rng, 3)
     {
         seed: s, difficulty, phases: lanes.picks, dive: dive.index, fly: fly.index,
         beat: 0, x: start_x, y: start_y, best: start_y, lives: full_lives, clock: 0,
@@ -157,7 +141,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 respawn : Model -> Model
 respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }
@@ -261,7 +245,7 @@ square = |m, row, col|
     }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(start_y + 1), |row| Str.join_with(List.map(indices(columns), |col| square(m, row, col)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(start_y + 1), |row| Str.join_with(List.map(RocList.indices(columns), |col| square(m, row, col)), "")), "\n")
 
 view : Model -> Str
 view = |m| {
@@ -274,39 +258,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = m.points.to_str()
-    result = "{\"app_id\":\"river-crossing\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"River Crossing ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"homes\":${List.len(m.filled).to_str()},\"lives\":${m.lives.to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
+    fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore recomputes the lanes, the frog and the score.
 snapshot : Model -> Str
-snapshot = |m| "RC1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("RC1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("RC1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

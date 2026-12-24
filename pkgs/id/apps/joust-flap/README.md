@@ -7,3 +7,17 @@ When two riders meet, the higher one by at least half a cell wins: an enemy you 
 Wave 1 has two riders, wave 2 three and wave 3 four faster ones. Clearing a wave scores 1000; clear all three to win. You have three lives and a short shield after each one is lost.
 
 Enemy flaps and turns come from one stream seeded by the run, so the same seed and keys always replay the same fight. The first key starts the beat, one every 150 ms; in the terminal, enter `tick` for one beat. Saves replay at most 2,400 inputs, beats included.
+
+## Platforms and build
+
+`app.toml` (`id = "joust-flap"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, web route `/joust-flap`) declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/joust-flap-web.wasm"`. In `game/Game.roc`, `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 150)` (`time.tick:150` while a run is active) and defines 27 `expect` checks.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

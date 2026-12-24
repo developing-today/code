@@ -4,7 +4,7 @@
 - **Category:** `topic-concept`
 - **Tracking Issue(s):** `#28438`, `#27664`
 - **Related Entries:** [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -28,4 +28,4 @@ Popularized by Super Meat Boy, Trackmania, Celeste, and CelesteNET/ghost mods. S
 ## Supplemental: Relevance to `developing-today/code`
 
 - Explicit mandate in `#28438` (Spec 1/3).
-- `id-replay-overlay` (Roc package on `feat/roc-arcade-census-and-platform-upgrade`) and `pkgs/id-explorer/player/replay-viewer.mjs` provide the foundation.
+- `pkgs/id/packages/id-replay-overlay/` (pure Roc package on `main`, exporting `Overlay` with canonical JSON schema `"id.replay-overlay/v1"` and fixed-point playback controls) and `pkgs/id-explorer/player/replay-viewer.mjs` provide the foundation, with 10 apps referencing replay overlays in `pkgs/id/apps/*/app.toml` (`arc-sling`, `axiom-blocks`, `chain-blobs`, `chomper-maze`, `daily-lexicon`, `echo-spire`, `ghost-armada`, `orb-merge`, `stix-slice`, `tetromino-well`).

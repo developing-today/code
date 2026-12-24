@@ -3,6 +3,8 @@ id = "ant-colony-sim"
 name = "Ant Colony"
 version = "0.1.0"
 description = "A deterministic ant colony that forages from seeded food sources by laying and following evaporating pheromone trails."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

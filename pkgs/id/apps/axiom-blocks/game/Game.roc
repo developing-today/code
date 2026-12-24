@@ -4,6 +4,7 @@ import axiom.Arena
 import axiom.Motion
 import axiom.WordBoard
 import replay.Overlay
+import json.JsonText
 
 ## Axiom Blocks: pure Baba Is You-style rule-mutation puzzle wrapping
 ## `id-axiom-rules` and `id-replay-overlay`. Players move controlled objects
@@ -1201,40 +1202,18 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 ## ---- JSON records export ----------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     def = room_def(m.room)
     pts = score(m).to_str()
     cleared_n = List.len(m.cleared_rooms).to_str()
     summary = "Axiom Blocks ${m.phase}, room ${m.room.to_str()}/${total_rooms.to_str()}, ${cleared_n}/${total_rooms.to_str()} cleared, ${pts} points"
-    app_result = "{\"app_id\":\"axiom-blocks\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
-    graph_json = Str.join_with(List.map(graph_triples(m), json_quote), ",")
+    app_result = "{\"app_id\":\"axiom-blocks\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
+    graph_json = Str.join_with(List.map(graph_triples(m), JsonText.quote), ",")
     cleared_json = Str.join_with(List.map(m.cleared_rooms, |r| r.to_str()), ",")
-    rules_json = Str.join_with(List.map(unique_rule_texts(m.rules), json_quote), ",")
+    rules_json = Str.join_with(List.map(unique_rule_texts(m.rules), JsonText.quote), ",")
     replay_json = Overlay.encode_json(m.timeline)
-    "{\"app_id\":\"axiom-blocks\",\"seed\":${m.seed.to_str()},\"room\":${m.room.to_str()},\"room_name\":${json_quote(def.name)},\"phase\":${json_quote(m.phase)},\"moves\":${m.moves.to_str()},\"total_moves\":${m.total_moves.to_str()},\"par\":${def.par.to_str()},\"score\":${pts},\"cleared_rooms\":[${cleared_json}],\"active_rules\":[${rules_json}],\"rule_breaks\":${m.rule_breaks.to_str()},\"graph_records\":[${graph_json}],\"replay_trace\":${replay_json},\"app_result\":${app_result}}"
+    "{\"app_id\":\"axiom-blocks\",\"seed\":${m.seed.to_str()},\"room\":${m.room.to_str()},\"room_name\":${JsonText.quote(def.name)},\"phase\":${JsonText.quote(m.phase)},\"moves\":${m.moves.to_str()},\"total_moves\":${m.total_moves.to_str()},\"par\":${def.par.to_str()},\"score\":${pts},\"cleared_rooms\":[${cleared_json}],\"active_rules\":[${rules_json}],\"rule_breaks\":${m.rule_breaks.to_str()},\"graph_records\":[${graph_json}],\"replay_trace\":${replay_json},\"app_result\":${app_result}}"
 }
 
 ## ---- canonical snapshot / restore (AB1:<seed>:<view>:<hist>) ----------------

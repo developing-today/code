@@ -100,6 +100,21 @@ It omits the active, Waiting and Out rows. An idle panel keeps its
 existing Ready order. Use this for display only; it does not advance
 the turn or decide who can act.
 
+### Announce turn-order changes
+
+After a new encounter snapshot validates, compare it with the last
+displayed panel using `TurnOrder.transition(previous, current)`.
+Announce the current round or active participant when their change
+flags are set. Resolve a newly active participant from the current
+panel; an empty active entry means nobody has the turn.
+
+Join additions and status changes to rows in the current snapshot.
+For removals, use labels from the previous snapshot, since they no
+longer exist in the current one. A label edit or reorder alone does
+not produce these events: redraw the rows without announcing a turn
+or status change. This is a comparison of two snapshots, not a log
+of any intervening actions.
+
 `TradeReview.difference(review, current)` explains a revised fictional
 inventory offer. It reports revision changes and per-side item quantity
 changes, with zero representing a missing item. Modified and removed
@@ -198,3 +213,15 @@ preview needs no equipment command.
 On confirmation, use the same stable IDs with the host's equipment
 command and render its result. The preview does not reserve the item or
 check whether the host can still equip it.
+
+## Exported Module Surface
+
+- **`Meter`** (types: `Thresholds`, `Band`, `Projection`, `Failure`, `Segmented`, `Transition`): `max_capacity`, `max_segments`, `project`, `project_segments`, `transition`, `is_empty`, `is_full`, `is_overflowing`, `needs_attention`, `remaining`, `fill_percent`.
+- **`QuestLog`** (types: `Status`, `Filter`, `Entry`, `Page`, `Failure`, `LocatedPage`, `LocateFailure`, `IndexedPage`, `Direction`, `NavigateFailure`, `FocusedPage`): `max_entries`, `max_page_size`, `project`, `page_containing`, `project_index`, `adjacent`, `adjacent_page`, `has_more`, `visible_total`, `is_empty_page`, `pinned_count`, `objectives_complete`, `objectives_remaining`, `progress_percent`, `is_ready`, `is_hidden`.
+- **`Dialogue`** (types: `Availability`, `Choice`, `Cursor`, `Focus`, `Panel`, `Failure`): `max_choices`, `project`, `choose`, `choose_row`, `enabled_count`, `disabled_count`, `has_enabled_choices`, `focused_id` (`NoFocus`), `focused_row`.
+- **`TurnOrder`** (types: `Status`, `Entry`, `Row`, `Panel`, `Failure`, `StatusChange`, `Transition`): `max_entries`, `project`, `upcoming_ready`, `transition`, `has_active`, `active_entry` (`NoActive`), `waiting_count`, `out_count`, `total_count`, `is_empty`, `find_row`, `next_ready` (`NoUpcoming`).
+- **`Composer`** (types: `Access`, `Status`, `Panel`, `Failure`, `ReplacementBudget`, `ReplacementFailure`): `max_limit`, `project`, `replacement_budget`, `can_send`, `is_blocked`, `is_overflowing`, `is_empty`, `is_writable`, `is_valid_limit`, `used_bps`.
+- **`TradeReview`** (types: `Line`, `Offer`, `Review`, `Failure`, `Change`, `Difference`): `review`, `confirm`, `difference`, `total_units`, `give_units`, `receive_units`, `line_count`, `matches`, `is_unchanged`, `change_count`, `has_side_changes`, `is_added`, `is_removed`.
+- **`Equipment`** (types: `Slot`, `Gear`, `Assignment`, `Occupant`, `Row`, `Failure`, `Selection`, `Preview`, `PreviewFailure`): `project`, `preview`, `find_row`, `is_equipped`, `has_alternatives`, `equipped_count`, `empty_slot_count`, `equipped_gear` (`NotEquipped`), `alternative_count`, `total_alternatives`, `is_preview_swap`.
+- **`CharacterCard`** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
+- **`AuctionTicker`** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.

@@ -80,6 +80,32 @@ pub struct FormWidgets {
     pub actions: Vec<FormWidgetAction>,
 }
 
+impl FormWidgets {
+    /// Count of fields marked as required in this presented form.
+    #[must_use]
+    pub fn required_field_count(&self) -> usize {
+        self.rows.iter().filter(|row| row.required).count()
+    }
+
+    /// True when this form exposes at least one cancel action.
+    #[must_use]
+    pub fn has_cancel_action(&self) -> bool {
+        self.actions.iter().any(|action| action.cancel)
+    }
+
+    /// Look up one rendered field row by its field id.
+    #[must_use]
+    pub fn field_by_id(&self, id: &str) -> Option<&FormWidgetRow> {
+        self.rows.iter().find(|row| row.id == id)
+    }
+
+    /// Look up one rendered action button by its action id.
+    #[must_use]
+    pub fn action_by_id(&self, id: &str) -> Option<&FormWidgetAction> {
+        self.actions.iter().find(|action| action.id == id)
+    }
+}
+
 /// Outcome of one `form_result_status` reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormStatusOutcome {
@@ -143,6 +169,30 @@ impl FormPresenter {
     #[must_use]
     pub fn token(&self) -> Option<&str> {
         self.active.as_ref()?.presentation_token.as_deref()
+    }
+
+    /// True when a trusted form is currently active in this presenter.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Form id of the currently active trusted form, if any.
+    #[must_use]
+    pub fn active_form_id(&self) -> Option<&str> {
+        self.active.as_ref().map(|form| form.form_id.as_str())
+    }
+
+    /// True when a rotated retry-token alias is currently tracked for stale redraws.
+    #[must_use]
+    pub fn has_retry_alias(&self) -> bool {
+        self.retry_alias.is_some()
+    }
+
+    /// Clear any active form and retry-token alias without altering the input manifest.
+    pub fn clear(&mut self) {
+        self.active = None;
+        self.retry_alias = None;
     }
 
     /// Apply one presented surface.
@@ -560,5 +610,43 @@ mod tests {
             None
         );
         assert!(presenter.active().is_some());
+    }
+
+    #[test]
+    fn presenter_and_widget_helpers_report_active_state_and_metadata() {
+        let mut presenter = FormPresenter::new();
+        assert!(!presenter.is_active());
+        assert_eq!(presenter.active_form_id(), None);
+        assert!(!presenter.has_retry_alias());
+
+        let widgets = presenter
+            .present(Some(&surface(Some(TOKEN))))
+            .expect("trusted form should present");
+        assert!(presenter.is_active());
+        assert_eq!(presenter.active_form_id(), Some("signup"));
+        assert!(!presenter.has_retry_alias());
+        assert_eq!(widgets.required_field_count(), 1);
+        assert!(widgets.has_cancel_action());
+        assert!(widgets.field_by_id("name").is_some());
+        assert!(widgets.field_by_id("missing").is_none());
+        assert!(widgets.action_by_id("cancel").is_some_and(|a| a.cancel));
+        assert!(widgets.action_by_id("submit").is_some_and(|a| !a.cancel));
+
+        assert!(
+            presenter
+                .settle(&json!({
+                    "type": "form_result_status",
+                    "form_id": "signup",
+                    "ok": false,
+                    "presentation_token": NEXT_TOKEN
+                }))
+                .is_some()
+        );
+        assert!(presenter.has_retry_alias());
+
+        presenter.clear();
+        assert!(!presenter.is_active());
+        assert_eq!(presenter.active_form_id(), None);
+        assert!(!presenter.has_retry_alias());
     }
 }

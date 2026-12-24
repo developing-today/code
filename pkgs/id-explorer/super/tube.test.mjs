@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
+import {tubeFrame,readStop,stationPoint,machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -82,7 +82,8 @@ test('spectator replay oracle • independent clocks reproduce launch, crossing,
   assert.equal(end.ride,null)
   const back=replayTrip({x:WAREHOUSE_W,y:0,trip:[16000,WAREHOUSE_W,0,0,0,1]},18000)
   assert.equal(back.ride.from.kind,'iris')
-  assert.ok(Math.abs(back.x+crossing.x-WAREHOUSE_W)<.001)
+  const inverse=replayTrip(rider,13100)
+  assert.ok(Math.abs(back.x-inverse.x)<.001&&Math.abs(back.y-inverse.y)<.001)
   assert.equal(rider.x,0,'render samples leave the accepted anchor unchanged')
 })
 
@@ -110,7 +111,7 @@ test('Journey oracle covers initialization, warning once, registered returns, ca
   assert.deepEqual(events.map(e=>e.phase),['start','finish','start','finish'])
   assert.equal(events.at(-1).returning,true)
   press('tube')
-  assert.ok(slots.form.hidden&&slots.canvas.hidden)
+  assert.ok(!slots.form.hidden&&slots.canvas.hidden)
   assert.equal(slots.nav.rows.length,1)
   slots.nav.rows[0].onclick()
   assert.equal(floor.riding(),true)
@@ -456,6 +457,18 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
   mapFail='second';mapCalls=0
   assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
 
+  // Losing a socket while opening the station must never crash the action.
+  mapH.api.close()
+  mapFail='all'
+  assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+  assert.equal(mapH.messages.at(-1),'Maintenance')
+  mapFail='none'
+  for(const send of [()=>false,()=>{throw Error('socket closed')}]){
+    mapH.api.registerStation=send
+    assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+    assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+    mapH.api.close()
+  }
   // Missing api.freight (non-throwing mock environment) still warns once and lets OK emit transit.
   const noFreight=makeHarness(undefined)
   t.after(()=>noFreight.api.close())
@@ -522,9 +535,9 @@ test('ORA-TUBE-2X-AND-LABELS • #28269 2x tile spacing, dotted x. y. iris label
   assert.equal(dot({x:-0.5,y:12}),'-0.5. 12.')
   const onlineSmoke=readFileSync(new URL('./online-smoke.mjs',import.meta.url),'utf8')
   const travelSmoke=readFileSync(new URL('./travel-smoke.mjs',import.meta.url),'utf8')
-  assert.ok(onlineSmoke.includes("arrived(far,'101. 2.')")&&onlineSmoke.includes("hasText:'0. 0.'"))
+  assert.ok(onlineSmoke.includes("arrived(far,'101. 2.')")&&onlineSmoke.includes("hasText:'0,0'"))
   assert.ok(!onlineSmoke.includes("'101.2'")&&!onlineSmoke.includes("'0.0'"))
-  assert.ok(travelSmoke.includes("hint('101. 2.')")&&travelSmoke.includes('/0\\. 0\\./'))
+  assert.ok(travelSmoke.includes("hint('101. 2.')")&&travelSmoke.includes('/0,0/'))
   assert.ok(!travelSmoke.includes("'101.2'")&&!travelSmoke.includes('/0\\.0/'))
   // Smart word-boundary wrapping prevents mid-word chops like "Pinball Tabl".
   assert.deepEqual(fitLabel('Pinball Table',11,2),['Pinball','Table'])
@@ -683,6 +696,9 @@ test('oracle: warehouse kiosk displays primaryGenre suffix and filters by genre 
   t.after(()=>{api.close();if(saved)globalThis.document=saved;else delete globalThis.document})
   const tube=floor.objects(player.x,player.y).find(v=>v.kind==='tube')
   floor.act(tube);floor.act(tube);floor.act(tube)
+  assert.equal(slots.nav.rows.length,0)
+  assert.equal(slots.canvas.hidden,true)
+  floor.act(floor.objects(0,0).find(v=>v.kind==='terminal'))
   assert.equal(slots.nav.rows.length,2)
   assert.match(slots.nav.rows[0].textContent,/Burrow Bell · roguelike/)
   assert.doesNotMatch(slots.nav.rows[1].textContent,/·/)
@@ -703,4 +719,48 @@ test('oracle: warehouse kiosk displays primaryGenre suffix and filters by genre 
   // Zero inline <style> tags or runtime style injection in tube.mjs.
   const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
   assert.doesNotMatch(src,/<style\b/i)
+})
+
+test('network oracle: travel stays on fixed straight sections or radius-62 bends and the inverse retraces every sample',()=>{
+  const from={x:0,y:0,kind:'tube'}
+  for(const stop of [{x:0,y:0},{x:1,y:0},{x:0,y:6},{x:6,y:5,port:2},{x:500,y:400},{x:4,y:4,port:3}]){
+    const to={...stationPoint(stop),kind:'iris'}
+    let horizontal=false,vertical=false
+    for(let i=0;i<=510;i++){
+      const t=i/100,a=tubeFrame(from,to,t),b=tubeFrame(to,from,5.1-t)
+      assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<.001)
+      if(t<1.17||t>=2.62)continue
+      const dx=Math.abs(Math.cos(a.angle)),dy=Math.abs(Math.sin(a.angle))
+      if(dx<1e-6)vertical=true
+      if(dy<1e-6)horizontal=true
+      const next=tubeFrame(from,to,t+.00001)
+      if(dx>.001&&dy>.001)assert.ok(Math.hypot(next.x-a.x,next.y-a.y)<.1)
+      else assert.ok(Math.min(Math.abs(next.x-a.x),Math.abs(next.y-a.y))<.001)
+    }
+    assert.ok(horizontal)
+    if(to.y!==0)assert.ok(vertical)
+    assert.equal(tubeFrame(to,from,.5).x,to.x)
+    assert.equal(tubeFrame(to,from,.5).y,to.y)
+    assert.equal(tubeFrame(to,from,5).y,0)
+  }
+})
+
+test('numbered disc oracle: disc-to-disc journeys stop upright at the known entrance',t=>{
+  const old=globalThis.document
+  globalThis.document={createElement:()=>({})}
+  const m=model()
+  t.after(()=>{m.api.close();globalThis.document=old})
+  m.press('terminal')
+  m.submit(1,0);m.advance(340)
+  m.press('iris')
+  const p=readStop('6.2','5.17')
+  assert.deepEqual(p,{x:6,y:5,port:2})
+  assert.equal(stationPoint(p,true),null)
+  assert.equal(readStop('6.2','5.18'),null)
+  m.submit('6.2','5.17')
+  m.advance(308)
+  assert.deepEqual(m.player,{x:0,y:0})
+  assert.deepEqual(m.events.slice(-2).map(e=>[e.phase,e.returning]),[['finish',true],['start',false]])
+  m.advance(320)
+  assert.deepEqual(m.player,stationPoint(p))
 })

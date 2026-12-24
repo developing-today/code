@@ -8,10 +8,10 @@ if (($#)); then
   exit 2
 fi
 case ${HOME:-} in
-  '' | [[:space:]]* | *[[:space:]])
-    printf 'install-signer.sh: usage error: HOME must be set and not whitespace-padded: %q\n' "${HOME:-}" >&2
-    exit 2
-    ;;
+'' | [[:space:]]* | *[[:space:]])
+  printf 'install-signer.sh: usage error: HOME must be set and not whitespace-padded: %q\n' "${HOME:-}" >&2
+  exit 2
+  ;;
 esac
 if [ ! -d "$HOME" ]; then
   printf 'install-signer.sh: usage error: HOME directory does not exist: %q\n' "$HOME" >&2

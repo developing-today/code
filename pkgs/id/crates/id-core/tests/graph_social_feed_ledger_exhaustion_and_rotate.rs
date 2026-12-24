@@ -4,7 +4,7 @@ use id_core::graph::social::{FeedError, FeedLedger, FeedScope, SourcePosition};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -25,7 +25,9 @@ fn sequence_exhaustion_stops_without_wrapping_and_rotate_expires_cursors() {
         query_fingerprint: [0x22; 32],
     };
     let mut ledger = FeedLedger::restored(scope, 1, u64::MAX);
-    let last = ledger.append("final".to_owned(), obj_ref(1), src(1)).unwrap();
+    let last = ledger
+        .append("final".to_owned(), obj_ref(1), src(1))
+        .unwrap();
     assert_eq!(last.last_projection_seq, u64::MAX);
     assert_eq!(
         ledger.append("overflow".to_owned(), obj_ref(2), src(2)),

@@ -22,7 +22,9 @@ use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use ed25519_dalek::SigningKey;
-use id_web::remote_access::{PolicyKey, REMOTE_PROOF_HEADER, RemoteAccessPolicy, RemoteProof, RemoteScope};
+use id_web::remote_access::{
+    PolicyKey, REMOTE_PROOF_HEADER, RemoteAccessPolicy, RemoteProof, RemoteScope,
+};
 use id_web::runs::{ManifestCapabilities, RunApps, RunManifest, RunsConfig, runs_routes};
 use tower::ServiceExt as _;
 
@@ -163,15 +165,28 @@ async fn real_packaged_app_manifests_serve_200_and_unknown_returns_404()
         manifests.len()
     );
 
-    let router: Router = runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(Arc::new(manifests.clone())));
+    let router: Router =
+        runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(Arc::new(manifests.clone())));
     for id in manifests.keys() {
-        let req = make_request("GET", &format!("/v1/apps/{id}/manifest"), Some(loopback()), &[], None)?;
+        let req = make_request(
+            "GET",
+            &format!("/v1/apps/{id}/manifest"),
+            Some(loopback()),
+            &[],
+            None,
+        )?;
         let (status, body) = send(router.clone(), req).await?;
         assert_eq!(status, StatusCode::OK, "app {id} manifest failed: {body}");
         assert_eq!(body["app"], id.as_str(), "app {id} id mismatch");
     }
 
-    let missing = make_request("GET", "/v1/apps/no-such-app/manifest", Some(loopback()), &[], None)?;
+    let missing = make_request(
+        "GET",
+        "/v1/apps/no-such-app/manifest",
+        Some(loopback()),
+        &[],
+        None,
+    )?;
     let (status, _) = send(router, missing).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     Ok(())
@@ -186,7 +201,8 @@ async fn runs_refuses_missing_required_cap_with_cap_denied_and_never_spawns()
     let dir = tempfile::tempdir()?;
     let marker = dir.path().join("ran.marker");
     let script = format!("echo ran > '{}'", marker.display());
-    let router: Router = runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(apps_with_notes()));
+    let router: Router =
+        runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(apps_with_notes()));
 
     let denied_req = make_request(
         "POST",
@@ -204,7 +220,10 @@ async fn runs_refuses_missing_required_cap_with_cap_denied_and_never_spawns()
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "cap_denied", "{body}");
     let err_msg = body["error"].as_str().unwrap_or("");
-    assert!(err_msg.contains("net"), "error must name missing cap: {err_msg}");
+    assert!(
+        err_msg.contains("net"),
+        "error must name missing cap: {err_msg}"
+    );
     assert!(!marker.exists(), "refused run must never spawn command");
 
     let ok_req = make_request(
@@ -233,7 +252,8 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
     // fly-client-ip). With a policy, X-Id-Remote-Proof admits matching scope
     // once and rejects wrong scope, expired, future, inverted window, bad
     // signature, unknown key, replayed nonce, and newline key_id.
-    let no_policy: Router = runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(apps_with_notes()));
+    let no_policy: Router =
+        runs_routes(RunsConfig::new(PathBuf::from("sh")).with_apps(apps_with_notes()));
     for (peer, hdrs) in [
         (Some(remote_addr()), &[][..]),
         (None, &[][..]),
@@ -243,7 +263,11 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
     ] {
         let req = make_request("GET", "/v1/apps/notes/manifest", peer, hdrs, None)?;
         let (status, body) = send(no_policy.clone(), req).await?;
-        assert_eq!(status, StatusCode::FORBIDDEN, "expected 403 for {peer:?} {hdrs:?}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "expected 403 for {peer:?} {hdrs:?}: {body}"
+        );
         assert_eq!(body["code"], "no_policy_configured");
     }
 
@@ -331,23 +355,58 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
     let cases = vec![
         (
             "proof_expired",
-            RemoteProof::sign(&signing, "ops".into(), BTreeSet::from([RemoteScope::Runs]), [3; 16], now - 300, now - 10),
+            RemoteProof::sign(
+                &signing,
+                "ops".into(),
+                BTreeSet::from([RemoteScope::Runs]),
+                [3; 16],
+                now - 300,
+                now - 10,
+            ),
         ),
         (
             "proof_not_yet_valid",
-            RemoteProof::sign(&signing, "ops".into(), BTreeSet::from([RemoteScope::Runs]), [4; 16], now + 300, now + 360),
+            RemoteProof::sign(
+                &signing,
+                "ops".into(),
+                BTreeSet::from([RemoteScope::Runs]),
+                [4; 16],
+                now + 300,
+                now + 360,
+            ),
         ),
         (
             "invalid_window",
-            RemoteProof::sign(&signing, "ops".into(), BTreeSet::from([RemoteScope::Runs]), [5; 16], now + 30, now + 10),
+            RemoteProof::sign(
+                &signing,
+                "ops".into(),
+                BTreeSet::from([RemoteScope::Runs]),
+                [5; 16],
+                now + 30,
+                now + 10,
+            ),
         ),
         (
             "bad_signature",
-            RemoteProof::sign(&other, "ops".into(), BTreeSet::from([RemoteScope::Runs]), [6; 16], now, now + 120),
+            RemoteProof::sign(
+                &other,
+                "ops".into(),
+                BTreeSet::from([RemoteScope::Runs]),
+                [6; 16],
+                now,
+                now + 120,
+            ),
         ),
         (
             "unknown_key",
-            RemoteProof::sign(&signing, "ghost".into(), BTreeSet::from([RemoteScope::Runs]), [7; 16], now, now + 120),
+            RemoteProof::sign(
+                &signing,
+                "ghost".into(),
+                BTreeSet::from([RemoteScope::Runs]),
+                [7; 16],
+                now,
+                now + 120,
+            ),
         ),
     ];
     for (expected_code, proof) in cases {
@@ -360,7 +419,11 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
             None,
         )?;
         let (status, body) = send(router.clone(), req).await?;
-        assert_eq!(status, StatusCode::FORBIDDEN, "expected 403 for {expected_code}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "expected 403 for {expected_code}: {body}"
+        );
         assert_eq!(body["code"], expected_code, "{body}");
     }
 
@@ -436,9 +499,16 @@ async fn runs_only_proof_cannot_create_or_attach_session_runs() -> Result<(), Bo
     let now = now_secs();
 
     let mint = |scopes: BTreeSet<RemoteScope>, nonce: u8| -> Result<String, Box<dyn Error>> {
-        RemoteProof::sign(&signing, "ops".to_owned(), scopes, [nonce; 16], now, now + 120)
-            .encode_header()
-            .ok_or_else(|| "encode failed".into())
+        RemoteProof::sign(
+            &signing,
+            "ops".to_owned(),
+            scopes,
+            [nonce; 16],
+            now,
+            now + 120,
+        )
+        .encode_header()
+        .ok_or_else(|| "encode failed".into())
     };
 
     let cases = [
@@ -522,7 +592,10 @@ async fn runs_only_proof_cannot_create_or_attach_session_runs() -> Result<(), Bo
     assert_eq!(status, StatusCode::OK);
 
     // Proof with both Runs and Sessions succeeds on SSE + body stdin (consuming one replay slot).
-    let both_proof = mint(BTreeSet::from([RemoteScope::Runs, RemoteScope::Sessions]), 11)?;
+    let both_proof = mint(
+        BTreeSet::from([RemoteScope::Runs, RemoteScope::Sessions]),
+        11,
+    )?;
     let req = make_request(
         "POST",
         "/v1/runs",

@@ -35,7 +35,9 @@ fn relay_records_first_seen_idempotently_and_persists_across_reopen() {
     let hash = key_gen.hash.clone();
 
     let mut relay = RecoveryRelay::open(&path).unwrap();
-    let r1 = relay.relay(RelayedRecord::Keyset(key_gen.clone()), 500).unwrap();
+    let r1 = relay
+        .relay(RelayedRecord::Keyset(key_gen.clone()), 500)
+        .unwrap();
     assert!(r1.new);
     assert_eq!(r1.first_seen, 500);
 

@@ -20,7 +20,7 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
-import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -42,7 +42,7 @@ const ROOM_PLANS = [
   ['Atrium', -1460, 1840, 840, 2640],
   ['Reception', -1460, 2640, 840, 3792],
   ['Bar', -1460, 3792, 840, 5336],
-  ['Den', 1900, 220, 3072, 1300],
+  ['Den', 840, 220, 3072, 1300],
   ['Hall', 840, 220, 3072, 5336],
 ]
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
@@ -216,7 +216,7 @@ const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
   p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
   if(key==='arcade') return inside(p,-1472,208,-60,1852)
-  if(key==='den') return inside(p,1888,208,3084,1312)
+  if(key==='den') return inside(p,828,208,3084,1312)
   return false
 }
 export function allowedEdit(key,value,base,revision,people) {
@@ -299,7 +299,7 @@ function inAoi(pos,aoi){
 const FIXTURE_META={
   arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
   breakroom:{topic:'edit',rooms:['Arcade','Backroom'],pos:{x:-72,y:1310}},
-  den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
+  den:{topic:'edit',room:'Den',pos:{x:1956,y:1300}},
   pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1200}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
   fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
@@ -357,9 +357,12 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false,replay=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
-  let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
+  // Reserve the longer window for a bounded offline journal. Every
+  // metre is still paid for by real time since the durable checkpoint.
+  const windowMs=replay?30*60*1000:120000
+  let remaining=Math.min(windowMs,Math.max(0,elapsed))*SPEED/1000
   let p=start
   for(const q of points) {
     if(!bounds(q)||!Number.isFinite(q.ms)||q.ms<0||!Number.isSafeInteger(q.n)||q.n<=p.n) return null
@@ -369,13 +372,17 @@ export function validateTrace(start,points,elapsed,blocked=()=>false) {
       const crossing=p.x+(q.x-p.x)*(220-p.y)/(q.y-p.y)
       if(Math.abs(crossing)>60) return null
     }
+    // Samples are spaced up to 150 ms apart. Preserve the higher end of
+    // an arc between samples, but require actual support at its endpoint.
+    const height=v=>Number.isFinite(v)&&v>0&&v<=58?v:0
     for(let i=1,steps=Math.max(1,Math.ceil(d/8));i<=steps;i++) {
-      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps})) return null
+      const jump=i===steps?height(q.jump):Math.max(height(p.jump),height(q.jump))
+      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps,jump})) return null
     }
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?windowMs:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -463,12 +470,7 @@ export function rallyTurn(previous,next,id,now) {
   return next.turn===id&&next.until>now&&next.until<=now+45000&&
     ['a','b','round','side'].every(k=>next[k]===old[k])
 }
-function station(s,walk) {
-  if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
-  const entry=!(s.x%4||s.y%4)
-  if(walk&&!entry) return null
-  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
-}
+const station=stationPoint
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
@@ -495,9 +497,10 @@ function spatialMap(read,objects,kindSet) {
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
     if(p.y<220) return p.y>=210&&Math.abs(p.x)>60
     return (
-      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
-      inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,840,208,3084,1312))||
+      inside(p,72,220,840,780)||
+      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid&&
+        !(o.surfaceHeight&&Number.isFinite(p.jump)&&p.jump>=o.surfaceHeight&&p.jump<=58))
     )
   }
 }
@@ -564,6 +567,13 @@ export function controls(read) {
   }
   return {
     blocked,
+    // An accepted foot position can be on a raised surface. Restore its
+    // actual support height without persisting arbitrary airborne state.
+    support(p){
+      let jump=0
+      for(const o of objects)if(o.solid&&o.surfaceHeight&&gap(p,o)===0)jump=Math.max(jump,o.surfaceHeight)
+      return jump
+    },
     reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
@@ -605,6 +615,10 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS anchors(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER)')
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
+    // Only unfinished multi-packet walks need a balance. Keep the five-field
+    // anchors format and ordinary grouped movement writes unchanged.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS replay_balances(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER, credit REAL NOT NULL)')
+    this.sql.exec('CREATE INDEX IF NOT EXISTS replay_expiry ON replay_balances(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.sql.exec(`CREATE TABLE IF NOT EXISTS achievements(
       actor TEXT NOT NULL, achievement_id TEXT NOT NULL, proof_id TEXT NOT NULL UNIQUE,
@@ -1309,7 +1323,9 @@ export class SuperWorld {
   trim(seq) {
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
-      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
+      const expired=Date.now()-30*86400000
+      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',expired)
+      this.sql.exec('DELETE FROM replay_balances WHERE id IN (SELECT id FROM replay_balances WHERE updated<? LIMIT 512)',expired)
     }
   }
   // Experimental, separately negotiated (hi.commit=1). Bypass grouping when
@@ -1411,18 +1427,34 @@ export class SuperWorld {
     this.frame.players.push(...players)
   }
   save(ws,a,kind,data) {
-    if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
+    // Keep the intermediate anchor and its remaining server time in one
+    // transaction, including the last packet that consumes the balance.
+    if(kind==='pose'&&a.commit===1&&!a.replayPending&&this.queueCommit(ws,a,data))return
     const p=a.player
     this.ctx.storage.transactionSync(()=>{
       this.record(p.id,kind,data)
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
+      if(a.replayPending&&kind!=='join'){
+        if(kind==='pose'&&a.replayUntil){
+          this.sql.exec('INSERT OR REPLACE INTO replay_balances VALUES(?,?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time,a.credit)
+        }else{
+          this.sql.exec('DELETE FROM replay_balances WHERE id=?',p.id)
+          delete a.replayPending
+          delete a.replayUntil
+          a.credit=Math.min(500,a.credit)
+        }
+      }
     })
     ws.serializeAttachment(a)
-    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
-    else {
-      const proj=presence(a)
-      this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
+    if(kind==='pose'){
+      // Match the grouped path. Once the transaction and socket checkpoint
+      // succeed, a sparse sender need not wait for every observer's frame.
+      send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
+      this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
+      return
     }
+    const proj=presence(a)
+    this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   administer(ws,a,m) {
@@ -1739,7 +1771,7 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -1879,15 +1911,25 @@ export class SuperWorld {
         if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
       }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
-      const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
+      const jump=anchor?this.controls.support(anchor):0
+      const resume=anchor&&!this.blocked({...anchor,jump})
+      const {x,y,n,updated}=resume?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
+      if(resume&&jump)a.player.jump=jump
       const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
       if(m.syncState===1)a.syncState=1
       a.n=n
       a.time=updated
-      a.credit=500
+      // A 128-step receipt advances updated. A second disconnect must not
+      // erase the unspent time, nor grant another 500 ms for each rejoin.
+      const [balance]=resume?this.sql.exec(
+        'SELECT credit FROM replay_balances WHERE id=? AND x=? AND y=? AND n=? AND updated=?',
+        id,x,y,n,updated):[]
+      a.credit=balance?.credit??500
+      if(balance)a.replayPending=true
+      a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
@@ -1942,7 +1984,7 @@ export class SuperWorld {
           if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
           if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
-          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
           return {error:'Invalid friend request.'}
         })
@@ -1971,6 +2013,15 @@ export class SuperWorld {
       ws.serializeAttachment(a)
       this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       return send(ws,{type:'achievement-display',badge})
+    }
+    if(m.type==='freight-page'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const result={type:'freight-page',actor:p.id,request:m.request}
+      if(a.registry!==1||m.actor!==p.id||!Number.isSafeInteger(m.cursor)||m.cursor<1)
+        return send(ws,{...result,error:'Reopen the return map.'})
+      // Never read a caller-supplied actor or expose this page to room peers.
+      const page=this.ctx.storage.transactionSync(()=>this.registry.listPage(p.id,m.cursor))
+      return send(ws,{...result,...page})
     }
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
@@ -2185,8 +2236,18 @@ export class SuperWorld {
       return
     }
     if(m.type!=='pose'||a.trip) return reject()
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
+    // Only a contiguous reconnect sequence can spend the remaining original
+    // server-clock budget. Ordinary poses never inherit that extra credit.
+    const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
+    const continuing=replay&&m.more===true&&m.points.length===128
+    const credit=replay?a.credit:Math.min(500,a.credit)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
+    if(!continuing)delete a.replayUntil
     if(!result) return reject()
+    if(continuing){
+      a.replayUntil=now+15000
+      a.replayPending=true
+    }
     a.time=now
     a.credit=result.credit
     a.n=result.n
@@ -2203,7 +2264,7 @@ export class SuperWorld {
     }
     // Advisory provenance only. The trace above must validate either way.
     const catchUp=m.catchUp===true&&m.points.length>0
-    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms,jump})=>({x,y,n,ms,...(Number.isFinite(jump)&&jump>0&&jump<=58?{jump}:{})}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }

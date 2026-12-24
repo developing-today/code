@@ -100,5 +100,8 @@ fn cleared_by_removal_emits_cleared_only_when_removed_in_scope() {
         50,
     )
     .unwrap_err();
-    assert!(matches!(err, SanctionsEvaluationError::ListNotActive { .. }));
+    assert!(matches!(
+        err,
+        SanctionsEvaluationError::ListNotActive { .. }
+    ));
 }

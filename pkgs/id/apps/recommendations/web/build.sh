@@ -19,3 +19,5 @@ mv recommendations-web.wasm.opt recommendations-web.wasm
 mv recommendations-web.wasm.s recommendations-web.wasm
 "$WASM_TOOLS" validate recommendations-web.wasm
 echo "Built recommendations-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget recommendations recommendations-web.wasm

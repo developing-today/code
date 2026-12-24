@@ -2,6 +2,8 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import lib.RocText
+import util.WorkspaceLine
 
 App := {}.{
     State : Model
@@ -55,20 +57,13 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Enter 0 if you are starting from scratch. Use whole weeks and omit currency signs. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Enter 0 if you are starting from scratch. Use whole weeks and omit currency signs. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match apply_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 Model : {
@@ -96,10 +91,10 @@ example = |model| apply(model, ["plan", "500", "125", "8"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    goal = Portions.amount(arg(words, 1), 2)
-    saved = Portions.amount(arg(words, 2), 2)
-    weeks = Portions.amount(arg(words, 3), 0)
-    if arg(words, 0) != "plan" or List.len(words) != 4 {
+    goal = Portions.amount(Commands.arg(words, 1), 2)
+    saved = Portions.amount(Commands.arg(words, 2), 2)
+    weeks = Portions.amount(Commands.arg(words, 3), 0)
+    if Commands.arg(words, 0) != "plan" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: help }
     } else if goal == 0 or goal == Portions.invalid or saved == Portions.invalid {
         { ..model, ok: Bool.False, message: "Use a positive goal and nonnegative savings, up to $999999.99." }
@@ -172,10 +167,10 @@ apply_domain_only = |model, text| {
         Ok({ goal: 0, saved: 0, weeks: 0, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        goal = Portions.amount(arg(words, 1), 2)
-        saved = Portions.amount(arg(words, 2), 2)
-        weeks = Portions.amount(arg(words, 3), 0)
-        if arg(words, 0) != "plan" or List.len(words) != 4 or goal == 0 or goal == Portions.invalid or saved == Portions.invalid or weeks < 1 or weeks > 5200 {
+        goal = Portions.amount(Commands.arg(words, 1), 2)
+        saved = Portions.amount(Commands.arg(words, 2), 2)
+        weeks = Portions.amount(Commands.arg(words, 3), 0)
+        if Commands.arg(words, 0) != "plan" or List.len(words) != 4 or goal == 0 or goal == Portions.invalid or saved == Portions.invalid or weeks < 1 or weeks > 5200 {
             Err(BadState)
         } else {
             Ok({
@@ -204,143 +199,7 @@ active_entry = |model| {
 }
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-apply_workspace = |model, words| {
-    cmd = arg(words, 0)
-    if cmd == "presets" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
-        } else {
-            items = Workspace.list_presets(model.workspace)
-            msg = if List.is_empty(items) {
-                "No presets saved yet. Try preset save <name>."
-            } else {
-                formatted = List.map(items, |p| "${p.name} (${p.summary})")
-                "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        }
-    } else if cmd == "preset" {
-        sub = arg(words, 1)
-        name = Str.join_with(List.drop_first(words, 2), " ")
-        if sub == "save" {
-            input = legacy_snapshot(model)
-            if input == "" {
-                Handled({ ..model, ok: Bool.False, message: "Run a calculation before saving a preset." })
-            } else {
-                match Workspace.save_preset(model.workspace, name, input, calc_summary(model)) {
-                    Err(EmptyPresetName) => Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." })
-                }
-            }
-        } else if sub == "load" {
-            if name == "" {
-                Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset load <name>." })
-            } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                        Ok(loaded) => Handled({ ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${name}\"." })
-                        Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" contains invalid input." })
-                    }
-                }
-            }
-        } else if sub == "del" {
-            if name == "" {
-                Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." })
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." })
-                }
-            }
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." })
-        }
-    } else if cmd == "history" {
-        if List.len(words) == 1 {
-            recent = Workspace.recent_entries(model.workspace)
-            msg = if List.is_empty(recent) {
-                "History is empty."
-            } else {
-                rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} [${e.input}] -> ${e.summary}")
-                "History (newest first): ${Str.join_with(rows, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-            next_ws = Workspace.clear_history(model.workspace)
-            Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "History cleared." })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use history or history clear." })
-        }
-    } else if cmd == "pin" {
-        slot = arg(words, 1)
-        if List.len(words) != 2 or (slot != "a" and slot != "b") {
-            Handled({ ..model, ok: Bool.False, message: "Use pin a or pin b." })
-        } else {
-            match active_entry(model) {
-                Err(NoActive) => Handled({ ..model, ok: Bool.False, message: "Run a calculation before pinning a slot." })
-                Ok(entry) => {
-                    if slot == "a" {
-                        next_ws = Workspace.pin_slot_a(model.workspace, entry)
-                        Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot A: ${entry.input} (${entry.summary})." })
-                    } else {
-                        next_ws = Workspace.pin_slot_b(model.workspace, entry)
-                        Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot B: ${entry.input} (${entry.summary})." })
-                    }
-                }
-            }
-        }
-    } else if cmd == "compare" and List.len(words) == 1 {
-        Handled(compare_slots(model))
-    } else if cmd == "undo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use undo with no arguments." })
-        } else {
-            match Workspace.undo(model.workspace) {
-                Err(NothingToUndo) => Handled({ ..model, ok: Bool.False, message: "Nothing to undo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${next_ws.active.input}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore previous state." })
-                }
-            }
-        }
-    } else if cmd == "redo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use redo with no arguments." })
-        } else {
-            match Workspace.redo(model.workspace) {
-                Err(NothingToRedo) => Handled({ ..model, ok: Bool.False, message: "Nothing to redo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${next_ws.active.input}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore next state." })
-                }
-            }
-        }
-    } else if cmd == "export" {
-        fmt = arg(words, 1)
-        if List.len(words) != 2 {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        } else if fmt == "csv" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) })
-        } else if fmt == "md" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) })
-        } else if fmt == "json" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) })
-        } else if fmt == "graph" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        }
-    } else {
-        NotWorkspace
-    }
-}
+apply_workspace = |model, words| WorkspaceLine.apply(model, words, app_id, { snapshot: legacy_snapshot, summary: calc_summary, active: active_entry, replay: apply_domain_only, compare: compare_slots })
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| match slot {
@@ -361,41 +220,12 @@ compare_slots = |model| {
     }
 }
 
-is_empty_ws : Workspace.State -> Bool
-is_empty_ws = |ws| {
-    ws.active.input == "" and
-    ws.active.summary == "" and
-    List.is_empty(ws.presets) and
-    List.is_empty(ws.history) and
-    ws.next_seq == 1 and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.undo_stack) and
-    List.is_empty(ws.redo_stack) and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap
-}
-
-is_single_calc_ws : Workspace.State, Str -> Bool
-is_single_calc_ws = |ws, cmd| {
-    List.is_empty(ws.presets) and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.redo_stack) and
-    List.len(ws.history) == 1 and
-    List.len(ws.undo_stack) == 1 and
-    ws.next_seq == 2 and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap and
-    ws.active.input == cmd
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     legacy = legacy_snapshot(m)
-    if legacy == "" and is_empty_ws(m.workspace) {
+    if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
-    } else if legacy != "" and is_single_calc_ws(m.workspace, legacy) {
+    } else if legacy != "" and Workspace.is_single_calculation(m.workspace, legacy) {
         legacy
     } else {
         encode_ws_snapshot(legacy, m.workspace)
@@ -417,210 +247,15 @@ restore = |text| {
 }
 
 encode_ws_snapshot : Str, Workspace.State -> Str
-encode_ws_snapshot = |state_cmd, ws| {
-    header = [
-        "ws1",
-        "state\t${pct_encode(state_cmd)}",
-        "caps\t${ws.history_cap.to_str()}\t${ws.undo_cap.to_str()}\t${ws.next_seq.to_str()}",
-        "active\t${pct_encode(ws.active.input)}\t${pct_encode(ws.active.summary)}",
-    ]
-    preset_lines = List.map(ws.presets, |p|
-        "preset\t${pct_encode(p.name)}\t${pct_encode(p.input)}\t${pct_encode(p.summary)}")
-    history_lines = List.map(ws.history, |e|
-        "history\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}")
-    slot_a_lines = match ws.slot_a {
-        Empty => []
-        Pinned(e) => ["slot_a\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}"]
-    }
-    slot_b_lines = match ws.slot_b {
-        Empty => []
-        Pinned(e) => ["slot_b\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}"]
-    }
-    undo_lines = List.map(ws.undo_stack, |s|
-        "undo\t${pct_encode(s.input)}\t${pct_encode(s.summary)}")
-    redo_lines = List.map(ws.redo_stack, |s|
-        "redo\t${pct_encode(s.input)}\t${pct_encode(s.summary)}")
-    all = List.concat(
-        List.concat(header, preset_lines),
-        List.concat(
-            List.concat(history_lines, List.concat(slot_a_lines, slot_b_lines)),
-            List.concat(undo_lines, redo_lines),
-        ),
-    )
-    Str.join_with(all, "\n")
-}
+encode_ws_snapshot = |command, ws| Workspace.encode_lines(command, ws)
 
 decode_ws_snapshot : Str -> Try(Model, [BadSnapshot])
-decode_ws_snapshot = |text| {
-    if Str.count_utf8_bytes(text) > 65536 {
-        Err(BadSnapshot)
-    } else {
-        rows = List.drop_first(Str.split_on(text, "\n"), 1)
-        init_acc = {
-            ok: Bool.True,
-            state_cmd: "",
-            ws: empty_workspace,
-            saw_state: Bool.False,
-            saw_caps: Bool.False,
-            saw_active: Bool.False,
-        }
-        parsed = List.fold(rows, init_acc, |acc, line| {
-            if !acc.ok {
-                acc
-            } else {
-                cols = Str.split_on(line, "\t")
-                tag = arg(cols, 0)
-                if tag == "state" and List.len(cols) == 2 {
-                    match pct_decode(arg(cols, 1)) {
-                        Ok(cmd) => { ..acc, state_cmd: cmd, saw_state: Bool.True }
-                        Err(_) => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "caps" and List.len(cols) == 4 {
-                    match (parse_u64(arg(cols, 1)), parse_u64(arg(cols, 2)), parse_u64(arg(cols, 3))) {
-                        (Ok(hcap), Ok(ucap), Ok(nseq)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, history_cap: hcap, undo_cap: ucap, next_seq: nseq }, saw_caps: Bool.True }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "active" and List.len(cols) == 3 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2))) {
-                        (Ok(inp), Ok(sum)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, active: { input: inp, summary: sum } }, saw_active: Bool.True }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "preset" and List.len(cols) == 4 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2)), pct_decode(arg(cols, 3))) {
-                        (Ok(name), Ok(inp), Ok(sum)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if (tag == "history" or tag == "slot_a" or tag == "slot_b") and List.len(cols) == 5 {
-                    match (parse_u64(arg(cols, 1)), pct_decode(arg(cols, 2)), pct_decode(arg(cols, 3)), pct_decode(arg(cols, 4))) {
-                        (Ok(seq), Ok(lbl), Ok(inp), Ok(sum)) => {
-                            entry = { seq, label: lbl, input: inp, summary: sum }
-                            ws = acc.ws
-                            next_ws = if tag == "history" {
-                                { ..ws, history: List.append(ws.history, entry) }
-                            } else if tag == "slot_a" {
-                                { ..ws, slot_a: Pinned(entry) }
-                            } else {
-                                { ..ws, slot_b: Pinned(entry) }
-                            }
-                            { ..acc, ws: next_ws }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if (tag == "undo" or tag == "redo") and List.len(cols) == 3 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2))) {
-                        (Ok(inp), Ok(sum)) => {
-                            snap = { input: inp, summary: sum }
-                            ws = acc.ws
-                            next_ws = if tag == "undo" {
-                                { ..ws, undo_stack: List.append(ws.undo_stack, snap) }
-                            } else {
-                                { ..ws, redo_stack: List.append(ws.redo_stack, snap) }
-                            }
-                            { ..acc, ws: next_ws }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else {
-                    { ..acc, ok: Bool.False }
-                }
-            }
-        })
-        if !parsed.ok or !parsed.saw_state or !parsed.saw_caps or !parsed.saw_active {
-            Err(BadSnapshot)
-        } else {
-            match apply_domain_only(init(0), parsed.state_cmd) {
-                Ok(domain) => Ok({ ..domain, workspace: parsed.ws })
-                Err(_) => Err(BadSnapshot)
-            }
-        }
+decode_ws_snapshot = |text| match Workspace.decode_lines(text, empty_workspace) {
+    Ok(saved) => match apply_domain_only(init(0), saved.command) {
+        Ok(domain) => Ok({ ..domain, workspace: saved.state })
+        Err(_) => Err(BadSnapshot)
     }
-}
-
-parse_u64 : Str -> Try(U64, [BadUint])
-parse_u64 = |text| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 18 {
-        Err(BadUint)
-    } else {
-        res = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| {
-            if !acc.ok or b < 48 or b > 57 {
-                { ..acc, ok: Bool.False }
-            } else {
-                { value: acc.value * 10 + (b - 48).to_u64(), ok: Bool.True }
-            }
-        })
-        if res.ok { Ok(res.value) } else { Err(BadUint) }
-    }
-}
-
-pct_encode : Str -> Str
-pct_encode = |text| {
-    bytes = List.fold(Str.to_utf8(text), [], |out, b| {
-        if b == 37 or b == 9 or b == 10 or b == 13 or b < 32 {
-            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    Str.from_utf8_lossy(bytes)
-}
-
-hex_upper : U8 -> U8
-hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
-
-hex_val : U8 -> Try(U8, [BadHex])
-hex_val = |b| {
-    if b >= 48 and b <= 57 {
-        Ok(b - 48)
-    } else if b >= 65 and b <= 70 {
-        Ok(b - 55)
-    } else if b >= 97 and b <= 102 {
-        Ok(b - 87)
-    } else {
-        Err(BadHex)
-    }
-}
-
-pct_decode : Str -> Try(Str, [BadEncoding])
-pct_decode = |text| {
-    bytes = Str.to_utf8(text)
-    decode_pct_loop(bytes, 0, List.len(bytes), [])
-}
-
-decode_pct_loop : List(U8), U64, U64, List(U8) -> Try(Str, [BadEncoding])
-decode_pct_loop = |bytes, pos, len, out| {
-    if pos >= len {
-        match Str.from_utf8(out) {
-            Ok(s) => Ok(s)
-            Err(_) => Err(BadEncoding)
-        }
-    } else {
-        b = List.get(bytes, pos) ?? 0
-        if b == 37 {
-            if pos + 2 >= len {
-                Err(BadEncoding)
-            } else {
-                hi_b = List.get(bytes, pos + 1) ?? 0
-                lo_b = List.get(bytes, pos + 2) ?? 0
-                match (hex_val(hi_b), hex_val(lo_b)) {
-                    (Ok(hi), Ok(lo)) => decode_pct_loop(bytes, pos + 3, len, List.append(out, hi * 16 + lo))
-                    _ => Err(BadEncoding)
-                }
-            }
-        } else {
-            decode_pct_loop(bytes, pos + 1, len, List.append(out, b))
-        }
-    }
+    Err(_) => Err(BadSnapshot)
 }
 
 ## Oracles: cents add to target, deadlines include all weeks, round-trip equality.

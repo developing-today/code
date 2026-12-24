@@ -10,6 +10,10 @@ import pf.RocCap
 # result arrives. All capability protocol handling — issuing the
 # request, announcing it in wants, routing the result, retiring it —
 # lives in the library; this app only decodes host events and renders.
+# ABI reference: targets `../roc-world/platform.roc` (`../roc-world/ABI.md`,
+# 16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`) and
+# `../../crates/id-caps/WANTS_PROTOCOL.md` via `../roc-world/RocCap.roc`; negative
+# compile test is pinned by `./roc-cap-demo-test.sh`.
 
 Model : { greeter : Greeter }
 

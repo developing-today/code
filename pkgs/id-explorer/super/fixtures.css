@@ -26,7 +26,7 @@
   background: #102d21;
   color: inherit;
   font: inherit;
-  min-height: 42px;
+  min-height: 44px;
   border-radius: 3px;
   border: 1px solid #42845e;
   padding: 5px 6px;
@@ -135,7 +135,7 @@
 }
 .rally button {
   font: 600 14px system-ui;
-  min-height: 42px;
+  min-height: 44px;
   padding: 8px 14px;
   border: 1px solid #735f9f;
   background: #2b2546;
@@ -174,6 +174,57 @@
   font-size: 13px;
   color: #dbd5fe;
 }
+.rally .r-overview,
+.rally .r-guide,
+.rally [data-result] {
+  max-width: 36rem;
+  margin: 8px auto;
+  text-align: left;
+}
+.rally .r-record,
+.rally .r-entry {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+}
+.rally .r-record {
+  justify-content: space-between;
+  background: #242044;
+  border-radius: 12px;
+}
+.rally .r-record p,
+.rally .r-mine {
+  color: #70f8d9;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rally .r-record button {
+  flex: none;
+  padding-inline: 9px;
+}
+.rally .r-entry {
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.rally .r-entry input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: #70f8d9;
+}
+.rally .r-entry small {
+  display: block;
+  color: #c9c3e4;
+}
+.rally .r-guide p + p {
+  margin-top: 5px;
+}
+.rally [data-result] {
+  color: #ffdb85;
+  font-size: 14px;
+}
 .rally ol {
   text-align: left;
   max-width: 28em;
@@ -193,6 +244,8 @@
     grid-row: 1 / 5;
   }
   .rally .r-status,
+  .rally .r-overview,
+  .rally .r-guide,
   .rally .r-tools,
   .rally p,
   .rally details {
@@ -257,7 +310,7 @@
   border: 1px solid #57717b;
   border-radius: 10px;
   padding: 8px 13px;
-  min-height: 42px;
+  min-height: 44px;
 }
 .br-tools button[aria-pressed="true"],
 .br-tools [data-hit] {
@@ -465,7 +518,7 @@
 }
 .br-keys.br-large > div {
   width: max(620px, 100%);
-  height: 42px;
+  height: 44px;
 }
 .br-keys.br-large button {
   font-size: 12px;

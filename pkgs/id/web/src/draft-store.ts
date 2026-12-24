@@ -66,10 +66,17 @@ export function parseDraft(raw: string | undefined): DraftRecord | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null) return null;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.name !== "string" || typeof record.baseHash !== "string") return null;
-  if (typeof record.updatedAt !== "number" || !("doc" in record)) return null;
+  if (
+    typeof record.updatedAt !== "number" ||
+    !Number.isFinite(record.updatedAt) ||
+    record.updatedAt < 0 ||
+    !("doc" in record)
+  ) {
+    return null;
+  }
   return {
     name: record.name,
     baseHash: record.baseHash,
@@ -164,9 +171,9 @@ export class DraftStore {
   }
 
   /** Open the production store: the IndexedDB adapter, `drafts` namespace. */
-  static async open(): Promise<DraftStore> {
+  static async open(options: DraftStoreOptions = {}): Promise<DraftStore> {
     const store = await IndexedDbStore.open(DRAFT_DB_NAME, [DRAFT_NAMESPACE]);
-    return new DraftStore(store);
+    return new DraftStore(store, options);
   }
 
   private opId(kind: string, name: string, at: number): string {
@@ -205,7 +212,7 @@ export class DraftStore {
   ): Promise<DraftRecord> {
     const victims = (await this.listDrafts())
       .filter((draft) => draft.name !== name)
-      .sort((a, b) => a.updatedAt - b.updatedAt);
+      .sort((a, b) => a.updatedAt - b.updatedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const evicted: string[] = [];
     for (const victim of victims) {
       await this.clearDraft(victim.name, now);

@@ -471,22 +471,98 @@ export async function clearLocalCache({
   };
 }
 
-// Raw runs may be archived privately. Only the scorebook's separate preview
-// and confirmation flow can publish a projected run or opt into replication.
-function privateConsent(value) {
-  return { privateArchive: value?.privateArchive === true, publicGraph: false };
+// Canonical backroom Pool exclusion mirrored from src/pool-id.mjs.
+const POOL_EXCLUDED_IDS = Object.freeze([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_IDS = new Set(POOL_EXCLUDED_IDS);
+const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map((id) => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
+
+function stripPoolInvisible(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
+function normalizePoolInternal(value) {
+  if (typeof value !== "string") return { norm: "", residualPercent: false };
+  let text = stripPoolInvisible(value);
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolInvisible(decoded);
+    } catch {
+      break;
+    }
+  }
+  const residualPercent = text.includes("%");
+  text = text.replace(POOL_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const norm = stripPoolInvisible(stripPoolInvisible(text.normalize("NFD")).normalize("NFKC"))
+    .trim()
+    .toLowerCase()
+    .replace(POOL_SEP_RE, "-")
+    .replace(/^-+|-+$/g, "");
+  return { norm, residualPercent };
+}
+
+export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
+  if (typeof value !== "string") return false;
+  const failClosedPercent = opts?.failClosedPercent !== false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm, residualPercent } = normalizePoolInternal(value);
+  if (failClosedPercent && residualPercent) return true;
+  return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
+}
+
+// Score-eligible hosted runs sync automatically to Cloudflare (private archive +
+// public leaderboard projection unless explicitly opted out or excluded like Pool).
+export function normalizeRunConsent(value, { publicEligible = true } = {}) {
+  const privateArchive = value?.privateArchive === true;
+  const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
+  return { privateArchive, publicGraph };
+}
+
+function privateConsent(value, opts) {
+  return normalizeRunConsent(value, opts);
+}
+
+export function readRunConsent({
+  storage = safeStorage(),
+  prefix = "",
+  defaultPrivate = false,
+  publicEligible = true,
+  defaultPublic = publicEligible,
+} = {}) {
+  const eligible = publicEligible !== false;
   try {
-    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
+    const value = storage?.getItem(prefix + CONSENT_KEY);
+    if (value == null) {
+      if (defaultPrivate === true) {
+        return normalizeRunConsent(
+          { privateArchive: true, publicGraph: defaultPublic !== false },
+          { publicEligible: eligible },
+        );
+      }
+      return normalizeRunConsent(null, { publicEligible: eligible });
+    }
+    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
   } catch {
-    return privateConsent(null);
+    return normalizeRunConsent(null, { publicEligible: eligible });
   }
 }
 
-export function writeRunConsent(next, { storage = safeStorage(), prefix = "" } = {}) {
-  const clean = privateConsent(next);
+export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
+  const clean = normalizeRunConsent(next, { publicEligible });
   try {
     storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
   } catch { /* ignore quota */ }
@@ -498,12 +574,14 @@ export function createRunSyncClient({
   origin = globalThis.location?.origin ?? "https://id.test",
   enabled = () => true,
   ownerId = () => null,
+  requireOwner = false,
 } = {}) {
   async function postJson(path, bodyObj, { keepalive = false } = {}) {
     if (!enabled() || !fetchFn) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
+    if (requireOwner && !viewer) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -524,7 +602,8 @@ export function createRunSyncClient({
     // Old exports can carry stale permissions. The server also accepts a
     // nested header, so reject envelopes here before normalizing consent.
     if (header.header !== undefined) throw new Error("Expected a single run header.");
-    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent) }, opts);
+    const publicEligible = !isPoolExcludedId(header.appId);
+    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent, { publicEligible }) }, opts);
   }
 
   return {
@@ -566,6 +645,7 @@ export function createRunSyncClient({
       if (!enabled() || !fetchFn) return { ok: false };
       const headers = {};
       const viewer = ownerId();
+      if (requireOwner && !viewer) return { skipped: true };
       if (viewer) headers["x-id-viewer"] = viewer;
       const res = await fetchFn(`${origin}/try/runs/${encodeURIComponent(runId)}`, {
         method: "DELETE",
@@ -619,12 +699,14 @@ async function readGraphPack(root, signal) {
 
 const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  const { matchesRunIssuer, readRunKeys } = await import(proofModulePath);
+  const keys = await readRunKeys(async path => {
+    const res = await fetch(path, {
+      mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
+    });
+    if (!res.ok) throw Error("Receipt key unavailable.");
+    return res.json();
   });
-  if (!res.ok) throw Error("Receipt key unavailable.");
-  const keys = await res.json();
-  const { matchesRunIssuer } = await import(proofModulePath);
   if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
@@ -784,7 +866,7 @@ export function classifyRunTrust(bundle, verification = null) {
   if (offline) {
     return { key: "offline", label: "Offline / self-reported", tone: "warn" };
   }
-  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+  return { key: "self_reported", label: "Unverified score", tone: "neutral" };
 }
 
 export function buildValidatorVersionOptions(bundle, extraVersions = []) {
@@ -863,6 +945,20 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -1182,6 +1278,7 @@ export function mountReplayPanel({
   syncClient = null,
   storage = safeStorage(),
   consentPrefix = "",
+  defaultPrivate = false,
   hosted = false,
   canSync = () => false,
   getActiveBundle = null,
@@ -1202,22 +1299,23 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // Consent toggles when hosted
+  // Sync toggle when hosted (enabled automatically for score-eligible apps)
   const consentRow = el(doc, "div", "replay-row");
-  let consent = readRunConsent({ storage, prefix: consentPrefix });
+  const publicEligible = !isPoolExcludedId(appId);
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Save private runs");
+  privLabel.append(privCheck, "Sync runs automatically to Cloudflare");
   consentRow.hidden = !hosted;
   consentRow.append(privLabel);
 
   privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked },
-      { storage, prefix: consentPrefix },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
+      { storage, prefix: consentPrefix, publicEligible },
     );
   };
 
@@ -1320,7 +1418,7 @@ export function mountReplayPanel({
   const comparison = el(doc, "p", "replay-status");
   comparison.id = "replay-comparison";
   picker.append(versionSelect, validator, digestInput, packInput, wasmFile,
-    el(doc, "small", "", "Choose a validator version or source and press Verify. Comparisons stay on this device and leave the receipt unchanged."));
+    el(doc, "small", "", "Choose a validator version or source and press Verify. Local checks leave your Cloudflare receipt unchanged."));
   picker.hidden = !hosted;
 
   // Playback controls row
@@ -1344,10 +1442,11 @@ export function mountReplayPanel({
   const verifyBtn = el(doc, "button", "", "Verify");
   verifyBtn.type = "button";
   verifyBtn.id = "replay-verify";
-  const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
+  const serverVerifyBtn = el(doc, "button", "", "Re-verify on Cloudflare");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing to re-verify.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1499,6 +1598,10 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
   let activePeerPin = null;
   let availableRuns = [];
@@ -1703,13 +1806,19 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
     controller?.close();
     activeViewerBundle = bundle;
     activePeerPin = peerPin;
@@ -1723,8 +1832,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1733,7 +1843,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
@@ -1769,7 +1879,8 @@ export function mountReplayPanel({
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1828,17 +1939,22 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;
@@ -1986,7 +2102,7 @@ export function mountReplayPanel({
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
         statusEl.textContent = up.skipped
-          ? "Server verification unavailable (sign in or enable sync)."
+          ? "Cloudflare verification unavailable (sign in to sync automatically)."
           : up.data?.error || `Server rejected upload (${up.status})`;
         return;
       }

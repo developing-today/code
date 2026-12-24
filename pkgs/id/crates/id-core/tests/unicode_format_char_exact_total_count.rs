@@ -41,7 +41,15 @@ fn unicode_16_cf_count_and_all_range_neighbors_are_exact() {
     for &(lo, hi) in RANGES {
         let before = char::from_u32(lo - 1).unwrap();
         let after = char::from_u32(hi + 1).unwrap();
-        assert!(!is_format_char(before), "U+{:04X} before range must be false", lo - 1);
-        assert!(!is_format_char(after), "U+{:04X} after range must be false", hi + 1);
+        assert!(
+            !is_format_char(before),
+            "U+{:04X} before range must be false",
+            lo - 1
+        );
+        assert!(
+            !is_format_char(after),
+            "U+{:04X} after range must be false",
+            hi + 1
+        );
     }
 }

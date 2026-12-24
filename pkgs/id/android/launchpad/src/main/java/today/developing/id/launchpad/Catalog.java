@@ -21,10 +21,11 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Public metadata only. Identity, saves and discussions stay in their respective players. */
+/** Public metadata only. Identity, synced records, and discussions live in their respective players. */
 final class Catalog {
     static final String ORIGIN = CatalogRouting.ORIGIN;
     static final String STORE = CatalogRouting.STORE;
@@ -186,8 +187,20 @@ final class Catalog {
             offlineId = local ? id : null;
             primaryLabel = review ? "View in store" : room != null ? "Join room" : local ? "Live" : "Launch";
             hint = review ? "Review this release in the store before opening it."
-                    : local ? "Live uses your Launchpad ID. Offline saves stay in the offline player on this device."
+                    : local ? "Live syncs automatically with Cloudflare. Offline caches saves on this device until you reconnect."
                     : "Opens inside Launchpad. Requires a connection.";
+        }
+
+        boolean hasOfflineOption() {
+            return offlineId != null;
+        }
+
+        boolean requiresStoreReview() {
+            return "View in store".equals(primaryLabel);
+        }
+
+        boolean isRoomLaunch() {
+            return "Join room".equals(primaryLabel);
         }
     }
 
@@ -225,7 +238,7 @@ final class Catalog {
         String id = x.optString("id");
         if (FIXTURES.contains(id) || !"id".equals(x.optString("namespace"))) return false;
         String path = x.optString("launch");
-        return GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
+        return "game".equals(x.optString("category")) || CatalogRouting.isCourse(id) || GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
     }
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
@@ -250,10 +263,33 @@ final class Catalog {
         return b.toString();
     }
 
+    private static final java.util.List<String> PICKS = java.util.Arrays.asList(
+            "super", "windward", "summit-circuit", "driftline", "asteroids", "cloud-cobbler",
+            "sky-courier", "pacifism", "flight", "powder-gates", "skyline-roll", "dockyard-dash",
+            "chess", "checkers", "comet-rally", "space-invaders", "aurora-reach", "sprite-studio",
+            "irc", "phpbb", "obsidian");
+
+    static int priority(JSONObject item) {
+        if (!item.optBoolean("hidden") && "id".equals(item.optString("namespace"))
+                && item.optBoolean("playable", true) && !item.optBoolean("degraded")
+                && item.optString("launch").startsWith("/try/")) {
+            int index = PICKS.indexOf(item.optString("id"));
+            if (index >= 0) return index;
+            if ("featured".equals(item.optString("qualityTier"))) return PICKS.size();
+        }
+        return item.optBoolean("featured") ? PICKS.size() : PICKS.size() + 1;
+    }
+
+    static boolean featured(JSONObject item) {
+        return priority(item) <= PICKS.size();
+    }
+
     static boolean matches(JSONObject x, String query, String filter) {
         if (x == null) return false;
         String activeFilter = filter == null ? "All" : filter;
-        if ("Featured".equals(activeFilter) && !x.optBoolean("featured")) return false;
+        if ("Featured".equals(activeFilter) && !featured(x)) return false;
+        if ("Racing".equals(activeFilter) && (!isGame(x) || !(CatalogRouting.isCourse(x.optString("id"))
+                || values(x, "tags").contains("racing") || values(x, "tags").contains("sailing")))) return false;
         if ("Games".equals(activeFilter) && !isGame(x)) return false;
         if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
         if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;
@@ -262,7 +298,8 @@ final class Catalog {
         if (trimmed.isEmpty()) return true;
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
-                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional"))
+                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional")
+                + " " + values(x, "tags") + " " + values(x, "genres"))
                 .toLowerCase(Locale.ROOT);
         for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!index.contains(word)) return false;
@@ -288,6 +325,35 @@ final class Catalog {
         int restorePosition(int visibleCount) {
             return visibleCount <= 0 ? -1 : Math.min(position, visibleCount - 1);
         }
+
+        boolean hasActiveQuery() {
+            return !query.trim().isEmpty();
+        }
+
+        boolean hasActiveFilter() {
+            return !"All".equals(filter);
+        }
+
+        boolean isDefault() {
+            return !hasActiveQuery() && !hasActiveFilter() && position == 0 && offset == 0;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ViewState)) return false;
+            ViewState that = (ViewState) other;
+            return position == that.position && offset == that.offset
+                    && query.equals(that.query) && filter.equals(that.filter);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(query, filter, position, offset);
+        }
+
+        @Override public String toString() {
+            return "ViewState{query=" + query + ", filter=" + filter
+                    + ", position=" + position + ", offset=" + offset + "}";
+        }
     }
 
     static final class Target {
@@ -299,20 +365,45 @@ final class Catalog {
             this.room = room;
         }
 
+        boolean hasRoom() {
+            return room != null && !room.isEmpty();
+        }
+
         String url() {
             return listingUrl(id) + (room == null ? "" : "&room=" + room);
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Target)) return false;
+            Target that = (Target) other;
+            return Objects.equals(id, that.id) && Objects.equals(room, that.room);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(id, room);
+        }
+
+        @Override public String toString() {
+            return "Target{id=" + id + ", room=" + room + "}";
         }
     }
 
     static URI publicLink(String text) {
         if (text == null || text.length() > 4096) return null;
-        URI uri = URI.create(text.trim());
+        URI uri;
+        try {
+            uri = URI.create(text.trim());
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
         if (!"https".equals(uri.getScheme()) || !ORIGIN.equals("https://" + uri.getRawAuthority())
                 || uri.getRawFragment() != null) return null;
         return uri;
     }
 
     static Map<String, String> parameters(URI uri) throws IOException {
+        if (uri == null) return null;
         Map<String, String> q = new HashMap<>();
         if (uri.getRawQuery() == null) return q;
         for (String item : uri.getRawQuery().split("&", -1)) {

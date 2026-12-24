@@ -15,7 +15,9 @@ fn reference_pinned_to_rev1_does_not_inherit_rev2_parts() {
     let hero = AssetId::new("hero").expect("id");
     let wings = PartName::new("wings").expect("part");
 
-    let rev1 = store.publish(hero.clone(), std::iter::empty()).expect("rev 1");
+    let rev1 = store
+        .publish(hero.clone(), std::iter::empty())
+        .expect("rev 1");
     let _rev2 = store.publish(hero, [wings.clone()]).expect("rev 2");
 
     let mut parts = BTreeMap::new();

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Decks (Markdown Slide Viewer).
 ##
@@ -130,7 +131,7 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "goto" or cmd == "slide" {
         slides = parse_deck(model.deck_md)
         total = slide_count(slides)
-        arg_str = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         raw_idx = parse_i64_or(arg_str, 0.I64)
         clamped = clamp_i64_index(raw_idx, total)
         {
@@ -142,7 +143,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}",
         }
     } else if cmd == "notes" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_show = if arg == "on" or arg == "show" or arg == "true" {
             Bool.True
         } else if arg == "off" or arg == "hide" or arg == "false" {
@@ -160,7 +161,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "NOTES ${flag_str}",
         }
     } else if cmd == "overview" or cmd == "outline" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_outline = if arg == "on" or arg == "show" or arg == "true" {
             Bool.True
         } else if arg == "off" or arg == "hide" or arg == "false" {
@@ -178,7 +179,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "OVERVIEW ${mode_str}",
         }
     } else if cmd == "load" {
-        decoded = bytes_to_str(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
+        decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
         new_md = if decoded == "" { default_deck_md } else { decoded }
         slides = parse_deck(new_md)
         total = slide_count(slides)
@@ -301,16 +302,16 @@ build_slide = |chunk_lines, idx| {
         len = List.len(line_bytes)
         next_fence = advance_fence(acc.fence, line_bytes)
         if acc.fence.width > 0 or next_fence.width > 0 {
-            ln = Line.format_line(bytes_to_str(line_bytes))
+            ln = Line.format_line(RocText.text_of(line_bytes))
             { ..acc, body: List.append(acc.body, ln), fence: next_fence }
         } else if acc.title == "" and len >= 2 and byte_at(line_bytes, 0) == 35 and byte_at(line_bytes, 1) == 32 {
-            t = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 2, len: len - 2 }))))
+            t = Line.format_line(RocText.text_of(trim_ascii_ws(List.sublist(line_bytes, { start: 2, len: len - 2 }))))
             { ..acc, title: t }
         } else if is_note_prefix(line_bytes) {
-            note_body = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 5, len: len - 5 }))))
+            note_body = Line.format_line(RocText.text_of(trim_ascii_ws(List.sublist(line_bytes, { start: 5, len: len - 5 }))))
             { ..acc, notes: List.append(acc.notes, note_body) }
         } else {
-            ln = Line.format_line(bytes_to_str(line_bytes))
+            ln = Line.format_line(RocText.text_of(line_bytes))
             { ..acc, body: List.append(acc.body, ln) }
         }
     })
@@ -506,7 +507,7 @@ records = |model| {
 
     body_json = List.map(cur.body, |ln| RocJson.String(ln))
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("decks") },
             { key: "clamped_index", value: RocJson.Number(U64.to_str(clamped)) },
@@ -519,12 +520,12 @@ records = |model| {
             { key: "overview", value: RocJson.Array(overview_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "deck_md", value: RocJson.String(model.deck_md) },
@@ -534,7 +535,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -543,7 +544,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "deck_md", "")
+            md = RocJson.get_string_or(obj, "deck_md", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -553,10 +554,10 @@ restore = |raw| {
                 {
                     deck_md: md,
                     slide_index: idx,
-                    show_notes: json_bool_or(obj, "show_notes", Bool.True),
-                    outline_mode: json_bool_or(obj, "outline_mode", Bool.False),
+                    show_notes: RocJson.get_bool_or(obj, "show_notes", Bool.True),
+                    outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -582,7 +583,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -689,7 +690,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -739,76 +740,11 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

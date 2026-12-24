@@ -106,7 +106,7 @@ export function peerLink({game, invite, listed = false, mode = invite ? peerMode
     deadline(45000,"Iroh could not reach the relay or host. Try a fresh invite.");
     // Only the dedicated module worker can connect to the relay hosts.
     // Its path is fixed by the app, never supplied by the invitation.
-    const worker = new Worker(new URL("./iroh-worker.mjs",import.meta.url),{type:"module"});
+    const worker = new Worker(new URL("./iroh-worker.mjs?v=public1",import.meta.url),{type:"module"});
     let pending = 0, started = false;
     stop = () => {
       worker.postMessage({type:"close"});

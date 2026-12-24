@@ -1,6 +1,19 @@
 //! Typed contract for the optional flock component experiment.
 //!
 //! This crate stays outside the ID workspace and standard CLI dependency graph.
+//!
+//! Boundary contract:
+//! - WIT interface: `wit/world.wit` (`package id:flock`, `world flight`,
+//!   exported `run(first-tick, inputs) -> result<list<tick-output>, string>`).
+//! - Adapter & guest ABI: `adapter.zig` bridges the canonical ABI (`wasm32`
+//!   record sizes `Input` 32B / `Output` 24B / `Result` 12B) onto a core Roc
+//!   guest speaking `../roc-web-wasm/ABI.md` (`web_*` ABI v1, checked via
+//!   `web_abi_version() == 1`).
+//! - Host boundary validation: `run_checked` separates pre-call batch errors
+//!   (`FlightCallError::InvalidInput`, enforcing `1..=MAX_TICKS_PER_CALL`),
+//!   Wasmtime/component traps (`FlightCallError::Backend`), guest refusal
+//!   strings (`FlightCallError::Guest`), and post-call tick-order mismatches
+//!   (`FlightCallError::InvalidOutput`).
 
 wasmtime::component::bindgen!({
     path: "wit",

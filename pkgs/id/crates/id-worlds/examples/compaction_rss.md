@@ -14,9 +14,18 @@ for old in 2000 100000; do
 done
 ```
 
-The command takes exactly two integers (1–1,000,000): old committed-entry
-count and replacement committed-entry count, excluding the Created header.
-Each chat entry has a fixed 256-byte payload. The output is one JSON row.
+The command takes exactly two positional integers (`OLD_ENTRIES
+REPLACEMENT_ENTRIES`, each in `1..=1_000_000`): old committed-entry count and
+replacement committed-entry count, excluding the `JournalEntry::Created`
+header (`world_id = "compaction-rss"`, `JOURNAL_VERSION`). Each committed
+entry uses `participant_id = 1` and `WorldEventKind::Chat` with a fixed
+256-byte `"x"` payload. Running on a non-Linux target fails before touching
+files (`cfg!(target_os = "linux")`). The output is one 14-field JSON row on
+stdout (`metric`: `"file_journal_rewrite_rss_v1"`, `pid`, `old_entries`,
+`replacement_entries`, `old_bytes`, `replacement_bytes`, `baseline_rss_bytes`,
+`reset_peak_bytes`, `after_rss_bytes`, `peak_rss_bytes`,
+`additional_peak_bytes`, `elapsed_us`, `replacement_blake3`, and `oracle`:
+`"canonical JSONL digest and reopened JournalEntry equality"`).
 Use Fleet dispatch for builds and execution; do not build in a sandbox.
 
 ## What is measured
@@ -97,12 +106,12 @@ elapsed times as latency estimates.
   runner hardware/kernel provenance is therefore unavailable. This is a probe
   baseline on that runner class, not the reference laptop.
 
-| Old entries | Replacement entries | Old bytes | Replacement bytes | Additional peak RSS | Rewrite time |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 2,000 | 64 | 710,953 | 22,707 | 24,576 B (24 KiB) | 55,193 µs |
-| 2,000 | 100,000 | 710,953 | 35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
-| 100,000 | 64 | 35,688,955 | 22,707 | 24,576 B (24 KiB) | 7,836 µs |
-| 100,000 | 100,000 | 35,688,955 | 35,688,955 | 35,635,200 B (33.98 MiB) | 845,888 µs |
+| Old entries | Replacement entries |  Old bytes | Replacement bytes |      Additional peak RSS | Rewrite time |
+| ----------: | ------------------: | ---------: | ----------------: | -----------------------: | -----------: |
+|       2,000 |                  64 |    710,953 |            22,707 |        24,576 B (24 KiB) |    55,193 µs |
+|       2,000 |             100,000 |    710,953 |        35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
+|     100,000 |                  64 | 35,688,955 |            22,707 |        24,576 B (24 KiB) |     7,836 µs |
+|     100,000 |             100,000 | 35,688,955 |        35,688,955 | 35,635,200 B (33.98 MiB) |   845,888 µs |
 
 These four one-process-per-cell samples show near replacement-size scaling in
 incremental RSS; they do not establish O(1) memory. The high baseline RSS for
@@ -123,11 +132,11 @@ reopen oracles. The 22,707-byte and 35,688,955-byte replacement encodings
 matched the corresponding sizes in the first run.
 
 | Old entries | Replacement entries | Before additional peak (B) | After additional peak (B) | After absolute peak (B) | After rewrite time (µs) |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 2,000 | 64 | 24,576 | 24,576 | 8,704,000 | 98,730 |
-| 2,000 | 100,000 | 35,684,352 | 65,536 | 110,247,936 | 769,515 |
-| 100,000 | 64 | 24,576 | 73,728 | 108,290,048 | 4,666 |
-| 100,000 | 100,000 | 35,635,200 | 65,536 | 209,956,864 | 778,988 |
+| ----------: | ------------------: | -------------------------: | ------------------------: | ----------------------: | ----------------------: |
+|       2,000 |                  64 |                     24,576 |                    24,576 |               8,704,000 |                  98,730 |
+|       2,000 |             100,000 |                 35,684,352 |                    65,536 |             110,247,936 |                 769,515 |
+|     100,000 |                  64 |                     24,576 |                    73,728 |             108,290,048 |                   4,666 |
+|     100,000 |             100,000 |                 35,635,200 |                    65,536 |             209,956,864 |                 778,988 |
 
 The 100,000-entry replacements added about 34 MiB in the earlier run
 and 64 KiB in the refreshed run. The largest absolute peak was still

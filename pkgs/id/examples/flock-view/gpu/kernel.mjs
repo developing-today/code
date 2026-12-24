@@ -1,5 +1,7 @@
 // Two dispatches with one stable index per bird and two storage bindings.
 // Workgroup size is a pipeline constant so both passes use the same width.
+// WGSL compute shader consumed by `probe.mjs`; invokes no Wasm guest ABI
+// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 export const shader = `
 struct Cell {
   n: atomic<i32>,

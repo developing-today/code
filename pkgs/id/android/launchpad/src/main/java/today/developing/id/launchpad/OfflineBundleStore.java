@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -215,7 +216,7 @@ final class OfflineBundleStore {
         }
         if (expectedDigest != null) {
             Map<String, String> updated = readManifestRaw();
-            updated.put(id, expectedDigest);
+            updated.put(id, expectedDigest.toLowerCase(Locale.ROOT));
             writeDigests(updated);
         } else if (manifestFile().isFile()) {
             Map<String, String> updated = readManifestRaw();
@@ -233,9 +234,26 @@ final class OfflineBundleStore {
      * previous valid module and digest intact and report a typed stale or missing outcome.
      * Removed modules are reported without being silently deleted.
      */
+    /** Removes orphaned staging files left behind by interrupted downloads or manifest writes. */
+    synchronized int pruneTemporaryFiles() {
+        File[] files = directory.listFiles();
+        if (files == null) return 0;
+        int removed = 0;
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            String name = file.getName();
+            if ((name.endsWith(".wasm.part") || name.endsWith(".tsv.part")) && file.delete()) {
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     synchronized List<OfflineBundleDiff.RefreshOutcome> refresh(
             Map<String, String> remoteDigests, ModuleFetcher fetcher) {
+        if (remoteDigests == null) throw new IllegalArgumentException("Remote digests must not be null");
         if (fetcher == null) throw new IllegalArgumentException("Module fetcher must not be null");
+        pruneTemporaryFiles();
         Map<String, String> installed = readDigests();
         OfflineBundleDiff.RefreshPlan plan = OfflineBundleDiff.plan(installed, remoteDigests);
         Map<String, OfflineBundleDiff.RefreshOutcome> outcomes =

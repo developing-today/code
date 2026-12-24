@@ -6,7 +6,7 @@ use id_core::graph::social::{
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -27,7 +27,9 @@ fn comment(id: u8, parent: u8) -> SocialObject {
 #[test]
 fn two_node_cycle_emits_back_reference_and_remains_complete() {
     let objects = vec![comment(1, 2), comment(2, 1)];
-    let t = traverse(&objects, &obj_ref(1), &TraversalProfile::default(), |_| true);
+    let t = traverse(&objects, &obj_ref(1), &TraversalProfile::default(), |_| {
+        true
+    });
     assert!(t.complete);
     assert_eq!(t.entries.len(), 3);
     assert_eq!(t.entries[0].mark, TraversalMark::Expanded);
@@ -40,7 +42,9 @@ fn two_node_cycle_emits_back_reference_and_remains_complete() {
 #[test]
 fn self_parent_cycle_emits_back_reference_at_depth_one() {
     let objects = vec![comment(7, 7)];
-    let t = traverse(&objects, &obj_ref(7), &TraversalProfile::default(), |_| true);
+    let t = traverse(&objects, &obj_ref(7), &TraversalProfile::default(), |_| {
+        true
+    });
     assert!(t.complete);
     assert_eq!(t.entries.len(), 2);
     assert_eq!(t.entries[0].mark, TraversalMark::Expanded);

@@ -8,6 +8,9 @@ import { worker, signIn, origin } from "./launchpad-fixture.mjs";
 import { roomPath } from "../src/room-directory.mjs";
 
 test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:120000}, async t=>{
+  const catalog=JSON.parse(await readFile("built/try/player/catalog.json","utf8"));
+  const {version}=catalog.find(app=>app.id==="tic-tac-toe");
+  assert.ok(version);
   const mf=await worker(t);
   const {cookie}=await signIn(mf);
   const visitor="https://visitor.test";
@@ -20,7 +23,7 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
   }});
   const browser=await chromium.launch();
   t.after(()=>browser.close());
-  const list=async()=> (await (await mf.dispatchFetch(origin+roomPath+"?game=tic-tac-toe&version=1")).json()).rooms;
+  const list=async()=> (await (await mf.dispatchFetch(origin+roomPath+"?game=tic-tac-toe&version="+encodeURIComponent(version))).json()).rooms;
   async function player(signedIn) {
     const site=signedIn?origin:visitor;
     const page=await browser.newPage({viewport:{width:360,height:780},hasTouch:true});
@@ -32,24 +35,28 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
     }
     await page.context().route(site+"/**", async route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
+      // A previous deployment is still in cache under the unversioned URLs.
+      if (["peers","iroh-worker","iroh-relays"].some(name=>path==="/try/player/club/"+name+".mjs") &&
+          !new URL(req.url()).search)
+        return route.fulfill({contentType:"text/javascript",body:'throw Error("stale peer module");'});
       if(path===roomPath){
         const response=await (signedIn?mf:remote).dispatchFetch(req.url(),{method:req.method(),headers:await req.allHeaders(),body:req.postData()??undefined});
         return route.fulfill({status:response.status,contentType:"application/json",body:await response.text()});
       }
       if(path==="/") return route.fulfill({contentType:"text/html",body:
         '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/try/player/club/pair.css"><body data-launchpad><div id="hint"></div></body>'});
-      if(!/^\/try\/player\/(club\/)?[a-z-]+\.(mjs|css|wasm)$/.test(path))return route.abort();
+      if(!/^\/try\/player\/((club|apps)\/)?[a-z-]+\.(mjs|css|wasm)$/.test(path))return route.abort();
       return route.fulfill({body:await readFile("built"+path),contentType:path.endsWith("wasm")?"application/wasm":path.endsWith("css")?"text/css":"text/javascript"});
     });
     await page.goto(site+"/");
-    await page.evaluate(async()=>{
+    await page.evaluate(async version=>{
       const {installPair}=await import("/try/player/club/pair.mjs");
       const {WebWasmApp}=await import("/try/player/runtime.mjs");
-      const bytes=new Uint8Array(await (await fetch("/try/player/game.wasm")).arrayBuffer());
-      window.pair=installPair({id:"tic-tac-toe",version:1,name:()=>"Private nickname",
+      const bytes=new Uint8Array(await (await fetch("/try/player/apps/tic-tac-toe-web.wasm")).arrayBuffer());
+      window.pair=installPair({id:"tic-tac-toe",version,name:()=>"Private nickname",
         instantiate:()=>WebWasmApp.instantiate(bytes,1),busy:()=>false,paint(){},
         swap(app){window.game=app;return ()=>{window.game=null;};}});
-    });
+    },version);
     await page.locator("#pair-box > summary").tap();
     await page.locator("#pair-rooms summary").tap();
     return page;

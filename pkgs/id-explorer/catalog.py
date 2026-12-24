@@ -26,7 +26,23 @@ METADATA_FIELDS = (
 )
 
 
-def validate_catalog_metadata(app_id: str, meta: dict, icon_dir: Path) -> None:
+def validate_store_asset_path(app_id: str, field: str, raw: object, store_dir: Path) -> None:
+    if not isinstance(raw, str) or not raw:
+        raise ValueError(f"invalid {field} for {app_id}: {raw!r}")
+    if not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
+        raise ValueError(f"unsafe {field} path for {app_id}: {raw!r}")
+    parts = raw.split("/")[1:]
+    if any(not seg or seg in (".", "..") for seg in parts):
+        raise ValueError(f"unsafe {field} path segment for {app_id}: {raw!r}")
+    rel = raw[len("/try/store/") :]
+    target = store_dir / rel
+    if not target.is_file() or target.stat().st_size == 0:
+        raise ValueError(f"missing or empty {field} asset for {app_id}: {target}")
+
+
+def validate_catalog_metadata(
+    app_id: str, meta: dict, icon_dir: Path, store_dir: Path | None = None
+) -> None:
     if not meta:
         raise ValueError(f"missing app-metadata.json entry for {app_id}")
     genres = meta.get("genres")
@@ -54,6 +70,16 @@ def validate_catalog_metadata(app_id: str, meta: dict, icon_dir: Path) -> None:
         raise ValueError(
             f"missing genre fallback SVG for {app_id} ({primary}): {genre_icon_file}"
         )
+    resolved_store_dir = store_dir if store_dir is not None else icon_dir.parent
+    if resolved_store_dir.is_dir():
+        for field in ("cabinetIcon", "screenshot", "image"):
+            val = meta.get(field)
+            if val is None or val == "":
+                continue
+            if isinstance(val, str) and val.startswith("/try/store/"):
+                validate_store_asset_path(app_id, field, val, resolved_store_dir)
+            elif field != "image":
+                validate_store_asset_path(app_id, field, val, resolved_store_dir)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     result = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
     if args.write:
         out.write_text(result)
-    elif result != out.read_text():
+    elif json.loads(out.read_text(encoding="utf-8")) != rows:
         raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
     print(
         f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)"

@@ -1,5 +1,7 @@
 import lib.RocJson
 import kit.RunEnvelope
+import rng.Rng
+import lib.RocText
 
 # Trio Drop: a one-player falling-block puzzle with pieces of three squares.
 #
@@ -109,8 +111,8 @@ shape = |kind, rot|
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    first = xorshift(start)
-    second = xorshift(first)
+    first = Rng.step(start)
+    second = Rng.step(first)
     { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play" }
 }
 
@@ -119,14 +121,14 @@ kind_of = |n| if n % 2 == 0 { "I" } else { "L" }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if model.phase == "over" {
         model
     } else {
         action = match RocJson.decode(trimmed) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { "tick" } else { "" }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { "tick" } else { "" }
             Err(_) => trimmed
         }
         act(model, action)
@@ -269,7 +271,7 @@ lock = |model| {
     cleared = well_depth - List.len(kept)
     rebuilt = List.fold(kept, List.repeat(0, cleared * well_width), |acc, y| List.concat(acc, List.sublist(placed, { start: y * well_width, len: well_width })))
     points = clear_points(cleared) * (level(model) + 1)
-    next_rng = xorshift(model.rng)
+    next_rng = Rng.step(model.rng)
     spawned = { ..model, board: rebuilt, lines: model.lines + cleared, score: model.score + points, kind: model.upcoming, upcoming: kind_of(next_rng), rng: next_rng, rot: 0, px: spawn_x, py: 0, fall: 0 }
     if fits(spawned, spawned.kind, 0, spawn_x, 0) {
         spawned
@@ -371,7 +373,7 @@ snapshot = |model| {
         "-"
     }
     well = List.fold(model.board, "", |acc, n| "${acc}${n.to_str()}")
-    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${pad(model.py, 2)}${model.upcoming}${held}${pad(model.hold, 2)}${pad(model.fall, 2)}${pad(model.lines, 4)}${pad(model.score, 6)}${pad(model.ticks, 8)}${well}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: known pieces and
@@ -427,52 +429,6 @@ restore = |text| {
 
 # --- helpers ---------------------------------------------------------------
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 at : List(U64), U64 -> U64
 at = |items, index|
     match List.get(items, index) {
@@ -490,7 +446,7 @@ set_at = |items, index, value|
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -518,13 +474,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

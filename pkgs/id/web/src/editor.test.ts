@@ -14,6 +14,7 @@ import {
   getVersion,
   hasToolbar,
   initEditor,
+  isAtVisualLineStart,
   isEditable,
   parseImageDimension,
   parseOrderedListStart,
@@ -78,6 +79,29 @@ describe("ContentMode helpers", () => {
     it("returns false for binary mode", () => {
       expect(isEditable("binary")).toBe(false);
     });
+  });
+});
+
+describe("isAtVisualLineStart", () => {
+  // Oracle: the ArrowUp workaround should trigger at block start and
+  // immediately after a newline, including a ProseMirror hard break.
+  it("checks only the character before the cursor in long paragraphs", () => {
+    const paragraph = richSchema.nodes.paragraph.create(null, richSchema.text(`${"a".repeat(100_000)}\nend`));
+
+    expect(isAtVisualLineStart(paragraph, 0)).toBe(true);
+    expect(isAtVisualLineStart(paragraph, 100_000)).toBe(false);
+    expect(isAtVisualLineStart(paragraph, 100_001)).toBe(true);
+  });
+
+  it("recognizes hard breaks at the cursor boundary", () => {
+    const paragraph = richSchema.nodes.paragraph.create(null, [
+      richSchema.text("before"),
+      richSchema.nodes.hard_break.create(),
+      richSchema.text("after"),
+    ]);
+
+    expect(isAtVisualLineStart(paragraph, 7)).toBe(true);
+    expect(isAtVisualLineStart(paragraph, 8)).toBe(false);
   });
 });
 
@@ -266,7 +290,7 @@ describe("richSchema list tight attrs (#1469)", () => {
     // Inherited prosemirror-schema-list fields are preserved.
     expect(spec.content).toBe("list_item+");
     expect(spec.group).toBe("block");
-    expect(spec.parseDOM).toEqual([{ tag: "ul" }]);
+    expect(spec.parseDOM?.[0].tag).toBe("ul");
   });
 
   it("declares tight and order on ordered_list, preserving the inherited spec", () => {
@@ -299,6 +323,45 @@ describe("richSchema list tight attrs (#1469)", () => {
     // input omits it, so the round-tripped attrs carry it explicitly.
     expect(out.content[0].attrs).toEqual({ order: 3, tight, delimiter: "period" });
     expect(out.content[0].content).toEqual([item("a"), item("b")]);
+  });
+
+  it.each([
+    ["tight unordered", "<ul><li>one</li><li>two</li></ul>", "bullet_list", true],
+    ["loose unordered", "<ul><li><p>one</p></li><li><p>two</p></li></ul>", "bullet_list", false],
+    ["tight ordered", '<ol start="3"><li>one</li><li>two</li></ol>', "ordered_list", true],
+    ["loose ordered", '<ol start="3"><li><p>one</p></li><li><p>two</p></li></ol>', "ordered_list", false],
+  ] as const)("infers tightness from external %s HTML", (_name, html, nodeName, tight) => {
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const list = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
+
+    expect(list?.type.name).toBe(nodeName);
+    expect(list?.attrs.tight).toBe(tight);
+    if (nodeName === "ordered_list") expect(list?.attrs.order).toBe(3);
+  });
+
+  it.each([
+    ["bullet_list", "ul"],
+    ["ordered_list", "ol"],
+  ] as const)("serializes and parses explicit %s tight markers", (nodeName, tagName) => {
+    for (const tight of [true, false]) {
+      const attrs = nodeName === "ordered_list" ? { tight, order: 3 } : { tight };
+      const node = richSchema.nodes[nodeName].create(attrs, [
+        richSchema.nodes.list_item.create(null, [richSchema.nodes.paragraph.create(null, [richSchema.text("one")])]),
+      ]);
+      const dom = DOMSerializer.fromSchema(richSchema).serializeNode(node) as HTMLElement;
+      const container = document.createElement("div");
+      container.append(dom);
+      const roundTrip = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
+
+      expect(dom.tagName.toLowerCase()).toBe(tagName);
+      expect(dom.getAttribute("data-tight")).toBe(String(tight));
+      expect(roundTrip?.attrs.tight).toBe(tight);
+      if (nodeName === "ordered_list") {
+        expect(dom.getAttribute("start")).toBe("3");
+        expect(roundTrip?.attrs.order).toBe(3);
+      }
+    }
   });
 });
 
@@ -390,7 +453,7 @@ describe("ordered_list start parsing (#2005)", () => {
     }
     const el = document.createElement("ol");
     el.setAttribute("start", raw);
-    expect(rule.getAttrs(el)).toEqual({ order: expected });
+    expect(rule.getAttrs(el)).toEqual({ order: expected, tight: true });
   });
 
   it("parseDOM getAttrs defaults order to 1 without a start attribute", () => {
@@ -398,7 +461,7 @@ describe("ordered_list start parsing (#2005)", () => {
     if (!rule || !("getAttrs" in rule) || typeof rule.getAttrs !== "function") {
       throw new Error("ordered_list parseDOM rule has no getAttrs");
     }
-    expect(rule.getAttrs(document.createElement("ol"))).toEqual({ order: 1 });
+    expect(rule.getAttrs(document.createElement("ol"))).toEqual({ order: 1, tight: true });
   });
 });
 

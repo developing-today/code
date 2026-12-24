@@ -7,9 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.DisplayCutout;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -41,9 +39,7 @@ final class ViewerControls {
     private final SharedPreferences prefs;
     private final WebView web;
     private final int originalZoom;
-    private final ViewerControlsVisibility visibility;
-    private final int touchSlop;
-    private float touchDownX, touchDownY;
+    private boolean beforeCustom;
     private final int baseLeft, baseTop, baseRight, baseBottom;
     private boolean full;
     private int originalBehavior = -1, originalUi;
@@ -56,34 +52,14 @@ final class ViewerControls {
         this.toolbar = toolbar;
         this.web = web;
         originalZoom = web.getSettings().getTextZoom();
-        touchSlop = ViewConfiguration.get(host).getScaledTouchSlop();
         baseLeft = root.getPaddingLeft();
         baseTop = root.getPaddingTop();
         baseRight = root.getPaddingRight();
         baseBottom = root.getPaddingBottom();
         prefs = host.getSharedPreferences("viewer.v1", Activity.MODE_PRIVATE);
-        visibility = new ViewerControlsVisibility(new ViewerControlsVisibility.Scheduler() {
-            @Override public void postDelayed(Runnable action, long delayMillis) {
-                root.postDelayed(action, delayMillis);
-            }
-            @Override public void removeCallbacks(Runnable action) { root.removeCallbacks(action); }
-        }, visible -> toolbar.setVisibility(visible ? View.VISIBLE : View.GONE));
-        web.setOnTouchListener((view, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                touchDownX = event.getX();
-                touchDownY = event.getY();
-            } else if (event.getAction() == MotionEvent.ACTION_UP
-                    && Math.abs(event.getX() - touchDownX) <= touchSlop
-                    && Math.abs(event.getY() - touchDownY) <= touchSlop) {
-                visibility.toggleFromTap();
-            }
-            return false;
-        });
+        // No WebView touch listener. A game tap must never resize its surface.
         configureEdgeToEdge();
     }
-
-    void menuOpened() { visibility.menuOpened(); }
-    void menuClosed() { visibility.menuClosed(); }
 
     private static int dp(View view, int value) {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
@@ -199,6 +175,8 @@ final class ViewerControls {
     private void configureSystemBars() {
         Window window = host.getWindow();
         if (window == null) return;
+        // Insets are handled explicitly by the root, including IME in immersive mode.
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
         WindowManager.LayoutParams params = window.getAttributes();
         if (params != null) {
             if (Build.VERSION.SDK_INT >= 35) {
@@ -272,14 +250,19 @@ final class ViewerControls {
     boolean isFull() { return full; }
     boolean hasCustomView() { return custom != null; }
 
-    void openPlayer() {
-        restoreInitial(null);
-    }
-
     /** Apply the initial immersive state without the expand() toast:
      * recreation must be silent, and a saved windowed state must not expand. */
     void restoreInitial(Boolean saved) {
-        if (initialFull(saved, prefs.getBoolean("startFull", false))) setFull(true);
+        setFull(initialFull(saved, prefs.getBoolean("startFull", ViewerControlsVisibility.START_FULL)));
+    }
+
+    void navigated(String previous, String next) {
+        if (custom == null && ViewerControlsVisibility.newPage(previous, next)) restoreInitial(null);
+    }
+
+    void focusChanged(boolean focused) {
+        // The keyboard, file picker and account sheet can all restore the system bars.
+        if (focused && full && root.isAttachedToWindow()) bars();
     }
 
     void expand() {
@@ -292,6 +275,7 @@ final class ViewerControls {
             if (done != null) done.onCustomViewHidden();
             return;
         }
+        beforeCustom = full;
         custom = view;
         callback = done;
         web.setVisibility(View.GONE);
@@ -305,7 +289,7 @@ final class ViewerControls {
         custom = null;
         callback = null;
         web.setVisibility(View.VISIBLE);
-        setFull(false);
+        setFull(beforeCustom);
     }
 
     boolean exit() {
@@ -328,8 +312,7 @@ final class ViewerControls {
             }
         }
         full = enabled;
-        if (enabled) visibility.enterFullScreen();
-        else visibility.exitFullScreen();
+        toolbar.setVisibility(enabled ? View.GONE : View.VISIBLE);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
         if (root.isAttachedToWindow()) bars();
         else root.post(() -> { if (full == enabled) bars(); });
@@ -359,7 +342,9 @@ final class ViewerControls {
             }
         } else {
             window.getDecorView().setSystemUiVisibility(full
-                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    ? View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                       | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : originalUi);
         }
         root.requestApplyInsets();
@@ -396,8 +381,8 @@ final class ViewerControls {
         });
         content.addView(size, new LinearLayout.LayoutParams(-1, dp(root, 48)));
         CheckBox start = new CheckBox(host);
-        start.setText("Open players in full screen");
-        start.setChecked(prefs.getBoolean("startFull", false));
+        start.setText("Open apps in full screen");
+        start.setChecked(prefs.getBoolean("startFull", ViewerControlsVisibility.START_FULL));
         content.addView(start);
         CheckBox awake = new CheckBox(host);
         awake.setText("Keep screen awake in full screen");
@@ -411,6 +396,7 @@ final class ViewerControls {
                 .setNeutralButton("Reset", (dialog, which) -> {
                     prefs.edit().remove("textScale").remove("startFull").remove("keepAwake").apply();
                     apply();
+                    restoreInitial(null);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (dialog, which) -> {
@@ -418,16 +404,13 @@ final class ViewerControls {
                             .putBoolean("startFull", start.isChecked())
                             .putBoolean("keepAwake", awake.isChecked()).apply();
                     apply();
+                    restoreInitial(null);
                 }).create();
-        settingsDialog.setOnDismissListener(ignored -> menuClosed());
-        menuOpened();
         settingsDialog.show();
     }
 
     void audioSettings(AudioBridge bridge, LaunchpadAudio audio) {
         AlertDialog dialog = createAudioDialog(host, root, bridge, audio, null);
-        dialog.setOnDismissListener(ignored -> menuClosed());
-        menuOpened();
         dialog.show();
     }
 
@@ -510,7 +493,7 @@ final class ViewerControls {
         reducedMotion.setChecked(startPrefs.reducedMotion);
         content.addView(reducedMotion);
 
-        new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
+        return new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
                 .setNeutralButton("Test chime", (dialog, which) -> {
                     AudioPreferences probe = AudioPreferences.normalize(
                             false, sfxBar.getProgress() > 0, musicBar.getProgress() > 0,

@@ -4,26 +4,35 @@ Deterministic 7-bag Tetromino stacker wrapping [`id-tetromino`](../../packages/i
 
 Pure multi-platform Roc app targeting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
+## Manifest & Capabilities
+
+From `app.toml` and `game/Game.roc`:
+
+- **App metadata**: `id = "tetromino-well"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tetromino-well"`)
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tetromino-well-web.wasm"`
+- **Manifest purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Runtime `wants` envelope**: `Game.program.wants` returns `{"v":1,"subscribe":[],"requests":[]}` (zero host capability requests; `id.tetromino-well/v1:` graph triples are emitted inline in `records` and the `graph` view)
+
 ## Controls
 
-| Command | Action |
-|---|---|
-| `left` / `a` / `l` | Move cursor left (clamped to `0`) |
-| `right` / `d` / `r` | Move cursor right (clamped to piece width in active facing) |
-| `rot` / `cw` / `q` / `e` | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column |
-| `ccw` / `z` | Rotate counter-clockwise, clamping cursor column |
-| `drop` / `space` / `x` | Hard drop current piece at selected facing and column |
-| `place <rot> <col>` | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`) |
-| `audit` | Show `Score.audit` breakdown and `Replay.play` verification |
-| `trace` | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`) |
-| `graph` | Show `id.tetromino-well/v1:...` graph triples |
-| `retry [seed]` | Archive current attempt to replay overlay, preserve `best_score`, and start a fresh run |
-| `reset` | Reset board, `best_score`, and overlay on the current seed |
-| `seed <N>` | Start a fresh run with canonical unsigned 64-bit seed `N` |
-| `help` | Show controls reference |
-| `legend` | Show ASCII well, overlay, and scoring legend |
-| `board` / `play` / `back` | Return to the 20×10 well view |
-| `records` | (`stdio_program`) Toggle canonical JSON export |
+| Command                   | Action                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `left` / `a` / `l`        | Move cursor left (clamped to `0`)                                                                              |
+| `right` / `d` / `r`       | Move cursor right (clamped to piece width in active facing)                                                    |
+| `rot` / `cw` / `q` / `e`  | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                              |
+| `ccw` / `z`               | Rotate counter-clockwise, clamping cursor column                                                               |
+| `drop` / `space` / `x`    | Hard drop current piece at selected facing and column                                                          |
+| `place <rot> <col>`       | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                |
+| `audit`                   | Show `Score.audit` breakdown and `Replay.play` verification                                                    |
+| `trace`                   | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                  |
+| `graph`                   | Show `id.tetromino-well/v1:...` graph triples                                                                  |
+| `retry [seed]`            | Archive current attempt to replay overlay, preserve `best_score`, and start a fresh run                        |
+| `reset`                   | Reset board, `best_score`, and overlay on the current seed                                                     |
+| `seed <N>`                | Start a fresh run with canonical unsigned 64-bit seed `N`                                                      |
+| `help`                    | Show controls reference                                                                                        |
+| `legend`                  | Show ASCII well, overlay, and scoring legend                                                                   |
+| `board` / `play` / `back` | Return to the 20×10 well view                                                                                  |
+| `records`                 | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim) |
 
 Note: `Replay.play` enforces a 256-drop limit per attempt; drops past turn 256 are refused with a prompt to `retry` or `reset`.
 
@@ -68,7 +77,7 @@ No level multipliers or hidden credits. Live counters are reconciled against `Sc
 
 Canonical format: `TW1:<seed>:<rot@col,...>` (for example, `TW1:0:` or `TW1:77:0@0,1@4,2@6,3@1,0@3`).
 
-`restore` strictly validates prefix, canonical unsigned integers (no leading zeros), rotation indices (`0`–`3`), columns (`0`–`9`), max 256 moves, replays through `Replay.play`, and checks canonical round-trip equality (`snapshot(replayed) == raw`). Any malformed input safely falls back to `init(0)`.
+`restore` strictly enforces a `1536`-byte UTF-8 cap (`List.len(Str.to_utf8(raw)) <= 1536`), validates the `TW1:` prefix, canonical unsigned integers (no leading zeros), rotation indices (`0`–`3`), columns (`0`–`9`), and max 256 moves, replays through `Replay.play`, and checks canonical round-trip equality (`snapshot(replayed) == raw`). Any malformed or oversized input safely falls back to `init(0)`.
 
 ## Verified Seed-0 Run
 
@@ -106,14 +115,17 @@ Top-Out Markers:
   (no top-out markers)
 ```
 
-  - `records`: emits valid JSON with `"best_score":172`, `"score":36`, `"result_kind":"score"`, `"score_audit":{"points":36,...,"verified":true}`, `"graph_records":["id.tetromino-well/v1:run:0:a2 has_seed 0",...]`, and `"replay_trace":{"schema":"id.replay-overlay/v1","maxAttempts":64,"durationTicks":5,...}`.
+- `records`: emits valid JSON with `"best_score":172`, `"score":36`, `"result_kind":"score"`, `"score_audit":{"points":36,...,"verified":true}`, `"graph_records":["id.tetromino-well/v1:run:0:a2 has_seed 0",...]`, and `"replay_trace":{"schema":"id.replay-overlay/v1","maxAttempts":64,"durationTicks":5,...}`.
 
 ## Verification
+
+`game/Game.roc` defines 33 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```sh
 roc test pkgs/id/apps/tetromino-well/game/main.roc
 roc check pkgs/id/apps/tetromino-well/program/main.roc
 roc check pkgs/id/apps/tetromino-well/web/main.roc
 roc check pkgs/id/apps/tetromino-well/stdio/main.roc
+bash pkgs/id/apps/tetromino-well/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app tetromino-well
 ```

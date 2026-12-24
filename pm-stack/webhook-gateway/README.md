@@ -5,17 +5,17 @@ edge webhook gateway with durable replay). Built 2026-10-23.
 
 ## What runs where
 
-| Piece                           | Name / URL                                                                                                                                       |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Gateway Worker                  | `webhook-gateway` — https://webhook-gateway.developing-today.workers.dev                                                                         |
-| Webhook endpoint                | `POST /webhooks/github`                                                                                                                          |
-| Sink Worker (stand-in receiver) | `webhook-gateway-sink` — https://webhook-gateway-sink.developing-today.workers.dev                                                               |
-| Ledger service (internal-only)  | `ledger-svc` — NO public URL (workers.dev off, no routes); RPC only via the gateway's `LEDGER` service binding (`ledger-svc/` in this directory) |
-| D1 database                     | `webhook-gateway` (id `67a80707-b130-47e3-9283-f75f5cb5fd82`), table `deliveries`                                                                |
-| R2 bucket                       | `webhook-gateway-payloads` (raw payloads at `github/<delivery-id>.json`)                                                                         |
-| Queue                           | `webhook-gateway-delivery` (consumer: batch 1, concurrency 1, 100 retries)                                                                       |
-| Cron sweeper                    | `*/5 * * * *` (every 5 min UTC, `wrangler.toml` `[triggers]`): re-enqueues up to 100 stale pending rows (`> 10 min`) in received order and batch-deletes up to 1,000 delivered R2 payload bodies older than 30 days |
-| GitHub webhook                  | repo `developing-today/code`, hook id **702310646**, events: `issues` (+ automatic `ping`)                                                       |
+| Piece                           | Name / URL                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gateway Worker                  | `webhook-gateway` — https://webhook-gateway.developing-today.workers.dev                                                                                                                                                                                                                                                                                              |
+| Webhook endpoint                | `POST /webhooks/github`                                                                                                                                                                                                                                                                                                                                               |
+| Sink Worker (stand-in receiver) | `webhook-gateway-sink` — https://webhook-gateway-sink.developing-today.workers.dev                                                                                                                                                                                                                                                                                    |
+| Ledger service (internal-only)  | `ledger-svc` — NO public URL (workers.dev off, no routes); RPC only via the gateway's `LEDGER` service binding (`ledger-svc/` in this directory)                                                                                                                                                                                                                      |
+| D1 database                     | `webhook-gateway` (id `67a80707-b130-47e3-9283-f75f5cb5fd82`), table `deliveries`                                                                                                                                                                                                                                                                                     |
+| R2 bucket                       | `webhook-gateway-payloads` (raw payloads at `github/<delivery-id>.json`)                                                                                                                                                                                                                                                                                              |
+| Queue                           | `webhook-gateway-delivery` (consumer: batch 1, concurrency 1, 100 retries)                                                                                                                                                                                                                                                                                            |
+| Cron sweeper                    | `*/5 * * * *` (`wrangler.toml` `[triggers]`, `src/index.js` `scheduled`): re-enqueues up to 100 pending rows older than 10 min in received order and prunes up to 100 delivered R2 payload bodies older than 30 days per tick while retaining the D1 ledger; tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 7 (`#17379`) |
+| GitHub webhook                  | repo `developing-today/code`, hook id **702310646**, events: `issues` (+ automatic `ping`)                                                                                                                                                                                                                                                                            |
 
 ## Flow
 
@@ -43,13 +43,9 @@ edge webhook gateway with durable replay). Built 2026-10-23.
 ## Payload retention
 
 Raw R2 payload bodies are retained for 30 days after a delivery is marked
-`delivered`, then removed by the `*/5 * * * *` scheduled sweep (`src/index.js`
-`scheduled`) in batches of at most 1,000 (`LIMIT 1000`, using one batched
-`env.PAYLOADS.delete(keys)` call and one D1 `payload_deleted_at` update).
-Stale pending rows (`last_attempt_at IS NULL` or older than 10 minutes) are
-re-enqueued in received order up to 100 per tick (`LIMIT 100`). The D1
-delivery ledger is retained, and pending deliveries keep their payload bodies
-indefinitely so replay remains possible regardless of age.
+`delivered`, then removed by the five-minute scheduled sweep in batches of at
+most 100. The D1 delivery ledger is retained. Pending deliveries keep their
+payload bodies indefinitely so replay remains possible, regardless of age.
 
 ## TARGET_URL and the service-binding interim
 
@@ -109,26 +105,9 @@ nix-cache project dir and must not be reused for this Worker.
 4. **Steady state**: after the test, reopening issue #696 produced a
    new event delivered automatically on attempt 1 with no replay.
 
-## Scheduling, deployment & provenance
-
-- **Cron trigger**: `pm-stack/webhook-gateway/wrangler.toml` declares
-  `[triggers] crons = ["*/5 * * * *"]` (`src/index.js` `scheduled`); this
-  trigger is not yet listed in `doc/fleet-schedule-registry.md` Surface 7
-  and is queued for registry backfill.
-- **Deployment posture**: `pm-stack/platform/workers.json` records
-  `webhook-gateway`, `webhook-gateway-sink`, and `ledger-svc` as `in service`
-  and deployed by hand (`workflow: null`, `lastDeployedCommit: null`).
-- **Source provenance**: Preserved verbatim in `pm-stack/webhook-gateway/`
-  from `dezren39/hatch-personal` (`#25907`; see `pm-stack/webhook-gateway/SOURCE.md`).
-
 ## Follow-ups
 
 - Repoint `TARGET_URL` to the real inward endpoint when the cluster
   tunnel exists; delete the sink Worker + KV afterwards.
-- Add Actions release workflows and a verified deployed commit baseline for
-  `webhook-gateway`, `webhook-gateway-sink`, and `ledger-svc` (`#25907`,
-  `#28196`; source preservation into `pm-stack/webhook-gateway/` is complete).
-- Register the `*/5 * * * *` cron trigger in `doc/fleet-schedule-registry.md`
-  Surface 7.
 - Add more senders/repos by generalizing the `/webhooks/<sender>` route
   and per-sender secrets.

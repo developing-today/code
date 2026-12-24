@@ -15,3 +15,5 @@ $WASM_TOOLS strip chip8-web.wasm -o chip8-web.wasm.stripped
 mv chip8-web.wasm.stripped chip8-web.wasm
 $WASM_TOOLS validate chip8-web.wasm
 echo "Built chip8-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget chip8 chip8-web.wasm

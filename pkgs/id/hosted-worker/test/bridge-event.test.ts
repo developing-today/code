@@ -335,3 +335,34 @@ test("checkpoint payload extraction", async () => {
     bytesToHex(cp0.checkpoint?.headerEncoding as Uint8Array),
   );
 });
+
+test("parseEvent matches decodeEvent across multi-after, group, and checkpoint fields without re-encoding signing bytes", async () => {
+  const key = await importIdKey(seed(12));
+  const group = new Uint8Array(32).fill(7);
+  const depA = new Uint8Array(32).fill(21);
+  const depB = new Uint8Array(32).fill(22);
+  const first = await signEvent(key, {
+    seq: 0,
+    kind: "message",
+    group,
+    after: [depA, depB],
+    body: new TextEncoder().encode("payload"),
+  });
+  const parsed = parseEvent(first.bytes);
+  const decoded = await decodeEvent(first.bytes);
+  assert.deepEqual(parsed, decoded);
+  assert.deepEqual(parsed.afterHex, [bytesToHex(depA), bytesToHex(depB)]);
+  assert.deepEqual(parsed.group, group);
+
+  // Duplicate after hashes and unknown extension keys still fail closed in parseEvent.
+  const dupAfter = handBuilt([
+    [T("domain"), T("id.events.v1")],
+    [T("kind"), T("message")],
+    [T("group"), { kind: "null" }],
+    [T("after"), { kind: "array", value: [B(depA), B(depA)] }],
+  ]);
+  assert.throws(() => parseEvent(dupAfter), /same hash twice/);
+
+  const unknownKey = handBuilt([...baseExt(), [T("unexpected"), T("x")]]);
+  assert.throws(() => parseEvent(unknownKey), /unknown extension key/);
+});

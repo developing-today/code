@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Tape
+import rng.Rng
+import lib.RocList
+import kit.Record
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -76,27 +80,6 @@ flag = 9
 downed : U64
 downed = 10
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 ## ---- the course ----------------------------------------------------------------
 
 width : U64 -> U64
@@ -139,7 +122,7 @@ lay_flags = |difficulty, starter, s|
         s
     } else {
         w = width(difficulty)
-        pick = sample(s.rng, w * height(difficulty))
+        pick = Rng.park_miller_sample(s.rng, w * height(difficulty))
         c = pick.index
         far = gap(c % w, starter % w) + gap(c / w, starter / w) >= 3
         if (List.get(s.field, c) ?? 1) == 0 and far {
@@ -155,7 +138,7 @@ lay_rocks = |difficulty, s|
     if s.placed >= rock_count(difficulty) {
         s
     } else {
-        pick = sample(s.rng, width(difficulty) * height(difficulty))
+        pick = Rng.park_miller_sample(s.rng, width(difficulty) * height(difficulty))
         c = pick.index
         near = List.any([0, 1, 2, 3], |d| {
             n = step(difficulty, c, d)
@@ -172,10 +155,10 @@ start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
     w = width(difficulty)
-    sx = sample(s + 1, w - 4)
-    sy = sample(sx.rng, height(difficulty) - 4)
+    sx = Rng.park_miller_sample(s + 1, w - 4)
+    sy = Rng.park_miller_sample(sx.rng, height(difficulty) - 4)
     starter = (sy.index + 2) * w + sx.index + 2
-    sd = sample(sy.rng, 4)
+    sd = Rng.park_miller_sample(sy.rng, 4)
     blank = List.set(List.repeat(0, w * height(difficulty)), starter, domino) ?? []
     flagged = lay_flags(difficulty, starter, { rng: sd.rng, field: blank, placed: 0 })
     rocked = lay_rocks(difficulty, { ..flagged, placed: 0 })
@@ -252,7 +235,7 @@ tick = |m| {
 ## ---- play ----------------------------------------------------------------------
 
 placed : Model -> U64
-placed = |m| List.len(List.keep_if(indices(List.len(m.field)), |c| c != m.starter and standing(field_at(m, c))))
+placed = |m| List.len(List.keep_if(RocList.indices(List.len(m.field)), |c| c != m.starter and standing(field_at(m, c))))
 
 steer : Model, Str -> Model
 steer = |m, key| {
@@ -316,7 +299,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 compass : U64 -> Str
 compass = |dir| if dir == 0 { "east" } else if dir == 1 { "south" } else if dir == 2 { "west" } else { "north" }
@@ -339,7 +322,7 @@ glyph = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.difficulty)
-    Str.join_with(List.map(indices(height(m.difficulty)), |y| "${Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")} |"), "\n")
+    Str.join_with(List.map(RocList.indices(height(m.difficulty)), |y| "${Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")} |"), "\n")
 }
 
 notice : Model -> Str
@@ -377,29 +360,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the course, the pieces and the chain.
 snapshot : Model -> Str
-snapshot = |m| "DT1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("DT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("DT1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "DT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -410,7 +383,7 @@ repeat : Str, U64 -> Str
 repeat = |text, n| Str.join_with(List.repeat(text, n), "")
 
 cells_of : Model, U64 -> List(U64)
-cells_of = |m, code| List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == code)
+cells_of = |m, code| List.keep_if(RocList.indices(List.len(m.field)), |c| field_at(m, c) == code)
 
 ## Seed 0 on Normal: a fork under the starter, a ball along the bottom row,
 ## and a ball up column 7 that forks into two more balls.

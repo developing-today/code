@@ -173,10 +173,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper on demand over a named or
-  configured repo scope (the scheduled ingestion sweep cron was retired
-  in #17079; the Worker's `scheduled` handler now runs the hosted feed
-  builder every 5 minutes, #20764). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a
+  named or configured repo scope (the scheduled ingestion sweep
+  was retired in C2-S4, #17079; the Worker's `scheduled` handler
+  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
+  runs the hosted feed builder `runHostedFeedBuild` in
+  `src/feed-builder.ts`, #20764, regenerating the feed projection
+  from `QUEUE_D1` into `FEED_KV`). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -354,8 +357,8 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`
-  — secrets) whose records — per-caller service tokens issued after
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON`
+  in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new
   source rather than rewriting an older one whose full contents
@@ -364,12 +367,10 @@ so it does not appear in the capabilities `doors` list.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).
-- **Session store**: the registry's production home is the fleet
-  metadata DB's session table (#9074's DB), so `SessionRegistry` is
-  an interface with a fixture in-memory implementation
-  (`FixtureSessionRegistry`; the worker entry holds one instance at
-  module scope). A DB-backed implementation replaces it behind the
-  same interface.
+- **Session store**: `QUEUE_D1` selects `D1SessionRegistry`
+  (`src/d1-session-registry.ts`, wired by `buildDeps` in `src/worker.ts`);
+  only unbound local/dev runs fall back to the module-scoped
+  `FixtureSessionRegistry`.
 - **Metadata and backfill stores**: `QUEUE_D1` selects `D1MetadataStore`
   and `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456).
   Stamp create, query, ingestion and backfill share `fleet_metadata`
@@ -393,19 +394,19 @@ so it does not appear in the capabilities `doors` list.
 - **Queue store**: the queue door's backend is the `QueueStore`
   interface (`src/queue-store.ts`) — task/ledger/lease/lane/event
   rows plus the one conditional-update primitive claim atomicity
-  rests on. Its production home is the existing fleet-queue Turso
-  DB (#6741), the same backend the native broker serves, behind a
-  libSQL implementation of the same interface; until it lands the
-  Worker wires the fixture in-memory store at module scope, like
-  the other seams. The dep-recheck probe is the same posture: the
+  rests on. When `QUEUE_D1` is bound (as in `wrangler.toml`,
+  `fleet-queue`, #14870), `buildDeps` selects `D1QueueStore`
+  (`src/d1-queue-store.ts`); otherwise it falls back to optional
+  libSQL (`QUEUE_LIBSQL_URL` / `QUEUE_LIBSQL_FILE`) or the
+  module-scoped `FixtureQueueStore` for unbound local/dev runs.
+  The dep-recheck probe is the same posture: the
   native broker runs with no GitHub probe configured, and so does
   this door by default (task deps resolve from the store; GitHub
   deps stay blocked until their TTL).
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev fallback when App
-  configuration is absent).
+  and the fixture writer otherwise (local/dev semantics).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement
@@ -425,14 +426,27 @@ npm run typecheck
 npm run dev     # wrangler dev (set RP_ISSUER / TENANCY_FIXTURE_JSON first)
 ```
 
-## Scheduled jobs & CI workflows
-
-- **Worker cron (`wrangler.toml`, `[triggers]`)**: `*/5 * * * *` (every 5 minutes UTC) runs the hosted feed builder (`src/worker.ts` `scheduled` -> `runHostedFeedBuild` in `src/feed-builder.ts`, #20764), regenerating the fleet-feed consumer projection from `QUEUE_D1` into `FEED_KV` (skips cleanly when both production bindings are not present). The older `*/15 * * * *` ingestion sweeper cron (#12590) was retired in #17079; ingestion sweeps remain on-demand via `POST /v1/ingestion/sweep` and `POST /v1/ingestion/backfill`.
-- **Automatic deploy**: `.github/workflows/fleet-hosted-deploy.yml` triggers on pushes to `main` touching `pkgs/fleet/hosted-worker/**` or `.github/workflows/fleet-hosted-deploy.yml` (plus `workflow_dispatch`) and delegates to `.github/workflows/cf-worker-versions-release.yml` (`worker: fleet-hosted`, `operation: deploy`, `record_workflow: fleet-hosted-deploy.yml`). The shared workflow runs `npm run typecheck && npm test`, stages the candidate at 0% while the live version stays at 100%, verifies `/health` and `/version` report the exact merge SHA, promotes, and records the commit in `pm-stack/platform/workers.json`. `.github/workflows/cf-worker-versions-release.yml` remains available for manual rollbacks by version id.
-- **Nightly test workflow**: `.github/workflows/fleet-hosted-worker-tests.yml` runs daily at `29 7 * * *` (07:29 UTC) and on `workflow_dispatch`, executing `npm test` for `pkgs/fleet/hosted-worker` and `bun test` for `pkgs/fleet/conductor-hosted`.
-- **Manual KV validation**: `.github/workflows/fleet-hosted-kv-nonprod.yml` (`workflow_dispatch` only) validates empty vs. configured KV bindings on an isolated preview Worker.
-- **Schedule registry**: Fleet-wide recurring triggers are tracked in `doc/fleet-schedule-registry.md`.
-
+Deployment uses `wrangler.toml` and `.github/workflows/cf-worker-versions-release.yml`.
+Changes under `pkgs/fleet/hosted-worker/` on `main` run its typecheck and test
+suite, then stage the candidate at 0% while the live version stays at 100%.
+The release checks that `/version` reports the exact merge SHA before it
+promotes the candidate and records the commit in `pm-stack/platform/workers.json`.
+The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
+## Schedule Registry
+
+Recurring schedules for `fleet-hosted` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
+
+- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
+  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
+  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
+  `src/feed-builder.ts`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
+  (`29 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
+workflow cadence changes.

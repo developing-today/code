@@ -392,3 +392,34 @@ test('oracle: super/main.mjs wires createIdentityWatcher, protects dataset.ident
   assert.match(src, /disposeIdentityWatcher\(\)/)
   assert.doesNotMatch(src, /<style\b/i)
 })
+
+test('short offline foreground lock recovers only after a matching online recheck', async t => {
+  for (const owner of [ACCT_A, ACCT_B]) {
+    const fx = makeTwoTabFixture()
+    t.after(fx.cleanup)
+    fx.setServerFailure(new TypeError('offline'))
+    assert.equal((await fx.watcherB.check('visibility')).locked, true)
+    fx.setServerFailure(null)
+    fx.setServerScope(owner)
+    const recovery = await fx.watcherB.check('online')
+    assert.equal(recovery.changed, owner !== ACCT_A)
+    assert.equal(recovery.locked, owner !== ACCT_A)
+    assert.deepEqual(fx.events.probeReasons, ['visibility', 'online'])
+  }
+})
+
+test('reconnect during failing focus serializes a single retry and throttles more failures', async t => {
+  const fx = makeTwoTabFixture()
+  t.after(fx.cleanup)
+  const deferred = makeDeferred()
+  fx.overrideNextProbe(() => deferred.promise)
+  fx.setServerFailure(new TypeError('still offline'))
+  const active = fx.watcherB.check('focus')
+  const retries = Array.from({length: 20}, () => fx.watcherB.check('online'))
+  deferred.resolve({ok: false, status: 503})
+  await Promise.all([active, ...retries])
+  assert.equal(fx.watcherB.metrics().coalesced, 19)
+  assert.equal((await fx.watcherB.check('online')).locked, true)
+  assert.equal(fx.events.maxActiveProbes, 1)
+  assert.deepEqual(fx.events.probeReasons, ['focus', 'online'])
+})

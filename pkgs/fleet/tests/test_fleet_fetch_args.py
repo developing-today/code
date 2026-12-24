@@ -44,7 +44,12 @@ class FleetFetchArgumentsTest(unittest.TestCase):
             patch.object(sys, "argv", ["fleet-fetch.py"]),
             patch.object(FLEET_FETCH, "fetch_repo", return_value=(snapshot, [])),
             patch.object(FLEET_FETCH, "snapshot_statements", return_value=["SELECT 1"]),
-            patch.object(FLEET_FETCH, "write_sql"),
+            patch.object(FLEET_FETCH, "now_iso", return_value="now"),
+            patch.object(
+                FLEET_FETCH,
+                "write_sql",
+                return_value=[{}, {"rows": [[{"type": "text", "value": "now"}]]}],
+            ),
             patch.object(FLEET_FETCH, "turso_events_append"),
             patch.object(FLEET_FETCH.os, "makedirs"),
             patch("builtins.open"),

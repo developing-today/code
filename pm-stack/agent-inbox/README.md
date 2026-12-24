@@ -100,3 +100,17 @@ Binding:
 - Root mail untouched (evidence/ before/after JSON): apex catch-all identical (still disabled/drop — Drew's real root mail is MXroute), zero DNS records removed or changed, apex Email Routing still disabled, apex MX unchanged.
 - Known platform fact: subdomains have NO catch-all in Cloudflare Email Routing (apex only). New agent addresses = one more literal rule. Zone setting `support_subaddress` is currently false; enabling it (Zone Settings Write) would let inbox+tag@agents.security.cab match the inbox@ rule.
 - Before/after evidence: ~/workspace/agent-inbox/evidence/
+
+## Scheduling, provenance & CI posture
+
+- **Worker scheduling (`pm-stack/agent-inbox/worker/wrangler.toml`):**
+  Declares zero Cloudflare `[triggers]` crons; the Worker is strictly
+  event-driven (Cloudflare Email Routing + HTTP read API) and requires
+  no Surface 7 cron row in `doc/fleet-schedule-registry.md`.
+- **Deployment posture (`pm-stack/platform/workers.json`):** Recorded as
+  `in service` and currently deployed by hand (`workflow: null`,
+  `lastDeployedCommit: null`). Adding an Actions release workflow and
+  verified deployed commit baseline is tracked under `#25907` / `#28196`.
+- **Source provenance:** Preserved verbatim in `pm-stack/agent-inbox/`
+  from `dezren39/hatch-personal` on 2026-12-15 (`#25907`; see
+  `pm-stack/agent-inbox/SOURCE.md`).

@@ -6,22 +6,16 @@ that every white cell is lit, no bulb shines on another bulb, and every
 numbered wall touches exactly that many bulbs. A bulb lights its own cell and
 every cell along its row and column until a wall.
 
-## Manifest & Capabilities (`app.toml`)
-
-- **App ID / Version:** `akari-lightup` (`0.1.0`)
-- **Program:** `kind = "roc-world"`, `source = "program/"`
-- **Web interface:** `mode = "adapter"`, `route = "/akari-lightup"`
-- **WASM bundle:** `web/akari-lightup-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Surface / input:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime `wants` (`game/Game.roc`):** emits `{"v":1,"subscribe":[],"requests":[]}`.
-
 ## Controls
 
-- `bulb b3` puts a bulb in row B, column 3, `mark b3` marks it as no bulb and
+Inputs are case-insensitive and capped at 200 UTF-8 bytes (longer inputs are
+ignored). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
+
+- `bulb b3` puts a bulb in row B, column 3, `mark b3` marks it as no bulb, and
   `clear b3` empties it.
-- `b3` alone, or a click on the cell in the text view, toggles a bulb.
+- `b3` alone toggles a bulb; a JSON primary pointer release click event
+  (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":...,"y":...}`)
+  on a cell in the text view (`x >= 4`, `y >= 1`) also toggles a bulb.
 - `undo` takes back the last change.
 - `new` deals the next puzzle from the current one; `reset` returns to the
   seed's first puzzle.
@@ -42,22 +36,29 @@ next number in the seed's chain is tried, so every dealt puzzle has exactly
 one answer (after forty tries the last puzzle is kept). The puzzle number shown
 is the one that was kept.
 
-## State and records
+## State, records, and snapshots
 
-`records()` emits JSON with `app_id` (`"akari-lightup"`), `seed`, `puzzle`,
-`walls`, `cells`, `lit`, `white`, `glare`, `walls_right`, `moves`, `won`,
-`message`, `board`, `hash`, `history_length`, and `app_result` (`app_id`,
-`result_kind: "puzzle"`, `players: ["player"]`, `outcome: "won" | "in_progress"`,
-`summary`). The answer never appears in the records or the view.
+`records()` emits JSON containing `app_id`, `seed`, `puzzle`, `walls`, `cells`,
+`lit`, `white`, `glare`, `walls_right`, `moves`, `won`, `message`, `board`,
+`hash`, `history_length`, and `app_result` (`app_id`, `result_kind: "puzzle"`,
+`players: ["player"]`, `outcome: "won" | "in_progress"`, `summary`). The answer
+never appears in `records()` or `view()`.
 
-A snapshot is a JSON object with `version` (`1`), `seed`, `history` (every
-accepted command), and `hash`. `restore` replays `history` from `init(seed)`
-and falls back to `init(0)` if any required field, type, version, replay step,
-or digest hash fails validation.
+`snapshot()` emits JSON `{"version":1,"seed":<u64>,"history":[...],"hash":"<u64>"}`
+holding the seed, every accepted canonical command, and the state digest.
+`restore()` requires `version == 1`, replays `history` (rejecting any no-op or
+divergent replay), verifies `hash`, and falls back to `init(0)` on any failure.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, web adapter
+route `/akari-lightup`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/akari-lightup-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
 
 ## Build and test
-
-`game/Game.roc` includes 12 `expect` tests covering puzzle solving, glare detection, undo/new/reset handling, `records`, and JSON snapshot/restore validation.
 
 From the repository root (remote CI is the supported verification path):
 

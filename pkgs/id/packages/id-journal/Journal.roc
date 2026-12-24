@@ -30,27 +30,6 @@ Journal := {}.{
         Ok(_) => Bool.False
     }
 
-    ## Return the handle's current head cursor (`Err(Genesis)` when unappended).
-    head_id : JournalHandle(entry) -> Try(Str, [Genesis])
-    head_id = |handle| handle.latest_id
-
-    ## Return True when `receipt` belongs to the same journal (`starting_id`).
-    matches_journal : JournalHandle(entry), AppendReceipt -> Bool
-    matches_journal = |handle, receipt| receipt.starting_id == handle.starting_id
-
-    ## Return True when `receipt` matches both the handle's journal and current head.
-    can_reopen_at : JournalHandle(entry), AppendReceipt -> Bool
-    can_reopen_at = |handle, receipt|
-        receipt.starting_id == handle.starting_id and receipt.previous_id == handle.latest_id
-
-    ## Encoded CBOR payload length in bytes for an `AppendRequest`.
-    request_bytes : AppendRequest -> U64
-    request_bytes = |request| List.len(request.entry_cbor)
-
-    ## Return True when an `AppendRequest` carries a zero-byte CBOR payload.
-    is_empty_request : AppendRequest -> Bool
-    is_empty_request = |request| List.is_empty(request.entry_cbor)
-
     ## Total UTF-8 byte length of the identifier fields carried by a receipt,
     ## matching the exact per-receipt accounting used by `reopen_with_limits`.
     receipt_id_bytes : AppendReceipt -> U64
@@ -62,13 +41,24 @@ Journal := {}.{
         Str.count_utf8_bytes(receipt.starting_id) + previous + Str.count_utf8_bytes(receipt.appended_id)
     }
 
-    ## Saturating total UTF-8 identifier byte length across a receipt batch,
-    ## matching the per-receipt accounting enforced by `reopen_with_limits`.
-    receipts_id_bytes : List(AppendReceipt) -> U64
-    receipts_id_bytes = |receipts| List.fold(receipts, 0.U64, |acc, item| {
-        n = receipt_id_bytes(item)
-        if n > 18446744073709551615 - acc { 18446744073709551615 } else { acc + n }
-    })
+    ## Total UTF-8 byte length of all identifier fields across a batch of receipts,
+    ## matching the cumulative `id_bytes` budget checked by `reopen_with_limits`.
+    batch_id_bytes : List(AppendReceipt) -> U64
+    batch_id_bytes = |receipts| List.fold(receipts, 0, |acc, item| acc + receipt_id_bytes(item))
+
+    ## True when `receipt` belongs to `handle`'s journal and continues directly
+    ## from `handle.latest_id`.
+    receipt_matches_handle : JournalHandle(entry), AppendReceipt -> Bool
+    receipt_matches_handle = |handle, receipt|
+        receipt.starting_id == handle.starting_id and receipt.previous_id == handle.latest_id
+
+    ## Encoded CBOR payload length in bytes for an `AppendRequest`.
+    request_size : AppendRequest -> U64
+    request_size = |request| List.len(request.entry_cbor)
+
+    ## True when an `AppendRequest` carries a zero-byte encoded payload.
+    is_empty_request : AppendRequest -> Bool
+    is_empty_request = |request| List.is_empty(request.entry_cbor)
 
     ## Does not advance latest_id. Only an authenticated host response may
     ## supply the cursor for a subsequently opened handle.
@@ -216,29 +206,19 @@ Journal := {}.{
 }
 
 expect {
-    h_gen : Journal.JournalHandle(U8)
-    h_gen = Journal.open("j1", Err(Genesis), |b| [b])
-    h_empty : Journal.JournalHandle(U8)
-    h_empty = Journal.open("j1", Ok("h0"), |_| [])
-    r_ok : Journal.AppendReceipt
-    r_ok = { starting_id: "j1", previous_id: Err(Genesis), appended_id: "é" }
-    r_next : Journal.AppendReceipt
-    r_next = { starting_id: "j1", previous_id: Ok("é"), appended_id: "h2" }
-    r_other : Journal.AppendReceipt
-    r_other = { starting_id: "j2", previous_id: Err(Genesis), appended_id: "h1" }
-    req_nonempty = Journal.append(h_gen, 7.U8)
-    req_empty = Journal.append(h_empty, 0.U8)
-    Journal.head_id(h_gen) == Err(Genesis)
-        and Journal.head_id(h_empty) == Ok("h0")
-        and Journal.matches_journal(h_gen, r_ok)
-        and !Journal.matches_journal(h_gen, r_other)
-        and Journal.can_reopen_at(h_gen, r_ok)
-        and !Journal.can_reopen_at(h_gen, r_next)
-        and !Journal.can_reopen_at(h_gen, r_other)
-        and Journal.request_bytes(req_nonempty) == 1
-        and !Journal.is_empty_request(req_nonempty)
-        and Journal.request_bytes(req_empty) == 0
-        and Journal.is_empty_request(req_empty)
-        and Journal.receipts_id_bytes([]) == 0
-        and Journal.receipts_id_bytes([r_ok, r_next]) == 10
+    handle = Journal.open("j1", Err(Genesis), |s| Str.to_utf8(s))
+    req = Journal.append(handle, "hi")
+    empty_req = Journal.append(handle, "")
+    r1 : Journal.AppendReceipt
+    r1 = { starting_id: "j1", previous_id: Err(Genesis), appended_id: "e1" }
+    r2 : Journal.AppendReceipt
+    r2 = { starting_id: "j1", previous_id: Ok("e1"), appended_id: "e2" }
+    Journal.is_genesis(handle) == Bool.True
+    and Journal.request_size(req) == 2
+    and Journal.is_empty_request(req) == Bool.False
+    and Journal.is_empty_request(empty_req) == Bool.True
+    and Journal.receipt_matches_handle(handle, r1) == Bool.True
+    and Journal.receipt_matches_handle(handle, r2) == Bool.False
+    and Journal.receipt_id_bytes(r1) == 4
+    and Journal.batch_id_bytes([r1, r2]) == 10
 }

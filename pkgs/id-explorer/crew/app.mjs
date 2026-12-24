@@ -271,7 +271,7 @@ $("save").onclick=()=>guard(()=>{
   if (saveStorage().getItem(localKey)!==null && !confirm("Replace the one call saved in this browser?")) return;
   saveStorage().setItem(localKey,JSON.stringify({call,guests}));
   dirty=false;
-  note("Call and replies saved in this browser.");
+  note("Call and replies cached locally; syncs privately to Cloudflare when opened on Launchpad while signed in.");
 });
 $("load").onclick=()=>guard(()=>present(openSaved(saveStorage().getItem(localKey)),false,false));
 $("forget").onclick=()=>guard(()=>{

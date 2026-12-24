@@ -9,7 +9,7 @@ validate the entire document before changing state.
 ## Commands
 
 - `add <front> | <back>` — add a card (use a literal `|` separator).
-- `show` — reveal or hide the selected card's answer.
+- `show` / `reveal` — reveal or hide the selected card's answer.
 - `remember` / `miss` — grade a revealed card using the deterministic box schedule.
 - `next` — select the first card due today.
 - `day <n>` — move the explicit study day forward; it never moves backward.
@@ -46,8 +46,22 @@ and is due the next day. Remembering advances through fixed intervals of
 1, 2, 4, 7, and 14 days. This is a predictable practice aid, not a claim about
 optimal retention.
 
-Build the world WebAssembly, browser WebAssembly, and native line-oriented stdio hosts with
-the `build.sh` scripts beside their respective `main.roc` files.
+## Manifest, platforms, and limits
+
+From `app.toml` and `core/App.roc`:
+
+- **Identity & genres**: `id = "study"`, `name = "Study Cards"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/study"`), `wasm_bundle = "web/study-web.wasm"`
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = "{}"`
+- **JSON event actions**: `apply_json_event` matches `action_id` or `kind` for `add_card`, `import_deck`, and `restore_progress`, and matches `action_id` only for `next`, `show`, `remember`, `miss`, `deck`, and `progress`
+- **Bounds**: up to `100` cards (`max_cards`), `2048` UTF-8 bytes per `front` or `back` (`max_text_bytes`), study day up to `365000` (`max_day`), and Leitner boxes `0`–`5` (`max_box`)
+
+Run the 10 inline `expect` tests in `core/App.roc` from `pkgs/id` with
+`roc test apps/study/core/main.roc`, and build the world WebAssembly, browser
+WebAssembly, and native line-oriented stdio hosts with the `build.sh` scripts
+beside their respective `main.roc` files (`program/build.sh`, `web/build.sh`,
+`stdio/build.sh`).
 
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
 It exercises the same add, reveal, miss, next-day recall, deck export, progress

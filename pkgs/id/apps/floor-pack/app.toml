@@ -3,6 +3,8 @@ id = "floor-pack"
 name = "Floor Pack"
 version = "0.1.0"
 description = "Count flooring boxes for a room, including cuts, spare material and box prices."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

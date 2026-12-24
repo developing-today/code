@@ -1,23 +1,26 @@
 # Text Case & Slug Converter
 
-Enter `convert Hello, World App!` to see the same text in eight labeled forms: `Sentence`, `Title`, `camelCase`, `PascalCase`, `snake_case`, `kebab-case`, `SCREAMING_SNAKE`, and `Slug` (for example `hello-world-app` and `helloWorldApp`). Words split on any byte that is not an ASCII letter (`A-Z`, `a-z`) or digit (`0-9`), and on camel humps (an uppercase ASCII letter immediately preceded by a lowercase letter or digit), so `helloWorldApp`, `hello_world_app` and "Hello, World App!" all convert identically.
+Converts text into Sentence, Title, camelCase, PascalCase, snake_case, kebab-case, SCREAMING_SNAKE, and URL slug forms using `id-text-tools` (`AsciiWords`). Built on `id-utility-kit` for presets, undo/redo, bounded history, pinned A/B comparison, exports (`csv`, `md`, `json`, `graph`), and escape-free ASCII views (`<= 78` columns, no `0x1B` bytes).
 
-Enter `save` (with no arguments, after converting text) to keep the current text in the saved-entries section (`Saved: <entry>`); saving the same text twice keeps one entry. Each command must be a single line of at most 160 UTF-8 bytes. Empty text or text with no ASCII letters or digits is a typed error in the panel and leaves the previous conversion and saved entries untouched.
+## Commands
 
-## Hosts and checks
+- `convert <text>` — convert text into all case styles and URL slug.
+- `save` — keep the current text in the saved-entries list (deduplicated).
+- `preview <max-bytes> <text>` — whole-word hyphenated slug preview via `AsciiWords.slug_preview`.
+- `check <text>` — check whether text is a valid ASCII identifier and count words.
+- `join <sep> <text>` — join tokenized ASCII words with a custom separator.
+- `dot <text>` — render `dot.case` form.
+- `preset <1-4|name>` — load built-in domain preset (`greeting`, `http`, `snake`, `api`) or a saved preset.
+- `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets` — manage saved presets.
+- `history [clear]` — inspect or clear the bounded conversion history ring.
+- `pin [a|b|clear]` / `compare` — pin two conversions and compare slugs side by side.
+- `undo` / `redo` — step backward or forward across active snapshots.
+- `export csv|md|json|graph` — export workspace state.
+- `example`, `reset`, `help` — standard actions.
 
-Use `example` (runs `convert Hello, World App!`), `help`, or `reset` to start over. A host can save the snapshot string, which stores `saved <entry>` lines followed by `input <text>` (when non-empty), one per line.
+## Manifest, Build, and Test
 
-- **Route:** `/case-slug-convert` (`[interfaces.web] mode = "adapter"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/case-slug-convert-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{}`)
-
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
-
-```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-```
+- **App ID & Route:** `case-slug-convert` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/case-slug-convert`, `wasm_bundle = "web/case-slug-convert-web.wasm"`).
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Tests & Build:** `roc test core/main.roc` (20 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, and `bash stdio/build.sh` (from `pkgs/id/apps/case-slug-convert/`).

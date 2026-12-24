@@ -5,14 +5,52 @@ export const ENTRY_IRIS_OFFSET = 112
 const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WAREHOUSE_HALF_H
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
-const key = ({x,y}) => x + ',' + y
-export const dot = ({x,y}) => x + '. ' + y + '.'
+// The suffixes are outlet numbers, never decimal fractions.
+const outlets=[
+  {port:1,a:1,b:17,dx:-744,dy:0},
+  {port:2,a:2,b:17,dx:744,dy:0},
+  {port:3,a:3,b:18,dx:0,dy:-610},
+  {port:4,a:3,b:16,dx:0,dy:610}
+]
+const outlet=p=>outlets.find(v=>v.port===p.port&&(p.y||v.dy<=0))
+const fields=p=>{
+  const v=outlet(p)
+  return v?[p.x+'.'+v.a,p.y+'.'+v.b]:[p.x,p.y]
+}
+const key=p=>fields(p).join(',')
+export const dot=p=>p.port?fields(p).join(', '):p.x+'. '+p.y+'.'
+export function readStop(x,y){
+  const regular=address(x,y)
+  if(regular)return regular
+  const a=/^(\d+)\.(\d*)$/.exec(x),b=/^(\d+)\.(\d*)$/.exec(y)
+  if(!a||!b)return null
+  const p=address(a[1],b[1])
+  if(!p)return null
+  if(!a[2]&&!b[2])return p
+  const v=outlets.find(v=>String(v.a)===a[2]&&String(v.b)===b[2]&&(p.y||v.dy<=0))
+  return v?{...p,port:v.port}:null
+}
+export function stationPoint(p,walk=false){
+  if(!p||!Number.isInteger(p.x)||!Number.isInteger(p.y)||!address(p.x,p.y))return null
+  const v=outlet(p)
+  if(p.port!==undefined&&(!v||walk))return null
+  if(walk&&!entry(p))return null
+  return {x:p.x*W+(v?v.dx:!walk&&entry(p)?-ENTRY_IRIS_OFFSET:0),y:v?.dy?-p.y*H+v.dy:-p.y*H}
+}
+export function nearestOutlet(p,point){
+  let best={x:p.x,y:p.y}, d=dist(stationPoint(best),point)
+  for(const {port} of outlets){
+    const stop={x:p.x,y:p.y,port}, spot=stationPoint(stop)
+    if(spot&&dist(spot,point)<d){best=stop;d=dist(spot,point)}
+  }
+  return best
+}
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const clamp = t => Math.min(1,Math.max(0,t))
 const smooth = t => clamp(t)**2 * (3-2*clamp(t))
 const cell = (x,y) => ({x:Math.max(0,Math.round(x/W)),y:Math.max(0,Math.round(-y/H))})
-const entry = p => !(p.x%4 || p.y%4)
-const validPt = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && address(p.x,p.y)
+const entry = p => !p.port && !(p.x%4 || p.y%4)
+const validPt = p => stationPoint(p)?{x:p.x,y:p.y,...(p.port?{port:p.port}:{})}:null
 // Word-boundary wrapping/truncation so cabinet marquees and map labels never chop mid-word.
 export function fitLabel(text, maxChars = 12, maxLines = 1) {
   const clean = String(text ?? '').trim().replace(/\s+/g, ' ')
@@ -140,16 +178,128 @@ function approach(start,from,back) {
   path.push(from)
   return path
 }
+// A fixed centerline in world space. At most four bends, independent of
+// address magnitude. The pivot of a standing sprite is 24 px above its feet.
+const tracks=new Map()
+function track(walk,iris){
+  const id=[walk.x,walk.y,iris.x,iris.y].join('/')
+  if(tracks.has(id))return tracks.get(id)
+  const top=walk.y-310, row=iris.y-310, spine=walk.x+360
+  const east=iris.x>spine,drop=iris.x+(east?-176:176)
+  const points=[[walk.x,walk.y],[walk.x,top]]
+  // Every entrance feeds the eastbound ceiling header. For a same-row
+  // westbound trip switch onto its parallel rail before turning back.
+  const line=!east&&row===top?row-192:row
+  if(line!==top)points.push([spine,top],[spine,line])
+  points.push([drop,line],[drop,iris.y+32])
+  const pieces=[]
+  let x=walk.x,y=walk.y
+  function straight(u,v){
+    pieces.push({x,y,u,v,length:Math.hypot(u-x,v-y),angle:Math.atan2(v-y,u-x)})
+    x=u;y=v
+  }
+  for(let i=1;i<points.length-1;i++){
+    const [cx,cy]=points[i], [ax,ay]=points[i-1], [bx,by]=points[i+1]
+    const dx=Math.sign(cx-ax),dy=Math.sign(cy-ay),ex=Math.sign(bx-cx),ey=Math.sign(by-cy)
+    straight(cx-dx*62,cy-dy*62)
+    const u=cx+ex*62,v=cy+ey*62
+    const turn=(dx*ey-dy*ex)*Math.PI/2
+    pieces.push({x,y,u,v,turn,angle:Math.atan2(dy,dx),cx:x+ex*62,cy:y+ey*62})
+    x=u;y=v
+  }
+  straight(drop,iris.y+32)
+  // Reserve time for every junction, even on an express run.
+  const last=pieces.length-1
+  const weight=p=>p.turn ? .48 : Math.min(4,Math.sqrt(p.length/220))
+  const total=pieces.slice(2,-2).reduce((n,p)=>n+weight(p),0)
+  let elapsed=1.17
+  for(let i=2;i<last-1;i++){
+    const p=pieces[i]
+    p.start=elapsed
+    elapsed+=1.45*weight(p)/total
+    p.end=elapsed
+  }
+  for(const [i,start,end] of [[0,.36,.96],[1,.96,1.17],[last-1,2.62,2.71],[last,2.71,3.39]])
+    Object.assign(pieces[i],{start,end})
+  if(tracks.size>=64)tracks.delete(tracks.keys().next().value)
+  tracks.set(id,pieces)
+  return pieces
+}
+function samplePiece(p,f){
+  if(f<=0)return {x:p.x,y:p.y,angle:p.angle}
+  if(f>=1)return {x:p.u,y:p.v,angle:p.angle+(p.turn||0)}
+  if(!p.turn)return {x:p.x+(p.u-p.x)*f,y:p.y+(p.v-p.y)*f,angle:p.angle}
+  const a=p.turn*f,dx=p.x-p.cx,dy=p.y-p.cy
+  return {x:p.cx+dx*Math.cos(a)-dy*Math.sin(a),y:p.cy+dy*Math.cos(a)+dx*Math.sin(a),angle:p.angle+a}
+}
+export function tubeFrame(from,to,t){
+  const back=from.kind==='iris',walk=back?to:from,iris=back?from:to
+  const clock=back?LEG_SEC-t:t
+  const pieces=track(walk,iris)
+  if(clock>=3.6)return {x:iris.x,y:iris.y,angle:-Math.PI/2,clock}
+  if(clock>=3.39){
+    const end=pieces.at(-1), f=smooth((clock-3.39)/.21)
+    return {x:end.u+(iris.x-end.u)*f,y:end.v+(iris.y-end.v)*f,angle:-Math.PI/2,clock}
+  }
+  const p=pieces.find(p=>clock<=p.end)||pieces.at(-1)
+  const u=clamp((clock-p.start)/(p.end-p.start))
+  const f=p.turn?u:p===pieces[0]?u*u:p===pieces.at(-1)?u:smooth(u)
+  return {...samplePiece(p,f),clock}
+}
 function flight(from,to,t,still) {
   if(still||t>=LEG_SEC) {
     const {x,y}=t<3.65?from:to
     return {x,y}
   }
-  const across=smooth((t-1.17)/1.65),sign=Math.sign(to.x-from.x)||1
-  return {
-    x:from.x+(to.x-from.x)*across+sign*(90*smooth((t-.92)/.45)-180*across+90*smooth((t-3.38)/.48)),
-    y:from.y+(to.y-from.y)*across-128*smooth((t-.36)/.88)+128*smooth((t-2.71)/.7)
+  const {x,y}=tubeFrame(from,to,t)
+  return {x,y}
+}
+
+// Clamp coordinates before drawing on distant runs. Glass and collars
+// are anchored to the world, so they pass the rider as the camera pans.
+function drawTrack(c,walk,iris,subject,clock) {
+  if(clock<.72||clock>3.39)return
+  c.save()
+  c.globalAlpha=clamp((clock-.72)/.3)*clamp((3.39-clock)/.32)
+  c.lineCap='butt'
+  c.lineJoin='round'
+  const span=1600, joints=[]
+  const near=n=>Math.max(-span,Math.min(span,n))
+  c.beginPath()
+  for(const p of track(walk,iris).slice(2)){
+    const x=p.x-subject.x,y=p.y-subject.y
+    const u=p.u-subject.x,v=p.v-subject.y
+    if(Math.min(x,u)>span||Math.max(x,u)<-span||Math.min(y,v)>span||Math.max(y,v)<-span)continue
+    if(p.turn){
+      c.moveTo(x,y)
+      for(let i=1;i<=12;i++){
+        const q=samplePiece(p,i/12)
+        c.lineTo(q.x-subject.x,q.y-subject.y)
+      }
+      continue
+    }
+    const horizontal=p.y===p.v
+    c.moveTo(near(x),near(y))
+    c.lineTo(near(u),near(v))
+    const a=horizontal?x:y,b=horizontal?u:v
+    const lo=Math.max(-span,Math.min(a,b)),hi=Math.min(span,Math.max(a,b))
+    for(let d=lo+((a-lo)%142+142)%142;d<=hi;d+=142)
+      joints.push(horizontal?[d,y,0]:[x,d,Math.PI/2])
   }
+  for(const [width,ink] of [[68,'#132f43cc'],[62,'#78bacbda'],[55,'#204c66'],[49,'#316677'],[43,'#193d52']]){
+    c.lineWidth=width;c.strokeStyle=ink;c.stroke()
+  }
+  for(const [x,y,r] of joints){
+    c.save();c.translate(x,y);c.rotate(r)
+    c.beginPath()
+    for(const side of [-1,1]){
+      c.moveTo(0,side*35);c.lineTo(0,side*24)
+      c.moveTo(6,side*27);c.lineTo(28,side*27)
+    }
+    c.strokeStyle='#9cf5eb';c.lineWidth=4;c.stroke()
+    c.restore()
+  }
+  c.restore()
 }
 export function replayTrip(person,now,still=false) {
   if(!person||!Number.isFinite(person.x)||!Number.isFinite(person.y))
@@ -257,70 +407,105 @@ export function machine(game,p,slot) {
   url.searchParams.set('seed',String(seed))
   return {...game,seed,launch:url.pathname+url.search,title:game.title+' · Deal '+seed}
 }
-// Varied smaller arcade clusters (24 cabinets) spaced across the 2x warehouse floor
-// with wide aisle lanes, zero overlaps, and room for perimeter shelves and crates.
-const CABINET_LAYOUT_SOUTH = [
-  // NW cluster: offset twin-trio
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE cluster: stepped pairs
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // SW cluster: crescent trio × 2
-  [-760,310],[-610,290],[-460,310],
-  [-720,480],[-570,500],[-420,480],
-  // SE cluster: twin islands of 3
-  [380,300],[515,300],[445,455],
-  [680,330],[815,330],[750,485]
-]
-const CABINET_LAYOUT_ROW0 = [
-  // NW lower cluster
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE lower cluster
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // NW upper bay (clear of south wall at y=208)
-  [-790,-680],[-645,-660],[-500,-680],
-  [-355,-640],[-690,-805],[-520,-805],
-  // NE upper bay
-  [360,-670],[505,-650],[650,-670],
-  [795,-650],[440,-800],[620,-800]
-]
-// Keep inner district (r === 0) pinned verbatim so existing cabinet locations never move.
-// Outer rings (r >= 1) progressively spread cabinets further apart while staying clear
-// of perimeter shelves, crates, aisles, and tile boundaries.
-export function layoutForStation(p) {
-  const base = p.y ? CABINET_LAYOUT_SOUTH : CABINET_LAYOUT_ROW0
-  const r = Math.max(Math.floor(p.x / 4), Math.floor(p.y / 4))
-  if (r <= 0 || !p.y) return base
-  const spread = 1 + Math.min(0.18, r * 0.03)
-  return base.map(([x, y]) => {
-    const sx = Math.round(Math.max(-855, Math.min(875, x * spread)))
-    const sy = Math.round(Math.max(-760, Math.min(760, y * spread)))
-    return [sx, sy]
-  })
+// Layout and copies are independent of frame order, visits and the player.
+// Mix both high and low bits so adjacent and very distant stations differ.
+function stationSeed({x,y}) {
+  let n=Math.imul(x,0x9e3779b1)^Math.imul(y,0x85ebca77)^0x243f6a88
+  n=Math.imul(n^(n>>>16),0x7feb352d)
+  n=Math.imul(n^(n>>>15),0x846ca68b)
+  return (n^(n>>>16))>>>0
 }
 
-// Per-walk-in knowledge map: every walk-in knows at most ONE copy per catalog title.
-// Origin (0,0) maps straight to primary directory(i). Other walk-ins deterministically
-// substitute a local district copy for select indices, keeping other physical duplicates
-// unlisted from this walk-in's map.
-export function walkInDirectory(walkIn, catalogue) {
-  const len = catalogue?.length ?? 0
-  const out = new Map()
-  const wx = Math.floor((walkIn?.x ?? 0) / 4) * 4
-  const wy = Math.floor((walkIn?.y ?? 0) / 4) * 4
-  const isOrigin = wx === 0 && wy === 0
-  for (let i = 0; i < len; i++) {
-    const g = catalogue[i]
-    if (!g?.id || out.has(g.id)) continue
-    if (isOrigin) {
-      out.set(g.id, directory(i))
-    } else {
-      const alt = ((Math.imul(wx + 1, 193) + Math.imul(wy + 1, 311) + i * 17) >>> 0) % 15
-      const localStation = { x: wx + (alt % 4), y: wy + Math.floor(alt / 4) }
-      const useLocal = ((i + wx + wy) & 3) === 0 && address(localStation.x, localStation.y)
-      out.set(g.id, useLocal ? localStation : directory(i))
+// Keep every canonical address and slot number. Interleave successive games
+// across opposite aisles instead of lining up runs of adjacent catalog titles.
+export function layoutForStation(p) {
+  let seed=stationSeed(p)
+  const next=n=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    return Math.floor(seed/4294967296*n)
+  }
+  const layout=[]
+  const bays=p.y?4:2, perBay=BANK/bays
+  const ring=Math.min(6,Math.floor(Math.max(p.x,p.y)/4))
+  for(let bay=0;bay<bays;bay++){
+    const points=[]
+    const right=bay%2===1, south=p.y!==0&&(bay===1||bay===2)
+    // The front wall cuts off the southern half of row zero. Alternate
+    // staggered shelves and two concentric islands there. Interior stations
+    // have enough space for a looser crescent or a pair of trios per bay.
+    const stagger=next(2), transpose=next(2), phase=next(360)*Math.PI/180
+    for(let i=0;i<perBay;i++){
+      let dx,dy
+      if(stagger){
+        const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
+        dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
+        dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
+      }else{
+        const radius=p.y?282:i<8?318:133
+        const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
+        dx=radius*Math.cos(angle)
+        dy=radius*Math.sin(angle)
+      }
+      if(transpose)[dx,dy]=[dy,dx]
+      const x=482+Math.round(dx)+next(19)-9+(p.y?ring*6:0)
+      const y=465+Math.round(dy)+next(19)-9+(p.y?ring*6:0)
+      points.push([right?x:-x,south?y:-y])
     }
+    for(let i=0;i<perBay;i++){
+      const index=next(points.length)
+      layout[i*bays+bay]=points.splice(index,1)[0]
+    }
+  }
+  return layout
+}
+
+const districtSize=15*BANK
+function districtOrigin(p){
+  return {x:Math.floor(p.x/4)*4,y:Math.floor(p.y/4)*4}
+}
+
+// A district deals copies without replacement until its inventory is
+// exhausted. A coprime stride visits each possible index once and does
+// not require shuffling or reading a potentially million-title catalog.
+function districtDeal(origin,length){
+  const start=first(origin), pinned=Math.max(0,Math.min(districtSize,length-start))
+  const pool=length-pinned || length
+  const seed=stationSeed(origin)
+  let step=1+((seed>>>8)%pool)
+  while(true){
+    let a=pool,b=step
+    while(b)[a,b]=[b,a%b]
+    if(a===1)break
+    step++
+  }
+  return slot=>{
+    if(slot<pinned)return start+slot
+    // An undersized first district repeats only after all the primaries.
+    if(pinned===length)return slot%length
+    const index=(seed+(slot-pinned)*step)%pool
+    return index<start?index:index+pinned
+  }
+}
+
+// Resolve local copies using exactly the same physical deal as tile().
+// The origin and any game absent from this district use the canonical stop.
+export function walkInDirectory(walkIn,catalogue) {
+  const len=catalogue?.length??0
+  const out=new Map()
+  if(!len)return out
+  const origin=districtOrigin(validPt(walkIn)||{x:0,y:0})
+  const local=new Map()
+  if(origin.x||origin.y){
+    const deal=districtDeal(origin,len)
+    for(let i=0;i<districtSize;i++){
+      const bank=Math.floor(i/BANK)
+      const index=deal(i)
+      if(!local.has(index))local.set(index,{x:origin.x+bank%4,y:origin.y+Math.floor(bank/4)})
+    }
+  }
+  for(let i=0;i<len;i++){
+    const id=catalogue[i]?.id
+    if(id&&!out.has(id))out.set(id,local.get(i)??directory(i))
   }
   return out
 }
@@ -344,11 +529,17 @@ function tile(p, catalog) {
   }
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
+    for(const v of outlets){
+      const station={...p,port:v.port}
+      if(outlet(station))add('iris',dot(station),v.dx,v.dy,60,40,{solid:false,station})
+    }
     const start=first(p)
+    const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
+    const bank=p.y%4*4+p.x%4
     const layout=layoutForStation(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
-      const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const base=catalog[primary?index:deal(bank*BANK+i)]
       const game=primary?base:machine(base,p,i)
       const [x,y]=layout[i]
       add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
@@ -540,8 +731,7 @@ export function warehouse(api) {
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
-  function registered() {
-    const remote=api.freight?.()
+  function registered(remote=api.freight?.()) {
     if(!remote)return prefs.entries
     if(remote!==lastStops){
       // Existing v1 keys are already scoped to a Launchpad profile. Never
@@ -564,8 +754,9 @@ export function warehouse(api) {
   let count=catalogue.length, taps=0, last=0, trip=null, time=0
   const get=p=>{
     if(count!==catalogue.length){tiles.clear(); count=catalogue.length}
-    const k=key(p)
+    const k=p.x+','+p.y
     if(!tiles.has(k)){
+      p={x:p.x,y:p.y}
       if(tiles.size>=48) tiles.delete(tiles.keys().next().value)
       tiles.set(k,tile(p,catalogue))
     }
@@ -592,12 +783,27 @@ export function warehouse(api) {
     }
     return o=>busy.get(o.game.id)?.some(u=>dist(u,o)<115)
   }
+  let rides=[],live=()=>false
+  function paintFixture(c,o,options={}){
+    let open=0,shut=0
+    if(o.kind==='tube'||o.kind==='iris')for(const r of rides){
+      if(r.t<0||r.still)continue
+      const back=r.from.kind==='iris', clock=back?LEG_SEC-r.t:r.t
+      if(o.kind==='iris'&&dist(o,back?r.from:r.to)<1)
+        open=Math.max(open,smooth((clock-3.6)/.26)*smooth((LEG_SEC-clock)/.19))
+      if(o.kind==='tube'&&dist(o,back?r.to:r.from)<1)
+        shut=Math.max(shut,smooth(clock/.36)*smooth((1.5-clock)/.3))
+    }
+    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut})
+  }
   function draw(c,x,y,w,h,opts={}) {
     const skipProps=!!opts?.skipProps
-    const visitors=remote(),rides=visitors.filter(u=>u.ride).map(u=>u.ride)
+    const visitors=remote()
+    rides=visitors.filter(u=>u.ride).map(u=>u.ride)
     if(trip)rides.push(trip)
     const people=visitors.filter(u=>u.game && Math.abs(u.x-x)<w/2+200 && Math.abs(u.y-y)<h/2+200)
-    const live=activity(people), queue=[]
+    live=activity(people)
+    const queue=[]
     c.save()
     visible(x,y,w+320,h+760,p=>{
       const X=p.x*W,Y=-p.y*H
@@ -625,12 +831,7 @@ export function warehouse(api) {
     if(!skipProps) {
       // Put the painted floor underneath all racks, including pillars spanning tiles.
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
-        let a=0,b=0
-        if(o.kind==='tube'||o.kind==='iris')for(const r of rides) {
-          if(r.from.kind===o.kind&&dist(r.from,o)<1)a=Math.max(a,clamp(r.t*3)*clamp((1.5-r.t)*3))
-          if(r.to.kind===o.kind&&dist(r.to,o)<1)b=Math.max(b,clamp((r.t-3.3)*3)*clamp((LEG_SEC-r.t)*3))
-        }
-        drawItem(c,o,o.game&&live(o),Math.max(a,b),Math.max(a,b),time)
+        paintFixture(c,o,{time})
       }
     }
     c.restore()
@@ -639,13 +840,17 @@ export function warehouse(api) {
   function signal(phase) {
     api.transit?.({phase,source:trip.from.station,target:trip.to.station,returning:trip.from.kind==='iris'})
   }
-  function begin(o,target) {
+  function begin(o,target,history) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
     let plan
     if(returning){
       let stops
-      try{stops=registered()}catch{api.say('Maintenance');return}
+      try{
+        const current=api.freight?.()??null
+        if(history&&current!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history?history.stops:registered(current)
+      }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
       if(!plan.length) return
     } else {
@@ -653,8 +858,8 @@ export function warehouse(api) {
     }
     const resolved=[]
     for(const leg of plan) {
-      const from=get(leg.from).find(v=>v.kind===leg.fromKind)
-      const to=get(leg.to).find(v=>v.kind===leg.toKind)
+      const from=get(leg.from).find(v=>v.kind===leg.fromKind&&v.station.port===leg.from.port)
+      const to=get(leg.to).find(v=>v.kind===leg.toKind&&v.station.port===leg.to.port)
       if(!from||!to) return
       resolved.push({from,to})
     }
@@ -670,45 +875,66 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    const confirmed=registered()
+    let recent,snapshot
+    try{
+      const current=api.freight?.()??null
+      recent=registered(current)
+      snapshot=back&&api.stationPage?current:null
+    }catch{api.say('Maintenance');return true}
+    let confirmed=recent,history=null
     let message='WELCOME'
-    if(full&&!confirmed[k]&&!prefs.entries[k]){
+    if((full||mode==='activate')&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
       prefs.entries[k]=s
       save()
     }
-    const panel=api.panel('FREIGHT  /  '+dot(s))
+    const quick=mode==='quick', init=mode==='activate'
+    const panel=api.panel((full?'MAP':back?'RETURN':'TUBE')+'  /  '+(back?dot(s):key(s)))
+    const index=full?walkInDirectory(s,catalogue):null
     if(full)api.contacts?.protect()
     panel.innerHTML=`
     <section class="freight">
     <div role="status" aria-live="polite"></div>
-    <canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>
-    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
+    ${full?'<canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>':''}
+    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>,<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
-    <div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>
+    ${full?'<div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>':''}
     <input type="search" aria-label="Find" placeholder="Search">
     <nav></nav></section>`
     const q=sel=>panel.querySelector('.freight '+sel)
     const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav'),randBtn=q('[data-random-cabinet]')
     const [X,Y,mark,copy]=form.elements
-    const c=screen.getContext('2d')
-    screen.hidden=!full
-    form.hidden=mode==='quick'
+    search.hidden=!full&&!back
+    const c=full?screen.getContext('2d'):null
+    if(screen)screen.hidden=!full
+    form.hidden=false
     if(randBtn){
       randBtn.hidden=!full
       randBtn.onclick=()=>{
         const pick=pickRandomCabinetStation(catalogue)
-        choose(pick.station,pick.game?.title??dot(pick.station),pick.game?.id??'')
+        const loc=index.get(pick.game?.id)??pick.station
+        const machine=get(loc).find(o=>o.game?.id===pick.game?.id)
+        choose(machine?nearestOutlet(loc,machine):loc,pick.game?.title??dot(loc),pick.game?.id??'')
       }
     }
-    const allowed=p=>p && (full || (back?confirmed[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
+    const allowed=p=>p && (!back || confirmed[key(p)] ||
+      (Object.keys(confirmed).length && (p.port||!entry(p)||String(X.value).endsWith('.'))&&key(p)!==k))
     let chosen=s, hits=[], focused='', pages=16
-    function choose(p,text,focus='') {
+    function remember(p){
+      if(!full||!p)return
+      prefs.selection={walkIn:k,...p}
+      save()
+    }
+    function choose(p,text,focus='',selected=true) {
+      if(selected)remember(p)
       chosen=p
       focused=focus
-      X.value=p.x
-      Y.value=p.y
+      const [x,y]=fields(p)
+      X.value=x
+      Y.value=y
+      X.scrollLeft=X.scrollWidth||0
+      Y.scrollLeft=Y.scrollWidth||0
       status.textContent=text
       mark.textContent=prefs.marks[key(p)]?'★':'☆'
       ask.hidden=true
@@ -716,8 +942,8 @@ export function warehouse(api) {
     }
     function paint() {
       hits=[]
+      if(!full)return
       box(c,0,0,620,508,'#042216')
-      if(!full) return
       const seen=remote(), live=activity(seen)
       function point(o){return [310+(o.x-chosen.x*W)*MAP_SCALE,254+(o.y+chosen.y*H)*MAP_SCALE]}
       for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) {
@@ -732,8 +958,8 @@ export function warehouse(api) {
             oval(c,u,v,9,9,'#6dffad')
             oval(c,u,v,6,6,'#063d25')
             const lw=Math.max(52,String(o.label).length*13+14)
-            box(c,x-lw/2,y+20,lw,24,'#021910d8')
-            lettering(c,o.label,x,y+38,21,'#95ffbd',lw-6)
+            box(c,u-lw/2,v+20,lw,24,'#021910d8')
+            lettering(c,o.label,u,v+38,21,'#95ffbd',lw-6)
           } else if(o.game){
             const lit=live(o)||o.game.id===focused
             box(c,u-7,v-7,14,14,lit?'#ffca55':'#438960')
@@ -744,7 +970,7 @@ export function warehouse(api) {
             }
           } else if(o.kind==='tube') box(c,u-9,v-9,18,18,'#afffcc')
           else continue
-          hits.push({u,v,p,title:o.label,focus:o.game?.id})
+          hits.push({u,v,p:o.game?nearestOutlet(p,o):o.station,title:o.label,focus:o.game?.id})
         }
       }
       for(const person of [...seen,{...player,name:player.name||'◆'}]){
@@ -763,11 +989,12 @@ export function warehouse(api) {
           for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
         }
         lettering(c,api.contacts?.label(person,true)??person.name,u,v-34,19,'#cbffcd',140)
-        hits.push({u,v,p:cell(person.x,person.y),title:api.contacts?.label(person)??person.name})
+        const at=cell(person.x,person.y)
+        if(address(at.x,at.y))hits.push({u,v,p:nearestOutlet(at,person),title:api.contacts?.label(person)??person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
     }
-    screen.onclick=e=>{
+    if(full)screen.onclick=e=>{
       if(!full)return
       const r=screen.getBoundingClientRect()
       const x=(e.clientX-r.left)*620/r.width,y=(e.clientY-r.top)*508/r.height
@@ -781,6 +1008,32 @@ export function warehouse(api) {
       b.onclick=fn
       list.append(b)
     }
+    // Hold one private page at a time. Historical rows never become local
+    // discoveries or entitlements, and the server rechecks the selected trip.
+    let cursor=snapshot?.nextCursor,loading=false,closed=false
+    if(snapshot)api.onClose(()=>{closed=true})
+    async function older(){
+      if(loading||closed)return
+      loading=true
+      status.textContent='Loading older stops…'
+      try{
+        const page=await api.stationPage(cursor)
+        if(closed)return
+        if(!snapshot||api.freight?.()!==snapshot||page?.actor!==snapshot.actor||
+           !Array.isArray(page.entries)||page.entries.length>128||
+           !page.entries.every(p=>validPt(p)&&entry(p))||
+           (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
+          throw Error('Invalid station page')
+        confirmed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])confirmed['0,0']=recent['0,0']
+        history={snapshot,stops:confirmed}
+        cursor=page.hasMore?page.nextCursor:null
+        pages=16
+        refresh()
+        status.textContent='Older stops'
+      }catch{if(!closed)status.textContent='Could not load stops. Reopen the map or retry.'}
+      finally{loading=false}
+    }
     function refresh() {
       list.replaceChildren()
       const needle=search.value
@@ -788,7 +1041,7 @@ export function warehouse(api) {
       function row(p,title,focus,meta) {
         if(!allowed(p))return
         const genre=typeof meta?.primaryGenre==='string'?meta.primaryGenre.trim():''
-        const addr=dot(p)
+        const addr=back?key(p):dot(p)
         const label=(mode==='quick'?'Go  ':'')+title+(genre?' · '+genre:'')+'  '+addr
         const entry={
           title:label,
@@ -798,60 +1051,76 @@ export function warehouse(api) {
           primaryGenre:meta?.primaryGenre,
           genres:meta?.genres
         }
-        if(matchesWarehouseQuery(entry,needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
+        if(matchesWarehouseQuery(entry,needle)&&n++<pages) button(label,()=>{
+          choose(p,title,focus)
+          if(quick)form.onsubmit({preventDefault(){}})
+        })
       }
-      for(const p of Object.values(back?confirmed:prefs.marks)) row(p,back?'↩':'★')
+      for(const p of Object.values(back?confirmed:prefs.marks)){
+        if(quick&&!prefs.visited[key(p)])continue
+        row(p,back?'↩':'★')
+      }
+      if(back)for(const p of Object.values(prefs.marks)){
+        if(!prefs.visited[key(p)]||key(p)===k||!matchesWarehouseQuery({title:dot(p),address:dot(p)},needle))continue
+        if(n++<pages)button('↩  ★ '+dot(p),()=>begin(o,{...p,kind:'iris'},history))
+      }
       if(full){
         for(const u of remote()) {
           const here=cell(u.x,u.y)
           const visitor=api.contacts?.label(u)??u.name
-          row(here,'● '+visitor)
+          if(!address(here.x,here.y))continue
+          row(nearestOutlet(here,u),'● '+visitor)
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id,machine.game)
+          if(machine)row(nearestOutlet(here,machine),'▣ '+machine.label+' · '+visitor,id,machine.game)
         }
-        const wx = Math.floor(s.x / 4) * 4, wy = Math.floor(s.y / 4) * 4
-        const isOrigin = wx === 0 && wy === 0
         const seenIds = new Set()
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]
           if(!g?.id || seenIds.has(g.id)) continue
           seenIds.add(g.id)
-          let loc = directory(i)
-          if(!isOrigin){
-            const alt=((Math.imul(wx+1,193)+Math.imul(wy+1,311)+i*17)>>>0)%15
-            const localPt={x:wx+(alt%4),y:wy+Math.floor(alt/4)}
-            if(((i+wx+wy)&3)===0 && address(localPt.x,localPt.y)) loc=localPt
-          }
-          row(loc,g.title,g.id,g)
+          const loc=index.get(g.id)
+          const machine=get(loc).find(o=>o.game?.id===g.id)
+          if(machine)row(nearestOutlet(loc,machine),g.title,g.id,g)
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })
+      if(cursor)button('Older stops',older)
+      if(history)button('Recent stops',()=>{
+        if(loading)return
+        history=null;confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        refresh()
+        status.textContent='Recent stops'
+      })
     }
     mark.hidden=!full
     mark.onclick=()=>{
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!p){status.textContent='NOT FOUND';return}
       if(prefs.marks[key(p)]) delete prefs.marks[key(p)]
       else prefs.marks[key(p)]=p
       save();choose(p,dot(p));refresh()
     }
     copy.onclick=async()=>{
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!p){status.textContent='NOT FOUND';return}
       try { await navigator.clipboard.writeText(key(p)); status.textContent='COPIED' }
       catch { status.textContent=key(p) }
     }
-    form.oninput=()=>{ask.hidden=true}
+    form.oninput=()=>{
+      ask.hidden=true
+      const p=readStop(X.value,Y.value)
+      if(p){remember(p);status.textContent=back&&confirmed[key(p)]?key(p):dot(p)}
+    }
     form.onsubmit=e=>{
       e.preventDefault()
       let regFailed=false
       try{registered()}catch{regFailed=true}
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
       if(!api.online()||(back&&regFailed)){status.textContent='MAINTENANCE';return}
-      if(full&&Math.max(p.x,p.y)>100){
+      if(!back&&Math.max(p.x,p.y)>100){
         let remote=null,freightFailed=false
         try{remote=api.freight?.()??null}catch{freightFailed=true}
         if((regFailed||freightFailed)&&!prefs.warned){
@@ -860,7 +1129,7 @@ export function warehouse(api) {
         }
         if(remote&&!remote.warned){
           let ok
-          try{ok=api.registerStation(s,p)}catch{ok=false}
+          try{ok=api.registerStation(s,{x:p.x,y:p.y})}catch{ok=false}
           if(ok===false){
             status.textContent='MAINTENANCE'
             return
@@ -875,24 +1144,35 @@ export function warehouse(api) {
         if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
-      begin(o,p)
+      const disc=back&&(p.port||!entry(p)||String(X.value).endsWith('.'))
+      begin(o,disc?{...p,kind:'iris'}:p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
-    choose(s,message)
-    if(full) {
+    const preset=prefs.selection
+    const distance=p=>Math.abs(s.x-p.x)*W+Math.abs(s.y-p.y)*H
+    const nearest=back?Object.values(confirmed).sort((a,b)=>distance(a)-distance(b))[0]:null
+    const initial=back?nearest:quick&&preset?.walkIn===k?validPt(preset):null
+    choose(initial||s,initial&&!back?dot(initial):message,'',false)
+    if(full||init) {
       let hasFreight=false
       try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
       if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
-        api.registerStation(s,undefined,receipt=>{
+        const receive=receipt=>{
           if(closed)return
           try{registered()}catch{status.textContent='MAINTENANCE';return}
-          if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message)status.textContent=receipt.greeting
-        })
+          if(receipt?.error){status.textContent=receipt.error;return}
+          if(status.textContent===message)status.textContent=receipt?.greeting||'MAINTENANCE'
+        }
+        // The socket can close between reading the registry and sending.
+        // Keep the map usable, without implying that the host recorded it.
+        try{
+          if(api.registerStation(s,undefined,receive)===false)status.textContent='MAINTENANCE'
+        }catch{status.textContent='MAINTENANCE'}
       }
+      if(!full)return
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
     }
@@ -903,20 +1183,20 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
       if(Object.keys(confirmed).length) map(o,'return')
       return true
     }
     if(Object.keys(prefs.entries).length){
-      const quick=Object.keys(confirmed).length&&Object.values(prefs.marks).some(p=>prefs.visited[key(p)])
-      map(o,quick?'quick':'map')
+      map(o,'quick')
     } else {
       const now=performance.now()
       taps=now-last<650?taps+1:1
       last=now
-      if(taps>=3){taps=0;map(o,'map')}
+      if(taps>=3){taps=0;map(o,'activate')}
     }
     return true
   }
@@ -936,7 +1216,9 @@ export function warehouse(api) {
     if(!r){
       if(player.y<=220) {
         const p=cell(player.x,player.y)
-        if(!prefs.visited[key(p)]&&Math.hypot(player.x-p.x*W+(entry(p)?ENTRY_IRIS_OFFSET:0),player.y+p.y*H)<34 && address(p.x,p.y)) visit(p)
+        if(address(p.x,p.y))for(const o of get(p)){
+          if(o.kind==='iris'&&dist(o,player)<34){visit(o.station);break}
+        }
       }
       return false
     }
@@ -971,7 +1253,8 @@ export function warehouse(api) {
       return false
     }
     Object.assign(player,pos)
-    if(t>=3.6&&before<3.6) api.sound('click')
+    const clickAt=from.kind==='iris'?LEG_SEC-3.6:3.6
+    if(t>=clickAt&&before<clickAt) api.sound('click')
     if(t>=LEG_SEC) {
       player.x=to.x;player.y=to.y
       if(to.kind==='iris')visit(to.station)
@@ -995,61 +1278,29 @@ export function warehouse(api) {
       drawPlayer(c,subject.x,subject.y)
       return
     }
-    const direction=Math.sign(to.x-from.x)||1
+    if(t<0){drawPlayer(c,subject.x,subject.y);return}
     const returning=from.kind==='iris'
+    const {clock,angle}=tubeFrame(from,to,t)
     c.save()
     c.translate(subject.x,subject.y)
-    if(!returning&&t>1.15&&t<2.85) {
-      // Compact ceiling-elevated transparent run with soft faded ends (no bar slicing cabinets).
-      const edge=clamp(Math.min((t-1.15)/.25,(2.85-t)/.25))
-      const top=-74, h=52
-      const grad=typeof c.createLinearGradient==='function'?c.createLinearGradient(-190,0,190,0):null
-      if(grad&&typeof grad.addColorStop==='function') {
-        grad.addColorStop(0,'#7dcbe200')
-        grad.addColorStop(0.2,'#7dcbe22c')
-        grad.addColorStop(0.8,'#7dcbe22c')
-        grad.addColorStop(1,'#7dcbe200')
-        c.fillStyle=grad
-        c.fillRect(-190,top,380,h)
-      } else {
-        c.fillStyle='#7dcbe216'
-        c.fillRect(-190,top,380,h)
-        c.fillStyle='#7dcbe228'
-        c.fillRect(-125,top,250,h)
-      }
-      c.save()
-      if('globalAlpha' in c) c.globalAlpha=edge
-      for(const ry of [top,top+h-3]) {
-        box(c,-170,ry,340,2,'#bbdaea66')
-        box(c,-115,ry,230,3,'#e2f7ffaa')
-      }
-      for(let i=-1;i<=1;i++){
-        const x=i*110-direction*(t*520%110)
-        if(x>-155&&x<150) {
-          box(c,x,top,4,h,'#5b798866')
-          box(c,x+5,top+6,48,2,'#e7fffe88')
-        }
-      }
-      c.restore()
-    }
-    if(t>3.39&&t<3.86){
-      // Strictly subterranean window: compact circular iris indicator only (no wide dark slab).
-      const progress=clamp((t-3.39)/0.47)
+    if(clock>=3.39&&clock<3.86){
+      const progress=clamp((clock-3.39)/.47)
       oval(c,0,-2,28+progress*10,16+progress*6,'#08242b99')
       oval(c,0,-2,18+progress*14,11+progress*8,'#94ffd633')
       oval(c,0,-2,8+progress*11,5+progress*6,'#94ffdacc')
-      oval(c,-direction*36*(1-progress),-2,6,3.5,'#7bf8c0cc')
+      oval(c,0,-2,6,3.5,'#7bf8c0cc')
     } else {
-      const squash=smooth(t/.28)*(1-smooth((t-.55)/.55))
-      const rise=smooth((t-3.86)/1.09)
-      if(t>3.05){
+      if(clock>=3.86){
+        // A short empty aperture before the head clears the floor.
         c.beginPath()
-        c.rect(-64,-126,128,133)
+        c.rect(-64,-126,128,129)
         c.clip()
-        c.translate(0,(1-rise)*62)
+        c.translate(0,(1-smooth((clock-4.1)/.9))*78)
       }
       c.translate(0,-24)
-      c.rotate(direction*Math.PI/2*(smooth((t-.96)/.45)+smooth((t-2.62)/.45))*(t<3.4?1:0))
+      drawTrack(c,returning?to:from,returning?from:to,subject,clock)
+      c.rotate(angle+Math.PI/2)
+      const squash=smooth(clock/.28)*(1-smooth((clock-3.24)/.15))
       const scale=smooshScale(subject?.scaleClass,squash)
       c.scale(scale.x,scale.y)
       drawPlayer(c,0,24)
@@ -1059,5 +1310,5 @@ export function warehouse(api) {
   function drawRemote(c,subject,avatar) {
     drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
   }
-  return {objects,draw,paint:(c,o,opts)=>drawWarehouseItem(c,o,opts),act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
+  return {objects,draw,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
 }

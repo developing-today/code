@@ -120,3 +120,22 @@ assert.equal(
 	"Over 15 m at 10 A, one conductor drops 0.782 V (6.5% of 12 V)",
 );
 console.log(`awg-wire-drop web: ${checked} random runs passed`);
+
+// Oracle: the rendered form submitted through the player envelope must agree
+// with the independent command path and must not commit partially valid input.
+const submit = values => app.update(1, JSON.stringify({
+  form_id:"calculate", action_id:"calculate", kind:"submit", values,
+}));
+const values = {wire:"2.5 mm²",metal:"aluminium",run:"50ft",current:"16",volts:"230",max:"3"};
+app.update(1,"reset");
+assert.match(app.view(), /Calculate/);
+submit(values);
+const calculated = app.records();
+assert.equal(calculated.ok,true);
+assert.match(calculated.lines.join("\n"), /5\.514 V/);
+submit({...values,wire:"12 AWG",metal:"copper",max:"3%%"});
+assert.equal(app.records().ok,false);
+assert.deepEqual(app.records().lines,calculated.lines);
+app.update(1,"reset");
+for (const cmd of ["wire 2.5mm2 aluminium","run 50ft","current 16","volts 230","max 3"]) app.update(1,cmd);
+assert.deepEqual(app.records(),calculated);

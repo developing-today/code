@@ -39,7 +39,8 @@ fn tier_max_chain_bounds_reject_overlong_chains() {
     assert_eq!(Tier::Tier3.max_chain(), 0);
 
     let mut reg = FilterRegistry::new();
-    reg.register(whole_def("tint@1", &[], Rung::Static)).expect("register");
+    reg.register(whole_def("tint@1", &[], Rung::Static))
+        .expect("register");
 
     let client_t3 = ClientCaps {
         tier: Tier::Tier3,

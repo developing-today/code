@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {art} from './art.mjs'
 import {
   GENRE_SCREEN_MOTIFS,
+  cabinetScreenSourceRect,
   cabinetView,
   genreCabinetIconUrl,
   genreScreenMotif,
@@ -213,10 +214,10 @@ test('oracle: art() cabinet image loading wakes on load, cover-crops, advances c
   assert.equal(firstRec.draws.length,0)
   assert.equal(wakes,0)
 
-  // Resolving chain[0] wakes once and subsequent draws cover-crop into 40x29.
+  // Resolving chain[0] wakes once and subsequent draws cover-crop into 40x29 via 9-arg drawImage.
   images[0].complete=true
   images[0].naturalWidth=80
-  images[0].naturalHeight=40 // 2:1 wider than 40:29 -> height fills 29, width = 58, dx = -9
+  images[0].naturalHeight=40 // 2:1 wider than 40:29 -> sw = 40*(40/29), sh = 40, sx = (80-sw)/2, sy = 0
   images[0].onload()
   assert.equal(wakes,1)
   images[0].onload()
@@ -226,11 +227,17 @@ test('oracle: art() cabinet image loading wakes on load, cover-crops, advances c
   cabinet(loadedRec.c,{x:0,y:0,game,facing:'south'})
   loadedRec.balanced()
   assert.equal(loadedRec.draws.length,1)
-  const [,dx,dy,dw,dh]=loadedRec.draws[0]
-  assert.ok(Math.abs(dh-29)<1e-6)
-  assert.ok(Math.abs(dw-58)<1e-6)
-  assert.ok(Math.abs(dx+9)<1e-6)
+  assert.equal(loadedRec.draws[0].length,9,'must invoke 9-arg drawImage')
+  const [,sx,sy,sw,sh,dx,dy,dw,dh]=loadedRec.draws[0]
+  const expectedSw=40*(40/29)
+  assert.ok(Math.abs(sx-(80-expectedSw)/2)<1e-6)
+  assert.equal(sy,0)
+  assert.ok(Math.abs(sw-expectedSw)<1e-6)
+  assert.equal(sh,40)
+  assert.equal(dx,0)
   assert.equal(dy,0)
+  assert.equal(dw,40)
+  assert.equal(dh,29)
 
   // Error chain progression: image -> cabinetIcon -> genre SVG -> default.svg -> exhausted (no retry loop).
   const failGame={
@@ -420,4 +427,120 @@ test('oracle: play.mjs catalog() preserves primaryGenre/image/screenshot and pop
   assert.equal(byId.get('live-from-genres').primaryGenre,'roguelike')
   assert.equal(byId.get('live-from-cat').primaryGenre,'utility')
   assert.equal(byId.get('live-default').primaryGenre,'arcade')
+})
+
+test('oracle: cabinetScreenSourceRect crops 64x80 cabinet SVGs to CRT rect, cover-crops app covers, handles invalid dims, and drives 9-arg drawImage',t=>{
+  // Generated cabinet icon SVG exact inner CRT crop (12, 21, 40, 26) at 64x80 and scaled at 128x160.
+  assert.deepEqual(
+    cabinetScreenSourceRect('/try/store/cabinet-icons/chess.svg',64,80),
+    {sx:12,sy:21,sw:40,sh:26},
+  )
+  assert.deepEqual(
+    cabinetScreenSourceRect('/try/store/cabinet-icons/chess.svg?v=2#screen',128,160),
+    {sx:24,sy:42,sw:80,sh:52},
+  )
+  assert.deepEqual(
+    cabinetScreenSourceRect('/try/store/cabinet-icons/genres/board.svg',64,80),
+    {sx:12,sy:21,sw:40,sh:26},
+  )
+  assert.deepEqual(
+    cabinetScreenSourceRect('https://launchpad.test/try/store/cabinet-icons/genres/default.svg?rev=5',128,160),
+    {sx:24,sy:42,sw:80,sh:52},
+  )
+
+  // Real app cover images: centered aspect-preserving cover-crop fitting 40x29.
+  const wide=cabinetScreenSourceRect('/try/store/screenshots/wide.png',200,100,40,29)
+  const expectedWideSw=100*(40/29)
+  assert.ok(Math.abs(wide.sx-(200-expectedWideSw)/2)<1e-9)
+  assert.equal(wide.sy,0)
+  assert.ok(Math.abs(wide.sw-expectedWideSw)<1e-9)
+  assert.equal(wide.sh,100)
+
+  const tall=cabinetScreenSourceRect('/try/assets/tall-cover.png',40,80,40,29)
+  assert.equal(tall.sx,0)
+  assert.ok(Math.abs(tall.sy-25.5)<1e-9)
+  assert.equal(tall.sw,40)
+  assert.equal(tall.sh,29)
+
+  // Invalid / zero / negative / non-finite dimensions return null.
+  for(const args of [
+    ['/try/store/cabinet-icons/chess.svg',0,80],
+    ['/try/store/cabinet-icons/chess.svg',64,0],
+    ['/try/store/cabinet-icons/chess.svg',-64,80],
+    ['/try/store/cabinet-icons/chess.svg',NaN,80],
+    ['/try/store/cabinet-icons/chess.svg',64,Infinity],
+    ['/try/store/screenshots/a.png',80,40,0,29],
+    ['/try/store/screenshots/a.png',80,40,40,NaN],
+  ]){
+    assert.equal(cabinetScreenSourceRect(...args),null,`expected null for ${JSON.stringify(args)}`)
+  }
+
+  // art.mjs invokes 9-arg drawImage with the exact cropped CRT source rect and (0, 0, 40, 29) destination.
+  const images=[]
+  const prevImage=Object.getOwnPropertyDescriptor(globalThis,'Image')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  t.after(()=>{
+    if(prevImage)Object.defineProperty(globalThis,'Image',prevImage);else delete globalThis.Image
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.Image=class{
+    complete=false
+    naturalWidth=0
+    naturalHeight=0
+    src=''
+    onload=null
+    onerror=null
+    constructor(){images.push(this)}
+  }
+
+  const {cabinet}=art({player:{id:'me'},people:()=>[],online:()=>false})
+  const svgGame={id:'chess',title:'Chess',primaryGenre:'board'}
+  cabinet(makeCanvasRecorder().c,{x:0,y:0,game:svgGame,facing:'south'})
+  assert.equal(images[0].src,'/try/store/cabinet-icons/chess.svg')
+  images[0].complete=true
+  images[0].naturalWidth=64
+  images[0].naturalHeight=80
+  images[0].onload()
+
+  const rec=makeCanvasRecorder()
+  cabinet(rec.c,{x:0,y:0,game:svgGame,facing:'south'})
+  rec.balanced()
+  assert.equal(rec.draws.length,1)
+  assert.deepEqual(rec.draws[0],[images[0],12,21,40,26,0,0,40,29])
+
+  // Falling back from failing cabinet icon to genre SVG still crops the resolved genre SVG URL.
+  const genreGame={id:'missing-icon',title:'Missing',primaryGenre:'card'}
+  cabinet(makeCanvasRecorder().c,{x:0,y:0,game:genreGame,facing:'south'})
+  const start=images.length-1
+  images[start].onerror()
+  assert.equal(images[start+1].src,'/try/store/cabinet-icons/genres/card.svg')
+  images[start+1].complete=true
+  images[start+1].naturalWidth=128
+  images[start+1].naturalHeight=160
+  images[start+1].onload()
+
+  const genreRec=makeCanvasRecorder()
+  cabinet(genreRec.c,{x:0,y:0,game:genreGame,facing:'south'})
+  genreRec.balanced()
+  assert.equal(genreRec.draws.length,1)
+  assert.deepEqual(genreRec.draws[0],[images[start+1],24,42,80,52,0,0,40,29])
+
+  // Invalid dimensions after load fall back cleanly to procedural genre motif instead of drawing.
+  const badDimGame={id:'bad-dim',title:'Bad',image:'/try/store/screenshots/bad.png',primaryGenre:'music'}
+  cabinet(makeCanvasRecorder().c,{x:0,y:0,game:badDimGame,facing:'south'})
+  const badImg=images[images.length-1]
+  badImg.complete=true
+  badImg.naturalWidth=64
+  badImg.naturalHeight=-5
+  const badRec=makeCanvasRecorder()
+  cabinet(badRec.c,{x:0,y:0,game:badDimGame,facing:'south'})
+  badRec.balanced()
+  assert.equal(badRec.draws.length,0,'invalid rect must fall back to procedural motif')
+})
+
+test('Race cabinets oracle • every featured race has its own cabinet picture',async()=>{
+  const {access}=await import('node:fs/promises')
+  for(const id of ['summit-circuit','windward','powder-gates','skyline-roll','driftline'])
+    await access(new URL('../store/cabinet-icons/'+id+'.svg',import.meta.url))
 })

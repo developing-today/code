@@ -19,6 +19,29 @@ class Catalog(TestCase):
         for i, heavy in enumerate(shards.HEAVY):
             self.assertIn(heavy, parts[i])
 
+    def test_tail_isolation_and_anchor_removal(self):
+        # Model oracle: every source exactly once, no idle matrix jobs, and
+        # no regular app queued behind either long-running compilation.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = set(shards.HEAVY) | {f"simple-{i}" for i in range(41)}
+            for name in names:
+                path = root / "apps" / name / "web" / "build.sh"
+                path.parent.mkdir(parents=True)
+                path.touch()
+            for removed in [None, *reversed(shards.HEAVY)]:
+                if removed:
+                    (root / "apps" / removed / "web" / "build.sh").unlink()
+                    names.remove(removed)
+                parts = shards.groups(root)
+                self.assertEqual(len(parts), 8)
+                self.assertTrue(all(parts))
+                self.assertEqual(sorted(sum(parts, [])), sorted(names))
+                self.assertEqual(parts, shards.groups(root))
+                for i, heavy in enumerate(shards.HEAVY[:2]):
+                    if heavy in names:
+                        self.assertEqual(parts[i], [heavy])
+
     @patch("browser_shards.subprocess.run")
     def test_collect(self, validate):
         with TemporaryDirectory() as directory:

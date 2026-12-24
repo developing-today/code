@@ -14,3 +14,5 @@ mv bridge-web.wasm.opt bridge-web.wasm
 $WASM_TOOLS strip bridge-web.wasm -o bridge-web.wasm.stripped
 mv bridge-web.wasm.stripped bridge-web.wasm
 $WASM_TOOLS validate bridge-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget bridge bridge-web.wasm

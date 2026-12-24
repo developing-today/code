@@ -1,6 +1,6 @@
 # Liar's Dice (liars-dice)
 
-Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
 
@@ -25,19 +25,28 @@ The commitment is a plain SHA-256 in Roc, checked against the FIPS 180-2 test ve
 
 ## Commands
 
-| Command                    | Effect                                                    |
-| -------------------------- | --------------------------------------------------------- |
-| `as p1..p6\|spectator`     | Choose the viewer                                         |
-| `seats <2-6>`              | Set the number of seats before the first roll             |
-| `roll <salt>`              | Roll and commit; the salt is 8 to 64 of `a-z 0-9 - _`     |
-| `bid <quantity> <face>`    | Raise the bid, on your turn                               |
-| `liar`, `call`             | Challenge the last bid, on your turn                      |
-| `reset`                    | Start a new game with the same seats                      |
-| `help`, `quit`             | Show the commands, or end the session                     |
+| Command                 | Effect                                                |
+| ----------------------- | ----------------------------------------------------- |
+| `as p1..p6\|spectator`  | Choose the viewer                                     |
+| `seats <2-6>`           | Set the number of seats before the first roll         |
+| `roll <salt>`           | Roll and commit; the salt is 8 to 64 of `a-z 0-9 - _` |
+| `bid <quantity> <face>` | Raise the bid, on your turn                           |
+| `liar`, `call`          | Challenge the last bid, on your turn                  |
+| `reset`                 | Start a new game with the same seats                  |
+| `help`, `quit`          | Show the commands, or end the session                 |
+
+## Manifest, wants, records, and snapshots
+
+Declared in `app.toml` and implemented in `core/App.roc`:
+
+- **Manifest:** `id = "liars-dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/liars-dice` (`mode = "adapter"`, `wasm_bundle = "web/liars-dice-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
+- **`records`**: emits JSON with `app_id` (`"liars-dice"`), `viewer`, `round`, `phase`, `bid`, `winner`, `counts`, `commits`, `journal`, `steps`, and `app_result` (`app_id`, `result_kind: "match"`, `players`, `outcome`: winning seat name or `"in_progress"`).
+- **`snapshot` / `restore`**: encodes JSON tagged `"v": "LDICE1"` with `viewer`, `phase`, `round`, `turn`, `has_bid`, `bid_seat`, `bid_qty`, `bid_face`, `winner`, `seed`, `steps`, `last_msg`, `journal`, and `seats` (`name`, `count`, `dice`, `salt`, `commit`). `restore` validates `"LDICE1"`, 2 to 6 seats (`p1..pN`), `count <= 5`, rolled dice matching `count` with faces `1..6`, `phase` (`"roll"` | `"bid"` | `"over"`), `turn < n`, `bid.seat < n`, and `bid.face <= 6`, falling back to `init(0)` on decode/version failure or `init(seed)` on invariant failure.
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 34 inline `expect` tests):
 
 ```sh
 roc test apps/liars-dice/core/main.roc

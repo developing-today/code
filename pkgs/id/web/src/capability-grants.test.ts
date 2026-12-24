@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { capabilityRefusalMessage, parseMissingCapabilities, renderCapabilityGrants } from "./capability-grants";
+import {
+  capabilityRefusalMessage,
+  formatGrantHistoryLabel,
+  hasMissingCapability,
+  parseMissingCapabilities,
+  renderCapabilityGrants,
+} from "./capability-grants";
 
 describe("parseMissingCapabilities (#26198)", () => {
   // The server's real refusal shape (crates/id-web runs loader):
@@ -110,5 +116,38 @@ describe("renderCapabilityGrants", () => {
     const root = document.createElement("div");
     renderCapabilityGrants(root, []);
     expect(root.textContent).toBe("No remembered permission decisions yet.");
+  });
+});
+
+describe("deduplication, capability lookup, and history label fallback", () => {
+  it("deduplicates repeated capability names while preserving first-seen order", () => {
+    expect(parseMissingCapabilities({ missing_capabilities: ["net", "fs.write", "net"] })).toEqual(["net", "fs.write"]);
+    expect(parseMissingCapabilities("does not grant: net, fs.write, net")).toEqual(["net", "fs.write"]);
+    expect(capabilityRefusalMessage({ missing: ["net", "net"] })).toContain('missing capability "net"');
+  });
+
+  it("checks whether a refusal body names a specific capability", () => {
+    const body = { error: 'app "notes" requires capabilities the client does not grant: net, fs.write' };
+    expect(hasMissingCapability(body, "net")).toBe(true);
+    expect(hasMissingCapability(body, " fs.write ")).toBe(true);
+    expect(hasMissingCapability(body, "clipboard")).toBe(false);
+    expect(hasMissingCapability(body, "   ")).toBe(false);
+  });
+
+  it("falls back safely for unknown or prototype history transition kinds", () => {
+    expect(formatGrantHistoryLabel("accept")).toBe("Remembered after connecting");
+    expect(formatGrantHistoryLabel("future-transition")).toBe("Permission decision updated");
+    expect(formatGrantHistoryLabel("toString")).toBe("Permission decision updated");
+
+    const root = document.createElement("div");
+    renderCapabilityGrants(root, [
+      {
+        world_id: "arena",
+        current: [],
+        history: [{ at: "2026-12-23T00:00:00Z", kind: "future-transition" as never, message_set: [] }],
+      },
+    ]);
+    expect(root.textContent).toContain("Permission decision updated");
+    expect(root.textContent).not.toContain("undefined");
   });
 });

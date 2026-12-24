@@ -111,9 +111,18 @@ fn recipients_are_reported_by_index() {
     assert_eq!(
         evaluate(&jwe),
         vec![
+            // Both per-recipient headers are unprotected. The second
+            // recipient must also keep its independent algorithm finding.
+            Finding {
+                recipient: Some(0),
+                problems: vec![Problem::UnprotectedSecurityParameter("alg".to_string())],
+            },
             Finding {
                 recipient: Some(1),
-                problems: vec![Problem::DeprecatedAlg("RSA1_5".to_string())],
+                problems: vec![
+                    Problem::UnprotectedSecurityParameter("alg".to_string()),
+                    Problem::DeprecatedAlg("RSA1_5".to_string()),
+                ],
             },
             Finding {
                 recipient: Some(2),

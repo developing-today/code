@@ -254,3 +254,28 @@ fn lan_directory_refuses_signer_hijack_and_stale_replay_and_uri_refuses_trailing
         Err(LanTicketError::DecodeError(_))
     ));
 }
+
+#[test]
+fn lan_directory_record_path_upgrade_evicts_expired_entry_and_fails_closed() {
+    let key = SigningKey::from_bytes(&[41u8; 32]);
+    let mut dir = LanGameDirectory::new(4);
+    let ticket = Shape2Ticket::sign(sample_payload(41), &key).unwrap();
+    let expires_at = ticket.expires_at_ms();
+
+    dir.upsert_ticket(ticket.clone(), "Chess", 1, 2, 15_000)
+        .unwrap();
+    assert_eq!(dir.len(), 1);
+
+    // At expiry, path-upgrade must fail closed and evict the expired ticket
+    // instead of refreshing last_seen_ms or mutating observed_path.
+    assert!(!dir.record_path_upgrade(
+        &ticket.world_id,
+        &ticket.instance_id,
+        ConnectionPathKind::LanDirect,
+        Some(1),
+        Some("192.168.1.50:4433".to_owned()),
+        expires_at
+    ));
+    assert!(dir.is_empty());
+    assert!(dir.get(&ticket.world_id, &ticket.instance_id).is_none());
+}

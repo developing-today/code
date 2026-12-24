@@ -32,6 +32,22 @@ Sha256 := {}.{
     ## RFC 2104 / RFC 4231 HMAC-SHA256 returning the 64-char lowercase hex tag.
     hmac_hex : List(U8), List(U8) -> Str
     hmac_hex = |key, message| Bytes.hex_be(hmac_words(key, message))
+
+    ## RFC 2104 / RFC 4231 HMAC-SHA256 of UTF-8 strings returning the 64-char lowercase hex tag.
+    hmac_str : Str, Str -> Str
+    hmac_str = |key, message| hmac_hex(Str.to_utf8(key), Str.to_utf8(message))
+
+    ## RFC 2104 / RFC 4231 HMAC-SHA256 of UTF-8 strings returning the raw 32-byte tag.
+    hmac_str_bytes : Str, Str -> List(U8)
+    hmac_str_bytes = |key, message| hmac_bytes(Str.to_utf8(key), Str.to_utf8(message))
+
+    ## Full-length XOR verification of a raw 32-byte HMAC-SHA256 tag.
+    verify_hmac_bytes : List(U8), List(U8), List(U8) -> Bool
+    verify_hmac_bytes = |key, message, expected| constant_time_eq(hmac_bytes(key, message), expected)
+
+    ## Full-length XOR verification of a 64-char lowercase hex HMAC-SHA256 tag.
+    verify_hmac_hex : List(U8), List(U8), Str -> Bool
+    verify_hmac_hex = |key, message, expected_hex| constant_time_eq(Str.to_utf8(hmac_hex(key, message)), Str.to_utf8(expected_hex))
 }
 
 ## The first 32 bits of the fractional parts of the square roots of the
@@ -143,6 +159,16 @@ hmac_words = |key, message| {
     hash_words(List.concat(opad, inner))
 }
 
+constant_time_eq : List(U8), List(U8) -> Bool
+constant_time_eq = |left, right| {
+    if List.len(left) != List.len(right) {
+        Bool.False
+    } else {
+        xors = List.map_with_index(left, |a, i| U32.bitwise_xor(U8.to_u32(a), U8.to_u32(List.get(right, i) ?? 0)))
+        List.fold(xors, 0, |acc, x| U32.bitwise_or(acc, x)) == 0
+    }
+}
+
 ## FIPS 180 examples.
 expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -158,3 +184,10 @@ expect Sha256.hmac_hex(List.repeat(11, 20), Str.to_utf8("Hi There")) == "b0344c6
 expect Sha256.hmac_hex(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?")) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
 expect Sha256.hmac_hex(List.repeat(170, 131), Str.to_utf8("Test Using Larger Than Block-Size Key - Hash Key First")) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
 expect List.len(Sha256.hmac_bytes(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"))) == 32
+expect Sha256.hmac_str("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+expect List.len(Sha256.hmac_str_bytes("Jefe", "what do ya want for nothing?")) == 32
+expect Sha256.verify_hmac_hex(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+expect !Sha256.verify_hmac_hex(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3844")
+expect !Sha256.verify_hmac_hex(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"), "")
+expect Sha256.verify_hmac_bytes(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"), Sha256.hmac_str_bytes("Jefe", "what do ya want for nothing?"))
+expect !Sha256.verify_hmac_bytes(Str.to_utf8("Jefe"), Str.to_utf8("what do ya want for nothing?"), [])

@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Jupyter .ipynb v4 + Roclet Reactive DAG Notebook in pure Roc.
 ##
@@ -389,9 +390,9 @@ parse_ipynb_cells = |arr, idx, len, acc| {
         match List.get(arr, idx) {
             Err(_) => acc
             Ok(item) => {
-                raw_id = json_str_or(item, "id", "")
+                raw_id = RocJson.get_string_or(item, "id", "")
                 cid = if raw_id == "" { "cell_${U64.to_str(idx + 1)}" } else { raw_id }
-                raw_ct = lower_ascii(json_str_or(item, "cell_type", "code"))
+                raw_ct = lower_ascii(RocJson.get_string_or(item, "cell_type", "code"))
                 ct = if raw_ct == "markdown" { "markdown" } else { "code" }
                 src = parse_ipynb_source(item)
                 deps = List.fold(json_arr_or(item, "deps"), [], |ds, d| match RocJson.as_string(d) {
@@ -710,8 +711,8 @@ collect_ident_uses = |toks, idx, len, local_defs, acc| {
 is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |src| {
     bytes = Str.to_utf8(src)
-    clean = bytes_to_str(bytes)
-    low = bytes_to_str(lowercase_bytes(bytes))
+    clean = RocText.text_of(bytes)
+    low = RocText.text_of(lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -912,7 +913,7 @@ tok_loop = |bytes, idx, len, acc| {
             }
         } else if is_ident_start(b) {
             end_i = scan_ident(bytes, idx, len)
-            ident = bytes_to_str(List.sublist(bytes, { start: idx, len: end_i - idx }))
+            ident = RocText.text_of(List.sublist(bytes, { start: idx, len: end_i - idx }))
             tok_loop(bytes, end_i, len, List.append(acc, TIdent(ident)))
         } else {
             List.append(acc, TInvalid)
@@ -927,7 +928,7 @@ scan_str = |bytes, idx, len, quote, acc| {
     } else {
         b = byte_at(bytes, idx)
         if b == quote {
-            { ok: Bool.True, text: bytes_to_str(acc), next: idx + 1 }
+            { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
             scan_str(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
         } else {
@@ -1392,14 +1393,14 @@ pad6 : Str -> Str
 pad6 = |s| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if len >= 6 { bytes_to_str(bytes) } else { bytes_to_str(List.concat(List.repeat(48.U8, 6 - len), bytes)) }
+    if len >= 6 { RocText.text_of(bytes) } else { RocText.text_of(List.concat(List.repeat(48.U8, 6 - len), bytes)) }
 }
 
 trim_trailing_zeros : Str -> Str
 trim_trailing_zeros = |s| {
     bytes = Str.to_utf8(s)
     end_i = trim_tz_loop(bytes, List.len(bytes))
-    bytes_to_str(List.sublist(bytes, { start: 0, len: end_i }))
+    RocText.text_of(List.sublist(bytes, { start: 0, len: end_i }))
 }
 
 trim_tz_loop : List(U8), U64 -> U64
@@ -1418,7 +1419,7 @@ nb_val_to_str = |v| match v {
 export_ipynb : Model -> Str
 export_ipynb = |model| {
     cells_j = List.map(model.cells, encode_ipynb_cell)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
@@ -1438,7 +1439,7 @@ export_ipynb = |model| {
             },
             { key: "cells", value: RocJson.Array(cells_j) },
         ]),
-    )
+    "{}")
 }
 
 encode_ipynb_cell : NbCell -> RocJson
@@ -1484,7 +1485,7 @@ encode_output_json = |o| match o {
             { key: "output_type", value: RocJson.String("error") },
             { key: "ename", value: RocJson.String(e.ename) },
             { key: "evalue", value: RocJson.String(e.evalue) },
-            { key: "traceback", value: RocJson.Array(List.map(e.traceback, |s| RocJson.String(s))) },
+            { key: "traceback", value: RocJson.from_strings(e.traceback) },
         ])
 }
 
@@ -1545,7 +1546,7 @@ escape_html = |s| {
             List.append(acc, b)
         }
     })
-    bytes_to_str(escaped)
+    RocText.text_of(escaped)
 }
 
 # --- Semantic UI View, Layout, Stdio View ----------------------------------
@@ -1619,27 +1620,27 @@ records = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
-            { key: "auto_deps", value: RocJson.Array(List.map(c.auto_deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
+            { key: "auto_deps", value: RocJson.from_strings(c.auto_deps) },
             { key: "execution_count", value: ec_val },
             { key: "outputs", value: RocJson.Array(List.map(c.outputs, encode_output_json)) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("notebook") },
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
             { key: "mode", value: RocJson.String(model.mode) },
-            { key: "execution_order", value: RocJson.Array(List.map(model.execution_order, |s| RocJson.String(s))) },
+            { key: "execution_order", value: RocJson.from_strings(model.execution_order) },
             { key: "cycle_detected", value: RocJson.Bool(model.cycle_detected) },
-            { key: "cycle_nodes", value: RocJson.Array(List.map(model.cycle_nodes, |s| RocJson.String(s))) },
+            { key: "cycle_nodes", value: RocJson.from_strings(model.cycle_nodes) },
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "graph_records", value: RocJson.String(graph_records_of(model)) },
         ]),
-    )
+    "{}")
 }
 
 ## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
@@ -1680,7 +1681,7 @@ encode_id_component = |text| {
             List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
         }
     })
-    bytes_to_str(encoded)
+    RocText.text_of(encoded)
 }
 
 hex_upper : U8 -> U8
@@ -1693,19 +1694,19 @@ snapshot = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("NB1") },
             { key: "mode", value: RocJson.String(model.mode) },
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1713,14 +1714,14 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "NB1" {
+            if RocJson.get_string_or(doc, "v", "") != "NB1" {
                 init(0)
             } else {
-                mode_raw = lower_ascii(json_str_or(doc, "mode", "roclet"))
+                mode_raw = lower_ascii(RocJson.get_string_or(doc, "mode", "roclet"))
                 mode = if mode_raw == "ipynb" { "ipynb" } else { "roclet" }
                 raws = parse_ipynb_cells(json_arr_or(doc, "cells"), 0, List.len(json_arr_or(doc, "cells")), [])
                 executed = run_notebook(mode, raws)
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1732,7 +1733,7 @@ restore = |raw| {
                     execution_order: executed.order,
                     cycle_detected: executed.cycle_detected,
                     cycle_nodes: executed.cycle_nodes,
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
                 }
@@ -1741,33 +1742,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
@@ -1796,7 +1770,7 @@ split_statements = |s| {
 split_stmt_loop : List(U8), U64, U64, U8, List(U8), List(Str) -> List(Str)
 split_stmt_loop = |bytes, idx, len, in_quote, cur, acc| {
     if idx >= len {
-        if List.is_empty(cur) { acc } else { List.append(acc, bytes_to_str(cur)) }
+        if List.is_empty(cur) { acc } else { List.append(acc, RocText.text_of(cur)) }
     } else {
         b = byte_at(bytes, idx)
         if in_quote != 0 {
@@ -1805,7 +1779,7 @@ split_stmt_loop = |bytes, idx, len, in_quote, cur, acc| {
         } else if b == 34 or b == 39 {
             split_stmt_loop(bytes, idx + 1, len, b, List.append(cur, b), acc)
         } else if b == 59 or b == 10 {
-            next_acc = if List.is_empty(cur) { acc } else { List.append(acc, bytes_to_str(cur)) }
+            next_acc = if List.is_empty(cur) { acc } else { List.append(acc, RocText.text_of(cur)) }
             split_stmt_loop(bytes, idx + 1, len, 0, [], next_acc)
         } else {
             split_stmt_loop(bytes, idx + 1, len, 0, List.append(cur, b), acc)
@@ -1816,7 +1790,7 @@ split_stmt_loop = |bytes, idx, len, in_quote, cur, acc| {
 split_lines_str : Str -> List(Str)
 split_lines_str = |s| {
     parts = Line.split_newlines_bytes(Str.to_utf8(s))
-    List.map(parts, bytes_to_str)
+    List.map(parts, RocText.text_of)
 }
 
 split_first_word : Str -> { first : Str, rest : Str }
@@ -1825,9 +1799,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -1845,7 +1819,7 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
@@ -1856,7 +1830,7 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bs| List.map(bs, lower_byte)
@@ -1872,12 +1846,6 @@ is_ident_char = |b| is_ident_start(b) or is_digit(b)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

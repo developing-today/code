@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::presentation_asset::{
     AssetId, AssetRef, AssetStore, MAX_NAME_LEN, MAX_PARTS, PartName, PresentationRef, Resolution,

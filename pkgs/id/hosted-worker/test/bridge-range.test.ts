@@ -12,6 +12,7 @@ import {
   DEFAULT_RANGE_PARAMS,
   frameFlight,
   keyBytes,
+  keyFromBytes,
   RangeParty,
   simulateExchange,
   type RangeParams,
@@ -167,4 +168,20 @@ test("large >128KiB frames round-trip without spread-argument stack overflow", (
     assert.equal(decoded[0].mode.ids[0], ids[0]);
     assert.equal(decoded[0].mode.ids[4999], ids[4999]);
   }
+});
+
+test("checkParams rejects NaN, Infinity, and non-integer parameters", () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2.5]) {
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, k: bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: bad === 2.5 ? 512.5 : bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: bad === 2.5 ? 512.5 : bad }));
+  }
+});
+
+test("keyFromBytes round-trips 72-byte keys and rejects invalid lengths", () => {
+  const key: SyncKey = { author: "11".repeat(32), seq: 42, id: "22".repeat(32) };
+  assert.deepEqual(keyFromBytes(keyBytes(key)), key);
+  assert.throws(() => keyFromBytes(new Uint8Array(71)), /72 bytes/);
+  assert.throws(() => keyFromBytes(new Uint8Array(73)), /72 bytes/);
 });

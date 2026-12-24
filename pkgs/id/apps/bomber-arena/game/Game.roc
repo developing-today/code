@@ -1,4 +1,9 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # Bomber Arena: a bomb-maze duel against a computer rival.
 #
@@ -92,27 +97,6 @@ player_start = 12
 rival_start : U64
 rival_start = 86
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 is_wall : U64 -> Bool
 is_wall = |i| {
     row = i / cols
@@ -127,15 +111,15 @@ is_clear = |i| i == player_start or i == player_start + 1 or i == player_start +
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    built = List.fold(indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
+    built = List.fold(RocList.indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
         if is_wall(i) {
             { ..acc, cells: List.append(acc.cells, wall_c), drops: List.append(acc.drops, floor_c) }
         } else if is_clear(i) {
             { ..acc, cells: List.append(acc.cells, floor_c), drops: List.append(acc.drops, floor_c) }
         } else {
-            k = sample(acc.rng, 10)
+            k = Rng.park_miller_sample(acc.rng, 10)
             if k.index < 6 {
-                j = sample(k.rng, 10)
+                j = Rng.park_miller_sample(k.rng, 10)
                 hidden = if j.index < 2 { bomb_up } else if j.index < 4 { reach_up } else { floor_c }
                 { rng: j.rng, cells: List.append(acc.cells, soft_c), drops: List.append(acc.drops, hidden) }
             } else {
@@ -175,7 +159,7 @@ neighbours = |at| List.map([0, 1, 2, 3], |dir| step(at, dir))
 ## up, left, down and right.
 blast : List(U8), U64, U64 -> List(U64)
 blast = |cells, at, reach| List.fold([0, 1, 2, 3], [at], |out, dir| {
-    ray = List.fold(indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
+    ray = List.fold(RocList.indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
         if !acc.open {
             acc
         } else {
@@ -366,7 +350,7 @@ tick = |m| {
     ticked = List.map(placed, |b| { ..b, fuse: b.fuse - 1 })
     boom = chain(cells, ticked, List.map(ticked, |b| b.fuse == 0))
     lit = burning(cells, ticked, boom)
-    broke = List.len(List.keep_if(indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
+    broke = List.len(List.keep_if(RocList.indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
     after = List.map_with_index(cells, |k, i| {
         if !(flag_at(lit, i)) {
             k
@@ -387,7 +371,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -407,7 +391,7 @@ points = |m| if m.phase == "won" { m.cleared * 10 + 500 } else { m.cleared * 10 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square : Model, U64 -> List(U8)
 square = |m, i| {
@@ -425,7 +409,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.join(List.map(RocList.indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
@@ -448,39 +432,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"bomber-arena\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Bomber Arena ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"cleared\":${m.cleared.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "bomber-arena", title: "Bomber Arena", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "cleared", value: m.cleared }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the arena and the duel.
 snapshot : Model -> Str
-snapshot = |m| "BA1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("BA1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("BA1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "BA1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -496,7 +469,7 @@ expect {
 expect Str.contains(view(play(init(0), route_zero)), "#...+++b+.#\n#.#.#.#P#+#\n#+.******X#\n#.#+#.#b#.#")
 expect board(init(0)) == "###########\n#P.++++++.#\n#.#.#+#.#+#\n#++.....++#\n#.#+#.#+#.#\n#++.+++.+.#\n#+#+#+#+#.#\n#+.+.++..R#\n###########"
 expect List.len(List.keep_if(init(0).cells, |k| k == soft_c)) == 28 and List.len(List.keep_if(init(5).cells, |k| k == soft_c)) == 28
-expect as_text(List.keep_if(init(0).drops, |k| k != floor_c)) == "rrbrbbbbrrr"
+expect RocText.text_of(List.keep_if(init(0).drops, |k| k != floor_c)) == "rrbrbbbbrrr"
 expect blast(init(0).cells, 12, 2) == [12, 23, 34, 13, 14] and blast(init(0).cells, 86, 3) == [86, 75, 64, 53, 85, 84, 83]
 expect acts(2, 1) and acts(2, 2) and !(acts(2, 3)) and acts(3, 3) and !(acts(1, 1)) and acts(1, 2)
 expect {

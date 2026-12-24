@@ -6,7 +6,10 @@ use id_core::setup_statement::{AdvisoryDay, SECONDS_PER_DAY, SetupError};
 fn advisory_day_rounds_containing_and_enforces_published_granularity() {
     let start = SECONDS_PER_DAY * 20_000;
     assert_eq!(AdvisoryDay::containing(start).unix_seconds(), start);
-    assert_eq!(AdvisoryDay::containing(start + 12_345).unix_seconds(), start);
+    assert_eq!(
+        AdvisoryDay::containing(start + 12_345).unix_seconds(),
+        start
+    );
     assert_eq!(
         AdvisoryDay::containing(start + SECONDS_PER_DAY - 1).unix_seconds(),
         start

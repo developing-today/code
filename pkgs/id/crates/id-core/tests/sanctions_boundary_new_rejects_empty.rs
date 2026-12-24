@@ -10,11 +10,19 @@ fn sanctions_boundary_new_enforces_non_empty_invariants() {
     let scope = BTreeSet::from([EnforcementPoint::AccountCreation]);
 
     assert_eq!(
-        SanctionsBoundary::new(String::new(), scope.clone(), String::from("mailto:appeals@example.org")),
+        SanctionsBoundary::new(
+            String::new(),
+            scope.clone(),
+            String::from("mailto:appeals@example.org")
+        ),
         Err(SanctionsError::EmptyListId)
     );
     assert_eq!(
-        SanctionsBoundary::new(String::from("op-list"), BTreeSet::new(), String::from("mailto:appeals@example.org")),
+        SanctionsBoundary::new(
+            String::from("op-list"),
+            BTreeSet::new(),
+            String::from("mailto:appeals@example.org")
+        ),
         Err(SanctionsError::EmptyScope)
     );
     assert_eq!(

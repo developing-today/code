@@ -118,8 +118,9 @@ pub use journal::{
     TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use metrics::{
-    HistogramSnapshot, HostCapacitySnapshot, MetricsSnapshot, OutboundSnapshot, RegionWrites,
-    SendTicket, SessionQueueMetrics, WorldMetrics, WriteLocalitySnapshot,
+    HistogramSnapshot, HostCapacitySnapshot, MemoryBudgetSnapshot, MetricsSnapshot,
+    OutboundSnapshot, RegionWrites, SendTicket, SessionQueueMetrics, WorldMetrics,
+    WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,

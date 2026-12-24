@@ -1,6 +1,6 @@
 # Pair Paths (pair-paths)
 
-A Numberlink-style path puzzle on `roc-world`, `roc-web-wasm` and `roc-stdio`. Join each pair of matching letters with a path of orthogonal steps. Paths may not cross, and together they must fill every cell of the grid.
+A Numberlink-style path puzzle on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`. Join each pair of matching letters with a path of orthogonal steps. Paths may not cross, and together they must fill every cell of the grid.
 
 The game is pure: it reads no clock and no random source. The deal comes from the seed alone, so the same seed and the same moves give the same game on every surface.
 
@@ -17,12 +17,12 @@ A deal starts from a path that snakes through every cell, shuffles it with backb
 
 ## Controls
 
-| Surface  | Control                                                                 |
-| -------- | ----------------------------------------------------------------------- |
-| Text     | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints |
-| Text     | `clear <letter>`, `reset`, `new <seed> [5\|6\|7\|8]`                     |
-| Pointer  | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
-| Pointer  | A secondary tap clears the path under it                                |
+| Surface | Control                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints                                            |
+| Text    | `clear <letter>`, `reset`, `new <seed> [5\|6\|7\|8]`                                                                                   |
+| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
+| Pointer | A secondary tap clears the path under it                                                                                               |
 
 Rows and columns are numbered from 1, so `draw a 1,1 1,2 2,2` runs from the top-left corner.
 
@@ -32,16 +32,26 @@ The text view shows endpoints as capital letters, path cells as small letters an
 
 ## Snapshot
 
-A snapshot holds the seed, the size choice and the move history, with the grid and the won flag as checks. A restore re-deals and replays the moves, and falls back to a fresh seed-zero game if any move fails or a check disagrees.
+A snapshot encodes a JSON object (`version: 1`) holding `seed`, `size_pref` (`0` or `5`–`8`), and `history`, with `grid` and `won` as checks. `restore` re-deals and replays the moves, and falls back to `init(0)` if the JSON is malformed, any move fails, or a check disagrees.
+
+## Platforms and capabilities
+
+Declared in `app.toml` (`id = "pair-paths"`, `name = "Pair Paths"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`):
+
+- Route: `/pair-paths` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/pair-paths-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/pair-paths/game/main.roc
-bash apps/pair-paths/program/build.sh
-bash apps/pair-paths/web/build.sh
-bash apps/pair-paths/stdio/build.sh
+roc test apps/pair-paths/game/main.roc        # 23 expect checks in game/Game.roc
+bash apps/pair-paths/program/build.sh         # builds program/pair-paths.wasm
+bash apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
+bash apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
 node apps/pair-paths/test-web.mjs
 ```

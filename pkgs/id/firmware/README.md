@@ -2,27 +2,22 @@
 
 Host-buildable Rust skeleton of the ESP32 firmware from design #8001:
 a closed-subset speaker against the #7976 `FakeBroker`, sharing the
-workspace wire-bound crates (`id-caps` manifest + bounds, `id-wire`
-`WireProfile::Thin` postcard-v1 codec, and the `id::device_bridge`
-broker/credential/topic contract) so the limits are one definition,
-not two matching numbers.
+workspace wire-bound crates (`id-caps` manifest + bounds, the
+`id::device_bridge` broker/credential/topic contract) so the limits
+are one definition, not two matching numbers.
 
-- `src/lib.rs` — library root re-exporting `FirmwareDevice`,
-  `JitteredBackoff`, `ThinClient`, `DeviceManifest`, and
-  `id::device_bridge` contract items.
 - `src/device.rs` — the device: fail-closed connect, retained
   manifest, 1 Hz tick floor, bounded journal with exact reconnect
   gap, per-device jittered backoff, closed-subset guard (I-1).
 - `src/target.rs` — ESP-IDF target configuration as data, separated
   from host-test support.
-- `src/thin_profile.rs` — `WireProfile::Thin` postcard-v1 wire
-  adapter (`encode_thin_frame`, `decode_thin_frame`, `ThinError`,
-  re-exported `id_wire` constants/types) and `ThinClient`
-  single-room MCU state machine enforcing `target::TICK_FLOOR_MS`
-  (1,000 ms floor); standalone and not yet wired over embedded
-  radio, serial, or live iroh transport (`S3.16`, `#27689`, `#28004`).
-- `src/main.rs` — host-buildable placeholder entrypoint that prints
-  the target posture and points to the conformance suite.
+- `src/thin_profile.rs` — pure-Rust `WireProfile::Thin` postcard-v1
+  wire codec and `TICK_FLOOR_MS`-aware single-room `ThinClient`
+  (`S3.16`, `#27689`), verified against pinned golden hex vectors and
+  re-exported from `src/lib.rs` (standalone `std` helper; not yet
+  wired over an embedded radio, serial, or live iroh transport).
+- `src/main.rs` — host-build stub printing `target::ESP_IDF_TARGET`
+  and directing callers to the conformance suite.
 - `tests/conformance.rs` — the FakeDevice conformance suite, this
   slice's acceptance gate.
 
@@ -34,11 +29,20 @@ OTA (slice 4), and field hardening (slice 5) are later slices.
 
 ## Provisioning integration checkpoint (#5783 slice 3)
 
-Lane `oc-code-05`, task 27756, inspected base `8a5af01a39b`. This is an
-integration-gap checkpoint, **not an implementation or acceptance claim**.
-The closed #5884 and #5888 issues deliver design records, not reusable
-setup/RecoverySet Rust implementations. No provisioning module is enabled.
-The existing host conformance suite proves only the slice-2 bridge model.
+This is an integration-gap checkpoint, **not an implementation or acceptance
+claim**. No provisioning module is enabled inside `id-firmware` yet; the
+existing host conformance suite proves only the slice-2 bridge model (plus
+the standalone `thin_profile` codec/client unit tests).
+
+The shared `#20411` protocol primitives have since landed in `id-core`
+([`id-core::setup_statement`](../crates/id-core/src/setup_statement.rs) and
+[`id-core::recovery_codes`](../crates/id-core/src/recovery_codes.rs)),
+exposing `SETUP_DOMAIN` (`b"id-setup-v1"`), `RECOVERY_SET_DOMAIN`
+(`b"id-recovery-set/v1\0"`), `SetupStatement`, `SignedSetupStatement`,
+`RecoverySet`, `SignedRecoverySet`, `GenesisArtefacts`, `verify_setup`, and
+`GenesisIndex`. Firmware-side ceremony wiring, same-key ordered resume,
+publication confirmation, and host oracles remain unimplemented in
+`firmware/`.
 
 ### Existing primitives and the missing shared seam
 
@@ -55,9 +59,10 @@ The existing host conformance suite proves only the slice-2 bridge model.
   binding. Login-binding and guardian-recovery APIs are different protocols
   and must not be relabelled as this ceremony.
 
-Before firmware can consume #5884/#5888, a shared protocol implementation
-outside `firmware/` must expose these operations (names below describe
-requirements, not existing Rust symbols):
+To consume #5884/#5888 without inventing firmware-local crypto or wire
+envelopes, `id-firmware` must build on the shared `id-core` primitives
+(`id-core::setup_statement` and `id-core::recovery_codes`) for these three
+responsibilities:
 
 1. Construct and verify the signed `SetupStatement` with the specified
    `id-setup-v1` domains, genesis marker, identity and generation-1 RecoverySet
@@ -76,13 +81,11 @@ requirements, not existing Rust symbols):
 
 The normative contracts are [#5884 §§4–8](../../../doc/2026-11-08T23-17-06Z_design_id_setup_ceremony/2026-11-08T23-17-06Z_design_id_setup_ceremony.md)
 and [#5888 §§3, 9](../../../doc/2026-11-08T10-03-00Z_design_id_recovery_codes/2026-11-08T10-03-00Z_design_id_recovery_codes.md).
-An implementation of these shared operations is outside task 27756's
-firmware-only ownership; closing those design tickets did not implement it.
-The executable prerequisite is [shared setup/RecoverySet implementation
-#20411](https://github.com/developing-today/code/issues/20411), queued as task
-**27759** in `repo-health-code-pilot` by lane `oc-code-05`. Firmware task
-27756 resumes after that shared API meets its behavioral oracles; this
-checkpoint does not mark either implementation complete.
+The shared setup/RecoverySet primitives from [#20411](https://github.com/developing-today/code/issues/20411)
+now live in `id-core::setup_statement` and `id-core::recovery_codes`; wiring
+them into `id-firmware` with ordered publication/enrollment state and host
+oracles remains open, and this checkpoint does not mark firmware provisioning
+complete.
 
 ### Resume and acceptance boundary
 

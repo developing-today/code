@@ -3,6 +3,8 @@ id = "bulls-and-cows"
 name = "Bulls and Cows"
 version = "0.1.0"
 description = "Deduction and code-breaking game with Classic/Hard/Master tiers, repeat-digit mode, deduction ledger, limited hints, par scoring, streaks, hotseat play, and daily challenges."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/bulls-and-cows"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/bulls-and-cows-web.wasm"

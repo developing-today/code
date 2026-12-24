@@ -15,9 +15,9 @@
 //!   types as fields, so their definitions live with the chain, and the
 //!   facade modules that fold them re-export them from here.
 //!
-//! This crate depends on `id-core` only. The facade re-exports each module
-//! at its historical `id::` path, so no call site outside the moved
-//! modules changed.
+//! Among workspace crates, this crate depends on `id-core` and `id-grants`
+//! only. The facade re-exports each module at its historical `id::` path,
+//! so no call site outside the moved modules changed.
 
 /// The port contract (`record-store` port kind) this crate's adapters
 /// advertise against, owned by `id-core` (slice 9110-02, #10160).
@@ -36,6 +36,7 @@ pub use id_core::signed_envelope;
 pub use id_core::stream_record;
 
 pub mod admission;
+pub mod app_graph_sync;
 pub mod array_query;
 pub mod blob_migration;
 pub mod blob_object_store;
@@ -99,10 +100,10 @@ pub mod read_authority;
 pub mod recommendation_object;
 pub mod recommendation_store;
 pub mod recommendation_turso_store;
-pub mod replay_graph;
 pub mod reference_generation;
 pub mod related_links;
 pub mod removal_visibility;
+pub mod replay_graph;
 pub mod resolution_chain;
 pub mod search;
 pub mod session_checkpoint;

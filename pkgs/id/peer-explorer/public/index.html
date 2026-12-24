@@ -1,63 +1,98 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Compare copies · ID</title>
-  <link rel="stylesheet" href="./view.css">
-  <script type="module" src="./main.js"></script>
-</head>
-<body>
-  <main>
-    <nav aria-label="Launchpad">
-      <a href="/try/store/">← Launchpad</a> · <a href="/try/">Explore ID</a>
-    </nav>
-    <h1>Compare copies</h1>
-    <p>What changed between two backups? Choose what to take to another device or recover a file. Your copies stay on this device.</p>
-    <fieldset id="controls">
-      <legend>Choose a copy</legend>
-      <div class="bar">
-        <button id="sample">Try sample</button>
-        <label>Open copy A<input id="first" type="file" accept=".json"></label>
-        <label>Open copy B<input id="second" type="file" accept=".json"></label>
-        <button class="light" id="reset">Clear</button>
-      </div>
-      <p class="hint">Use an ID bridge export (.json) up to 8 MiB and 2,000 changes. Open A first, then B to compare.</p>
-      <p id="notice" role="status"></p>
-      <section id="comparison" hidden>
-        <h2 id="summary" aria-live="polite"></h2>
-        <p id="counts"></p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compare copies · ID</title>
+    <link rel="stylesheet" href="./view.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Launchpad">
+        <a href="/try/store/">← Launchpad</a> · <a href="/try/">Explore ID</a>
+      </nav>
+      <h1>Compare copies</h1>
+      <p>
+        What changed between two backups? Choose what to take to another device
+        or recover a file. Your copies stay on this device.
+      </p>
+      <fieldset id="controls">
+        <legend>Choose a copy</legend>
         <div class="bar">
-          <select id="location" aria-label="Compare by location">
-            <option value="All">All locations</option>
-            <option value="B only">Missing from A</option>
-            <option value="A only">Missing from B</option>
-            <option value="Both">Shared by both</option>
-          </select>
-          <select id="kind" aria-label="Change type"></select>
-          <select id="author" aria-label="Signing key" hidden></select>
-          <select id="event-id" aria-label="Individual change" hidden></select>
+          <button id="sample">Try sample</button>
+          <label
+            >Open copy A<input id="first" type="file" accept=".json"
+          /></label>
+          <label
+            >Open copy B<input id="second" type="file" accept=".json"
+          /></label>
+          <button class="light" id="reset">Clear</button>
         </div>
-        <div class="bar">
-          <button id="save-view" class="light">Save filter</button>
-          <label class="light">Open filter<input id="open-view" type="file" accept=".cbor"></label>
-        </div>
-        <p class="hint">A Willow filter remembers the type, key and change you select. It contains no files and gives no access. Location stays local.</p>
-        <div class="transfer">
-          <button id="transfer">Download selection</button>
-          <p id="included"></p>
-          <p class="hint">Anyone with the JSON can read the selected data. Send it privately. Open it as copy B to compare with another backup. Choose all locations and all changes to save a combined copy.</p>
-          <p id="progress" role="status"></p>
-        </div>
-        <ul id="results"></ul>
-      </section>
-    </fieldset>
-    <details>
-      <summary>What did ID check?</summary>
-      <p>ID checks each p2panda event signature and compares saved files with the fingerprints in the signed changes. Copies can leave changes out. Check who sent the backup before trusting a file.</p>
-      <p>A change is counted once by its signed ID. Two people saving the same file can create different changes. This comparison does not connect to another device or sync your data.</p>
-      <p>A selection can leave out earlier changes. It includes the files attached to the selected changes. It cannot restore account settings or prove that an entire history is present.</p>
-    </details>
-  </main>
-</body>
+        <p class="hint">
+          Use an ID bridge export (.json) up to 8 MiB and 2,000 changes. Open A
+          first, then B to compare.
+        </p>
+        <p id="notice" role="status"></p>
+        <section id="comparison" hidden>
+          <h2 id="summary" aria-live="polite"></h2>
+          <p id="counts"></p>
+          <div class="bar">
+            <select id="location" aria-label="Compare by location">
+              <option value="All">All locations</option>
+              <option value="B only">Missing from A</option>
+              <option value="A only">Missing from B</option>
+              <option value="Both">Shared by both</option>
+            </select>
+            <select id="kind" aria-label="Change type"></select>
+            <select id="author" aria-label="Signing key" hidden></select>
+            <select
+              id="event-id"
+              aria-label="Individual change"
+              hidden
+            ></select>
+          </div>
+          <div class="bar">
+            <button id="save-view" class="light">Save filter</button>
+            <label class="light"
+              >Open filter<input id="open-view" type="file" accept=".cbor"
+            /></label>
+          </div>
+          <p class="hint">
+            A Willow filter remembers the type, key and change you select. It
+            contains no files and gives no access. Location stays local.
+          </p>
+          <div class="transfer">
+            <button id="transfer">Download selection</button>
+            <p id="included"></p>
+            <p class="hint">
+              Anyone with the JSON can read the selected data. Send it
+              privately. Open it as copy B to compare with another backup.
+              Choose all locations and all changes to save a combined copy.
+            </p>
+            <p id="progress" role="status"></p>
+          </div>
+          <ul id="results"></ul>
+        </section>
+      </fieldset>
+      <details>
+        <summary>What did ID check?</summary>
+        <p>
+          ID checks each p2panda event signature and compares saved files with
+          the fingerprints in the signed changes. Copies can leave changes out.
+          Check who sent the backup before trusting a file.
+        </p>
+        <p>
+          A change is counted once by its signed ID. Two people saving the same
+          file can create different changes. This comparison does not connect to
+          another device or sync your data.
+        </p>
+        <p>
+          A selection can leave out earlier changes. It includes the files
+          attached to the selected changes. It cannot restore account settings
+          or prove that an entire history is present.
+        </p>
+      </details>
+    </main>
+  </body>
 </html>

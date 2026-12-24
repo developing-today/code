@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
 
 # Maze Race: beat the solver ghost through a seeded perfect maze.
 #
@@ -43,27 +47,6 @@ max_path = 1200
 
 seed_count : U64
 seed_count = 90
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
 
 ## ---- maze ------------------------------------------------------------------------
 
@@ -119,11 +102,11 @@ carve = |difficulty, s|
         s
     } else {
         top = List.last(s.stack) ?? 0
-        fresh = List.keep_if(List.map(indices(4), |dir| neighbour(difficulty, top, dir)), |n| n != missing and !(List.get(s.seen, n) ?? Bool.True))
+        fresh = List.keep_if(List.map(RocList.indices(4), |dir| neighbour(difficulty, top, dir)), |n| n != missing and !(List.get(s.seen, n) ?? Bool.True))
         if List.is_empty(fresh) {
             carve(difficulty, { ..s, stack: List.take_first(s.stack, List.len(s.stack) - 1) })
         } else {
-            pick = sample(s.rng, List.len(fresh))
+            pick = Rng.park_miller_sample(s.rng, List.len(fresh))
             n = List.get(fresh, pick.index) ?? 0
             opened = List.set(List.set(s.clear, wall_between(difficulty, top, n), Bool.True) ?? s.clear, square(difficulty, n), Bool.True) ?? s.clear
             carve(difficulty, { rng: pick.rng, clear: opened, seen: List.set(s.seen, n, Bool.True) ?? s.seen, stack: List.append(s.stack, n) })
@@ -137,7 +120,7 @@ place_keys = |difficulty, p|
     if List.len(p.keys) >= key_count(difficulty) {
         p
     } else {
-        pick = sample(p.rng, cols(difficulty) * rows(difficulty))
+        pick = Rng.park_miller_sample(p.rng, cols(difficulty) * rows(difficulty))
         c = pick.index
         taken = c == 0 or c == door(difficulty) or List.any(p.keys, |k| k == c)
         place_keys(difficulty, { rng: pick.rng, keys: if taken { p.keys } else { List.append(p.keys, c) } })
@@ -159,7 +142,7 @@ spread = |difficulty, clear, s|
     } else {
         grown = List.fold(s.frontier, { dist: s.dist, frontier: [] }, |acc, f| {
             here = List.get(acc.dist, f) ?? 0
-            List.fold(indices(4), acc, |inner, dir| {
+            List.fold(RocList.indices(4), acc, |inner, dir| {
                 n = reach(difficulty, clear, f, dir)
                 if n != missing and (List.get(inner.dist, n) ?? 0) == missing {
                     { dist: List.set(inner.dist, n, here + 1) ?? inner.dist, frontier: List.append(inner.frontier, n) }
@@ -184,7 +167,7 @@ walk = |difficulty, clear, dist, from_cell, acc| {
     if here == 0 or here == missing {
         acc
     } else {
-        ahead = List.keep_if(List.map(indices(4), |dir| reach(difficulty, clear, from_cell, dir)), |n| n != missing and (List.get(dist, n) ?? missing) + 1 == here)
+        ahead = List.keep_if(List.map(RocList.indices(4), |dir| reach(difficulty, clear, from_cell, dir)), |n| n != missing and (List.get(dist, n) ?? missing) + 1 == here)
         n = List.first(ahead) ?? from_cell
         if n == from_cell { acc } else { walk(difficulty, clear, dist, n, List.append(acc, n)) }
     }
@@ -221,7 +204,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ghost_steps : Model -> U64
 ghost_steps = |m| {
@@ -254,7 +237,7 @@ stride = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -296,7 +279,7 @@ glyph = |m, i| {
 board : Model -> Str
 board = |m| {
     w = map_width(m.difficulty)
-    Str.join_with(List.map(indices(map_height(m.difficulty)), |y| Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(map_height(m.difficulty)), |y| Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.
@@ -320,39 +303,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"maze-race\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Maze Race ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"keys\":${keys_found(m).to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "maze-race", title: "Maze Race", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "keys", value: keys_found(m) }, { name: "beats", value: m.beat }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the maze, the keys and both racers.
 snapshot : Model -> Str
-snapshot = |m| "MR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("MR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("MR1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "MR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

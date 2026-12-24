@@ -269,6 +269,39 @@ Inventory := {}.{
         }
     })
 
+    ## Remaining unoccupied bag slots (saturating).
+    remaining_slots : State -> U64
+    remaining_slots = |state| sat_sub(state.max_slots, used_slots(state))
+
+    ## Remaining bag weight capacity (saturating).
+    remaining_weight : State -> U64
+    remaining_weight = |state| sat_sub(state.max_weight, bag_weight(state))
+
+    ## Whether the bag contains zero stacks.
+    is_bag_empty : State -> Bool
+    is_bag_empty = |state| used_slots(state) == 0
+
+    ## Whether the bag has reached or exceeded its slot capacity.
+    is_bag_full : State -> Bool
+    is_bag_full = |state| used_slots(state) >= state.max_slots
+
+    ## Whether at least one unit of item_id exists in either the bag or equipped slots.
+    has_item : State, Str -> Bool
+    has_item = |state, item_id| count_by_id_total(state, item_id) > 0
+
+    ## Whether the given equipment slot currently holds an equipped item.
+    is_slot_occupied : State, Slot -> Bool
+    is_slot_occupied = |state, slot| match get_slot(state.equipment, slot) {
+        Empty => Bool.False
+        Equipped(_) => Bool.True
+    }
+
+    ## Total number of occupied equipment slots.
+    equipped_count : State -> U64
+    equipped_count = |state| List.fold(all_slots, 0, |acc, slot| {
+        if is_slot_occupied(state, slot) { acc + 1 } else { acc }
+    })
+
     ## Verify capacity, weight, stack, durability, and uniqueness invariants.
     invariants_hold : State -> Bool
     invariants_hold = |state| {
@@ -449,4 +482,117 @@ set_at = |items, target, replacement| {
         chosen = if acc.idx == target { replacement } else { item }
         { idx: acc.idx + 1, out: List.append(acc.out, chosen) }
     }).out
+}
+
+expect {
+    inv = Inventory.new(4, 20)
+    Inventory.invariants_hold(inv)
+        and Inventory.is_bag_empty(inv)
+        and !Inventory.is_bag_full(inv)
+        and Inventory.remaining_slots(inv) == 4
+        and Inventory.remaining_weight(inv) == 20
+        and Inventory.equipped_count(inv) == 0
+        and !Inventory.is_slot_occupied(inv, Weapon)
+}
+
+expect {
+    potion : Inventory.ItemDef
+    potion = {
+        id: "potion",
+        name: "Health Potion",
+        weight: 2,
+        max_stack: 3,
+        unique: Bool.False,
+        slot: None,
+        stats: Inventory.zero_stats,
+        max_durability: 0,
+        tags: ["consumable"],
+    }
+    relic : Inventory.ItemDef
+    relic = {
+        id: "relic",
+        name: "Sun Relic",
+        weight: 5,
+        max_stack: 1,
+        unique: Bool.True,
+        slot: None,
+        stats: Inventory.zero_stats,
+        max_durability: 0,
+        tags: ["quest"],
+    }
+    inv0 = Inventory.new(2, 12)
+    step1 = Inventory.add_item(inv0, potion, 2)
+    step2 = match step1 {
+        Ok(s) => Inventory.add_item(s, potion, 2)
+        Err(_) => Err(BagFull)
+    }
+    match step2 {
+        Err(_) => Bool.False
+        Ok(s2) => {
+            dup_relic = match Inventory.add_item(inv0, relic, 1) {
+                Ok(sr) => match Inventory.add_item(sr, relic, 1) {
+                    Err(DuplicateUnique) => Bool.True
+                    _ => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+            overweight = match Inventory.add_item(s2, relic, 1) {
+                Err(OverWeight) => Bool.True
+                _ => Bool.False
+            }
+            Inventory.invariants_hold(s2)
+                and Inventory.used_slots(s2) == 2
+                and Inventory.is_bag_full(s2)
+                and Inventory.remaining_slots(s2) == 0
+                and Inventory.remaining_weight(s2) == 4
+                and Inventory.has_item(s2, "potion")
+                and Inventory.count_by_id(s2, "potion") == 4
+                and dup_relic
+                and overweight
+        }
+    }
+}
+
+expect {
+    sword : Inventory.ItemDef
+    sword = {
+        id: "iron_sword",
+        name: "Iron Sword",
+        weight: 6,
+        max_stack: 1,
+        unique: Bool.False,
+        slot: Equip(Weapon),
+        stats: { attack: 12, defense: 0, magic: 0, speed: -1, max_hp: 0 },
+        max_durability: 10,
+        tags: ["weapon"],
+    }
+    inv0 = Inventory.new(2, 10)
+    res = match Inventory.add_item(inv0, sword, 1) {
+        Ok(s1) => Inventory.equip_from_bag(s1, 0)
+        Err(_) => Err(InvalidIndex)
+    }
+    match res {
+        Err(_) => Bool.False
+        Ok(eq) => {
+            wear_res = Inventory.damage_equipped_durability(eq, Weapon, 10)
+            match wear_res {
+                Err(_) => Bool.False
+                Ok(broken_out) => {
+                    repaired_ok = match Inventory.repair_equipped(broken_out.state, Weapon, 4) {
+                        Ok(rep) => Inventory.total_stats(rep).attack == 12 and Inventory.invariants_hold(rep)
+                        Err(_) => Bool.False
+                    }
+                    Inventory.invariants_hold(eq)
+                        and Inventory.is_bag_empty(eq)
+                        and Inventory.is_slot_occupied(eq, Weapon)
+                        and Inventory.equipped_count(eq) == 1
+                        and Inventory.has_item(eq, "iron_sword")
+                        and Inventory.total_stats(eq).attack == 12
+                        and broken_out.broken
+                        and Inventory.total_stats(broken_out.state).attack == 0
+                        and repaired_ok
+                }
+            }
+        }
+    }
 }

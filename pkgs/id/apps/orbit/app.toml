@@ -3,6 +3,8 @@ id = "orbit"
 name = "Orbit Arcade"
 version = "0.1.0"
 description = "A deterministic lockstep orbit-arcade shooter with idempotent control queuing."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

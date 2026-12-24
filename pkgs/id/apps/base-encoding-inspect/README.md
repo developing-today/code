@@ -15,19 +15,16 @@ The encodings come from the pure Roc package [id-encoding](../../packages/id-enc
 
 The issue's fixture lists `StV1DL6CwTryKyV` as base58 for `hello`; that string is the base58 of `hello world`, and `base58 StV1DL6CwTryKyV` decodes to it.
 
-## Manifest & Adapters (`app.toml`)
+## Platforms and build
 
-- **App ID / Version**: `base-encoding-inspect` (`0.1.0`)
-- **Web Interface**: `mode = "adapter"`, `route = "/base-encoding-inspect"`, `wasm_bundle = "web/base-encoding-inspect-web.wasm"`
-- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+`app.toml` (`id = "base-encoding-inspect"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/base-encoding-inspect`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`), and `wasm_bundle = "web/base-encoding-inspect-web.wasm"`.
 
-The `program/`, `web/`, and `stdio/` adapters wrap `core/App.roc` (`core/main.roc`). From `pkgs/id`, inside `nix develop`:
+From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/base-encoding-inspect/core/main.roc
-bash apps/base-encoding-inspect/program/build.sh
-bash apps/base-encoding-inspect/web/build.sh
-bash apps/base-encoding-inspect/stdio/build.sh
+roc test core/main.roc        # 24 inline expect checks in core/App.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
 ```

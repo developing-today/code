@@ -1,10 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/2 backups", () => {
-  test("full browser workflow on /hosting-console with zero console/page errors", async ({
-    page,
-    request,
-  }) => {
+  test("full browser workflow on /hosting-console with zero console/page errors", async ({ page, request }) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on("console", (msg) => {
@@ -31,9 +28,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-host-persistence").selectOption("autosaved");
     await page.locator("#hc-host-auto-persist").check();
     const [hostResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/lan/host") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/lan/host") && r.request().method() === "POST"),
       page.locator("#hc-host-submit").click(),
     ]);
     expect(hostResp.status()).toBe(201);
@@ -50,9 +45,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-telemetry-rtt").fill("4");
     await page.locator("#hc-telemetry-shape").selectOption("community_hub");
     const [telResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/lan/telemetry") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/lan/telemetry") && r.request().method() === "POST"),
       page.locator("#hc-telemetry-submit").click(),
     ]);
     expect(telResp.status()).toBe(200);
@@ -63,9 +56,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-route-app").fill("chess");
     await page.locator("#hc-route-role").selectOption("player");
     const [routeResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/pool/route") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/pool/route") && r.request().method() === "POST"),
       page.locator("#hc-route-submit").click(),
     ]);
     expect(routeResp.status()).toBe(200);
@@ -74,9 +65,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-load-players").fill("3");
     await page.locator("#hc-load-drain").uncheck();
     const [loadResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/pool/load") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/pool/load") && r.request().method() === "POST"),
       page.locator("#hc-load-submit").click(),
     ]);
     expect(loadResp.status()).toBe(200);
@@ -85,9 +74,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-scale-app").fill("chess");
     await page.locator("#hc-scale-overload").selectOption("warning");
     const [scaleResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/pool/scale") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/pool/scale") && r.request().method() === "POST"),
       page.locator("#hc-scale-submit").click(),
     ]);
     expect(scaleResp.status()).toBe(200);
@@ -97,9 +84,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await page.locator("#hc-custody-payload").fill('{"ok":true}');
     await page.locator("#hc-custody-ack-peer").fill("e2e-peer");
     const [custodyResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/hosting/sync/trigger") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/hosting/sync/trigger") && r.request().method() === "POST"),
       page.locator("#hc-custody-submit").click(),
     ]);
     expect(custodyResp.status()).toBe(200);
@@ -174,9 +159,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     // 7. Create IDBUNDLE/2 backup, stage/download, verify, mutate live state, restore (?no_auto_pin=1), delete.
     await page.locator("#hc-backup-id-input").fill("e2e-bk-1");
     const [createBkResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/backup/create") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/backup/create") && r.request().method() === "POST"),
       page.locator("#hc-backup-create-btn").click(),
     ]);
     expect(createBkResp.status()).toBe(201);
@@ -213,9 +196,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
 
     // Delete backup and confirm removal.
     const [delResp] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().endsWith("/api/backup/e2e-bk-1") && r.request().method() === "DELETE",
-      ),
+      page.waitForResponse((r) => r.url().endsWith("/api/backup/e2e-bk-1") && r.request().method() === "DELETE"),
       bkRow.getByRole("button", { name: "Delete" }).click(),
     ]);
     expect(delResp.status()).toBe(200);

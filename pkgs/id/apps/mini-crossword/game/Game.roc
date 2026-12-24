@@ -3,6 +3,7 @@ import kit.Commands
 import kit.Panel
 import graph.RunGraph
 import sim.SimSnapshot
+import lib.RocList
 
 ## Mini Crossword: fill a five-by-five grid from its across and down clues.
 ##
@@ -225,11 +226,8 @@ block = 35
 
 ## ---- small helpers -----------------------------------------------------------
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 squares : List(U64)
-squares = indices(25)
+squares = RocList.indices(25)
 
 at8 : List(U8), U64 -> U8
 at8 = |items, i| List.get(items, i) ?? 0
@@ -269,7 +267,7 @@ in_line = |start, i, across| if across { i < 25 and i / 5 == start / 5 } else { 
 run_from : List(U8), U64, Bool -> List(U64)
 run_from = |key, start, across| {
     step = step_of(across)
-    List.fold_until(indices(5), [], |acc, k| {
+    List.fold_until(RocList.indices(5), [], |acc, k| {
         i = start + k * step
         if in_line(start, i, across) and open(key, i) { Continue(List.append(acc, i)) } else { Break(acc) }
     })
@@ -307,7 +305,7 @@ entries = |key| {
 }
 
 entry_cells : Entry -> List(U64)
-entry_cells = |e| List.map(indices(e.len), |k| e.start + k * step_of(e.across))
+entry_cells = |e| List.map(RocList.indices(e.len), |k| e.start + k * step_of(e.across))
 
 clue_text : Puzzle, Entry -> Str
 clue_text = |puzzle, e| match List.find_first(puzzle.clues, |c| c.number == e.number and c.across == e.across) {
@@ -412,7 +410,7 @@ letters_of = |word| {
 Write : { cells : List(U8), marks : List(U8), bad : U64 }
 
 write : Model, List(U64), List(U8) -> Write
-write = |m, spots, letters| List.fold(indices(List.len(spots)), { cells: m.cells, marks: m.marks, bad: 99 }, |acc, k| {
+write = |m, spots, letters| List.fold(RocList.indices(List.len(spots)), { cells: m.cells, marks: m.marks, bad: 99 }, |acc, k| {
     pos = List.get(spots, k) ?? 0
     ch = at8(letters, k)
     old = at8(acc.cells, pos)
@@ -649,7 +647,7 @@ cell_text = |m, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |m| {
-    rows = List.map(indices(5), |r| Str.trim("${(r + 1).to_str()} ${Str.join_with(List.map(indices(5), |c| cell_text(m, r * 5 + c)), "")}"))
+    rows = List.map(RocList.indices(5), |r| Str.trim("${(r + 1).to_str()} ${Str.join_with(List.map(RocList.indices(5), |c| cell_text(m, r * 5 + c)), "")}"))
     List.prepend(rows, "  1  2  3  4  5")
 }
 
@@ -733,7 +731,7 @@ records = |m| {
         RocJson.Object([
             { key: "app_id", value: RocJson.String(p.app_id) },
             { key: "title", value: RocJson.String(p.title) },
-            { key: "lines", value: RocJson.Array(List.map(p.lines, |ln| RocJson.String(ln))) },
+            { key: "lines", value: RocJson.from_strings(p.lines) },
             { key: "message", value: RocJson.String(p.message) },
             { key: "ok", value: RocJson.Bool(p.ok) },
             { key: "run_schema", value: RocJson.String("id.run/v1") },
@@ -901,8 +899,8 @@ restore_v2_json = |doc|
         if p < 1 or p > puzzle_count {
             init(0)
         } else {
-            cells_b = Str.to_utf8(string_field(doc, "cells"))
-            marks_b = Str.to_utf8(string_field(doc, "marks"))
+            cells_b = Str.to_utf8(RocJson.get_string_or(doc, "cells", ""))
+            marks_b = Str.to_utf8(RocJson.get_string_or(doc, "marks", ""))
             if List.len(cells_b) != 25 or List.len(marks_b) != 25 {
                 init(0)
             } else {
@@ -913,12 +911,12 @@ restore_v2_json = |doc|
                     cells,
                     marks,
                     cursor: u64_field(doc, "cursor"),
-                    across: bool_field(doc, "across"),
+                    across: RocJson.get_bool_or(doc, "across", Bool.False),
                     checks: u64_field(doc, "checks"),
                     reveals: u64_field(doc, "reveals"),
                     streak: u64_field(doc, "streak"),
                     total_solved: u64_field(doc, "total_solved"),
-                    solved_counted: bool_field(doc, "solved_counted"),
+                    solved_counted: RocJson.get_bool_or(doc, "solved_counted", Bool.False),
                     seed: u64_field(doc, "seed"),
                     message: "Restored puzzle ${p.to_str()} of ${puzzle_count.to_str()}.",
                     ok: Bool.True,
@@ -965,30 +963,9 @@ encode_or_crash = |val|
         Err(_) => crash "mini-crossword attempted to encode an invalid JSON value"
     }
 
-field : RocJson, Str -> RocJson
-field = |val, key|
-    match RocJson.get(val, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |val, key|
-    match RocJson.as_string(field(val, key)) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key|
-    match RocJson.as_bool(field(val, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |val, key|
-    match RocJson.as_number(field(val, key)) {
+    match RocJson.as_number(RocJson.get_or_null(val, key)) {
         Ok(s) => U64.from_str(s) ?? 0
         Err(_) => 0
     }
@@ -1010,7 +987,7 @@ play : Model, List(Str) -> Model
 play = |m, cmds| List.fold(cmds, m, |acc, cmd| update(acc, 1, cmd))
 
 every_puzzle : List(U64)
-every_puzzle = indices(16)
+every_puzzle = RocList.indices(16)
 
 # Every one of all 16 grids numbers ten entries, each with a clue, and solves cleanly.
 expect List.all(every_puzzle, |p| {

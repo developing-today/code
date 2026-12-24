@@ -65,6 +65,26 @@ TradeReview := {}.{
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
+
+    ## Whether a computed offer difference has neither a revision bump nor line changes.
+    is_unchanged : Difference -> Bool
+    is_unchanged = |diff| !diff.revision_changed and List.is_empty(diff.give) and List.is_empty(diff.receive)
+
+    ## Total number of line item differences across both sides of a Difference.
+    change_count : Difference -> U64
+    change_count = |diff| List.len(diff.give) + List.len(diff.receive)
+
+    ## Whether either side of a Difference contains at least one line change.
+    has_side_changes : Difference -> Bool
+    has_side_changes = |diff| !List.is_empty(diff.give) or !List.is_empty(diff.receive)
+
+    ## Whether a Change represents an item newly added to a side.
+    is_added : Change -> Bool
+    is_added = |change| change.previous == 0 and change.current > 0
+
+    ## Whether a Change represents an item completely removed from a side.
+    is_removed : Change -> Bool
+    is_removed = |change| change.previous > 0 and change.current == 0
 }
 
 units_for : List(TradeReview.Line), Str -> U64
@@ -152,4 +172,41 @@ expect {
             !TradeReview.matches(reviewed, bumped)
         _ => Bool.False
     }
+}
+
+expect {
+    offer = {
+        trade_id: "trade-99",
+        revision: 1,
+        give: [{ item: "ore", units: 4 }, { item: "wood", units: 2 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reordered = {
+        ..offer,
+        give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }],
+    }
+    revised = {
+        trade_id: "trade-99",
+        revision: 2,
+        give: [{ item: "ore", units: 5 }, { item: "clay", units: 3 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reviewed = TradeReview.review(offer) ?? crash "valid offer"
+    same_diff = TradeReview.difference(reviewed, reordered) ?? crash "same diff"
+    changed_diff = TradeReview.difference(reviewed, revised) ?? crash "changed diff"
+    added_change = { item: "clay", previous: 0, current: 3 }
+    removed_change = { item: "wood", previous: 2, current: 0 }
+    modified_change = { item: "ore", previous: 4, current: 5 }
+    TradeReview.is_unchanged(same_diff)
+        and TradeReview.change_count(same_diff) == 0
+        and !TradeReview.has_side_changes(same_diff)
+        and !TradeReview.is_unchanged(changed_diff)
+        and TradeReview.change_count(changed_diff) == 3
+        and TradeReview.has_side_changes(changed_diff)
+        and TradeReview.is_added(added_change)
+        and !TradeReview.is_removed(added_change)
+        and TradeReview.is_removed(removed_change)
+        and !TradeReview.is_added(removed_change)
+        and !TradeReview.is_added(modified_change)
+        and !TradeReview.is_removed(modified_change)
 }

@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../roc-toolchain.sh
+# ABI reference: builds `./main.roc` against `../../../roc-web-wasm/platform.roc`
+# (`../../../roc-web-wasm/ABI.md`, 14 `web_*` exports + linear `memory`,
+# `web_abi_version() -> 1`; peer to `../../../roc-world/ABI.md`).
 
 WASM_TOOLS="${WASM_TOOLS:-wasm-tools}"
 WASM_OPT="${WASM_OPT:-wasm-opt}"

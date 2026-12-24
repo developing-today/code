@@ -14,17 +14,22 @@ Commands work the same on every host:
 - `example`, `reset` and `help`.
 
 The snapshot is the list of accepted commands, so a restored session replays to the same snippets, clock and view. The app makes no network requests.
-## Input & Capacity Limits
 
-`core/App.roc` enforces these bounds:
+## Platforms and manifest
 
-- Single-line commands up to `200` UTF-8 bytes (`Commands.read(raw, 200)`)
-- Up to `50` lines per draft (`draft_max = 50`) and `20` live snippets at once (`live_max = 20`)
-- Optional `lang <name>` defaults to `text` and accepts 1–16 characters from letters, digits, `+`, `#`, `.`, or `-`
-- Optional `ttl <minutes>` accepts `1–10080` minutes (`ttl_max = 10080`, 1 week); `wait <minutes>` accepts up to `1000000` minutes (`wait_max = 1000000`)
+Declared in `app.toml` (`id = "pastebin-snippet"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/pastebin-snippet`):
 
-## Manifest & Adapters
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/pastebin-snippet-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 33 inline `expect` checks)
 
-`app.toml` declares app ID `pastebin-snippet` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/pastebin-snippet` (`mode = "adapter"`, `wasm_bundle = "web/pastebin-snippet-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+## Build and test
 
-Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pastebin-snippet/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin-snippet/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin-snippet/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin-snippet/stdio/build.sh
+node pkgs/id/apps/pastebin-snippet/test-web.mjs
+```

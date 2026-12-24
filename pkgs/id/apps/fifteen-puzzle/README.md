@@ -1,6 +1,6 @@
 # Fifteen Puzzle (fifteen-puzzle)
 
-The fifteen puzzle, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26154).
+The fifteen puzzle, for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26154).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 sets the deal: the gap takes a random walk of 120 steps from the solved frame, never stepping straight back, so every deal can be solved. The same seed and moves give the same game on every platform.
 
@@ -30,6 +30,13 @@ The puzzle has no hidden information. Records carry the deal number, the tiles, 
 
 A snapshot holds the seed, the tiles, the move count and the journal. A restore refuses a frame that does not hold each tile and the gap exactly once, or that cannot be solved, and starts deal 1 instead.
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "fifteen-puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/fifteen-puzzle"`, `wasm_bundle = "web/fifteen-puzzle-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 12 inline `expect` tests in `core/App.roc`)
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
@@ -41,4 +48,4 @@ bash apps/fifteen-puzzle/web/build.sh
 bash apps/fifteen-puzzle/stdio/build.sh
 ```
 
-The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+The layout follows the other games here: the game lives in `core/App.roc` (`purity = "pure"`, `permissions = []`), the `program/`, `web/` (`web/fifteen-puzzle-web.wasm`) and `stdio/` adapters each wrap it, and `line_mode = true` (`default_surface = "semantic"`) exposes it across `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.

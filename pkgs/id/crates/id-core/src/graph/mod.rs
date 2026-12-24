@@ -8,8 +8,8 @@
 //! yet is never declared.
 
 pub mod accelerator;
-pub mod append_list;
 pub mod app_kinds;
+pub mod append_list;
 pub mod attribute;
 pub mod blob_migration;
 pub mod blob_object;
@@ -37,13 +37,16 @@ pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
 pub mod moderation_mute_list;
-pub mod navigation;
-pub mod navigation_wire;
 pub mod namespace_binding;
 pub mod namespace_delegation;
+pub mod navigation;
+pub mod navigation_wire;
 pub mod query;
+pub mod query_budget;
 pub mod reach;
 pub mod record;
+pub mod schema_lineage;
+pub mod schema_migration;
 pub mod social;
 pub mod social_envelope;
 pub mod social_paging;

@@ -1,4 +1,5 @@
-import { peerLink, peerMode, publicSeat } from "./peers.mjs";
+// Keep the public protocol imports together across stale browser caches.
+import { peerLink, peerMode, publicSeat } from "./peers.mjs?v=public1";
 import { gameKey } from "../midway.mjs";
 import { parseTickIntervals } from "../runtime.mjs";
 
@@ -180,6 +181,8 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   refresh.onclick = source.onchange = browse;
   publish.onclick = () => { if (!source.value) start("iroh",null,false,true); };
   function advertise(s,code) {
+    // An older worker can only mint private invites. Never send one to the directory.
+    if (!publicSeat(code,id)) return finish(s,"Update the game before hosting publicly.");
     let stopped = false, timer;
     const sendOffer = action => fetch(roomURL(),{method:"POST",mode:"same-origin",credentials:"same-origin",
       redirect:"error",headers:{"content-type":"application/json"},keepalive:true,

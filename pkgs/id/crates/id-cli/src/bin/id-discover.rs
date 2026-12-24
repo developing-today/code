@@ -332,6 +332,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[expect(clippy::unwrap_used)]
     async fn test_public_directory_room_services_requires_room() {
         // Reject a non-room selector before opening an endpoint or DHT reader.
         let transport = Transport {

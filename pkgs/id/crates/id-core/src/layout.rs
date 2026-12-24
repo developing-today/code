@@ -366,7 +366,7 @@ pub enum LayoutNode {
         /// Per-child relative weights.
         weights: Vec<u16>,
         /// Child subtrees.
-        children: Vec<LayoutNode>,
+        children: Vec<Self>,
     },
     /// Weighted 2D grid laid out in row-major order.
     Grid {
@@ -375,14 +375,14 @@ pub enum LayoutNode {
         /// Relative row weights.
         rows: Vec<u16>,
         /// Row-major cell subtrees.
-        cells: Vec<LayoutNode>,
+        cells: Vec<Self>,
     },
     /// Center workspace surrounded by optional docked side panels.
     SidePanel {
         /// Docked side panels around `center`.
         sides: Vec<SideSpec>,
         /// Primary center subtree.
-        center: Box<LayoutNode>,
+        center: Box<Self>,
     },
     /// Tabbed container keeping inactive tabs alive in `collect_slots`.
     Tabs {

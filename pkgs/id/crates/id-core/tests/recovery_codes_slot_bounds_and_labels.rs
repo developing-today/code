@@ -15,6 +15,12 @@ fn recovery_slot_accepts_zero_through_nine_and_rejects_out_of_range() {
         assert_eq!(RecoverySlot::new(slot.index()), Ok(*slot));
         assert_eq!(slot.label(), format!("Code {} of 10", idx + 1));
     }
-    assert_eq!(RecoverySlot::new(10), Err(RecoveryCodeError::SlotOutOfRange(10)));
-    assert_eq!(RecoverySlot::new(255), Err(RecoveryCodeError::SlotOutOfRange(255)));
+    assert_eq!(
+        RecoverySlot::new(10),
+        Err(RecoveryCodeError::SlotOutOfRange(10))
+    );
+    assert_eq!(
+        RecoverySlot::new(255),
+        Err(RecoveryCodeError::SlotOutOfRange(255))
+    );
 }

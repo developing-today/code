@@ -1,35 +1,48 @@
 # Lantern Boxes
 
-Connect nine festival posts to light four lanterns. **A** goes first. Each player claims one open edge per turn. Whoever completes a square earns its lantern, even if the rival strung all three other sides.
+Connect festival posts to light lanterns. **A** goes first. Each player claims one open edge per turn. Whoever completes a square earns its lantern, even if the rival strung all three other sides. Completing one or two boxes grants a bonus turn.
+
+## Board Presets
+
+- `3x3` (default): 3x3 posts, 2x2 lanterns, 12 edges
+- `4x4`: 4x4 posts, 3x3 lanterns, 24 edges
+- `5x5`: 5x5 posts, 4x4 lanterns, 40 edges
 
 ## Controls
 
-- `a` and `d` cycle backward and forward through the open edges. The cursor wraps in reading order and skips claimed edges.
-- `x` adds the selected string. In text mode, plus signs mark the posts, brackets mark the cursor, and letters inside the boxes show who owns the lanterns.
-- `reset` starts again. All seeds have the same starting layout.
-- Events with `pid == 0` are ignored, and once all twelve strings are placed only `reset` changes state.
+- `a`/`d` (or `left`/`right`): cycle backward/forward through open edges
+- `w`/`s` (or `up`/`down`): jump up/down between bands
+- `x` (or `enter`/`place`): claim the selected `[.]` edge (or use `e00`..`e39` directly)
+- `hint` / `h`: highlight and explain the strongest move (chain-aware analysis)
+- `undo` / `u`: undo the last move (in vs-Bot mode, rewinds the bot's reply turn back to **A**)
+- `pvp` / `vsai` / `mode`: toggle 2-player shared controls vs Lantern Bot (**B**)
+- `easy` / `normal` / `hard` / `diff`: select AI difficulty (greedy, safe-move, or chain-aware with double-cross)
+- `ai` / `bot`: ask the bot to play the next move immediately
+- `help` / `?`: toggle extended command line
+- `reset` / `new`: restart with the current board preset, mode, and difficulty
 
-Completing one or two boxes gives the same player another turn. After all twelve strings are up, the higher lantern count wins; two apiece is a draw. Both players share the controls without seat reservations or a clock.
+In text mode, `+` marks posts, `[.]` marks the cursor, `(?)` marks a hint, `!` marks a hot 3-sided box, and `A`/`B` mark claimed strings and lanterns.
 
-At seed 0 play `xxxdxxxxxxxxx` one letter at a time. Leave the upper middle vertical string for last. **B** takes the two lower lanterns, then closes both upper squares at once to win 4 to 0.
+## Saves & Verification
 
-## Platform contract, state, and records
+- Default `3x3` PvP games emit compact Version 1 (`L1`) saves (cursor + edge order).
+- Extended presets, AI mode, difficulty, help flag, and active hints emit canonical Version 2 (`L2`) saves with strict replay validation and fallback to `init(0)` on malformed input.
+- At seed 0, playing `xxxdxxxxxxxxx` one letter at a time leaves the upper middle vertical string for last so **B** sweeps all four lanterns (`4-0`).
 
-`app.toml` registers `lantern-boxes` on `/lantern-boxes` (`mode = "adapter"`) for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/lantern-boxes-web.wasm"`), and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+## Platforms and build
 
-`snapshot` encodes version 1 saves as `L1<cursor><moves...>` (4 to 28 ASCII characters: two-digit zero-padded cursor `00`–`11` followed by up to twelve two-digit claimed edge indices in play order). `restore` replays the move sequence, checks cursor bounds and validity, requires exact round-trip equality with `snapshot`, and falls back to `init(0)` otherwise.
+Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`):
 
-`records` emits JSON with `turns`, `a_score`, `b_score`, and `app_result` (`app_id: "lantern-boxes"`, `result_kind: "match"`, `players: ["A", "B"]`, `outcome: "in_progress" | "A" | "B" | "draw"`, `summary`).
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web route**: `/lantern-boxes` (WASM bundle `web/lantern-boxes-web.wasm`)
+- **Surface**: `text` (`line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`
 
-## Build and test
-
-From the repository root (remote CI is the supported verification path):
+Build and test commands:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/lantern-boxes/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/stdio/build.sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
 ```
-
-`game/Game.roc` includes 11 inline `expect` tests; the three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.

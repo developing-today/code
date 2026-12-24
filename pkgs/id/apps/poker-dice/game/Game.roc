@@ -1,5 +1,9 @@
 # Eight rounds for each of four seats. Five dice, the first roll and up
 # to two re-rolls holding any dice, then the hand stands as a poker hand.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -30,40 +34,16 @@ rounds = 8
 last_turn : U64
 last_turn = rounds * 4 - 1
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# face is equally likely. Held dice never consume a draw.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 faces : List(U64)
@@ -80,7 +60,7 @@ init = |seed| {
 }
 
 bit : U64 -> U64
-bit = |i| at([1, 2, 4, 8, 16], i)
+bit = |i| (List.get([1, 2, 4, 8, 16], i) ?? 0)
 
 marked : U64, U64 -> Bool
 marked = |mask, i| (mask / bit(i)) % 2 == 1
@@ -101,7 +81,7 @@ category = |dice| {
     top = high(freq)
     pairs = List.len(List.keep_if(freq, |n| n == 2))
     distinct = List.len(List.keep_if(freq, |n| n > 0))
-    straight = distinct == 5 and (at(freq, 0) == 0 or at(freq, 5) == 0)
+    straight = distinct == 5 and ((List.get(freq, 0) ?? 0) == 0 or (List.get(freq, 5) ?? 0) == 0)
     if List.len(dice) != 5 { 0 }
     else if top == 5 { 7 }
     else if top == 4 { 6 }
@@ -120,15 +100,17 @@ hand_name = |c| match List.get(["Bust", "One Pair", "Two Pair", "Three of a Kind
 }
 
 points : U64 -> U64
-points = |c| at([0, 2, 4, 6, 8, 10, 14, 20], c)
+points = |c| (List.get([0, 2, 4, 6, 8, 10, 14, 20], c) ?? 0)
 
+# Each unheld die is one Park-Miller draw, so every face is equally likely.
+# Held dice never consume a draw.
 roll : Model, U64 -> Model
 roll = |m, mask| {
     initial = { rng: m.rng, dice: [] }
     drawn = List.fold(slots, initial, |prev, i| {
-        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, at(m.dice, i)) } }
+        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, (List.get(m.dice, i) ?? 0)) } }
         else {
-            sample_die = sample(prev.rng, 6)
+            sample_die = Rng.park_miller_sample(prev.rng, 6)
             { rng: sample_die.rng, dice: List.append(prev.dice, sample_die.index + 1) }
         }
     })
@@ -144,7 +126,7 @@ stand = |m| {
     hand = category(m.dice)
     gain = points(hand)
     seat = m.seat - 1
-    scores = put(m.scores, seat, at(m.scores, seat) + gain)
+    scores = put(m.scores, seat, (List.get(m.scores, seat) ?? 0) + gain)
     finished = m.turn == last_turn
     notice = "P${m.seat.to_str()}  ${hand_name(hand)} +${gain.to_str()}"
     {
@@ -175,7 +157,7 @@ straight_draw = |dice| {
     upper = List.len(List.keep_if([2, 3, 4, 5, 6], |f| count(dice, f) > 0))
     skip = if low >= upper { 6 } else { 1 }
     held = List.fold(slots, { mask: 0, seen: [] }, |acc, i| {
-        die = at(dice, i)
+        die = (List.get(dice, i) ?? 0)
         if die == skip or List.any(acc.seen, |s| s == die) { acc }
         else { { mask: acc.mask + bit(i), seen: List.append(acc.seen, die) } }
     })
@@ -193,11 +175,11 @@ plan = |m| {
     if m.difficulty == 3 and top < 3 and category(m.dice) < 2 and draw != 0 { draw }
     else {
         held = List.fold(slots, { mask: 0, any: Bool.False }, |acc, i| {
-            if count(m.dice, at(m.dice, i)) >= 2 { { mask: acc.mask + bit(i), any: Bool.True } } else { acc }
+            if count(m.dice, (List.get(m.dice, i) ?? 0)) >= 2 { { mask: acc.mask + bit(i), any: Bool.True } } else { acc }
         })
         if held.any { held.mask }
         else {
-            first = List.fold(slots, 5, |found, i| if found == 5 and at(m.dice, i) == best { i } else { found })
+            first = List.fold(slots, 5, |found, i| if found == 5 and (List.get(m.dice, i) ?? 0) == best { i } else { found })
             bit(first)
         }
     }
@@ -233,8 +215,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -243,7 +225,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -288,12 +270,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Poker Dice ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"poker-dice\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    totals = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    totals = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${totals},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"turns\":${m.turn.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # The tape keeps only rolls and stands. Restore replays it from the seed,
 # so every die and score is recomputed, then demands an exact round trip.
@@ -353,8 +335,8 @@ expect {
     first = play(init(11), "x")
     held = play(init(11), "xzddzx")
     List.len(first.dice) == 5 and List.all(first.dice, |d| d >= 1 and d <= 6) and
-        held.rolls == 2 and held.mask == 5 and at(held.dice, 0) == at(first.dice, 0) and
-        at(held.dice, 2) == at(first.dice, 2) and Str.contains(view(play(init(11), "xzddz")), "Holds  H . H . .")
+        held.rolls == 2 and held.mask == 5 and (List.get(held.dice, 0) ?? 0) == (List.get(first.dice, 0) ?? 0) and
+        (List.get(held.dice, 2) ?? 0) == (List.get(first.dice, 2) ?? 0) and Str.contains(view(play(init(11), "xzddz")), "Holds  H . H . .")
 }
 expect {
     third = play(init(11), "xxx")

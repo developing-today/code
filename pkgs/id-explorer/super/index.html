@@ -53,6 +53,12 @@
     <link rel="modulepreload" href="../player/club/identity.mjs" />
     <link rel="modulepreload" href="./sdk.mjs" />
     <link rel="modulepreload" href="./scores.mjs" />
+    <link rel="modulepreload" href="./arcade-games.mjs" />
+    <link rel="modulepreload" href="./cabinet-registry.mjs" />
+    <link rel="modulepreload" href="./cards.mjs" />
+    <link rel="modulepreload" href="./theme-dag.mjs" />
+    <link rel="modulepreload" href="./music-jukebox.mjs" />
+    <link rel="modulepreload" href="./graph-sync.mjs" />
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
@@ -70,6 +76,15 @@
         </div>
       </div>
       <button id="recover" hidden>Go back online</button>
+      <button
+        id="profile"
+        type="button"
+        aria-label="Profile and linked accounts"
+        hidden
+      >
+        <span class="profile-avatar" aria-hidden="true"></span>
+        <span class="profile-name"></span>
+      </button>
       <button id="talk" aria-label="Chat">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />

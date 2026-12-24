@@ -3,6 +3,8 @@ id = "marble-roll"
 name = "Marble Roll"
 version = "0.1.0"
 description = "Tilt a marble down a seeded heightfield course to the goal against a par time. Rims hold it on the track, open edges drop it back to the last checkpoint, and a moving platform carries it over a gap. Fixed-point physics on a fixed beat."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

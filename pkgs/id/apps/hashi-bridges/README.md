@@ -71,3 +71,12 @@ five seeds, sets the hidden network to win, checks that 60 more seeded
 networks match their numbers, form one piece and solve, deals new puzzles and
 tries illegal input, comparing the browser build with an independent
 JavaScript port after every command.
+
+## Manifest metadata
+
+Declared in `app.toml` (`id = "hashi-bridges"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/hashi-bridges"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hashi-bridges-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
+- **Tests:** 16 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)

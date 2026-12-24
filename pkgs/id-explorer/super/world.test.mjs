@@ -37,7 +37,8 @@ test('floor oracle • cannot cross walls, service door remains walkable, closin
   assert.ok(cross(1310))
   room.arcade=true
   assert.equal(cross(1310),null)
-  assert.ok(blocked({x:2700,y:480}))
+  assert.ok(blocked({x:470,y:480}))
+  assert.ok(!blocked({x:2700,y:480}))
   assert.ok(!blocked({x:0,y:225}))
 })
 
@@ -55,6 +56,15 @@ test('compare-and-swap and shutter oracle • every occupant protects a room, on
   assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
   assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
   assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+  // Ball fixture oracle (#30256 M3-NEG-13): the mask carries eleven
+  // barrier bits, so 1024 (breakroom) and 2047 are valid shapes and
+  // only 2048+ is an invalid fixture; out-of-bounds coordinates,
+  // z-height, velocity and stale timestamps are invalid too.
+  const ball={x:1450,y:1830,z:0,vx:620,vy:0,vz:54,t:Date.now(),mask:0}
+  assert.equal(allowedEdit('ball0',{...ball,mask:1024},0,0,p),'')
+  assert.equal(allowedEdit('ball0',{...ball,mask:2047},0,0,p),'')
+  for(const bad of [{mask:2048},{x:-9999},{z:221},{vx:801},{t:ball.t-130000}])
+    assert.equal(allowedEdit('ball0',{...ball,...bad},0,0,p),'Invalid fixture',JSON.stringify(bad))
 })
 
 test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
@@ -1817,3 +1827,139 @@ test('chunked commit rollback & duplicate coalescing oracle (#27692) • mid-chu
 })
 
 
+
+test('#27665 fixture status oracle • an old live snapshot stays stale until reconnected',async t=>{
+  const {browser,sockets,sync}=await browserRoom(t)
+  const state={
+    fridge:{rev:1,value:{open:false},syncState:'live'},
+    cards:{rev:1,value:{index:3},syncState:'stale'},
+    chess:{rev:1,value:{},syncState:'offline-authored*'},
+    rack:{rev:1,value:{}}
+  }
+  await sockets[0].join({state})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.syncState('cards'),'stale')
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.deepEqual(sync.fixtureStates(),{fridge:'stale',cards:'stale',chess:'offline-authored*',rack:'stale'})
+  assert.equal(sync.read('fridge').open,false)
+  sync.write('cards',{index:4})
+  assert.equal(sync.syncState('cards'),'offline-authored*')
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  assert.equal(sync.syncState('fridge'),'stale')
+  await sockets[1].join({state:{fridge:{rev:2,value:{open:true},syncState:'live'}}})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.read('fridge').open,true)
+})
+
+test('offline walk oracle: 450 samples reconnect in order, no correction or early writes',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  await sockets[0].join()
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  for(let i=0;i<450;i++){
+    player.x+=i%20<10?1:-1
+    sync.pose()
+  }
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const ws=sockets[1]
+  await ws.join()
+  let n=0
+  for(const count of [128,128,128,66]){
+    assert.equal(sync.online(),false)
+    const batch=ws.sent.at(-1)
+    assert.equal(batch.points.length,count)
+    assert.equal(batch.points[0].n,n+1)
+    assert.ok(JSON.stringify(batch).length<=24576)
+    n+=count
+    assert.equal(batch.more,n<450)
+    ws.receive({type:'ack',...batch.points.at(-1)})
+  }
+  assert.equal(events.corrected,undefined)
+  assert.equal(sync.online(),true)
+  assert.equal(player.x,spawn.x+10)
+})
+
+test('replay budget oracle: remaining distance carries across batches but cannot be spent twice',()=>{
+  let start={...spawn,n:0},credit=45000
+  for(let i=0;i<3;i++){
+    const points=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:i*128+j+1,ms:150}))
+    start=validateTrace(start,points,credit,()=>false,true)
+    credit=start.credit
+    assert.equal(credit,45000-12800*(i+1))
+  }
+  const next=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:385+j,ms:150}))
+  assert.equal(validateTrace(start,next,credit),null)
+  assert.equal(validateTrace(start,next.slice(0,1),credit).credit,500)
+  assert.equal(validateTrace(start,next.slice(0,1),credit,()=>true,true),null)
+})
+
+test('Peer pose oracle • a stationary drink change, fall and recovery reach a second player in order',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const room=[]
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>room})
+  const visitor=user=>{
+    let data={user,tokens:35,at:Date.now()}
+    const socket={readyState:1,packets:[],send:line=>socket.packets.push(JSON.parse(line)),
+      serializeAttachment:a=>data=structuredClone(a),deserializeAttachment:()=>structuredClone(data),
+      close:code=>assert.fail('Unexpected room closure '+code)}
+    room.push(socket)
+    return socket
+  }
+  const {sockets,player,sync}=await browserRoom(t)
+  const client=sockets[0]
+  await client.join()
+  const hello=client.sent[0],sender=visitor(hello.expected),observer=visitor('u-'+'1'.repeat(32))
+  const post=(socket,msg)=>world.webSocketMessage(socket,JSON.stringify(msg))
+  await post(sender,hello)
+  await post(observer,{type:'hi',key:'c'.repeat(36),batch:1,syncState:1})
+  assert.equal(observer.packets[0].people[0].drunk,0)
+  for(const [degree,expected,emote] of [[.32,.3,''],[.87,.9,''],[.87,.9,'fall'],[0,0,'']]){
+    player.drunk=degree
+    player.emote=emote
+    const before=client.sent.length
+    sync.pose()
+    sync.pose()
+    assert.equal(client.sent.length,before+1,'only one packet per stationary change')
+    const msg=client.sent.at(-1)
+    assert.deepEqual(msg.points,[])
+    assert.equal(msg.drunk,expected)
+    await post(sender,msg)
+    const packet=observer.packets.at(-1)
+    assert.equal(packet.type,'poses')
+    const peer=packet.players.find(p=>p.id===hello.expected)
+    assert.equal(peer.syncState,'live')
+    assert.equal(peer.drunk,expected)
+    assert.equal(peer.emote,emote)
+  }
+})
+
+test('Sparse receipt oracle • acknowledge only committed and checkpointed poses before peer delivery',()=>{
+  for(const fail of ['', 'record', 'anchor', 'commit', 'checkpoint', 'receipt']){
+    const events=[],packets=[]
+    const mark=stage=>{
+      events.push(stage)
+      if(stage===fail)throw Error('simulated '+stage)
+    }
+    const world=Object.create(SuperWorld.prototype)
+    world.ctx={storage:{transactionSync:fn=>{fn();mark('commit')}}}
+    world.sql={exec:()=>mark('anchor')}
+    world.record=()=>mark('record')
+    world.queuePose=()=>mark('peers')
+    const ws={serializeAttachment:()=>mark('checkpoint'),send:raw=>{mark('receipt');packets.push(JSON.parse(raw))}}
+    const save=()=>world.save(ws,{player:{id:'player',x:15,y:38},n:7,time:500},'pose',{points:[]})
+    if(fail&&fail!=='receipt'){
+      assert.throws(save,/simulated/)
+      assert.ok(!events.includes('receipt')&&!events.includes('peers'))
+    }else{
+      save()
+      assert.deepEqual(events,['record','anchor','commit','checkpoint','receipt','peers'])
+      assert.deepEqual(packets,fail?[]:[{type:'ack',x:15,y:38,n:7}])
+    }
+  }
+})

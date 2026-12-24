@@ -47,11 +47,9 @@ negotiated — alternate, primary (cursor moves, erase/rewrite), or
 the low-write text mode from the #14861 harness slices. The game
 never changes when the mode does.
 
-Records are published as JSON with keys `choices` (legal tap-choice
-square indices), `check` (boolean), `white`, `black`, `phase`, `plies`,
-`turn`, `board` (64-character piece string), `white_player`,
-`black_player`, and `app_result` (`{app_id: "chess", result_kind: "match",
-players, outcome, summary}`), so `id world records` and
+Records are published as JSON: `{"white": 16, "black": 15,
+"phase": "playing", "plies": 7, "turn": "black", "white_player": "ann",
+"black_player": "AI"}`, so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object —
 board, castling rights, and en-passant target included — and
@@ -115,15 +113,12 @@ and the Actions/Blacksmith/laptop game remain outstanding under #15112.
 
 ## Build and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
-"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
-(`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
-`permissions = ["players"]`). Unit tests live in `game/Game.roc`:
-
 ```sh
+# Run the 77 inline `expect` tests in game/Game.roc
 roc test game/main.roc
-(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
-(cd stdio && ROC=/path/to/roc ZIG=zig ./build.sh)
+
+cd program
+ROC=/path/to/roc ZIG=zig ./build.sh
 ```
 
 ## Run
@@ -152,15 +147,27 @@ id world join --invitation '<paste the invitation text>' --receipt ./join-receip
 The create-only receipt records the world, publisher, signed release and join
 command. It omits the bearer invitation and uses mode `0600` on Unix.
 
-## Standalone browser WASM (`roc-web-wasm`)
+## Platforms, stdio, and browser WASM (`app.toml`)
+
+`app.toml` declares `id = "chess"` (`version = "0.1.0"`), `[interfaces.web]`
+with `mode = "adapter"` and `route = "/chess"`, and all 8 supported platforms
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "screen"`,
+`line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
+and `permissions = ["players"]`.
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
+shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+`stdio/main.roc` (`roc-stdio` standalone CLI via `stdio/build.sh`), and
 `web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
 
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or stage just chess (or omit args to build all packaged web apps):
+# Or build and stage chess via the multi-app browser builder (omit `chess` to build all apps):
 bash ../../examples/roc-web-wasm/build-apps.sh chess
+
+# Standalone stdio binary:
+cd ../stdio
+ROC=/path/to/roc ZIG=zig ./build.sh
 ```

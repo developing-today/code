@@ -224,3 +224,14 @@
 .bh-panel .bh-foot button {
   flex: 1 1 118px;
 }
+@media (max-width: 540px) {
+  .bh-panel {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bh-panel button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}

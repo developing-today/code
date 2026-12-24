@@ -21,3 +21,23 @@ Multi-platform Roc deterministic daily quote app (`roc-world`, `roc-web-wasm`, `
 - `reset_corpus`
 - `oversize`
 - `quit`
+
+## Manifest contract (`app.toml`)
+
+- **ID / Version**: `qotd` (`0.1.0`) — _Quote of the Day_
+- **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
+- **Web interface**: `mode = "adapter"`, `route = "/qotd"`, `wasm_bundle = "web/qotd-web.wasm"`
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & mode**: `default_surface = "semantic"`, `line_mode = true`
+- **Purity & permissions**: `purity = "pure"`, `permissions = []` (`core/App.roc` `wants` returns `"{}"`)
+
+## Build and test
+
+From `pkgs/id/apps/qotd` inside `nix develop ./pkgs/id`:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

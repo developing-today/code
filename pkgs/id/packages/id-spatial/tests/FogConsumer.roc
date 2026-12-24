@@ -638,3 +638,25 @@ expect {
         })
     }
 }
+
+## A regional redraw is a canonical change, not an idempotent set operation.
+expect {
+    viewport : Fog.Region
+    viewport = { x: 1, y: 0, width: 1, height: 1 }
+    match Fog.empty(bounds) {
+        Err(_) => Bool.False
+        Ok(base) => {
+            patch = [{ cell: cell(1, 0), tile: Fog.Tile.Visible }]
+            match Fog.apply_changes_region(base, patch, viewport, 1) {
+                Err(_) => Bool.False
+                Ok(changed) => match (
+                    Fog.apply_changes_region(changed, patch, viewport, 1),
+                    Fog.apply_changes_region(changed, [], viewport, 0)) {
+                    (Err(Fog.ApplyRegionFailure.Apply(Fog.ApplyFailure.Unchanged)), Ok(unchanged)) =>
+                        tiles(unchanged) == [0, 2, 0, 0, 0, 0]
+                    _ => Bool.False
+                }
+            }
+        }
+    }
+}

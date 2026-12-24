@@ -1,5 +1,5 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
-import { discussionURL } from "../community/discussion.mjs";
+import { conversationURL, discussionURL } from "../community/discussion.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
@@ -185,8 +185,6 @@ function inspect(obj, links, properties) {
   if (publicEnabled() && published.has(selected)) {
     const discuss = el("a","Discuss this object ↗");
     discuss.href = discussionURL(selected);
-    discuss.target = "_blank";
-    discuss.rel = "noopener noreferrer";
     ids.append(discuss);
   }
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));
@@ -388,8 +386,6 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
     const request=++epoch;
     const action=el("a","App account");
     action.href="/try/store/?account=1";
-    action.target="_blank";
-    action.rel="noopener noreferrer";
     statusBar.replaceChildren(el("span","Checking sign-in…"),action);
     try {
       const res=await fetch("/try/player/profile",{cache:"no-store",referrerPolicy:"no-referrer"});
@@ -402,7 +398,8 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
       } else if (/^u-[a-f0-9]{64}$/.test(id)) {
         const {personBadge}=await import("../community/people.mjs");
         if (request!==epoch) return;
-        action.textContent="Account";
+        action.href="/try/community/";
+        action.textContent="Profile & links";
         statusBar.replaceChildren(el("span","Signed in"),personBadge(id,id),action);
       } else throw Error();
     } catch {
@@ -493,7 +490,7 @@ if (publicEnabled()) {
               commit(delta, null, "Public collection verified and merged.");
             });
           } else if (hit.room) {
-            window.open(discussionURL(hit.room, hit.id, hit.room === "forum"), "_blank", "noopener,noreferrer");
+            location.assign(conversationURL(hit.room, hit.id, hit.room === "forum"));
           }
         };
         card.append(btn);

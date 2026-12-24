@@ -79,7 +79,26 @@ final class UpdateArchive {
         return file != null && expectedSize > 0 && file.isFile() && file.length() == expectedSize;
     }
 
+    static boolean isValidApkFilename(String name) {
+        return name != null && name.length() > 4 && name.endsWith(".apk")
+                && !name.contains("/") && !name.contains("\\");
+    }
+
+    static int pruneDirectory(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        int deleted = 0;
+        for (File file : files) {
+            if (file.isFile() && isValidApkFilename(file.getName()) && file.delete()) {
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
     static void moveIntoPlace(Path source, Path target) throws IOException {
+        if (source == null || target == null) throw new IOException("Missing update path");
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException fallback) {
