@@ -2041,6 +2041,25 @@
     "tags": ["cli", "sandbox", "semantic-ui", "simulation", "wasm", "world"],
     "title": "Diff & Patch Hunk Viewer"
   },
+  "dice-notation-lab": {
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": ["dice", "calculator"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "dice-notation-lab",
+    "mechanics": ["dice-notation", "exact-probability", "seeded-rolls"],
+    "playStyle": "tool",
+    "players": "1",
+    "primaryGenre": "dice",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/dice-notation-lab.png",
+    "tags": ["calculator", "cli", "dice", "semantic-ui", "tool", "utility", "wasm", "world"],
+    "title": "Dice Notation & Probability Lab"
+  },
   "diplomacy-at-dawn": {
     "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
     "category": "game",
