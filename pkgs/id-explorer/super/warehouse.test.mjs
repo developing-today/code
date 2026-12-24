@@ -567,3 +567,24 @@ test('Warehouse discovery oracle • each advertised cabinet exists and district
     }
   }
 })
+
+test('numbered outlets agree with the host across the lattice, including boundary rows',t=>{
+  const {floor}=station(t)
+  for(const [x,y] of [[0,0],[1,0],[4,4],[6,5],[MAX-1,MAX-1]]){
+    const stops=floor.objects(x*W,-y*H).filter(o=>o.kind==='iris')
+    assert.equal(stops.length,y?5:4)
+    for(const o of stops){
+      const out=destination(local,{source:local,target:o.station})
+      assert.ok(out&&Math.hypot(o.x-out.x,o.y-out.y)===0)
+      const home=destination(out,{source:o.station,target:local,returning:true})
+      assert.ok(home&&home.x===0&&home.y===0)
+      if(o.station.port){
+        assert.equal(destination(local,{source:local,target:o.station,returning:true}),null)
+        assert.deepEqual(readStop(...o.label.split(', ')),o.station)
+      }
+    }
+  }
+  for(const port of [0,4,5,'2',-1,2.3,null]){
+    assert.equal(destination(local,{source:local,target:{x:0,y:0,port}}),null)
+  }
+})

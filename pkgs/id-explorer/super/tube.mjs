@@ -35,7 +35,7 @@ export function stationPoint(p,walk=false){
   const v=outlet(p)
   if(p.port!==undefined&&(!v||walk))return null
   if(walk&&!entry(p))return null
-  return {x:p.x*W+(v?v.dx:!walk&&entry(p)?-ENTRY_IRIS_OFFSET:0),y:-p.y*H+(v?.dy||0)}
+  return {x:p.x*W+(v?v.dx:!walk&&entry(p)?-ENTRY_IRIS_OFFSET:0),y:v?.dy?-p.y*H+v.dy:-p.y*H}
 }
 export function nearestOutlet(p,point){
   let best={x:p.x,y:p.y}, d=dist(stationPoint(best),point)
@@ -753,7 +753,7 @@ export function warehouse(api) {
   let count=catalogue.length, taps=0, last=0, trip=null, time=0
   const get=p=>{
     if(count!==catalogue.length){tiles.clear(); count=catalogue.length}
-    const k=p.x+","+p.y
+    const k=p.x+','+p.y
     if(!tiles.has(k)){
       p={x:p.x,y:p.y}
       if(tiles.size>=48) tiles.delete(tiles.keys().next().value)
@@ -895,7 +895,7 @@ export function warehouse(api) {
     <section class="freight">
     <div role="status" aria-live="polite"></div>
     ${full?'<canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>':''}
-    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
+    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>,<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
     ${full?'<div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>':''}
@@ -932,6 +932,8 @@ export function warehouse(api) {
       const [x,y]=fields(p)
       X.value=x
       Y.value=y
+      X.scrollLeft=X.scrollWidth||0
+      Y.scrollLeft=Y.scrollWidth||0
       status.textContent=text
       mark.textContent=prefs.marks[key(p)]?'★':'☆'
       ask.hidden=true
@@ -986,7 +988,8 @@ export function warehouse(api) {
           for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
         }
         lettering(c,api.contacts?.label(person,true)??person.name,u,v-34,19,'#cbffcd',140)
-        hits.push({u,v,p:cell(person.x,person.y),title:api.contacts?.label(person)??person.name})
+        const at=cell(person.x,person.y)
+        if(address(at.x,at.y))hits.push({u,v,p:nearestOutlet(at,person),title:api.contacts?.label(person)??person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
     }
@@ -1064,11 +1067,12 @@ export function warehouse(api) {
         for(const u of remote()) {
           const here=cell(u.x,u.y)
           const visitor=api.contacts?.label(u)??u.name
-          row(here,'● '+visitor)
+          if(!address(here.x,here.y))continue
+          row(nearestOutlet(here,u),'● '+visitor)
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id,machine.game)
+          if(machine)row(nearestOutlet(here,machine),'▣ '+machine.label+' · '+visitor,id,machine.game)
         }
         const seenIds = new Set()
         for(let i=0;i<catalogue.length&&n<=pages;i++){

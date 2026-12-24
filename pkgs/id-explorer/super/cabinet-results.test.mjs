@@ -67,4 +67,3 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
   assert.equal(offline.online,false)
   assert.deepEqual(offline.scores,[])
 })
-

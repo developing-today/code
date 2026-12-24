@@ -764,4 +764,3 @@ test('numbered disc oracle: disc-to-disc journeys stop upright at the known entr
   m.advance(320)
   assert.deepEqual(m.player,stationPoint(p))
 })
-
