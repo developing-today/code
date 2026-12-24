@@ -54,14 +54,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Use the same area units for the surface and each can. Use 0 for no extra paint. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use the same area units for the surface and each can. Use 0 for no extra paint. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     area : U64,

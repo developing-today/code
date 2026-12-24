@@ -370,3 +370,20 @@ expect {
         and ran.total == 3 and calc_run(m, "example").message == "example"
         and calc_run(m, "reset").total == 0
 }
+
+Rows : { ok : Bool, message : Str, extra_lines : List(Str) }
+
+rows_init : U64 -> Rows
+rows_init = |_seed| { ok: Bool.True, message: "", extra_lines: [] }
+
+rows_apply : Rows, List(Str) -> Rows
+rows_apply = |m, words| { ..m, extra_lines: words }
+
+## dispatch_rows also clears the rows on the shared answers.
+expect {
+    m = { ok: Bool.True, message: "", extra_lines: ["old"] }
+    steps = { reset: rows_init, example: |x| x, apply: rows_apply }
+    help = Commands.dispatch_rows(m, "help", 40, "How to.", steps)
+    ran = Commands.dispatch_rows(m, "a b", 40, "How to.", steps)
+    help.extra_lines == [] and help.message == "How to." and ran.extra_lines == ["a", "b"]
+}

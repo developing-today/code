@@ -37,6 +37,8 @@ Most one-calculation apps answer those cases the same way, so
 is their whole `update`: it reports `TooLong` and `Multiline` on the model's
 `ok` and `message`, shows `help_message` for `Help`, and calls `reset(0)`,
 `example(model)` or `apply(model, words)` for the rest.
+`Commands.dispatch_rows` does the same for apps that list results in
+`extra_lines`, and clears them on those answers.
 
 The original `Commands.parse` remains available for hosts that already enforce
 a single line. It delivers help as ordinary words and removes line breaks

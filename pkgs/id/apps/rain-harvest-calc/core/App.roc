@@ -62,14 +62,7 @@ signed1 : U64, U64 -> Str
 signed1 = |a, b| if a >= b { "+${decimal1(a - b)}" } else { "-${decimal1(b - a)}" }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Use yield, size or flush. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 200, "Use yield, size or flush. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),
