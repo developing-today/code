@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MJ priority/high tranche 22 guards (#1187 #30083 #6581 #24838)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_openchamber_dispatch_admission_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_clippy_campaign_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_turso_wave_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_app_role_guard.py' -v
+          python3 scripts/openchamber_dispatch_admission_guard.py
+          python3 scripts/clippy_campaign_guard.py
+          python3 scripts/supabase_turso_wave_guard.py
+          python3 scripts/rls_app_role_guard.py
+          echo LANE-MJ-VERIFY-PASS
       - name: lane-MK effort/s tranche 21 guards (#12313 #6286 #22125 #19822)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_ruleset_protection_evidence_guard.py' -v
