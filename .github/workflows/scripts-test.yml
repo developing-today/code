@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PL kind/feature tranche 51 guards (#22587 #18693 #12819 #10355)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_archived_app_offline_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secrets_one_store_put_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_native_shell_ga_release_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_file_transfer_verb_guard.py' -v
+          python3 scripts/archived_app_offline_recovery_guard.py
+          python3 scripts/secrets_one_store_put_guard.py
+          python3 scripts/native_shell_ga_release_guard.py
+          python3 scripts/fleet_file_transfer_verb_guard.py
+          echo LANE-PL-VERIFY-PASS
       - name: lane-PH effort/s tranche 24 guards (#7297 #13262 #6285 #10974)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_unowned_pr_batch_completeness_guard.py' -v
