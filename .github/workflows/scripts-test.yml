@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LU kind/bug tranche 29 guards (#16840 #10724 #12200 #6992)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_conductor_enrollment_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_session_unlock_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_producer_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_upstream_health_guard.py' -v
+          python3 scripts/conductor_enrollment_freshness_guard.py
+          python3 scripts/keyring_session_unlock_guard.py
+          python3 scripts/quota_producer_recovery_guard.py
+          python3 scripts/pm_dispatch_upstream_health_guard.py
+          echo LANE-LU-VERIFY-PASS
       - name: Run lane-LJ priority/high guard tests (#14866 #14945 #9163 #14134)
         run: |
           python3 scripts/cloudflare_first_program_guard.py
