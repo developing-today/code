@@ -27,7 +27,9 @@ use b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
 use b17_query_grants::{OriginQuery, RelayGrant};
-use b20_request_identity::{OriginKey, OriginNonce, OutcomeId, QueryBinding, RequestId, RequestIdentity};
+use b20_request_identity::{
+    OriginKey, OriginNonce, OutcomeId, QueryBinding, RequestId, RequestIdentity,
+};
 use b22_loop_inform::{Arrival, LoopInformer, NoticeKind, verify_notice};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;

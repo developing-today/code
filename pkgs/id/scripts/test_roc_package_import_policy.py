@@ -14,6 +14,7 @@ if SCRIPT_DIR not in sys.path:
 
 from roc_package_import_policy import (
     REQUIRED_ZERO_DEPENDENCY, ZERO_DEPENDENCY_KIT, inspect_packages, main,
+    package_tier,
 )
 
 
@@ -119,14 +120,36 @@ class PackageImportPolicy(unittest.TestCase):
                     "package_count": 3,
                     "packages": [
                         {"name": "id-a", "classification": "unclassified",
+                         "tier": "external",
                          "dependencies": ["main.roc: package alias lib"]},
                         {"name": "id-b", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                         {"name": "id-sim-sdk", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                     ],
                     "violations": findings,
                 })
+
+    def test_package_tier_classifies_capability_tiers(self):
+        self.assertEqual(package_tier("zero-dependency", []), "zero-dependency")
+        # A documented pure package with a dependency is still reported in
+        # its claimed tier; the dependency itself is the violation.
+        self.assertEqual(
+            package_tier("zero-dependency", ["Model.roc:1: import world.RocCap"]),
+            "zero-dependency")
+        self.assertEqual(package_tier("unclassified", []), "pure")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:1: import world.RocCap"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["package.roc: package alias pf"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["main.roc: package alias lib"]),
+            "external")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:2: import Key"]),
+            "external")
 
     def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
         rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", []),

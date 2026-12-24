@@ -171,7 +171,7 @@ apply_json = |model, cmd| {
         h = clamp(opt_u64_field(cmd, "height") ?? lab_height, min_grid, max_height)
         resize_model(model, w, h)
     } else if kind == "SetBoundary" {
-        tor = match RocJson.as_bool(field(cmd, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(cmd, "toroidal")) {
             Ok(b) => b
             Err(_) => !model.toroidal
         }
@@ -840,7 +840,7 @@ restore_v2 = |doc| {
         cells = List.map(bytes, |b| if b == 35 { 1 } else { 0 })
         raw_rule = string_field(doc, "rule")
         rule = if raw_rule == "highlife" or raw_rule == "seeds" or raw_rule == "daynight" { raw_rule } else { "life" }
-        tor = match RocJson.as_bool(field(doc, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(doc, "toroidal")) {
             Ok(b) => b
             Err(_) => Bool.False
         }
@@ -916,20 +916,14 @@ encode_or_crash = |value|
         Err(_) => crash "cells attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }

@@ -364,18 +364,22 @@ test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api 
   const realActor = { id: realId, guest: false, admin: false }
   const listings = [{ id: 'bricks' }]
 
-  // 1. Fresh visit: openSession() mints cookie and returns true -> MUST bypass preload with cache: 'no-store'.
+  // Chrome serves a preloaded URL from the preload whatever the cache mode, so only
+  // a different URL reaches the server. Answer the plain URL with the stale body.
+  const fresh = '/try/store/api?session=fresh'
+
+  // 1. Fresh visit: openSession() mints cookie and returns true -> MUST bypass the preload.
   const calls1 = []
   const store1 = await fetchBootStore({
     canAutoSignIn: true,
     openSession: async () => true,
     fetchFn: async (url, opts) => {
       calls1.push({ url, cache: opts?.cache ?? 'default', credentials: opts?.credentials })
-      return Response.json(opts?.cache === 'no-store' ? { actor: realActor, listings } : { actor: guestActor, listings })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
     },
   })
   assert.deepEqual(store1.actor, realActor)
-  assert.deepEqual(calls1, [{ url: '/try/store/api', cache: 'no-store', credentials: 'same-origin' }])
+  assert.deepEqual(calls1, [{ url: fresh, cache: 'no-store', credentials: 'same-origin' }])
 
   // 2. Returning signed-in visit: openSession() returns false, preload already has realActor -> zero extra fetches.
   const calls2 = []
@@ -398,14 +402,14 @@ test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api 
     fetchFn: async (url, opts) => {
       calls3.push({ url, cache: opts?.cache ?? 'default' })
       if (url === '/try/player/profile') return Response.json({ id: realId })
-      return Response.json(opts?.cache === 'no-store' ? { actor: realActor, listings } : { actor: guestActor, listings })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
     },
   })
   assert.deepEqual(store3.actor, realActor)
   assert.deepEqual(calls3, [
     { url: '/try/store/api', cache: 'default' },
     { url: '/try/player/profile', cache: 'no-store' },
-    { url: '/try/store/api', cache: 'no-store' },
+    { url: fresh, cache: 'no-store' },
   ])
 
   // 4. Cross-tab race where no-store refetch fails: preserve preload listings and never drop back to guest.
@@ -414,7 +418,7 @@ test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api 
     openSession: async () => false,
     fetchFn: async (url, opts) => {
       if (url === '/try/player/profile') return Response.json({ id: realId })
-      if (opts?.cache === 'no-store') throw new Error('timeout')
+      if (url === fresh) throw new Error('timeout')
       return Response.json({ actor: guestActor, listings })
     },
   })

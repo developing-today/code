@@ -12,7 +12,7 @@ use id_sync::federation::slices::b24_topology_probe::{
     ProbeConfig, ProbeRequest, REQUEST_DOMAIN, RESPONSE_DOMAIN, respond,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
-    FreshnessWindow, IngressPath, IngestGate, SignerAuthorization, sign_envelope,
+    FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, sign_envelope,
 };
 use proptest::prelude::*;
 

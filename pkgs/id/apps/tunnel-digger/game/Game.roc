@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -452,9 +453,6 @@ run = |seed, digits| match replay(seed, digits) {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 winning_runs : List({ seed : U64, actions : Str, score : U64, lives : U64 })
 winning_runs = [
     { seed: 3, actions: "111111122222222111111122444422233333333444422222222234444001001114444121111222244442222444422224444014444000014444", score: 2500, lives: 1 },
@@ -554,7 +552,7 @@ expect {
     arrows.log == [2, 1, 3, 0, 4] and arrows.px == 8 and arrows.py == 0
 }
 expect {
-    m = play(init(0), [click("primary", 8, 5), click("primary", 2, 2), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 30, 2)])
+    m = play(init(0), [Pointer.click("primary", 8, 5), Pointer.click("primary", 2, 2), Pointer.click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", Pointer.click("primary", 30, 2)])
     m.log == [2, 1, 4, 5] and m.px == 7 and m.py == 1
 }
 expect {

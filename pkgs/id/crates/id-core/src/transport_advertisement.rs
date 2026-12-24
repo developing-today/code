@@ -1284,10 +1284,7 @@ mod substrate_tests {
         let hints = parse_bootstrap_hints(&records);
         assert_eq!(
             hints.well_known_hosts,
-            vec![
-                "id.example.com".to_owned(),
-                "backup.example.com".to_owned()
-            ]
+            vec!["id.example.com".to_owned(), "backup.example.com".to_owned()]
         );
         assert_eq!(
             hints.rendezvous_bases,

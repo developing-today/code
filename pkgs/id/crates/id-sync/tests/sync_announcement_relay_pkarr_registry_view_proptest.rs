@@ -6,9 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::announcement_pkarr::{PkarrItem, resolve as resolve_pkarr, z32_encode};
 use id_sync::announcement_relay::{PublishReport, RelaySinks, SinkOutcome};
 use id_sync::registry::Registry;
