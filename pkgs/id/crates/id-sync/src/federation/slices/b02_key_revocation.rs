@@ -677,12 +677,30 @@ mod tests {
         assert_eq!(reg.quarantined_count(), 0);
         assert_eq!(reg.releasable_count(), 0);
 
-        assert!(reg
-            .admit("r1".into(), key, "peer-a".into(), 50, 1, None, b"a".to_vec())
-            .is_ok());
-        assert!(reg
-            .admit("r2".into(), key, "peer-a".into(), 120, 1, None, b"b".to_vec())
-            .is_ok());
+        assert!(
+            reg.admit(
+                "r1".into(),
+                key,
+                "peer-a".into(),
+                50,
+                1,
+                None,
+                b"a".to_vec()
+            )
+            .is_ok()
+        );
+        assert!(
+            reg.admit(
+                "r2".into(),
+                key,
+                "peer-a".into(),
+                120,
+                1,
+                None,
+                b"b".to_vec()
+            )
+            .is_ok()
+        );
 
         let rev = RevocationRecord {
             record_id: "rev-1".into(),
@@ -703,13 +721,14 @@ mod tests {
         assert_eq!(reg.releasable_count(), 1);
         assert_eq!(reg.active_revocations_at(200), 0);
 
-        assert!(reg
-            .revalidate(
+        assert!(
+            reg.revalidate(
                 "r2",
                 &RevalidationEvidence::WitnessedGoodThrough { through: 120 },
                 160,
             )
-            .is_ok());
+            .is_ok()
+        );
         let s_after = reg.summary_at(160);
         assert_eq!(s_after.quarantined_records, 0);
         assert_eq!(s_after.revalidated_records, 1);

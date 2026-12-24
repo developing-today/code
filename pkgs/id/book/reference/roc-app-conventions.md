@@ -9,7 +9,8 @@ for a new app, so the checks, the roster and the playthroughs can find it
 without special cases. `python3 scripts/roc-kit.py new <dir> --template game` starts a
 seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. `--template tool`
 starts a calculator with the workspace kit's presets, history, comparison
-and export. [Shared Roc helpers](roc-shared-helpers.md) lists the
+and export. `--template board` starts a seeded board puzzle that reads clicks
+with `Pointer.read` and typed moves in a terminal. [Shared Roc helpers](roc-shared-helpers.md) lists the
 calls this page refers to.
 
 ## Directory layout
@@ -98,6 +99,11 @@ JSON events. A utility app with presets, history, undo and export takes
 those commands from id-utility-kit instead of writing them again. A seated
 table game's view is `Panel.seated_table`, and a table or board game's
 terminal view is `Panel.table_text`.
+
+Read a mouse or touch release with `tap = Pointer.read(event)` from `lib`. Its
+`release` is true only for a pointer release whose `x` and `y` are both
+whole numbers, so a game tests `tap.release`, then its own rule for
+`tap.button` and `tap.is_click`, and uses `tap.x` and `tap.y` as the cell.
 
 ## Saves and records
 

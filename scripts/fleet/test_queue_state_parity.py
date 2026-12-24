@@ -83,6 +83,8 @@ class CompareTaskIdsTests(unittest.TestCase):
                 "common_ids": 3,
                 "d1_only_ids": 1,
                 "turso_only_ids": 0,
+                "d1_only_task_statuses": {},
+                "turso_only_task_statuses": {},
             },
         )
         self.assertEqual(
@@ -95,6 +97,26 @@ class CompareTaskIdsTests(unittest.TestCase):
             parity.compare_task_ids([1, 1], [1])
         with self.assertRaises(parity.ParityError):
             parity.compare_task_ids([1, "2"], [1])
+
+    def test_task_identity_includes_status_counts_for_unshared_keys(self):
+        actual = parity.compare_task_ids(
+            [1, 2, 3],
+            [2, 4],
+            d1_only_statuses={"done": 1, "claimed": 1},
+            turso_only_statuses={"failed": 1},
+        )
+        self.assertEqual(
+            actual,
+            {
+                "d1_rows": 3,
+                "turso_rows": 2,
+                "common_ids": 1,
+                "d1_only_ids": 2,
+                "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1, "claimed": 1},
+                "turso_only_task_statuses": {"failed": 1},
+            },
+        )
 
 
 class CompareLeaseIdentityTests(unittest.TestCase):
@@ -431,6 +453,29 @@ class MainTests(unittest.TestCase):
                         }
                     ]
                 }
+            if " AS task_id, status FROM tasks WHERE id IN (" in sql:
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"task_id": 2, "status": "done"}]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [
+                                            {"type": "integer", "value": "3"},
+                                            {"type": "text", "value": "queued"},
+                                        ]
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
             if url == parity.D1_QUERY_URL:
                 return {
                     "success": True,
@@ -488,15 +533,17 @@ class MainTests(unittest.TestCase):
                 "common_ids": 1,
                 "d1_only_ids": 1,
                 "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1},
+                "turso_only_task_statuses": {"queued": 1},
             },
         )
-        self.assertEqual(calls[-2][2]["sql"], "SELECT id FROM tasks ORDER BY id")
+        self.assertIn("AS task_id, status FROM tasks", calls[-2][2]["sql"])
         self.assertEqual(
             calls[-1][2]["requests"][0]["stmt"]["sql"],
-            "SELECT id FROM tasks ORDER BY id",
+            "SELECT id AS task_id, status FROM tasks WHERE id IN (3) ORDER BY id",
         )
         self.assertTrue(all(c[1] in secrets.values() for c in calls))
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 8)
 
 
 class ClassificationReceiptTests(unittest.TestCase):
