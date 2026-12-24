@@ -2,6 +2,11 @@
 //!
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
+//!
+//! Exported submodules:
+//! - [`android_input`]: native Android input conversion and bounded
+//!   session queue.
+//! - [`resume`]: bounded resume after a relay drop (`#26044`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
@@ -203,7 +208,7 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
             },
         )));
     }
-    Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
+    Ok(parse_view_frame_with_kind(frame, kind)?.map(RemoteSessionUpdate::View))
 }
 
 /// The value a recorded join frame carries in place of the real join
@@ -424,6 +429,10 @@ pub fn parse_view_frame(frame: &Value) -> Result<Option<RemoteView>> {
     let kind = contract
         .check_server_frame(frame)
         .map_err(anyhow::Error::msg)?;
+    parse_view_frame_with_kind(frame, kind)
+}
+
+fn parse_view_frame_with_kind(frame: &Value, kind: &str) -> Result<Option<RemoteView>> {
     match kind {
         "view" => {
             let sequence = frame
@@ -724,5 +733,27 @@ mod tests {
         let slow_press = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS);
         assert_eq!(slow_press[1]["is_click"], false);
         assert_eq!(slow_press[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS);
+    }
+
+    #[test]
+    fn parse_session_update_handles_error_and_non_view_frames_in_single_pass() {
+        let error_frame = json!({
+            "type": "error",
+            "message": "capability expired",
+        });
+        let err =
+            super::parse_session_update(&error_frame).expect_err("error frame must return Err");
+        assert!(err.to_string().contains("capability expired"));
+
+        let module_info = json!({
+            "type": "module_info",
+            "active_module_hash": "deadbeef",
+            "world_id": "w",
+            "current_sequence": 0,
+        });
+        assert_eq!(
+            super::parse_session_update(&module_info).expect("valid module_info frame"),
+            None
+        );
     }
 }
