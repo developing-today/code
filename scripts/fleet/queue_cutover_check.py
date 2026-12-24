@@ -121,8 +121,22 @@ def main(argv=None):
     plane = parser.parse_args(argv).plane
     cf = os.environ.get("CLOUDFLARE_API_TOKEN")
     turso = os.environ.get("TURSO_FLEET_QUEUE_RW_TOKEN")
-    if not cf or (plane == "legacy" and not turso):
-        sys.exit("Missing Actions credential for " + plane)
+    missing = []
+    if not cf:
+        missing.append("CLOUDFLARE_API_TOKEN")
+    if plane == "legacy" and not turso:
+        missing.append("TURSO_FLEET_QUEUE_RW_TOKEN")
+    if missing:
+        # Name the missing secret(s) (#30093): the bare "Missing Actions
+        # credential" left operators guessing which of the two to
+        # provision. Names only — never values.
+        sys.exit(
+            "Missing Actions credential(s) for "
+            + plane
+            + ": "
+            + ", ".join(missing)
+            + " (provision in the pm-store-migrations environment / repo secrets)"
+        )
     if plane == "d1":
 
         def read(sql):
