@@ -12,13 +12,46 @@ const MAX_PAGES: usize = 1000;
 
 /// Follow `Link: rel="next"` from `first` until the last page, returning
 /// every page's items in order.
+fn url_origin(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.is_empty() || rest.is_empty() || url.chars().any(char::is_control) {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some((scheme, authority))
+}
+
+fn ensure_same_origin(base: &str, candidate: &str) -> Result<(), String> {
+    let Some((base_scheme, base_auth)) = url_origin(base) else {
+        return Err("invalid base API origin".to_string());
+    };
+    let Some((cand_scheme, cand_auth)) = url_origin(candidate) else {
+        return Err(format!("invalid pagination URL: {candidate}"));
+    };
+    if !base_scheme.eq_ignore_ascii_case(cand_scheme)
+        || !base_auth.eq_ignore_ascii_case(cand_auth)
+    {
+        return Err(format!(
+            "refusing cross-origin pagination link: {candidate}"
+        ));
+    }
+    Ok(())
+}
+
 pub fn collect_pages<F>(first: &str, mut fetch: F) -> Result<Vec<Value>, String>
 where
     F: FnMut(&str) -> Result<(Value, Option<String>), String>,
 {
     let mut items = Vec::new();
+    let mut visited = std::collections::HashSet::new();
     let mut url = first.to_string();
     for _ in 0..MAX_PAGES {
+        if !visited.insert(url.clone()) {
+            return Err(format!("pagination cycle detected at {url}"));
+        }
         let (page, next) = fetch(&url)?;
         match page {
             Value::Array(list) => items.extend(list),
@@ -38,12 +71,24 @@ pub fn parse_app(body: &Value) -> Result<AppMeta, String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or("GET /app: no slug")?;
+    let app_id = body
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|&id| id > 0)
+        .ok_or("GET /app: invalid id")?;
+    let permissions = match body.get("permissions") {
+        None => Value::Object(Default::default()),
+        Some(v) if v.is_object() => v.clone(),
+        Some(_) => return Err("GET /app: permissions must be an object".to_string()),
+    };
+    let events = match body.get("events") {
+        None => Value::Array(Vec::new()),
+        Some(v) if v.is_array() => v.clone(),
+        Some(_) => return Err("GET /app: events must be an array".to_string()),
+    };
     Ok(AppMeta {
         slug: slug.to_string(),
-        app_id: body
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or("GET /app: no id")?,
+        app_id,
         name: body
             .get("name")
             .and_then(Value::as_str)
@@ -55,22 +100,27 @@ pub fn parse_app(body: &Value) -> Result<AppMeta, String> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        permissions: body
-            .get("permissions")
-            .cloned()
-            .unwrap_or(Value::Object(Default::default())),
-        events: body
-            .get("events")
-            .cloned()
-            .unwrap_or(Value::Array(Vec::new())),
+        permissions,
+        events,
     })
 }
 
 pub fn parse_installation(entry: &Value) -> Option<Installation> {
     let account = entry.get("account")?;
+    let installation_id = entry.get("id").and_then(Value::as_i64).filter(|&id| id > 0)?;
+    let account_login = account
+        .get("login")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())?
+        .to_string();
+    let permissions = match entry.get("permissions") {
+        None => Value::Object(Default::default()),
+        Some(v) if v.is_object() => v.clone(),
+        Some(_) => return None,
+    };
     Some(Installation {
-        installation_id: entry.get("id").and_then(Value::as_i64)?,
-        account_login: account.get("login").and_then(Value::as_str)?.to_string(),
+        installation_id,
+        account_login,
         account_type: account
             .get("type")
             .and_then(Value::as_str)
@@ -81,10 +131,7 @@ pub fn parse_installation(entry: &Value) -> Option<Installation> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        permissions: entry
-            .get("permissions")
-            .cloned()
-            .unwrap_or(Value::Object(Default::default())),
+        permissions,
     })
 }
 
@@ -120,6 +167,7 @@ impl HttpGitHub {
     }
 
     fn get(&self, jwt: &str, url: &str) -> Result<(Value, Option<String>), String> {
+        ensure_same_origin(&self.base, url)?;
         let mut resp = self
             .agent
             .get(url)
@@ -289,5 +337,61 @@ mod tests {
             "oracle: all 33 installations absent from the OAuth false-negative result are covered"
         );
         assert_eq!(installations[32].account_login, "org33");
+    }
+
+    #[test]
+    fn collect_pages_rejects_pagination_cycles() {
+        let err = collect_pages("p1", |url| match url {
+            "p1" => Ok((json!([{"id": 1}]), Some("p2".into()))),
+            "p2" => Ok((json!([{"id": 2}]), Some("p1".into()))),
+            other => Err(format!("unexpected {other}")),
+        })
+        .unwrap_err();
+        assert!(err.contains("cycle"), "{err}");
+    }
+
+    #[test]
+    fn ensure_same_origin_blocks_cross_origin_jwt_exfiltration() {
+        assert!(ensure_same_origin(
+            "https://api.github.com",
+            "https://api.github.com/app/installations?page=2"
+        )
+        .is_ok());
+        assert!(ensure_same_origin(
+            "https://api.github.com",
+            "https://evil.example/app/installations?page=2"
+        )
+        .is_err());
+        assert!(ensure_same_origin(
+            "https://api.github.com",
+            "http://api.github.com/app/installations?page=2"
+        )
+        .is_err());
+        assert!(ensure_same_origin(
+            "https://api.github.com",
+            "https://user@api.github.com/app/installations?page=2"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn parsers_reject_non_positive_ids_and_non_object_permissions() {
+        assert!(parse_app(&json!({"slug": "app", "id": 0})).is_err());
+        assert!(parse_app(&json!({"slug": "app", "id": 1, "permissions": []})).is_err());
+        assert!(parse_app(&json!({"slug": "app", "id": 1, "events": "push"})).is_err());
+        assert!(
+            parse_installation(&json!({"id": 0, "account": {"login": "acme"}})).is_none()
+        );
+        assert!(
+            parse_installation(&json!({"id": 5, "account": {"login": "   "}})).is_none()
+        );
+        assert!(
+            parse_installation(&json!({
+                "id": 5,
+                "account": {"login": "acme"},
+                "permissions": "read"
+            }))
+            .is_none()
+        );
     }
 }
