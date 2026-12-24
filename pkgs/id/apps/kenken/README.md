@@ -7,16 +7,21 @@ its operation.
 
 ## Controls
 
+Commands are ASCII case-insensitive and capped at 200 UTF-8 bytes (inputs over
+200 bytes are ignored as invalid):
+
 - `b3 5` writes 5 into row B, column 3. `b3 0` or `clear b3` empties the cell.
 - `note b3 125` toggles pencil marks 1, 2 and 5 in an empty cell.
-- `select b3` picks a cell; a bare digit from 0 to 6 then fills it, and a click
-  on the board selects the cell under the pointer.
+- `select b3` picks a cell; a bare digit from 0 to 6 then fills it. A primary
+  pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":...,"y":...}`)
+  on a grid cell (`x >= 2`, `y >= 3`, `(x - 2) / 7 < 6`, `(y - 3) / 3 < 6`)
+  selects that cell.
 - `undo` takes back the last change to a value or its pencil marks.
 - `new` deals the next puzzle from the current one; `reset` returns to the
   seed's first puzzle.
 
 Once the grid is solved, further moves, notes and undos are refused until a
-new puzzle is dealt.
+new puzzle is dealt. `stdio/main.roc` exposes `Game.stdio_program` directly.
 
 ## Generation
 
@@ -28,18 +33,34 @@ division when it divides evenly, else subtraction, addition or multiplication;
 larger cages take addition or multiplication. Every host computes the same
 cages from the same number.
 
-## State and records
+## State, Wants, Records, and Snapshots
 
-`records()` reports the puzzle number, the cages with their targets, the
-current values and pencil marks, the selected cell, filled and conflict counts,
-the move count, whether it is won, the board and a hash. The solution never
-appears in the records or the view.
+- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host
+  clock or capability requests).
+- **`records`**: Emits JSON with `app_id` (`"kenken"`), `seed`, `puzzle`
+  (string), `cages`, `values`, `notes`, `selected` (cell name or `null`),
+  `filled`, `conflicts`, `moves`, `won`, `message`, `board`, `hash` (string),
+  `history_length`, and `app_result` (`app_id: "kenken"`,
+  `result_kind: "puzzle"`, `players: ["player"]`,
+  `outcome` in `"won" | "in_progress"`, `summary`). The solution never appears
+  in the records or the view.
+- **`snapshot` / `restore`**: Encodes version-1 JSON
+  `{"version": 1, "seed": <u64>, "history": [<canonical commands>], "hash": "<u64>"}`.
+  `restore` validates all four required keys and `version == 1`, replays
+  `history` (requiring every step to change state), verifies
+  `rebuilt.history == history` and the replay `hash`, and falls back to
+  `init(0)` on any parse, validation, replay, or hash failure.
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+## Platforms, Build, and Test
 
-## Build and test
+Declared in `app.toml`:
+
+- **App ID / Route**: `kenken` (`version = "0.1.0"`,
+  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
+  `/kenken`, `wasm_bundle = "web/kenken-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+  (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 From the repository root (remote CI is the supported verification path):
 
@@ -51,6 +72,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/kenken/program/build.sh
 node pkgs/id/apps/kenken/test-web.mjs
 ```
 
-`test-web.mjs` plays random sessions on five seeds, solves puzzles, deals new
-ones and tries illegal input, comparing the browser build with an independent
-JavaScript port after every command.
+- `roc test pkgs/id/apps/kenken/game/main.roc` runs the 14 inline `expect`
+  tests in `game/Game.roc`.
+- `program/build.sh` outputs `program/kenken.wasm` and `web/build.sh` outputs
+  `web/kenken-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `stdio/build.sh` outputs `stdio/kenken-stdio` (`--target=x64musl`).
+- `test-web.mjs` plays random sessions on five seeds, solves puzzles, deals new
+  ones and tries illegal input, comparing the browser build with an independent
+  JavaScript port after every command.

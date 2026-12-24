@@ -3,70 +3,80 @@
 A pure, multi-platform Baba Is You-style rule-mutation logic puzzle written in Roc, wrapping [`id-axiom-rules`](../../packages/id-axiom-rules/) (`WordRules.scan`, `Arena.enabled`, `Arena.won`, `Motion.step`, `WordBoard.shift`) and [`id-replay-overlay`](../../packages/id-replay-overlay/) (`Overlay.Timeline`, `Overlay.encode_json`).
 
 Each room displays two synchronized **7×5** planes side-by-side (or stacked when viewport width `< 58`):
+
 - **ARENA** — physical objects (`@`, `O`, `F`, `#`) governed by the currently active rules.
 - **WORDS** — rule tokens read rightward or downward as `NOUN IS PROPERTY`. Shift any token into an adjacent blank `.` to rewrite room physics in real time.
 
-**Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
+## Manifest & Capabilities (`app.toml`)
+
+- **App ID / Version:** `axiom-blocks` (`0.1.0`)
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/axiom-blocks"`
+- **WASM bundle:** `web/axiom-blocks-web.wasm`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface / input:** `default_surface = "text"`, `line_mode = true`
+- **Purity & permissions (`app.toml`):** `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Runtime `wants` (`game/Game.roc`):** unconditionally emits `{"v":1,"subscribe":[],"requests":[]}` (graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `w` / `up` / `north` / `n` | Move `YOU` object(s) north |
-| `s` / `down` / `south` | Move `YOU` object(s) south |
-| `a` / `left` / `west` | Move `YOU` object(s) west |
-| `d` / `right` / `east` / `e` | Move `YOU` object(s) east |
-| `shift <x> <y> <dir>` | Shift word tile at `(x, y)` into an adjacent blank cell (`dir`: `up`/`down`/`left`/`right`/`north`/`south`/`east`/`west`/`n`/`s`/`e`/`w`) |
-| `undo` | Revert the last move or word shift (up to 64 steps) |
-| `retry` | Restart current room and record a failed attempt marker in `Overlay.Timeline` |
-| `room <1-8>` | Jump to room 1–8 |
-| `next` | Advance to the next room (wraps 8 → 1) |
-| `reset` | Reset the entire run back to Room 1 |
-| `rules` | Inspect every scanned rule occurrence with `(x, y)` origin and axis |
-| `trace` | Inspect the multi-attempt replay overlay summary and retry/failure markers |
-| `graph` | Print `id.axiom-blocks/v1:...` graph triples |
-| `legend` | Display arena glyphs and word token legend |
-| `help` | Show controls reference |
-| `board` / `play` / `back` | Return to the main board view |
-| `records` *(stdio)* | Toggle JSON `records` export view |
+| Command                      | Effect                                                                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `w` / `up` / `north` / `n`   | Move `YOU` object(s) north                                                                                                                |
+| `s` / `down` / `south`       | Move `YOU` object(s) south                                                                                                                |
+| `a` / `left` / `west`        | Move `YOU` object(s) west                                                                                                                 |
+| `d` / `right` / `east` / `e` | Move `YOU` object(s) east                                                                                                                 |
+| `shift <x> <y> <dir>`        | Shift word tile at `(x, y)` into an adjacent blank cell (`dir`: `up`/`down`/`left`/`right`/`north`/`south`/`east`/`west`/`n`/`s`/`e`/`w`) |
+| `undo`                       | Revert the last move or word shift (up to 64 steps)                                                                                       |
+| `retry`                      | Restart current room and record a failed attempt marker in `Overlay.Timeline`                                                             |
+| `room <1-8>`                 | Jump to room 1–8                                                                                                                          |
+| `next`                       | Advance to the next room (wraps 8 → 1)                                                                                                    |
+| `reset`                      | Reset the entire run back to Room 1                                                                                                       |
+| `rules`                      | Inspect every scanned rule occurrence with `(x, y)` origin and axis                                                                       |
+| `trace`                      | Inspect the multi-attempt replay overlay summary and retry/failure markers                                                                |
+| `graph`                      | Print `id.axiom-blocks/v1:...` graph triples                                                                                              |
+| `legend`                     | Display arena glyphs and word token legend                                                                                                |
+| `help`                       | Show controls reference                                                                                                                   |
+| `board` / `play` / `back`    | Return to the main board view                                                                                                             |
+| `records` _(stdio)_          | Toggle JSON `records` export view                                                                                                         |
 
 ## Tile Legend
 
 ### Arena Objects
 
-| Glyph | Noun | Engine Enum |
-| --- | --- | --- |
-| `@` | `HERO` | `WordRules.Noun.Avatar` |
-| `O` | `ROCK` | `WordRules.Noun.Crate` |
-| `F` | `FLAG` | `WordRules.Noun.Gate` |
-| `#` | `WALL` | `WordRules.Noun.Wall` |
-| `*` | Win | Distinct `YOU` and `WIN` objects sharing a cell |
-| `.` | Floor | Empty cell |
+| Glyph | Noun   | Engine Enum                                     |
+| ----- | ------ | ----------------------------------------------- |
+| `@`   | `HERO` | `WordRules.Noun.Avatar`                         |
+| `O`   | `ROCK` | `WordRules.Noun.Crate`                          |
+| `F`   | `FLAG` | `WordRules.Noun.Gate`                           |
+| `#`   | `WALL` | `WordRules.Noun.Wall`                           |
+| `*`   | Win    | Distinct `YOU` and `WIN` objects sharing a cell |
+| `.`   | Floor  | Empty cell                                      |
 
 ### Word Tokens
 
-| Token | Role | Engine Enum |
-| --- | --- | --- |
-| `HERO`, `ROCK`, `FLAG`, `WALL` | Subject noun | `WordRules.Token.Subject(_)` |
-| `IS` | Linking operator | `WordRules.Token.Is` |
-| `YOU` | Controlled by movement commands | `WordRules.Property.Controlled` |
-| `PUSH` | Pushable in single-object chains | `WordRules.Property.Pushable` |
-| `STOP` | Solid; blocks movement (even `PUSH`) | `WordRules.Property.Solid` |
-| `WIN` | Goal; win when a distinct `YOU` object shares a cell | `WordRules.Property.Goal` |
-| `.` | Blank tile (valid `shift` destination) | `WordRules.Token.Blank` |
+| Token                          | Role                                                 | Engine Enum                     |
+| ------------------------------ | ---------------------------------------------------- | ------------------------------- |
+| `HERO`, `ROCK`, `FLAG`, `WALL` | Subject noun                                         | `WordRules.Token.Subject(_)`    |
+| `IS`                           | Linking operator                                     | `WordRules.Token.Is`            |
+| `YOU`                          | Controlled by movement commands                      | `WordRules.Property.Controlled` |
+| `PUSH`                         | Pushable in single-object chains                     | `WordRules.Property.Pushable`   |
+| `STOP`                         | Solid; blocks movement (even `PUSH`)                 | `WordRules.Property.Solid`      |
+| `WIN`                          | Goal; win when a distinct `YOU` object shares a cell | `WordRules.Property.Goal`       |
+| `.`                            | Blank tile (valid `shift` destination)               | `WordRules.Token.Blank`         |
 
 ## The 8 Puzzle Rooms
 
-| # | Name | Par | Key Mechanic |
-| --- | --- | --- | --- |
-| 1 | First Axiom | 5 | Form `FLAG IS WIN`, push a `ROCK`, reach `FLAG` |
-| 2 | Open Sesame | 5 | Break `WALL IS STOP` to walk through `#` |
-| 3 | Golden Swap | 4 | Swap `FLAG IS WIN` → `ROCK IS WIN` to bypass a sealed flag |
-| 4 | Become the Rock | 4 | Swap `HERO IS YOU` → `ROCK IS YOU` to act from outside the prison |
-| 5 | Mirror Self | 5 | Intersect `ROCK IS YOU` (down) and `ROCK IS WIN` (across); pin one `O` on `#` |
-| 6 | Living Wall | 6 | Form `WALL IS YOU` and break `ROCK IS STOP` |
-| 7 | Chain Reaction | 6 | Form `FLAG IS WIN`, break `WALL IS STOP`, push a 2-`O` chain through `#` |
-| 8 | Grand Axiom | 7 | Form `FLAG IS YOU` + `ROCK IS WIN`, break `WALL IS STOP`, unite `F` with `O` |
+| #   | Name            | Par | Key Mechanic                                                                  |
+| --- | --------------- | --- | ----------------------------------------------------------------------------- |
+| 1   | First Axiom     | 5   | Form `FLAG IS WIN`, push a `ROCK`, reach `FLAG`                               |
+| 2   | Open Sesame     | 5   | Break `WALL IS STOP` to walk through `#`                                      |
+| 3   | Golden Swap     | 4   | Swap `FLAG IS WIN` → `ROCK IS WIN` to bypass a sealed flag                    |
+| 4   | Become the Rock | 4   | Swap `HERO IS YOU` → `ROCK IS YOU` to act from outside the prison             |
+| 5   | Mirror Self     | 5   | Intersect `ROCK IS YOU` (down) and `ROCK IS WIN` (across); pin one `O` on `#` |
+| 6   | Living Wall     | 6   | Form `WALL IS YOU` and break `ROCK IS STOP`                                   |
+| 7   | Chain Reaction  | 6   | Form `FLAG IS WIN`, break `WALL IS STOP`, push a 2-`O` chain through `#`      |
+| 8   | Grand Axiom     | 7   | Form `FLAG IS YOU` + `ROCK IS WIN`, break `WALL IS STOP`, unite `F` with `O`  |
 
 Scoring: **100 points** per cleared room + **50 points** par bonus (maximum **1200 points**).
 
@@ -76,7 +86,7 @@ Scoring: **100 points** per cleared room + **50 points** par bonus (maximum **12
 - Only positive traits exist. Breaking a rule removes its trait immediately on the same turn.
 - `STOP` overrides `PUSH`. If a rock blocks a hallway, break `ROCK IS STOP` or `WALL IS STOP`.
 - A single object with both `YOU` and `WIN` **cannot** trigger a win alone (`Arena.won` requires two distinct objects sharing a cell — used directly in Room 5!).
-- Overlapping a `WIN` object *before* forming `NOUN IS WIN` wins the instant you shift the rule into place.
+- Overlapping a `WIN` object _before_ forming `NOUN IS WIN` wins the instant you shift the rule into place.
 - Moving word tiles (`shift`) is independent from moving arena objects (`WASD`).
 
 ## Export Schemas
@@ -97,15 +107,7 @@ Scoring: **100 points** per cleared room + **50 points** par bonus (maximum **12
   "cleared_rooms": [1],
   "active_rules": ["HERO IS YOU", "ROCK IS PUSH", "WALL IS STOP", "FLAG IS WIN"],
   "rule_breaks": 0,
-  "graph_records": [
-    "id.axiom-blocks/v1:room:1:status:cleared",
-    "id.axiom-blocks/v1:room:1:cleared:true",
-    "id.axiom-blocks/v1:room:1:par_achieved:true",
-    "id.axiom-blocks/v1:rule:1:hero_is_you:cell_0_across",
-    "id.axiom-blocks/v1:run:cleared_count:1",
-    "id.axiom-blocks/v1:run:total_moves:5",
-    "id.axiom-blocks/v1:run:rule_breaks:0"
-  ],
+  "graph_records": ["id.axiom-blocks/v1:room:1:status:cleared", "id.axiom-blocks/v1:room:1:cleared:true", "id.axiom-blocks/v1:room:1:par_achieved:true", "id.axiom-blocks/v1:rule:1:hero_is_you:cell_0_across", "id.axiom-blocks/v1:run:cleared_count:1", "id.axiom-blocks/v1:run:total_moves:5", "id.axiom-blocks/v1:run:rule_breaks:0"],
   "replay_trace": {
     "schema": "id.replay-overlay/v1",
     "maxAttempts": 32,
@@ -136,6 +138,7 @@ Scoring: **100 points** per cleared room + **50 points** par bonus (maximum **12
 ### Snapshot Format (`AB1:...`)
 
 Canonical format: `AB1:<seed>:<view>:<history>`
+
 - `<seed>`: canonical unsigned integer `0..999999`
 - `<view>`: `b` (board), `r` (rules), `t` (trace), `g` (graph), `h` (help), `l` (legend), `c` (records)
 - `<history>`: `;`-separated canonical command tokens (`w`, `a`, `s`, `d`, `sh:<x>:<y>:<n|s|e|w>`, `u`, `rt`, `rm:<1-8>`, `nx`)
@@ -155,11 +158,13 @@ Canonical format: `AB1:<seed>:<view>:<history>`
 
 ## Verification
 
+`game/Game.roc` includes 34 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/axiom-blocks/game/main.roc
-roc check pkgs/id/apps/axiom-blocks/program/main.roc
-roc check pkgs/id/apps/axiom-blocks/web/main.roc
-roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```

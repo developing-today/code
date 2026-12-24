@@ -52,7 +52,9 @@ pub use focus::{
 };
 pub use journal_store::{JournalStore, StoreError};
 pub use provider::{Surface, SurfaceGrants, device_manifest};
-pub use remote::{HostedWorld, Listener, RemoteError, RemoteFeedStatus, RemoteWorld, connect_tcp, listen};
+pub use remote::{
+    HostedWorld, Listener, RemoteError, RemoteFeedStatus, RemoteWorld, connect_tcp, listen,
+};
 pub use world_host::{EmbeddedHost, HostSettings, WorldRules};
 
 /// Render surface size the app declares, in pixels.

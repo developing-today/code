@@ -1,6 +1,6 @@
 # Hanabi (hanabi)
 
-Cooperative Hanabi for 2 to 5 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Cooperative Hanabi for 2 to 5 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
 
 The app is pure: the deck is shuffled from the world seed, so the same commands give the same game on every platform.
 
@@ -25,15 +25,15 @@ Hanabi inverts the usual projection. Every view is for one viewer, picked with `
 
 ## Commands
 
-| Command                                          | Effect                                     |
-| ------------------------------------------------ | ------------------------------------------ |
-| `as p1..p5\|spectator`                           | Choose the viewer                          |
-| `seats <2-5>`                                    | Set the number of seats before play starts |
+| Command                                              | Effect                                          |
+| ---------------------------------------------------- | ----------------------------------------------- |
+| `as p1..p5\|spectator`                               | Choose the viewer                               |
+| `seats <2-5>`                                        | Set the number of seats before play starts      |
 | `hint <seat> <red\|yellow\|green\|blue\|white\|1-5>` | Give a hint (a colour's first letter works too) |
-| `play <slot>`                                    | Play the card in a slot, counted from 1    |
-| `discard <slot>`                                 | Discard the card in a slot                 |
-| `reset`                                          | Start a new game with the same seats       |
-| `help`, `quit`                                   | Show the commands, or end the session      |
+| `play <slot>`                                        | Play the card in a slot, counted from 1         |
+| `discard <slot>`                                     | Discard the card in a slot                      |
+| `reset`                                              | Start a new game with the same seats            |
+| `help`, `quit`                                       | Show the commands, or end the session           |
 
 ## Build and test
 

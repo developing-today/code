@@ -188,6 +188,64 @@ GridPath := {}.{
                 Ok({ cells: List.take_first(route, prefix.count), cost: prefix.spent })
             }
     }
+    WalkStop := [Fits, NeedMore(U64)].{}
+    WalkBudget := { affordable : WeightedPath, remaining : U64, stop : WalkStop }.{}
+
+    ## Report spare allowance and the additional cost of the first
+    ## unaffordable entry. The supplied walk is still validated in full.
+    walk_budget : Bounds, List(Cell), List(U64), U64 -> Try(WalkBudget, RouteCostFailure)
+    walk_budget = |bounds, route, costs, budget| match route_prefix(bounds, route, costs, budget) {
+        Err(reason) => Err(reason)
+        Ok(affordable) => {
+            remaining = budget - affordable.cost
+            stop = match List.get(route, List.len(affordable.cells)) {
+                Err(_) => WalkStop.Fits
+                Ok(cell) => {
+                    entry = List.get(costs, key(bounds, cell)) ?? 0
+                    WalkStop.NeedMore(entry - remaining)
+                }
+            }
+            Ok({ affordable, remaining, stop })
+        }
+    }
+
+    ## Whether `cell` lies within `[0, bounds.columns) x [0, bounds.rows)`.
+    in_bounds : Bounds, Cell -> Bool
+    in_bounds = |bounds, cell| inside(bounds, cell)
+
+    ## Total number of cells in `bounds` (`columns * rows`), or zero when empty.
+    cell_count : Bounds -> U64
+    cell_count = |bounds| bounds.columns * bounds.rows
+
+    ## Exact L1 (Manhattan) cardinal distance between two cells.
+    manhattan_distance : Cell, Cell -> U64
+    manhattan_distance = |a, b| axis_gap(a.x, b.x) + axis_gap(a.y, b.y)
+
+    ## Whether two cells are directly adjacent along one cardinal step.
+    is_cardinal_adjacent : Cell, Cell -> Bool
+    is_cardinal_adjacent = |a, b| manhattan_distance(a, b) == 1
+
+    ## Number of cardinal transitions in a walk (`len - 1`, or 0 for 0–1 cells).
+    step_count : List(Cell) -> U64
+    step_count = |cells| {
+        len = List.len(cells)
+        if len <= 1 { 0 } else { len - 1 }
+    }
+
+    ## Whether the full supplied walk fit within the budget in `walk_budget`.
+    walk_fits_budget : WalkBudget -> Bool
+    walk_fits_budget = |summary| match summary.stop {
+        WalkStop.Fits => Bool.True
+        WalkStop.NeedMore(_) => Bool.False
+    }
+
+    ## Additional budget required to afford the first unaffordable entry, or 0 if it fit.
+    budget_shortfall : WalkBudget -> U64
+    budget_shortfall = |summary| match summary.stop {
+        WalkStop.Fits => 0
+        WalkStop.NeedMore(needed) => needed
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
@@ -441,5 +499,31 @@ flow_search = |bounds, limit, costs, keys, state| match next_frontier(keys, stat
                 }
             }
         }
+    }
+}
+
+expect GridPath.in_bounds({ columns: 3, rows: 2 }, { x: 2, y: 1 }) == Bool.True
+expect GridPath.in_bounds({ columns: 3, rows: 2 }, { x: 3, y: 0 }) == Bool.False
+expect GridPath.cell_count({ columns: 4, rows: 3 }) == 12
+expect GridPath.cell_count({ columns: 0, rows: 5 }) == 0
+expect GridPath.manhattan_distance({ x: 1, y: 4 }, { x: 4, y: 2 }) == 5
+expect GridPath.manhattan_distance({ x: 2, y: 2 }, { x: 2, y: 2 }) == 0
+expect GridPath.is_cardinal_adjacent({ x: 1, y: 1 }, { x: 1, y: 2 }) == Bool.True
+expect GridPath.is_cardinal_adjacent({ x: 1, y: 1 }, { x: 2, y: 2 }) == Bool.False
+expect GridPath.step_count([]) == 0
+expect GridPath.step_count([{ x: 0, y: 0 }]) == 0
+expect GridPath.step_count([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }]) == 2
+
+expect {
+    bounds = { columns: 3, rows: 1 }
+    route = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }]
+    costs = [1, 2, 5]
+    match (GridPath.walk_budget(bounds, route, costs, 7), GridPath.walk_budget(bounds, route, costs, 4)) {
+        (Ok(full), Ok(partial)) =>
+            GridPath.walk_fits_budget(full)
+            and GridPath.budget_shortfall(full) == 0
+            and !GridPath.walk_fits_budget(partial)
+            and GridPath.budget_shortfall(partial) == 3
+        _ => Bool.False
     }
 }

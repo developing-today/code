@@ -14,6 +14,14 @@ that keep background child sessions alive across preset and viewport switches.
 - Embedded child apps occupy opaque `Embed` slots (`mode = "embed"`), keeping
   the Layout host strictly Pure even when hosting impure child apps.
 
+## Declared Platforms & Permissions
+
+`app.toml` declares all eight supported platforms (`roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`),
+`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/layout-web.wasm"`,
+`purity = "pure"`, `default_composition_mode = "embed"`, and
+`permissions = ["layout.self"]`.
+
 ## Commands (WASM & `roc-stdio`)
 
 - `preset <name>` / `preset:<name>` — switch to any of the 12 presets

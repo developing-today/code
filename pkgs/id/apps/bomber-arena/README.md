@@ -7,3 +7,15 @@ A bomb (`o`) bursts on the third beat after it lands, in a cross as far as its r
 The rival runs from any blast line it stands in, drops a bomb when you are in its line or it is next to a soft block, but only when a safe cell is close enough to reach in time, and otherwise walks towards you or the nearest soft block. It acts on every beat on Hard, two beats in three on Normal and every other beat on Easy. V before play picks the level. The arena and what each block hides come from a stream seeded by the run, so the same inputs always replay the same duel.
 
 Each broken block earns 10 points and catching the rival adds 500. The first key starts the beat, one every 250 ms; in the terminal, enter `tick` for one beat. Saves replay at most 1000 inputs, beats included.
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `bomber-arena` (web adapter route `/bomber-arena`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/bomber-arena-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
+
+Build each target from `pkgs/id` using `bash apps/bomber-arena/program/build.sh`, `bash apps/bomber-arena/web/build.sh`, and `bash apps/bomber-arena/stdio/build.sh`.
