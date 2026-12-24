@@ -798,7 +798,9 @@ commit_attempt = |m, outcome| {
 # ---------------------------------------------------------------------------
 
 is_topped_out : List(Cell) -> Bool
-is_topped_out = |board| cell_at(board, spawn_col, 0) != Empty
+# Top-out is spawn blockage, not just row 0: if either spawn cell (col 2,
+# rows 0-1) is settled, the next pair cannot enter and must not overwrite it.
+is_topped_out = |board| !can_place(board, spawn_col, spawn_row, Up)
 
 lock_active_pair : Model -> Model
 lock_active_pair = |m| {
@@ -865,7 +867,7 @@ lock_active_pair = |m| {
             {
                 ..base,
                 phase: Lost,
-                notice: "TOP OUT at col 2 row 0! Final score ${new_score.to_str()}. Type 'reset'.",
+                notice: "TOP OUT: spawn blocked at col 2! Final score ${new_score.to_str()}. Type 'reset'.",
             },
             Failed(fail_info),
         )
@@ -1112,11 +1114,30 @@ cmd_hint = |m| {
     }
 }
 
+tick_gravity : Model, U64 -> Model
+tick_gravity = |m, steps| {
+    if steps == 0 or m.phase != InProgress {
+        m
+    } else {
+        tick_gravity(cmd_down(m), steps - 1)
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = RocText.lowercase(Str.trim(raw))
-    if cmd == "" or cmd == "tick" {
+    if cmd == "" {
         m
+    } else if cmd == "tick" {
+        # Real falling pressure: a host tick drops the pair one row (two
+        # rows once the run heats up: stage 3+ or 20+ pieces locked),
+        # locking when blocked. Recorded so snapshot replay reproduces it.
+        if m.phase != InProgress {
+            m
+        } else {
+            steps = if m.stage >= 3 or m.pieces_locked >= 20 { 2 } else { 1 }
+            record_cmd(tick_gravity(m, steps), cmd)
+        }
     } else if cmd == "reset" {
         init(m.seed)
     } else {
@@ -1300,7 +1321,8 @@ view_help = |m| {
         "--- CHAIN BLOBS HELP ---",
         "Match 4+ orthogonally connected same-color blobs (R,G,B,Y) to pop.",
         "Adjacent # stones clear with pops. Chains scale 1x, 4x, 8x, 16x, ...",
-        "Split pairs over ledges drop independently. Top-out is col 2 row 0.",
+        "Split pairs over ledges drop independently. Top-out: spawn (col 2) blocked.",
+        "Gravity: each tick drops the pair (2 rows at stage 3+/20+ pieces).",
         "  left | l | a      Move falling pair left",
         "  right | r | d     Move falling pair right",
         "  rot | cw | w      Rotate clockwise (with wall kick)",
@@ -1856,4 +1878,14 @@ expect {
         has_no_escape(vf) and all_lines_within(vf, 78) and
         layout(s0, 80, 24) == v0 and
         Str.contains(wants(s0), "\"v\":1")
+}
+
+# 36. Spawn blockage is top-out even when row 0 is empty: a settled blob at
+#     (2,1) must end the run instead of being overwritten by the next pair.
+#     Host ticks apply gravity (pair falls, then locks when blocked).
+expect {
+    s0 = init(0)
+    blocked_board = set_cell(empty_board, spawn_col, spawn_row, Red)
+    is_topped_out(blocked_board) and !is_topped_out(empty_board) and
+        update(s0, 1, "tick").active.row == s0.active.row + 1
 }
