@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run bidi-isolation/metadata-readback/ledger-continuation/parked-revalidation guard tests (#22028 #16096 #26732 #16006 lane-KI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bidi_isolation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_restart_readback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_continuation_reconcile_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_parked_revalidation_activation_guard.py' -v
+          python3 scripts/bidi_isolation_guard.py
+          python3 scripts/metadata_restart_readback_guard.py
+          python3 scripts/ledger_continuation_reconcile_guard.py
+          python3 scripts/parked_revalidation_activation_guard.py
       - name: Run pod-resize/via-loop/postcard-serde/tls-cbc-etm tests (#25688 #25687 #25682 #25681 lane-KD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_resize_lint.py' -v
