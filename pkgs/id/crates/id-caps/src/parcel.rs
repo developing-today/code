@@ -875,7 +875,12 @@ mod tests {
         assert!(!upper_alice.allows(WorldScopes::JOIN, 0));
 
         // Malformed actor keys fail closed even in unparcelled rooms.
-        let malformed = effective_at(&map, "elsewhere", &w, &actor("not-a-key", WorldScopes::GUEST));
+        let malformed = effective_at(
+            &map,
+            "elsewhere",
+            &w,
+            &actor("not-a-key", WorldScopes::GUEST),
+        );
         assert_eq!(malformed.scopes, WorldScopes::EMPTY);
         assert!(!malformed.allows(WorldScopes::JOIN, 0));
     }

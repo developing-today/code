@@ -74,6 +74,14 @@ class NativeBridge {
     /** Send one `KEY_*` key as terminal input bytes. */
     external fun nativeKey(sessionId: Long, key: Int): Boolean
 
+    /**
+     * Answer the presented form (#29878) with the action [actionId] and
+     * [valuesJson], a JSON object of field id to answer. The answer is
+     * checked against the form before it is queued; false when refused
+     * (the snapshot notice says why).
+     */
+    external fun nativeFormResult(sessionId: Long, actionId: String, valuesJson: String): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,

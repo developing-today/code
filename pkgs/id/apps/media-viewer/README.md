@@ -30,6 +30,7 @@ zero `0x1B` escape bytes on stdio, and via `line_mode = true`
 - `stream_finish` — finalize buffered stream into a persisted artifact
 - `stream_abort` — discard stream buffer with zero partial artifact persisted
 - `status` / `quit`
+
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "media-viewer"`, `name = "Media Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`

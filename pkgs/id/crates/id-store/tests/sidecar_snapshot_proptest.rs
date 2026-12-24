@@ -10,8 +10,8 @@ use id_core::canonical_cbor::Value;
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::sidecar_snapshot::{
-    HEAD_FILE_NAME, MAX_LABEL_BYTES, SidecarBodyV1, SidecarEnvelopeV1, SidecarError,
-    SidecarHeadV1, decode_view, encode_view, snapshot_file_name,
+    HEAD_FILE_NAME, MAX_LABEL_BYTES, SidecarBodyV1, SidecarEnvelopeV1, SidecarError, SidecarHeadV1,
+    decode_view, encode_view, snapshot_file_name,
 };
 use proptest::prelude::*;
 

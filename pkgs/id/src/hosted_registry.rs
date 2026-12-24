@@ -55,19 +55,28 @@ pub struct InitialBindingResult {
 /// Account state read from the authoritative tenancy registry.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct CentralAccount {
+    /// Immutable central account identifier.
     pub account_id: String,
+    /// Authenticated identity provider subject.
     pub sub: String,
+    /// Current lifecycle state of the account (e.g. `active`, `frozen`).
     pub state: String,
+    /// Tenancy tier assigned to the account.
     pub tier: String,
 }
 
 /// Binding state read from the authoritative tenancy registry.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct CentralBinding {
+    /// Immutable central binding identifier.
     pub binding_id: String,
+    /// Lifecycle status of the binding (e.g. `active`, `revoked`).
     pub binding_status: String,
+    /// Lifecycle state of the owning account.
     pub account_state: String,
+    /// Owning central account identifier.
     pub account_id: String,
+    /// 64-character hex-encoded iroh node public key.
     pub iroh_id: String,
 }
 
@@ -147,6 +156,11 @@ pub enum CentralRegistryError {
 impl CentralRegistryClient {
     /// Read an account by its authenticated provider subject.
     pub fn account(&self, sub: &str) -> Result<Option<CentralAccount>, CentralRegistryError> {
+        if sub.trim().is_empty() {
+            return Err(CentralRegistryError::ReadFailed(
+                "account subject must not be empty".to_owned(),
+            ));
+        }
         let mut endpoint = self.endpoint(ACCOUNT_READ_PATH);
         endpoint.query_pairs_mut().append_pair("sub", sub);
         let response = self
@@ -199,6 +213,11 @@ impl CentralRegistryClient {
         &self,
         binding_id: &str,
     ) -> Result<Option<CentralBinding>, CentralRegistryError> {
+        if binding_id.trim().is_empty() {
+            return Err(CentralRegistryError::ReadFailed(
+                "binding id must not be empty".to_owned(),
+            ));
+        }
         let mut endpoint = self.endpoint(BINDING_READ_PATH);
         endpoint
             .query_pairs_mut()
@@ -261,14 +280,19 @@ impl CentralRegistryClient {
             .map_err(|_| CentralRegistryError::InvalidConfiguration)?;
         let token = write_token.into();
         let loopback_http = base_url.scheme() == "http"
-            && matches!(base_url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+            && matches!(
+                base_url.host_str(),
+                Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+            );
         if !base_url.username().is_empty()
             || base_url.password().is_some()
             || base_url.query().is_some()
             || base_url.fragment().is_some()
             || (base_url.scheme() != "https" && !loopback_http)
             || token.is_empty()
-            || token.chars().any(char::is_whitespace)
+            || token
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
         {
             return Err(CentralRegistryError::InvalidConfiguration);
         }
@@ -389,7 +413,7 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use serde_json::Value;
 
-    use super::CentralRegistryClient;
+    use super::{CentralRegistryClient, CentralRegistryError};
     use crate::hosted_binding::{CeremonyError, HostedBindingService, RebindRecord};
 
     fn request(stream: &mut TcpStream) -> String {
@@ -671,5 +695,32 @@ mod tests {
         assert_eq!(value.as_object().expect("record object").len(), 8);
         assert!(!body.contains("private"));
         assert!(!body.contains("registry-write-secret"));
+    }
+
+    #[test]
+    fn client_accepts_ipv6_loopback_and_rejects_control_tokens_and_empty_reads() {
+        let client = CentralRegistryClient::new("http://[::1]:8080", "valid-token")
+            .expect("IPv6 loopback HTTP should be accepted");
+        assert_eq!(
+            client.account("   "),
+            Err(CentralRegistryError::ReadFailed(
+                "account subject must not be empty".to_owned()
+            ))
+        );
+        assert_eq!(
+            client.binding(""),
+            Err(CentralRegistryError::ReadFailed(
+                "binding id must not be empty".to_owned()
+            ))
+        );
+        assert_eq!(
+            CentralRegistryClient::new("https://registry.example.test", "bad\0token").unwrap_err(),
+            CentralRegistryError::InvalidConfiguration
+        );
+        assert_eq!(
+            CentralRegistryClient::new("https://registry.example.test", "bad\x1btoken")
+                .unwrap_err(),
+            CentralRegistryError::InvalidConfiguration
+        );
     }
 }

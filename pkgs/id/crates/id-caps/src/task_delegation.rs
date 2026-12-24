@@ -485,7 +485,12 @@ impl TaskDelegation {
                 .iter()
                 .find(|i| i.id == item)
                 .ok_or(DelegationError::Surface(SurfaceError::UnknownItem))?;
-            if view.definition.closing_states.iter().any(|s| s == &entry.state) {
+            if view
+                .definition
+                .closing_states
+                .iter()
+                .any(|s| s == &entry.state)
+            {
                 return Err(DelegationError::NotPermitted);
             }
             if let Some(claim) = entry.claim.as_ref().filter(|c| c.expires_at > now) {
@@ -1321,7 +1326,11 @@ mod tests {
         let reviewer = actor(4, "reviewer");
 
         // Empty, uppercase, and non-hex agent keys are refused up front with zero charge.
-        for bad_agent in ["".to_owned(), "not-hex".to_owned(), agent(0xab).to_hex().to_uppercase()] {
+        for bad_agent in [
+            "".to_owned(),
+            "not-hex".to_owned(),
+            agent(0xab).to_hex().to_uppercase(),
+        ] {
             assert_eq!(
                 tasks.create(
                     &mut surfaces,

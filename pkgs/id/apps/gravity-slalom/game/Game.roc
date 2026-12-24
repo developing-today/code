@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -306,13 +307,14 @@ heading_toward = |dx, dy, stride| {
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             if model.phase == "flying" { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x").to_i64_wrap()
-            y = number_field(doc, "y").to_i64_wrap()
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x.to_i64_wrap()
+            y = tap.y.to_i64_wrap()
             inside = x < field_w and y < field_h
             if !valid or !inside {
                 model
@@ -399,7 +401,7 @@ outcome = |m| if m.phase == "arrived" { "won" } else if m.phase == "crashed" or 
 records : Model -> Str
 records = |m| {
     c = course_of(m.course)
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("gravity-slalom") },
             { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -428,6 +430,7 @@ records = |m| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -436,7 +439,7 @@ records = |m| {
 ## A snapshot is the seed, the launch settings, the pulses with their ticks
 ## and the tick reached; restore replays the flight.
 snapshot : Model -> Str
-snapshot = |m| encode(
+snapshot = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -447,6 +450,7 @@ snapshot = |m| encode(
         { key: "tick", value: RocJson.Number(m.t.to_str()) },
         { key: "phase", value: RocJson.String(m.phase) },
     ]),
+    "{}",
 )
 
 ## Replay pulses in order: fly to each pulse's tick, fire, continue.
@@ -471,33 +475,33 @@ replay = |launched, log, t| {
 
 pair_of : RocJson -> Pulse
 pair_of = |json| match RocJson.as_array(json) {
-    Ok(values) => { t: number_value(List.get(values, 0) ?? RocJson.Null), d: if List.len(values) == 2 { number_value(List.get(values, 1) ?? RocJson.Null) } else { 99 } }
+    Ok(values) => { t: RocJson.as_number_u64_or(List.get(values, 0) ?? RocJson.Null, 0), d: if List.len(values) == 2 { RocJson.as_number_u64_or(List.get(values, 1) ?? RocJson.Null, 0) } else { 99 } }
     Err(_) => { t: 0, d: 99 }
 }
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        aim = number_field(doc, "aim")
-        power = number_field(doc, "power")
-        launched = match RocJson.as_bool(field(doc, "launched")) {
+        aim = RocJson.get_number_u64_or(doc, "aim", 0)
+        power = RocJson.get_number_u64_or(doc, "power", 0)
+        launched = match RocJson.as_bool(RocJson.get_or_null(doc, "launched")) {
             Ok(b) => b
             Err(_) => Bool.False
         }
-        log = match RocJson.as_array(field(doc, "pulses")) {
+        log = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
             Ok(values) => List.map(values, pair_of)
             Err(_) => []
         }
-        t = number_field(doc, "tick")
-        base = fresh(number_field(doc, "seed"), aim, power)
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
+        t = RocJson.get_number_u64_or(doc, "tick", 0)
+        base = fresh(RocJson.get_number_u64_or(doc, "seed", 0), aim, power)
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
         if !ok {
             init(0)
         } else if !launched {
-            if t == 0 and List.is_empty(log) and string_field(doc, "phase") == "aiming" { base } else { init(0) }
+            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { base } else { init(0) }
         } else {
             match replay(launch(base), log, t) {
-                Ok(m) => if m.t == t and m.phase == string_field(doc, "phase") { m } else { init(0) }
+                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") { m } else { init(0) }
                 Err(_) => init(0)
             }
         }
@@ -507,16 +511,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 

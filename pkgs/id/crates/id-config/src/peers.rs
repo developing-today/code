@@ -548,8 +548,8 @@ mod tests {
 
     #[test]
     fn peer_policy_observability_helpers() {
-        use std::collections::BTreeMap;
         use super::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
+        use std::collections::BTreeMap;
 
         assert!(PeerClass::Unknown.is_unknown());
         assert!(!PeerClass::Unknown.allows_inbound());
@@ -590,7 +590,13 @@ mod tests {
         assert!(!entry.grants(PeerOperation::Relay));
         assert!(entry.has_validity_window());
         assert_eq!(entry.override_count(), 1);
-        assert_eq!(entry.effective_timeout_ms(PeerOperation::QueryOut, 5000), 1500);
-        assert_eq!(entry.effective_timeout_ms(PeerOperation::SyncSend, 5000), 3000);
+        assert_eq!(
+            entry.effective_timeout_ms(PeerOperation::QueryOut, 5000),
+            1500
+        );
+        assert_eq!(
+            entry.effective_timeout_ms(PeerOperation::SyncSend, 5000),
+            3000
+        );
     }
 }

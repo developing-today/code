@@ -683,7 +683,6 @@ fn extensions(
     Ok(())
 }
 
-
 #[cfg(test)]
 mod helper_tests {
     use super::{ExplainEntry, Explanation, SOURCE_DEFAULT, SOURCE_DOCUMENT, SOURCE_FIXED};
