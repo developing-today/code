@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       bundle_target:
-        description: "Cold-bundle destination leg (scheduled runs always use r2 until the Drive leg is proven)"
+        description: "Cold-bundle destination leg (drive since the 2026-12-24 proof run 51640713077; r2 is the retired leg)"
         type: choice
         options:
           - r2
           - drive
           - both
-        default: r2
+        default: drive
         required: true
   schedule:
     - cron: "17 4 * * *"
@@ -118,9 +118,9 @@ jobs:
       - name: Upload verified R2 bundles
         # This upload is independent of the plain-mirror publish, but depends
         # on both the reconstructed source root and a successful rclone install.
-        # A dispatch with bundle_target=drive skips this leg; scheduled runs
-        # (no inputs) keep publishing to R2 until the Drive leg is proven.
-        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && inputs.bundle_target != 'drive' }}
+        # Retired leg: runs only when a dispatch explicitly asks for r2
+        # or both; scheduled runs use the default, drive.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && (inputs.bundle_target == 'r2' || inputs.bundle_target == 'both') }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3
@@ -138,10 +138,11 @@ jobs:
         # R2 → Drive migration phase 2: the same verified cold bundles,
         # published to the dedicated backup Drive (0x111dev grant held in
         # repo secrets) under the migration tree, with the same read-back
-        # SHA-256 verification as the R2 leg. Runs only when a dispatch
-        # asks for it (bundle_target drive|both); failure-isolated like
-        # the rehost leg so one leg's failure never hides the other's.
-        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && (inputs.bundle_target == 'drive' || inputs.bundle_target == 'both') }}
+        # SHA-256 verification as the R2 leg. The default path since
+        # the 2026-12-24 proof (run 51640713077, all four bundles
+        # verified in Drive); failure-isolated like the rehost leg so
+        # one leg's failure never hides the other's.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && inputs.bundle_target != 'r2' }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
