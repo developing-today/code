@@ -625,6 +625,13 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
 
+      - name: Run farm/cargo-public-dep/expect-lint/privacy-pass tests (#26580 #26575 #26566 #26537 lane-DF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_farm_versioned_read.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_public_dep_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_expect_lint_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_privacy_pass_batch.py' -v
+
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
     runs-on: ubuntu-latest
