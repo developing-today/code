@@ -48,7 +48,11 @@ while :; do
     remint_oidc || true
   fi
   curl_rc=0
-  response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
+  # Bound each attempt (#28781): an unbounded curl let one slow 502
+  # hold the step ~110s, so four attempts burned ~8 minutes and the
+  # OIDC token expired mid-retry. 60s is ample for a session create;
+  # a timeout is a transport error (000) and retries on the same terms.
+  response="$(curl -sS --connect-timeout 10 --max-time 60 -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
     -H "Authorization: Bearer $OIDC_TOKEN" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: $IDEMPOTENCY_KEY" \

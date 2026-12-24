@@ -28,6 +28,153 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cert-exception/provider-crosswalk/group-commit/location-consent tests (#22110 #22121 #22122 #22127 lane-IZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_exception_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_registry_crosswalk.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_group_commit_batcher.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_location_consent_cap.py' -v
+          python3 scripts/cert_exception_policy.py
+          python3 scripts/provider_registry_crosswalk.py
+          python3 scripts/group_commit_batcher.py
+          python3 scripts/location_consent_cap.py
+      - name: Run roc-abi/tilt-navigation/compound-part/website-equivalent tests (#21990 #21844 #21732 #21555 lane-IX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_abi_negotiation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tilt_navigation_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_compound_part_lifecycle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_website_equivalent_policy.py' -v
+          python3 scripts/roc_abi_negotiation.py
+          python3 scripts/tilt_navigation_policy.py
+          python3 scripts/compound_part_lifecycle.py
+          python3 scripts/website_equivalent_policy.py
+      - name: Run conductor-identity/restic-check/tmp-sweep/reserve-burn tests (#16840 #19725 #1862 #8925 lane-IY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_conductor_identity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restic_check_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tmp_repo_sweep_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 scripts/conductor_identity_guard.py
+          python3 scripts/restic_check_guard.py
+          python3 scripts/tmp_repo_sweep_guard.py
+          python3 scripts/reserve_burn_guard.py
+      - name: Run three-pane/server-switch-exec/cards/hidden-view witnesses (#26048 #26243 #26157 #26103 lane-HC)
+        run: |
+          grep -q 'pub fn three_pane_regions' pkgs/id/crates/id-tui-shell/src/world_mux.rs
+          grep -q 'pub fn draw_three_pane' pkgs/id/crates/id-tui-shell/src/world_mux/draw.rs
+          grep -q 'export async function executeServerSwitch' pkgs/id/web/src/server-switch.ts
+          grep -q 'sort_hand :' pkgs/id/packages/id-cards/Cards.roc
+          grep -q 'commit_checked_all :' pkgs/id/packages/id-hidden-view/HiddenView.roc
+      - name: Run rebuild-session/provision-by-name/backup-watchdog/deploy-drift guard tests (#20473 #16368 #16304 #14059 lane-IA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rebuild_session_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provision_by_name_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_watchdog_verdict.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deploy_drift_guard.py' -v
+          python3 scripts/rebuild_session_guard.py
+          python3 scripts/provision_by_name_guard.py
+          python3 scripts/backup_watchdog_verdict.py
+          python3 scripts/deploy_drift_guard.py
+      - name: Run lease-outbox/dependency-graph/completion/checkpoint tests (#9209 #9208 #9517 #9465 lane-IM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lease_fencing_outbox.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_dependency_graph.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_completion_state_machine.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_checkpoint_handoff_snapshot.py' -v
+          python3 scripts/lease_fencing_outbox.py
+          python3 scripts/typed_dependency_graph.py
+          python3 scripts/completion_state_machine.py
+          python3 scripts/checkpoint_handoff_snapshot.py
+      - name: Run ecs-preflight/kitty-fastpath/fleet-init-token/cert-dns-plan tests (#21853 #21541 #13952 #13724 lane-IW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ecs_workload_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_kitty_fastpath_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_init_token_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_dns_plan_guard.py' -v
+          python3 scripts/ecs_workload_preflight.py
+          python3 scripts/kitty_fastpath_policy.py
+          python3 scripts/fleet_init_token_policy.py
+          python3 scripts/cert_dns_plan_guard.py
+      - name: Run pg-vacuum-progress/rustc-remap-path/offline-merge-determinism/tls-padding21 tests (#25647 #25649 #25650 #25651 lane-IK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_vacuum_progress_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_remap_path_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_offline_merge_determinism.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_padding21.py' -v
+          python3 scripts/pg_vacuum_progress_guard.py
+          python3 scripts/rustc_remap_path_audit.py
+          python3 scripts/offline_merge_determinism.py
+          python3 scripts/tls_padding21.py
+      - name: Run comment-ceiling/credits-refusal/keyring-unlock/model-list-gap tests (#26732 #16913 #10724 #1241 lane-IU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_comment_ceiling_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_credits_refusal_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_unlock_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_model_list_gap_guard.py' -v
+          python3 scripts/comment_ceiling_guard.py
+          python3 scripts/credits_refusal_guard.py
+          python3 scripts/keyring_unlock_guard.py
+          python3 scripts/model_list_gap_guard.py
+      - name: Run pg-restore/pg-basebackup/pg-archive-cleanup/otel-round-robin tests (#27278 #27216 #27134 #27133 lane-IT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_basebackup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_archive_cleanup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_round_robin_guard.py' -v
+          python3 scripts/pg_restore_guard.py
+          python3 scripts/pg_basebackup_guard.py
+          python3 scripts/pg_archive_cleanup_guard.py
+          python3 scripts/otel_round_robin_guard.py
+      - name: Run zstd-backup/embed-provenance/unowned-pr/pool-candidate guard tests (#14515 #6029 #7297 #6254 lane-IN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_zstd_backup_leg_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_embed_provenance_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_unowned_pr_disposition.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_candidate_flag_gate.py' -v
+          python3 scripts/zstd_backup_leg_policy.py
+          python3 scripts/embed_provenance_audit.py
+          python3 scripts/unowned_pr_disposition.py
+          python3 scripts/pool_candidate_flag_gate.py
+      - name: Run cose-typ/k8s-limited-swap/cose-countersign/pkcs12-pbmac1 tests (#27062 #27057 #27002 #26993 lane-IJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cose_typ_rfc9596.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_limited_swap_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cose_countersign_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkcs12_pbmac1_rfc9879.py' -v
+          python3 scripts/cose_typ_rfc9596.py --self-check
+          python3 scripts/k8s_limited_swap_preflight.py --self-check
+          python3 scripts/cose_countersign_v2.py --self-check
+          python3 scripts/pkcs12_pbmac1_rfc9879.py --self-check
+      - name: Run guest-burn/waiting-pool/server-pin/restore-drill tests (#22152 #22173 #22208 #22236 lane-IO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_guest_burn_quota.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_waiting_pool_cap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_key_pin.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restore_drill_schedule.py' -v
+          python3 scripts/guest_burn_quota.py
+          python3 scripts/waiting_pool_cap.py
+          python3 scripts/server_key_pin.py
+          python3 scripts/restore_drill_schedule.py
+      - name: Run continuation-ledger/pool-expiry/metadata-canary/needs-drew tests (#26732 #18656 #16096 #8605 lane-IP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_continuation_ledger_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_order_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_durable_canary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_incident_guard.py' -v
+          python3 scripts/continuation_ledger_guard.py
+          python3 scripts/pool_expiry_order_guard.py
+          python3 scripts/metadata_durable_canary_guard.py
+          python3 scripts/needs_drew_incident_guard.py
+      - name: Run usage-collector/pm-url/conversion/registrar tests (#1111 #1182 #5536 #8808 lane-IQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_usage_collector_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_public_url_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conversion_engine_core.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_registrar_classification.py' -v
+          python3 scripts/usage_collector_policy.py
+          python3 scripts/pm_public_url_guard.py
+          python3 scripts/conversion_engine_core.py
+          python3 scripts/registrar_classification.py
       - name: Run quota-scrape/atlas-frontend/prompt-widget/atlas-query-record tests (#10630 #5773 #10032 #9099 lane-IL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_quota_scrape_guard.py' -v

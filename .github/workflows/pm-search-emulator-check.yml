@@ -87,7 +87,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Install, search, assert on the emulator
-        uses: reactivecircus/android-emulator-runner@a421e43886e2c12747ad2b76ce04b9c0060b70bd # v2.35.0
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           target: google_apis
@@ -149,7 +149,7 @@ jobs:
 
       - name: Upload emulator evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6a75e2925a68a767ea9d7444b54d6 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pm-emulator-evidence
           path: |

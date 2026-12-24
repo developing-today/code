@@ -207,7 +207,7 @@ jobs:
             # GitHub permits a manual dispatch without populated inputs.
             # Treat that as a successful no-op rather than failing setup
             # before any matrix leg can run.
-            if [ -z "$SINGLE_COMMAND" ]; then
+            if [ -z "$(tr -d '[:space:]' <<<"$SINGLE_COMMAND")" ]; then
               echo "::warning::empty org-run dispatch; no jobs were requested"
               # GitHub rejects a matrix with no combinations, so emit one
               # sentinel entry and gate the run job on this exact value.
@@ -234,8 +234,8 @@ jobs:
                 elif (([($e | has("repos")), ($e | has("together")), ($e | has("repo"))] | map(select(.)) | length) != 1) then
                   error("entry \($i) must carry exactly one of repos (fan-out), together, or repo (flat)")
                 elif ($e | has("repos")) then
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (fan-out) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (fan-out) has an empty command — the dispatch producer must supply a non-empty command (#30376)")
                   elif (($e.repos | type) != "array") or (($e.repos | length) == 0) then
                     error("entry \($i) (fan-out) needs a non-empty repos array")
                   else
@@ -249,8 +249,8 @@ jobs:
                     end
                   end
                 elif ($e | has("together")) then
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (together) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (together) has an empty command — the dispatch producer must supply a non-empty command (#30376)")
                   elif (($e.together | type) != "array") or (($e.together | length) < 2) then
                     error("entry \($i) (together) needs at least 2 repos — a single repo is the flat form")
                   elif any($e.together[]; (type != "object") or ((.repo // "") == "")) then
@@ -270,8 +270,8 @@ jobs:
                       end
                   end
                 else
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (flat) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (flat) has an empty command — the dispatch producer must supply a non-empty command (#30376)")
                   elif (($e | has("depth")) and ((($e.depth | type) != "number") or ($e.depth != ($e.depth | floor)) or ($e.depth < 0))) then
                     error("entry \($i) (flat) has invalid depth \($e.depth) — must be an integer >= 0")
                   else
