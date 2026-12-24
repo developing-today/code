@@ -231,6 +231,10 @@ export const BRIDGE_SCHEMA: string[] = [
      deps TEXT NOT NULL, parked INTEGER NOT NULL,
      checkpoint_header BLOB, checkpoint_seq TEXT)`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // #29890: the release drain and the expiry read only what they
+  // need, not the whole waiting set (up to 8192 rows) on every append.
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_ready ON bridge_waiting(arrival) WHERE parked = 0 AND deps = '[]'`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_age ON bridge_waiting(arrived_at)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
@@ -1346,15 +1350,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at <= ? - ? LIMIT 1", nowMs, this.limits.maxAgeMs)
       .toArray();
     if (rows.length === 0) return;
     this.sql.exec(
-      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
-      this.limits.maxAgeMs,
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at <= ? - ?)",
       nowMs,
+      this.limits.maxAgeMs,
     );
-    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at <= ? - ?", nowMs, this.limits.maxAgeMs);
   }
 
   // ----- helpers ---------------------------------------------------
