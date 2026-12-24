@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run slicer-rebalance/apiservice-slo/deflate-guard/tls9325 tests (#25933 #25929 #25926 #25925 lane-JA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_slicer_rebalance_sim.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_apiservice_slo_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deflate_stream_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls9325_profile_audit.py' -v
+          python3 scripts/slicer_rebalance_sim.py
+          python3 scripts/apiservice_slo_check.py
+          python3 scripts/deflate_stream_guard.py
+          python3 scripts/tls9325_profile_audit.py
       - name: Run roc-conformance-freshness/private-rng-ratchet/roc-provenance-coverage/roc-tier-import tests (#26124 #26099 #26108 #26112 lane-JM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_roc_conformance_freshness.py' -v
