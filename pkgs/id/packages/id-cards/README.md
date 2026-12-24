@@ -12,12 +12,17 @@ Pure 52-card deck helpers for Roc card games. It depends only on
 - `Cards.shuffle(state)` is Patience's Fisher–Yates deal: positions 51
   down to 1, one `Rng.step` each, swapping with `next % (i + 1)`. Pass
   `Rng.initialize(seed)` for a fresh game.
+- `Cards.draw_order(cards, state)` draws without replacement over any
+  caller-supplied `List(U64)` of card numbers (for example, a 32-card
+  Skat deck or a doubled Pinochle deck): one `Rng.step` per card, taking
+  `(next / 1024) % remaining`.
 - `Cards.draw_shuffle(state)` is the Hearts, Spades and Bridge deal: 52
-  draws without replacement, one `Rng.step` each, taking
-  `(next / 1024) % remaining`. Those apps mix their seed and hand number
-  and step once before passing the state.
-- Both return `Cards.Shuffled` (`{ state : U64, deck : List(U64) }`), so
-  a game can keep drawing from the same stream.
+  draws without replacement via `draw_order(count_up(52), state)`. Those
+  apps mix their seed and hand number and step once before passing the
+  state.
+- All three shuffles (`shuffle`, `draw_shuffle`, `draw_order`) return
+  `Cards.Shuffled` (`{ state : U64, deck : List(U64) }`), so a game can
+  keep drawing from the same stream.
 - `Cards.deal_round(deck, seats)` gives card `k` to seat `k % seats`
   (returning `[]` when `seats == 0`). `Cards.deal_piles(deck, sizes)`
   cuts consecutive piles and returns the rest as a last pile.
@@ -33,4 +38,5 @@ randomness.
 The [external consumer](tests/Consumer.roc) checks that a fresh deck has
 52 unique cards, that both shuffles are deterministic permutations
 pinned to Patience's and Bridge's existing deals, and that dealing
-partitions the deck. Patience and Bridge deal through this package.
+partitions the deck. Patience, Bridge, and the other migrated card
+games deal through this package.

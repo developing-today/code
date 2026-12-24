@@ -92,3 +92,19 @@ grids return errors.
 one zero-based grid cell without allocating the full list. Its returned
 `in_month` flag distinguishes days visible from adjacent months.
 Out-of-grid coordinates return `InvalidPosition`.
+
+`CivilDay.next_day(date)` and `CivilDay.prev_day(date)` step forward or backward
+by one civil day, returning `Err(InvalidDate)` for invalid inputs and
+`Err(Outside)` at the `9999-12-31` and `0001-01-01` calendar boundaries.
+
+`CivilDay.is_before(first, second)` returns `Ok(Bool.True)` when `first`
+strictly precedes `second` in civil calendar order (rejecting invalid dates with
+`Err(InvalidDate)`). `CivilDay.is_same_week(first, second, first_weekday)`
+returns whether both dates fall in the same inclusive seven-day week anchored on
+`first_weekday`, rejecting invalid dates or boundary-crossing weeks with
+`Err(InvalidDate)` or `Err(Outside)`.
+
+`CivilDay` also exports the nominal types `MissingDay` (`[Reject, LastDay]`),
+`WeekRange` (`{ first : Recurrence.Date, last : Recurrence.Date }`),
+`MonthGrid` (`{ first : Recurrence.Date, last : Recurrence.Date, weeks : U64 }`),
+`MonthCell` (`{ date : Recurrence.Date, in_month : Bool }`), and `MonthPosition`.

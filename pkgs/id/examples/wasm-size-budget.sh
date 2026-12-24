@@ -5,6 +5,10 @@
 # for one build, and a row "<app-id> <bytes> # reason" in
 # wasm-size-budgets.txt beside this file gives one app a reviewed override.
 # A bundle over its ceiling fails the build with the app, size and ceiling.
+# Applies to import-free Wasm32 guest bundles targeting Plaza ABI v1
+# (`roc-world/ABI.md`, 16 `plaza_*` exports) or `roc-web-wasm/ABI.md`
+# (14 `web_*` exports); native `x64musl` stdio builds (`roc-stdio/platform.roc`)
+# do not produce Wasm32 bundles.
 
 ID_WASM_BUDGET_DEFAULT=409600
 ID_WASM_BUDGET_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wasm-size-budgets.txt"

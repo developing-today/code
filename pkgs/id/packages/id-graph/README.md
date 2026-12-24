@@ -81,6 +81,16 @@ for more than 1,024 operations or more than 8 MiB of JSON. It emits a
 proposal and performs no I/O. The native host checks the actual descriptor
 IDs, value domains and references.
 
+`Graph.workspace_proposal` builds an `id.workspace/v1` proposal JSON string
+for an app workspace (`{ app_id, snapshot, persistence_hint, rev, pinned,
+presets }`): it creates `Document("id.workspace/v1:<app_id>:active",
+snapshot)`, attaches `schema`, `app_id`, `persistence_hint`, `rev`, and
+`pinned` properties to `"$0"`, and links each preset via
+`Document("id.workspace/v1:<app_id>:preset:<name>", command)` and
+`Link("$0", "has_preset", label, name, Bool.False)`. Plans are bounded via
+`plan_with_limits` to `{ operations: 64, bytes: 65536 }` and fall back to
+`{"operations":[]}` if exceeded.
+
 For a pure preview, supply the authorized descriptor map in the JSON
 `objects` field alongside `operations` and pass the document to
 `id graph eval` on stdin. For persistent changes, a trusted operator
@@ -102,7 +112,7 @@ of public parent relationships.
   - Types: `GraphQuery(row)`, `GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset]`, `GraphDelta(row) := [Added(row), Removed(Str), ResetRequired]`, `GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired]`, `GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }`, `Operation`.
   - Query and feed decoding: `query`, `decode_delta`, `decode_batch`, `decode_batch_with_limits`, `decode_page`, `decode_pages`, `decode_pages_with_budget`, `decode_pages_with_limits`, `decode_pages_with_page_limit`, `decode_to_expected_cursor`, `remaining_payload_budget`, `remaining_frame_budget`.
   - Feed inspection helpers: `batch_has_reset` (whether any frame is `Reset`), `frame_payload_bytes` (raw added bytes or UTF-8 removal ID; `Reset` costs `0`), `batch_payload_bytes` (total payload bytes across frames without decoding rows), `pages_frame_count` (total frame count across pages without decoding rows).
-  - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`.
+  - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`, `workspace_proposal`.
 - `RunGraph`
   - Types & constants: `RunHeader`, `RunFrame`, `LeaderboardClaim`, `max_run_frames`.
   - Eligibility & label helpers: `is_leaderboard_excluded`, `is_valid_provenance`, `check_leaderboard_eligibility` (`[Eligible, LeaderboardExcluded, AssistedRun, InvalidProvenance]`), `can_claim_leaderboard`, `run_doc_label`, `frame_doc_label`, `leaderboard_doc_label`.
