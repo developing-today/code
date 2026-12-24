@@ -33,11 +33,11 @@ A host runs code it did not write, so the design gives modules a provenance chai
 
 The implementation separates three facts a launcher or operator may need:
 
-| Fact | What it means |
-| --- | --- |
-| Install policy | Source-only mode is opt-in for world serving. It refuses raw module installation, including streaming uploads. |
-| Observed install | The active-module query reports installation provenance. A successful install under a configured trust list reflects that host's policy, not approval by every host or a license statement. |
-| Source build | A successful source compile can record compiler identity and digest, platform and source digests, target and arguments. Do not infer missing build information from the installed bytes or publisher. |
+| Fact             | What it means                                                                                                                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install policy   | Source-only mode is opt-in for world serving. It refuses raw module installation, including streaming uploads.                                                                                        |
+| Observed install | The active-module query reports installation provenance. A successful install under a configured trust list reflects that host's policy, not approval by every host or a license statement.           |
+| Source build     | A successful source compile can record compiler identity and digest, platform and source digests, target and arguments. Do not infer missing build information from the installed bytes or publisher. |
 
 The existing session tests cover source-only refusal, trust-list decisions and
 active provenance readback. They establish host behavior with fixtures, not that

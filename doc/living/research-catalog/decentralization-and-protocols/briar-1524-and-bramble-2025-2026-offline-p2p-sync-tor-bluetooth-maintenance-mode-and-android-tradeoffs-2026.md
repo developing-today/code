@@ -13,9 +13,9 @@
 
 ## 1. Executive Summary & 2026 Maintenance-Mode Inflection
 
-**Briar** is a GPL-licensed, Android-first peer-to-peer encrypted messenger, forum, and blog platform built on the **Bramble** transport and synchronization protocol suite, designed for activists and journalists operating under surveillance or complete internet blackouts ([Briar Wikipedia](https://en.wikipedia.org/wiki/Briar_(software)), [OpenHaven Briar Profile](https://openhaven.net/protocols/briar/)).
+**Briar** is a GPL-licensed, Android-first peer-to-peer encrypted messenger, forum, and blog platform built on the **Bramble** transport and synchronization protocol suite, designed for activists and journalists operating under surveillance or complete internet blackouts ([Briar Wikipedia](<https://en.wikipedia.org/wiki/Briar_(software)>), [OpenHaven Briar Profile](https://openhaven.net/protocols/briar/)).
 
-On **July 15, 2026**, the Briar maintainers announced that the project has entered **maintenance mode** — refuting rumors of an outright shutdown while confirming that development is now limited to essential security updates and bug fixes, exemplified by Android **`1.5.24`** released October 30, 2026 ([Privacy Guides — Briar Maintenance Mode](https://discuss.privacyguides.net/t/briar-is-in-maintenance-mode/39160), [Briar Wikipedia](https://en.wikipedia.org/wiki/Briar_(software))). Despite feature-development slowdown, Bramble remains a reference architecture for delay-tolerant offline sync — cited in IETF [`draft-sharma-oepb-01`](https://datatracker.ietf.org/doc/html/draft-sharma-oepb-01) (Sep 30, 2026) and reused by 2026 derivatives such as Zerion Chat.
+On **July 15, 2026**, the Briar maintainers announced that the project has entered **maintenance mode** — refuting rumors of an outright shutdown while confirming that development is now limited to essential security updates and bug fixes, exemplified by Android **`1.5.24`** released October 30, 2026 ([Privacy Guides — Briar Maintenance Mode](https://discuss.privacyguides.net/t/briar-is-in-maintenance-mode/39160), [Briar Wikipedia](<https://en.wikipedia.org/wiki/Briar_(software)>)). Despite feature-development slowdown, Bramble remains a reference architecture for delay-tolerant offline sync — cited in IETF [`draft-sharma-oepb-01`](https://datatracker.ietf.org/doc/html/draft-sharma-oepb-01) (Sep 30, 2026) and reused by 2026 derivatives such as Zerion Chat.
 
 ## 2. Bramble Architecture & Multi-Transport Sync
 
@@ -26,7 +26,7 @@ On **July 15, 2026**, the Briar maintainers announced that the project has enter
 
 ## 3. Structural Failure Modes & Why Maintenance Mode Happened
 
-1. **No iOS Client (`#445` — "Probably not")**: Apple's background execution limits, Tor daemon constraints, and Bluetooth/Wi-Fi P2P restrictions blocked a viable iOS port, capping mainstream reach ([Briar Wikipedia](https://en.wikipedia.org/wiki/Briar_(software))).
+1. **No iOS Client (`#445` — "Probably not")**: Apple's background execution limits, Tor daemon constraints, and Bluetooth/Wi-Fi P2P restrictions blocked a viable iOS port, capping mainstream reach ([Briar Wikipedia](<https://en.wikipedia.org/wiki/Briar_(software)>)).
 2. **Simultaneous-Online UX Friction & Battery Tax**: Running an embedded Tor onion service continuously on Android drains battery and causes message delivery delays whenever peers are not concurrently online (mitigated but not eliminated by deploying a separate Briar Mailbox).
 3. **Maintenance & Sustainability**: Small grant-funded teams (Open Technology Fund / Access Now) struggle to carry multi-transport Android/Desktop + Tor maintenance indefinitely — a cautionary parallel to single-team P2P stacks.
 
@@ -42,7 +42,7 @@ On **July 15, 2026**, the Briar maintainers announced that the project has enter
 
 ## 6. Primary Citations
 
-- [Briar (software) — Wikipedia (`1.5.24`, Oct 30, 2026 & iOS `#445`)](https://en.wikipedia.org/wiki/Briar_(software))
+- [Briar (software) — Wikipedia (`1.5.24`, Oct 30, 2026 & iOS `#445`)](<https://en.wikipedia.org/wiki/Briar_(software)>)
 - [Privacy Guides — Briar Is in Maintenance Mode (Jul 15, 2026)](https://discuss.privacyguides.net/t/briar-is-in-maintenance-mode/39160)
 - [OpenHaven — Briar Decentralized Application Profile (Oct 29, 2026)](https://openhaven.net/protocols/briar/)
 - [IETF `draft-sharma-oepb-01` — Bramble Protocol Reference (Sep 30, 2026)](https://datatracker.ietf.org/doc/html/draft-sharma-oepb-01)

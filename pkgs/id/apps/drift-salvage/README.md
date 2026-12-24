@@ -2,12 +2,12 @@
 
 Guide the tug (`@`) through four intersecting streams of rock. Pick up all four crates (`*`), return to the home dock (`H`) and **stop**. Both edges wrap on each axis. Passing over home at speed leaves the cargo aboard.
 
-| Input | Effect |
-| --- | --- |
+| Input           | Effect                                              |
+| --------------- | --------------------------------------------------- |
 | `w` `a` `s` `d` | Queue one unit of thrust north, west, south or east |
-| `x` | Stop both axes on the next tick |
-| `tick` | Advance one frame on hosts without a clock |
-| `reset` | Restart with the same rock orbits |
+| `x`             | Stop both axes on the next tick                     |
+| `tick`          | Advance one frame on hosts without a clock          |
+| `reset`         | Restart with the same rock orbits                   |
 
 The tug waits for your first input. Time then advances every 350 ms on clocked hosts. Only the last order before each tick counts. A burn or stop uses one of 24 fuel units. Let go to coast for free. Plan around the rocks (`O`) and their next positions (`+`). Deliver everything in 120 ticks before fuel runs dry.
 

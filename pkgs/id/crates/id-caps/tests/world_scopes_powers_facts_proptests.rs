@@ -58,7 +58,10 @@ fn make_platform(key_bytes: [u8; 32], offered: Vec<String>) -> PlatformDeclarati
         expires_at: None,
         components: vec!["gateway".to_owned()],
         offered_capabilities: offered,
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 

@@ -115,7 +115,7 @@ selection and edit, reject it or use an editor-specific rebase.
 - **`AsciiWords`**:
   - Nominal types: `Style` (`Kebab`, `Snake`, `Dot`, `Camel`, `Pascal`, `Title`, `Constant`), `SlugPreview` (`{ slug, omitted_words }`).
   - Tokenization, formatting, & inspection: `split`, `slug`, `slug_preview`, `format_words`, `convert`, `join`, `word_count`.
-  - Case & identifier predicates (bounded by `max_bytes`): `is_ascii_identifier`, `is_kebab_case`, `is_snake_case`, `is_constant_case`, `is_camel_case`, `is_pascal_case`.
+  - Case & identifier predicates (bounded by `max_bytes`): `is_ascii_identifier`, `is_kebab_case`, `is_snake_case`, `is_constant_case`, `is_camel_case`, `is_pascal_case`, `is_dot_case`, `is_title_case`.
 - **`EditSpan`**:
   - Nominal types: `Span` (`{ start, old_end, new_end }`), `Failure` (`TooManyBytes`), `ByteRange` (`{ start, stop }`), `Window` (`Empty`, `Bytes(ByteRange)`), `WindowFailure` (`TooManyBytes`, `InvalidRange`), `ReplaceFailure` (`TooManyBytes`, `InvalidRange`, `SplitScalar`).
   - Constants & span/boundary helpers: `max_bytes` (`4096`), `is_empty`, `is_boundary`, `prefix_boundary`, `suffix_boundary`, `contained_window`, `between`, `replace_range`, `slice_exact`.

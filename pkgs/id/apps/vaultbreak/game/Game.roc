@@ -6,6 +6,7 @@ import spatial.Fog
 import path.GridPath
 import json.JsonText
 import lib.RocText
+import midway.CommandLog
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
 ## Integrates:
@@ -1720,38 +1721,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "VB1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("VB1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["VB1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "VB1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers

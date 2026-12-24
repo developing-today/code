@@ -4,7 +4,7 @@
 - **Batch**: `21513-b604` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 3207 (February 2002, obsoletes RFC 2487): *SMTP Service Extension for Secure SMTP over Transport Layer Security*: https://www.rfc-editor.org/info/rfc3207/
+  - IETF RFC 3207 (February 2002, obsoletes RFC 2487): _SMTP Service Extension for Secure SMTP over Transport Layer Security_: https://www.rfc-editor.org/info/rfc3207/
 
 ## 1. Protocol Overview and Capability Advertisement
 
@@ -24,7 +24,7 @@ When a server policy requires TLS before permitting mail transactions or authent
 
 ## 3. Section 4.2 State Discard and Re-Issuing `EHLO`
 
-Upon completion of the TLS handshake (Section 4.2, *Result of the STARTTLS Command*):
+Upon completion of the TLS handshake (Section 4.2, _Result of the STARTTLS Command_):
 
 1. **Mandatory State Discard**: Both client and server **MUST** discard any knowledge obtained prior to the start of the TLS negotiation. The server discards prior client state (such as earlier `EHLO` arguments), and the client discards prior server capability lists obtained before TLS.
 2. **Fresh `EHLO` Required**: The client must issue a new `EHLO` command over the newly established TLS channel. The server may advertise a different set of SMTP extensions (for example, `AUTH` mechanisms that were intentionally withheld in plaintext) and MUST NOT advertise `STARTTLS` again once TLS is active.

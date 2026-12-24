@@ -69,10 +69,10 @@ prompts before leaving an unsaved notebook.
 
 ### Release and preview installs
 
-| Build | Installed application ID |
-| --- | --- |
-| Release | `today.developing.id.launchpad` |
-| Debug | `today.developing.id.launchpad.debug` |
+| Build                                      | Installed application ID                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| Release                                    | `today.developing.id.launchpad`                     |
+| Debug                                      | `today.developing.id.launchpad.debug`               |
 | Debug with `-PlaunchpadDebugSlot=notebook` | `today.developing.id.launchpad.debug.slot.notebook` |
 
 Slots take 1–16 lowercase ASCII letters or digits starting with a letter.
@@ -145,6 +145,21 @@ mapping and producer-side refusal notices for unsupported gestures such as
 multitouch, plus `id:` URI NDEF validation (`nativeValidateIdUri`). ID-record
 storage/serving and full live-screen click-through remain later work on #1831.
 
+Under the live surface the shell can also type into the app (#29615, #29708):
+
+- **Text field and Send:** sends the text as one `paste` frame (at most 4096
+  UTF-8 bytes), then Enter.
+- **Key row:** ←, ↑, ↓, →, Backspace, Tab and Esc send the same `input`
+  bytes the terminal shells send (`nativeKey`).
+- **Paste:** sends the clipboard's text as one `paste` frame.
+- **Grid size:** the surface's measured cell grid goes to the host as a
+  `resize` frame on connect and on layout changes (`nativeResize`), clamped to
+  the contract's 500 × 200.
+
+The frames are built and contract-checked in
+`pkgs/id/crates/id-android-remote/src/text_input.rs`. A refused frame shows its
+reason as the session notice instead of being dropped.
+
 ### Build
 
 The Gradle `preBuild` task cross-compiles the Rust library for emulator and
@@ -158,6 +173,11 @@ bash check-android-shell.sh
 python3 -m unittest discover -s tests
 python3 check-16kb-alignment.py app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The JNI module (`android_jni.rs`) only loads on Android, but
+`just test-android-remote` in `pkgs/id` also compiles it on the host with
+`--features host-jni-check` (#29689), so a broken JNI signature fails Linux CI
+before the APK build.
 
 Android Rust targets (`aarch64-linux-android` and `x86_64-linux-android`)
 link with `-Wl,-z,max-page-size=16384` in `pkgs/id/.cargo/config.toml`
@@ -178,6 +198,9 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 - **Join capability:** supplied by the operator for this session; it is not
   saved by the app.
 
-The view is the host's latest validated text projection. The native session
+The view is the host's latest validated text projection. When the view carries
+a `screen` surface, its xterm-256 colors and bold are drawn as spans over the
+same monospace text, one character per cell (#29663, `styled.rs`). The native
+session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.

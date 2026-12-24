@@ -65,7 +65,7 @@ A host can replace a `step` with one aggregate observation of the current tick.
 observe:tick:birds:occupied_cells:largest_cell:unordered_pairs:sum_vx:sum_vy
 ```
 
-A sample stamped *t* changes only the controls for *t+1*. Same-cell pairs
+A sample stamped _t_ changes only the controls for _t+1_. Same-cell pairs
 count each unordered pair once. This is a crowding proxy, independent of the
 wrapped neighborhood query. When twice the pair count reaches the number of
 birds, separation increases by two. On each axis, if the absolute velocity

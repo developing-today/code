@@ -17,4 +17,9 @@ Record := {}.{
         extra = Str.join_with(List.map(c.fields, |f| "${JsonText.quote(f.name)}:${f.value.to_str()},"), "")
         "{\"seat\":1,\"humans\":1,\"difficulty\":${c.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},${extra}\"app_result\":${result}}"
     }
+
+    ## The difficulty word Midway games show: 1 is Easy, 2 is Normal, and
+    ## anything else is Hard.
+    level_name : U64 -> Str
+    level_name = |difficulty| if difficulty == 1 { "Easy" } else if difficulty == 2 { "Normal" } else { "Hard" }
 }

@@ -829,13 +829,7 @@ decode_sessions = |obj| match RocJson.get(obj, "sessions") {
 # --- Wasm32-safe helpers ---
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => RocText.digits_u64_or(s, 19, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {

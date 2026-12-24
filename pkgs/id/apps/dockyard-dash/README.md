@@ -3,9 +3,9 @@
 Two players race tugboats up parallel channels on one screen. Bring the entire tow to the dock marked `=`. The uppercase letters are the tugs and the lowercase letters are the barges. A bow reaching the dock alone leaves one row to go. If both barges dock on the same tick the race is a draw.
 
 | Skipper | Launch or straight ahead | Turn left / right | Winch | Burst |
-| --- | --- | --- | --- | --- |
-| A | w | a / d | s | x |
-| B | i | j / l | k | m |
+| ------- | ------------------------ | ----------------- | ----- | ----- |
+| A       | w                        | a / d             | s     | x     |
+| B       | i                        | j / l             | k     | m     |
 
 Either launch key starts both tugs. Both crews choose their next move before the clock advances. Each tug goes one row forward and can turn one lane. Steering returns to straight after moving. The straight key cancels queued commands.
 
@@ -18,6 +18,7 @@ Try **w**, **tick**, **a**, **tick**. A clears the piling while its tow swings r
 Local multiplayer uses one shared input stream. Clock hosts receive a request for `time.tick:600` during a race. Line hosts can send **tick** manually. With no turns, **w** followed by 18 ticks gives a tie. Add **x** before the first tick to give A the win at tick 17. Send **reset** to race again.
 
 The `D1` save holds both pending commands and a bounded history of paired inputs. The fixed course is identical for every seed. Records include each barge's progress out of 14, collision counts, elapsed ticks and the match outcome.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `dockyard-dash` (web adapter route `/dockyard-dash`):

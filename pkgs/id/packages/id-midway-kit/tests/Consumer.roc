@@ -1,5 +1,8 @@
 import kit.Tape
 import kit.Record
+import kit.Inspect
+import kit.CommandLog
+import kit.HistorySave
 
 Consumer := {}.{}
 
@@ -48,3 +51,110 @@ won = {
 expect Record.completion(won) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":700,\"p1\":700,\"marks\":8,\"shutters\":8,\"tenants\":5,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":700,\"outcome\":\"won\",\"summary\":\"Window Tax won on Normal, 700 points\"}}"
 expect Record.completion({ ..won, fields: [], score: 0, phase: "in_progress" }) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":0,\"p1\":0,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":0,\"outcome\":\"in_progress\",\"summary\":\"Window Tax in_progress on Normal, 0 points\"}}"
 expect Str.contains(Record.completion({ ..won, title: "Say \"hi\"" }), "\"summary\":\"Say \\\"hi\\\" won on Normal, 700 points\"")
+
+Toy : { seed : U64, keys : Str }
+
+toy_init : U64 -> Toy
+toy_init = |seed| { seed, keys: "" }
+
+toy_update : Toy, U64, Str -> Toy
+toy_update = |st, seat, key| { ..st, keys: "${st.keys}${seat.to_str()}${key}" }
+
+toy_view : Toy -> Str
+toy_view = |st| "board ${st.keys}"
+
+toy_records : Toy -> Str
+toy_records = |st| "records ${st.seed.to_str()}"
+
+## The stdio adapter passes lines as player 1's keys and shows records once.
+expect {
+    io = Inspect.stdio({ init: toy_init, update: toy_update, view: toy_view, records: toy_records })
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "records")
+    c = (io.update)(b, "y")
+    (io.view)(a) == "board 1x" and (io.view)(b) == "records 7" and (io.view)(c) == "board 1x1y"
+}
+
+## The resettable adapter also shows records on `state` and restarts on `reset`.
+expect {
+    io = Inspect.stdio_resettable({ init: toy_init, update: toy_update, view: toy_view, records: toy_records })
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "state")
+    c = (io.update)(b, "reset")
+    (io.view)(b) == "records 7" and (io.view)(c) == "board " and (io.view)((io.update)(c, "records")) == "records 0"
+}
+
+## Difficulty words and the key-path cap.
+expect {
+    run = { phase: "in_progress", path: "xxx", n: 1 }
+    Record.level_name(1) == "Easy" and Record.level_name(2) == "Normal" and Record.level_name(3) == "Hard"
+        and (Tape.capped(run, 3)).phase == "lost" and (Tape.capped(run, 4)).phase == "in_progress"
+        and (Tape.capped({ ..run, phase: "won" }, 1)).phase == "won" and (Tape.capped(run, 3)).n == 1
+}
+
+Logged : { seed : U64, log : List(Str) }
+
+logged_start : U64 -> Logged
+logged_start = |seed| { seed, log: [] }
+
+logged_step : Logged, Str -> Logged
+logged_step = |m, cmd| if cmd == "bad" { m } else { { ..m, log: List.append(m.log, cmd) } }
+
+logged_save : Logged -> Str
+logged_save = |m| CommandLog.write("LG1", m.seed, m.log)
+
+## Command-log saves round-trip and refuse anything that would not save back
+## the same way.
+expect {
+    saved = logged_save({ seed: 42, log: ["fire", "wait"] })
+    back = CommandLog.restore(saved, "LG1", 10, logged_start, logged_step, logged_save)
+    fresh = CommandLog.restore("LG1:9:0:", "LG1", 10, logged_start, logged_step, logged_save)
+    saved == "LG1:42:2:fire;wait" and back.log == ["fire", "wait"] and back.seed == 42 and fresh.seed == 9
+        and (CommandLog.restore("XX1:42:2:fire;wait", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;wait", "LG1", 1, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;bad", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:1000000:0:", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:0:x", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+}
+
+Puzzle : { seed : U64, history : List(Str), lit : U64 }
+
+puzzle_start : U64 -> Puzzle
+puzzle_start = |seed| { seed, history: [], lit: 0 }
+
+puzzle_step : Puzzle, Str -> Puzzle
+puzzle_step = |m, cmd| if cmd == "noop" { m } else { { ..m, history: List.append(m.history, cmd), lit: m.lit + 1 } }
+
+puzzle_hash : Puzzle -> U64
+puzzle_hash = |m| m.seed * 31 + m.lit
+
+## History saves round-trip, and refuse a wrong hash, a command that changes
+## nothing, or another version.
+expect {
+    m = List.fold(["bulb A2", "bulb B3"], puzzle_start(7), puzzle_step)
+    saved = HistorySave.write(m.seed, m.history, puzzle_hash(m))
+    back = HistorySave.restore(saved, puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    tampered = HistorySave.restore(HistorySave.write(7, ["bulb A2", "bulb B3"], 220), puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    idle = HistorySave.restore(HistorySave.write(7, ["noop"], 217), puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    v2 = HistorySave.restore("{\"version\":2,\"seed\":7,\"history\":[\"bulb A2\",\"bulb B3\"],\"hash\":\"219\"}", puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    saved == "{\"version\":1,\"seed\":7,\"history\":[\"bulb A2\",\"bulb B3\"],\"hash\":\"219\"}"
+        and back == m and tampered.seed == 0 and idle.seed == 0 and v2.seed == 0
+}
+
+toy_snapshot : Toy -> Str
+toy_snapshot = |st| "save ${st.seed.to_str()} ${st.keys}"
+
+toy_restore : Str -> Toy
+toy_restore = |text| { seed: 5, keys: text }
+
+## The full adapter also shows and loads saves, and says bye.
+expect {
+    io = Inspect.stdio_full({ init: toy_init, update: toy_update, view: toy_view, records: toy_records, snapshot: toy_snapshot, restore: toy_restore }, "toy")
+    a = (io.update)((io.init)(7), "x")
+    saved = (io.update)(a, "snapshot")
+    back = (io.update)(saved, "view")
+    loaded = (io.update)(a, "restore 1y")
+    bye = (io.update)(a, "exit")
+    (io.view)(saved) == "save 7 1x" and (io.view)(back) == "board 1x" and (io.view)(loaded) == "board 1y"
+        and (io.view)(bye) == "BYE toy" and (io.view)((io.update)(a, "state")) == "records 7"
+}

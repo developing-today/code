@@ -13,16 +13,18 @@
 
 ## 1. Executive Summary & 2025–2026 State
 
-**Cap'n Proto** (created by Kenton Varda) is an MIT-licensed zero-copy binary data interchange format and **object-capability (ocap) RPC protocol** featuring **promise pipelining** — allowing clients to invoke methods on the *future result* of an in-flight RPC in a single network round-trip ([Cap'n Proto News](https://capnproto.org/news/)).
+**Cap'n Proto** (created by Kenton Varda) is an MIT-licensed zero-copy binary data interchange format and **object-capability (ocap) RPC protocol** featuring **promise pipelining** — allowing clients to invoke methods on the _future result_ of an in-flight RPC in a single network round-trip ([Cap'n Proto News](https://capnproto.org/news/)).
 
 In 2026, core C++ Cap'n Proto advanced to the **`1.4.0`** release line ([`capnproto/capnproto` 1.4.0 release branch](https://github.com/capnproto/capnproto/actions/runs/23005786098)), while David Renshaw's pure-Rust ecosystem (`capnproto-rust`) reached **`capnp 0.25.6`**, **`capnp-rpc 0.25.1`**, and **`capnp-futures 0.25.2`** (packaged in Fedora 44/45 and EPEL 9 as of August 2026) ([EPEL `rust-capnp 0.25.6`](https://www.rpmfind.net/linux/RPM/epel/9/s390x/Packages/r/rust-capnp+rpc_try-devel-0.25.6-1.el9.noarch.html), [Fedora `rust-capnp-rpc 0.25.1`](https://packages.fedoraproject.org/pkgs/rust-capnp-rpc/rust-capnp-rpc-devel/fedora-44-updates.html)), alongside Go's `capnproto.org/go/capnp/v3` ([Go `capnp/v3`](https://pkg.go.dev/capnproto.org/go/capnp/v3)).
 
 ## 2. Architecture: Zero-Copy Layout, Promise Pipelining & Flow-Controlled Streaming
 
 ### 2.1 Zero-Copy In-Memory Wire Representation
-Cap'n Proto encodes structs at fixed 64-bit word alignments so the on-wire buffer *is* the in-memory layout — eliminating parse/marshal copies for read-heavy IPC, mmap'd snapshots, and FFI boundaries (optional packed encoding compresses zero-heavy payloads on the wire).
+
+Cap'n Proto encodes structs at fixed 64-bit word alignments so the on-wire buffer _is_ the in-memory layout — eliminating parse/marshal copies for read-heavy IPC, mmap'd snapshots, and FFI boundaries (optional packed encoding compresses zero-heavy payloads on the wire).
 
 ### 2.2 Object-Capability RPC & Promise Pipelining
+
 - **Time-Travel Pipelining**: Instead of `openFile() -> wait RTT -> read()` (2 RTTs), a client pipelines `read()` directly onto the returned promise, collapsing chained dependent calls to **1 RTT** — a huge win over WAN/mobile links and Cloudflare Workers isolates.
 - **Streaming Without Separate Protocol Machinery**: Streaming is modeled as passing a temporary callback capability with `-> stream` annotations; Cap'n Proto implements client-side **multi-stream flow control** so fast senders cannot exhaust connection memory ([Cap'n Proto News](https://capnproto.org/news/)).
 - **Cloudflare Workers Heritage**: Cloudflare's `workerd` runtime relies heavily on Cap'n Proto's KJ async framework and serialization for config/IPC, and directly inspired Cloudflare's browser-friendly **Cap'n Web** ocap RPC.

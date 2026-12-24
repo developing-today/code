@@ -14,8 +14,8 @@
 
 ## CI Benchmarking Stack Decision
 
-| Tool | Measurement Mode | Self-Hosted / Free for Private? | Sees PGO/BOLT & SIMD? | Role in Our Stack |
-| :--- | :--- | :--- | :--- | :--- |
-| **`divan` (local)** | Wall-clock + alloc counts | Yes (MIT/Apache-2.0) | Yes (on quiet local box) | Developer-loop micro-benchmark authoring |
-| **CodSpeed (CI)** | CPU instrumentation + walltime | SaaS (free OSS, paid private) | Walltime mode only | Turnkey OSS PR flamegraphs & regression bot |
-| **`gungraun 0.19`** | Deterministic Valgrind/Callgrind | Yes (100% self-hosted) | No (instruction/cache model) | Zero-SaaS deterministic PR gate for private/homelab CI |
+| Tool                | Measurement Mode                 | Self-Hosted / Free for Private? | Sees PGO/BOLT & SIMD?        | Role in Our Stack                                      |
+| :------------------ | :------------------------------- | :------------------------------ | :--------------------------- | :----------------------------------------------------- |
+| **`divan` (local)** | Wall-clock + alloc counts        | Yes (MIT/Apache-2.0)            | Yes (on quiet local box)     | Developer-loop micro-benchmark authoring               |
+| **CodSpeed (CI)**   | CPU instrumentation + walltime   | SaaS (free OSS, paid private)   | Walltime mode only           | Turnkey OSS PR flamegraphs & regression bot            |
+| **`gungraun 0.19`** | Deterministic Valgrind/Callgrind | Yes (100% self-hosted)          | No (instruction/cache model) | Zero-SaaS deterministic PR gate for private/homelab CI |

@@ -159,3 +159,54 @@ keep.
 A copy that a script cannot see, because it is called only inside a string
 interpolation, still shows up in the remote `roc check`, which is why every
 batch is checked before it merges.
+
+---
+
+## 2026-12-24T12-00-00Z Update: adapters, commands, backups and the package sweep
+
+- #29711 and #29732 added `Inspect.stdio` and `Inspect.stdio_resettable` to
+  id-midway-kit. 109 games' stdio mains are now one line, and built binaries
+  print byte-identical output.
+- #29712 added `WorkspaceCommands.preset` for ten apps. #29714 added
+  `WorkspaceLine` for seven apps that answer workspace commands in one
+  `message` line.
+- #29720 added id-graph's `Backup` module, the `id.backup/v2` manifest and
+  digest that `idbundle_v2.rs` verifies, for six developer-tool apps.
+- #29730 made the nightly `roc-check-apps.sh --tests` run every shared
+  package's own suite. About 45 of the 76 suites ran in no CI before, and
+  three were failing: id-interaction and id-runtime because their expects
+  compared nominal types with `==` (now fixed), and id-sprites only for its
+  generated gallery. The sweep now covers 1,489 entrypoints and 448 package
+  suites.
+
+---
+
+## 2026-12-24T18-00-00Z Update: view modes, small rules and save formats
+
+- #29738 added `WorkspaceModes`, the third command wording, for eight apps
+  that switch a view `mode` as they answer.
+- #29741 added `RocJson.get_digits_u64_or` and `Workspace.format_slot`, and
+  moved 66 packages off copied JSON readers, slot lines and two-digit pads.
+- #29744 added `Record.level_name` and `Tape.capped` for 30 Midway games.
+- #29751 added `CommandLog` (`TAG:seed:count:commands` saves) for ten games,
+  and #29763 added `HistorySave` (JSON seed, history and hash saves) for
+  nine puzzles. id-midway-kit now depends on roc-world for both.
+- The guard knows 68 texts. A census that renames local variables before
+  comparing now finds no family of five or more apps above five lines,
+  except `export_workspace` in five utility apps.
+
+---
+
+## 2026-12-24T23-00-00Z Update: the fourth command style, stdio saves and dispatch
+
+- #29776 added `WorkspaceCommands.pin` and `compare` and
+  `Workspace.current_entry` for eleven apps. #29785 added `WorkspaceView`,
+  the fourth answering style, for five apps (about 860 lines).
+- #29802 added `Inspect.stdio_full` for six games whose stdio adapter also
+  shows and loads saves; 115 stdio mains now use an `Inspect` adapter.
+- #29840 builds every Midway host without the Roc cache. The pinned nightly
+  segfaults on warm rebuilds of Sonar Hunt's stdio binary, and a warm web
+  build came out larger than a cold one (#29667). The same PR fixed
+  `build-midway-test.sh`, broken since the size budget landed.
+- #29845 added `Commands.dispatch` to id-app-kit; it is now the whole
+  `update` of 32 one-calculation apps.
