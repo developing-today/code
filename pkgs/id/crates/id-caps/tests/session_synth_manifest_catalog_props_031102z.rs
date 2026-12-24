@@ -6,13 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
+use id_caps::cap_expr::CapOfferSet;
 use id_caps::cap_expr::ParamVal;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::roc_world_platform_declaration;
-use id_caps::cap_expr::CapOfferSet;
-use id_caps::session_synth::manifest::{
-    StorageAccessMode, StorageScopeKind, StorageScopePolicy,
-};
+use id_caps::session_synth::manifest::{StorageAccessMode, StorageScopeKind, StorageScopePolicy};
 use id_caps::session_synth::synth::{intersect_offer_sets, narrow_client_offers};
 use id_caps::world_caps::{
     CATALOG_ENTRIES, CapLedger, Decision, PROVIDER_REGISTRY, default_ceiling_names, is_known,

@@ -14,8 +14,8 @@ use id_caps::http_request::{
     validate_host_header_bindings, validate_http_request,
 };
 use id_caps::population_budget::{
-    Charge, EventBudget, MAX_WINDOW_SECS, PolicyError, PopulationPolicy, PopulationRefusal,
-    StandingPopulation, EventMeter,
+    Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PolicyError, PopulationPolicy,
+    PopulationRefusal, StandingPopulation,
 };
 use id_caps::role_config::RoleRegistry;
 use id_caps::transport_suitability::{

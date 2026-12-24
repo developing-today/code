@@ -259,5 +259,8 @@ proptest! {
 #[test]
 fn membrane_boundary_from_composition_mode_maps_cleanly() {
     assert_eq!(Boundary::from(CompositionMode::Embed), Boundary::Embed);
-    assert_eq!(Boundary::from(CompositionMode::Integrate), Boundary::Integrate);
+    assert_eq!(
+        Boundary::from(CompositionMode::Integrate),
+        Boundary::Integrate
+    );
 }

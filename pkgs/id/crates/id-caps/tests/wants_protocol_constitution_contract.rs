@@ -85,7 +85,10 @@ fn charter_validation_covers_every_boundary_and_error_display() {
     for (field, mutator) in period_mutators {
         let mut c = default_charter.clone();
         mutator(&mut c);
-        assert_eq!(c.validate(), Err(ConstitutionError::PeriodTooLong { field }));
+        assert_eq!(
+            c.validate(),
+            Err(ConstitutionError::PeriodTooLong { field })
+        );
     }
 
     // Appeal levels and pre-approval reviewers bounds.
@@ -130,7 +133,10 @@ fn serde_snake_case_and_deny_unknown_fields_contract() {
         (Authority::Community, "\"community\""),
         (Authority::Invariant, "\"invariant\""),
     ] {
-        assert_eq!(serde_json::to_string(&authority).ok().as_deref(), Some(wire));
+        assert_eq!(
+            serde_json::to_string(&authority).ok().as_deref(),
+            Some(wire)
+        );
     }
 }
 

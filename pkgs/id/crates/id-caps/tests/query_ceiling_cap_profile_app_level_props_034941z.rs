@@ -46,9 +46,8 @@ fn input_class_subset() -> impl Strategy<Value = BTreeSet<InputClass>> {
         InputClass::ExternalCaptures,
         InputClass::PhaseRecords,
     ];
-    proptest::collection::vec(0usize..5, 0..=5).prop_map(move |idxs| {
-        idxs.into_iter().map(|i| all[i]).collect()
-    })
+    proptest::collection::vec(0usize..5, 0..=5)
+        .prop_map(move |idxs| idxs.into_iter().map(|i| all[i]).collect())
 }
 
 proptest! {

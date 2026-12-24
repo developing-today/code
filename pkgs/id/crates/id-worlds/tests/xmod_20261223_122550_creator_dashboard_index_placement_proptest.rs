@@ -26,10 +26,18 @@ enum SyntheticEntry {
 
 fn synthetic_entry_strategy() -> impl Strategy<Value = SyntheticEntry> {
     prop_oneof![
-        (1_u64..10_000, 1_u64..1_000_000_000_000)
-            .prop_map(|(participant_id, at_ms)| SyntheticEntry::Issued { participant_id, at_ms }),
-        (1_u64..10_000, 1_u64..1_000_000_000_000)
-            .prop_map(|(participant_id, at_ms)| SyntheticEntry::Revoked { participant_id, at_ms }),
+        (1_u64..10_000, 1_u64..1_000_000_000_000).prop_map(|(participant_id, at_ms)| {
+            SyntheticEntry::Issued {
+                participant_id,
+                at_ms,
+            }
+        }),
+        (1_u64..10_000, 1_u64..1_000_000_000_000).prop_map(|(participant_id, at_ms)| {
+            SyntheticEntry::Revoked {
+                participant_id,
+                at_ms,
+            }
+        }),
         (0_u8..16).prop_map(|module_idx| SyntheticEntry::Installed { module_idx }),
         (0_u8..16).prop_map(|msg_idx| SyntheticEntry::Chat { msg_idx }),
     ]

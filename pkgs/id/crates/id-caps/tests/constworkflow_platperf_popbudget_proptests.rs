@@ -14,8 +14,8 @@ use id_caps::platform_performance::{
     SignedPlatformPerformanceEvidence, assess_update_budget,
 };
 use id_caps::population_budget::{
-    Charge, EventBudget, MAX_WINDOW_SECS, PopulationPolicy, PopulationRefusal, StandingPopulation,
-    EventMeter,
+    Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PopulationPolicy, PopulationRefusal,
+    StandingPopulation,
 };
 use id_caps::role_config::RoleRegistry;
 use proptest::prelude::*;

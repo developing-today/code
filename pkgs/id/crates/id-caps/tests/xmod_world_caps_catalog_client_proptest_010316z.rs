@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 
 use id_caps::world_caps::{CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES};
 use id_caps::world_caps::{
-    CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME,
-    MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
+    CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
+    MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
 use id_caps::world_caps::{
     DefaultCeiling, PROVIDER_REGISTRY, ProviderSide, default_ceiling_names, is_known,
@@ -113,10 +113,19 @@ proptest! {
 
 #[test]
 fn provider_registry_has_no_side_contract_violation_and_unique_names() {
-    assert!(PROVIDER_REGISTRY.entries().iter().all(|entry| entry.side_contract_violation().is_none()));
+    assert!(
+        PROVIDER_REGISTRY
+            .entries()
+            .iter()
+            .all(|entry| entry.side_contract_violation().is_none())
+    );
     let mut seen = BTreeSet::new();
     for entry in CATALOG_ENTRIES {
-        assert!(seen.insert(entry.name), "duplicate catalog name: {}", entry.name);
+        assert!(
+            seen.insert(entry.name),
+            "duplicate catalog name: {}",
+            entry.name
+        );
     }
     assert_eq!(seen.len(), PROVIDER_REGISTRY.ordered_names().len());
     assert!(!PRODUCTION_CATALOG_ENTRIES.is_empty());

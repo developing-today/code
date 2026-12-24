@@ -8,8 +8,7 @@ use id_caps::cap_expr::{CapExpr, CapOfferSet, CapRequirementsDoc, OptionalClause
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::PlatformDeclaration;
 use id_caps::session_synth::wire_serde::{
-    CapExprToml, CapOfferSetWire, CapRequirementsToml, ContractVersionWire,
-    PlatformDeclarationWire,
+    CapExprToml, CapOfferSetWire, CapRequirementsToml, ContractVersionWire, PlatformDeclarationWire,
 };
 use proptest::prelude::*;
 
