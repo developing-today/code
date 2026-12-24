@@ -233,7 +233,10 @@ impl<'a> NoticeIndex<'a> {
     /// Number of indexed subjects that were marked ambiguous due to duplicate records.
     #[must_use]
     pub fn ambiguous_count(&self) -> usize {
-        self.subjects.values().filter(|entry| entry.is_none()).count()
+        self.subjects
+            .values()
+            .filter(|entry| entry.is_none())
+            .count()
     }
 
     /// Iterate over all indexed subject identifiers in canonical sorted order.

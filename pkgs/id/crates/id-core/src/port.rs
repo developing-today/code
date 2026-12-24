@@ -494,7 +494,6 @@ pub trait MessageStreamPort: Port {
     fn ack(&mut self, consumer: &str, offset: StreamOffset) -> Result<(), PortError>;
 }
 
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

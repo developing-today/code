@@ -106,7 +106,11 @@ pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Res
             .manifest()
             .roc_success_u64_field()
             .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
-        writeln!(source, "    {}({{ {field} : U64 }}),", result_tag_name(name))?;
+        writeln!(
+            source,
+            "    {}({{ {field} : U64 }}),",
+            result_tag_name(name)
+        )?;
     }
     source.push_str("    Refused({ code : Str }),\n].{}\n");
     Ok(source)
@@ -450,12 +454,10 @@ mod tests {
         assert_eq!(request_tag_name(time_now), "Req74696D652E6E6F77");
         assert_eq!(result_tag_name(time_now), "Got74696D652E6E6F77");
 
-        let decls = compose_capability_declarations(
-            &doc(&["time.now"]),
-            PurityLevel::UnscopedImpure,
-        )
-        .unwrap()
-        .unwrap();
+        let decls =
+            compose_capability_declarations(&doc(&["time.now"]), PurityLevel::UnscopedImpure)
+                .unwrap()
+                .unwrap();
         assert!(decls.has_request_tag(time_now));
         assert!(decls.has_result_tag(time_now));
         assert!(!decls.has_request_tag(random_u64));

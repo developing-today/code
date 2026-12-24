@@ -50,7 +50,10 @@ impl Disclosure {
     /// Concise single-line preview suitable for consent prompts across native shells.
     #[must_use]
     pub fn summary_line(&self) -> String {
-        format!("{} ({} bytes) -> {}", self.display_name, self.byte_count, self.model)
+        format!(
+            "{} ({} bytes) -> {}",
+            self.display_name, self.byte_count, self.model
+        )
     }
 }
 
@@ -1188,8 +1191,8 @@ mod tests {
 
     #[test]
     fn disclosure_suggestion_and_selected_file_helpers() -> Result<()> {
-        let dir = std::env::temp_dir()
-            .join(format!("id-tag-suggestion-helpers-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("id-tag-suggestion-helpers-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let file = dir.join("notes.md");
         std::fs::write(&file, b"# hello world")?;

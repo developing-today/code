@@ -918,7 +918,9 @@ mod tests {
         assert_eq!(ledger.grant_count(), 1);
         assert!(!ledger.balance("g").unwrap().is_exhausted());
 
-        ledger.reserve("i1", "g", &quote("q1", 30, 20), NOW).unwrap();
+        ledger
+            .reserve("i1", "g", &quote("q1", 30, 20), NOW)
+            .unwrap();
         assert_eq!(ledger.open_reservation_count(), 1);
         assert!(ledger.has_open_reservation("i1"));
         assert!(ledger.receipt("i1").is_none());

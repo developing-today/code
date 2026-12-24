@@ -344,7 +344,8 @@ mod tests {
         scope_digest: [u8; 32],
     ) -> LeaseToken {
         let issuer_pk = issuer.verifying_key().to_bytes();
-        let lease_id = LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "res://bridge", 1);
+        let lease_id =
+            LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "res://bridge", 1);
         let grant = LeaseGrant {
             version: LEASE_WIRE_VERSION,
             lease_id,

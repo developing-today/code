@@ -436,10 +436,9 @@ mod tests {
         assert!(!range.contains(3));
         assert!(!range.contains(10));
 
-        let uri = IdUriV2::parse(
-            "id://node.example/objects/abc/bytes/4-9?via=broker:a&via=pkarr:b#sec1",
-        )
-        .unwrap();
+        let uri =
+            IdUriV2::parse("id://node.example/objects/abc/bytes/4-9?via=broker:a&via=pkarr:b#sec1")
+                .unwrap();
         assert!(uri.has_byte_range());
         assert!(uri.has_fragment());
         assert_eq!(uri.query_value("via"), Some("broker:a"));

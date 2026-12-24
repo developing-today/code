@@ -261,7 +261,10 @@ mod tests {
         assert!(WorldScopes::MODERATOR.has_admin_authority());
 
         let guest_without_chat = WorldScopes::GUEST.difference(WorldScopes::CHAT);
-        assert_eq!(guest_without_chat, WorldScopes::JOIN.union(WorldScopes::INPUT));
+        assert_eq!(
+            guest_without_chat,
+            WorldScopes::JOIN.union(WorldScopes::INPUT)
+        );
         assert!(WorldScopes::GUEST.difference(WorldScopes::GUEST).is_empty());
     }
 
@@ -285,7 +288,10 @@ mod tests {
         let observer = WorldScopes::from_role("observer").unwrap();
         assert_eq!(delegator.attenuate(observer), Some(observer));
         assert_eq!(delegator.attenuate(WorldScopes::CHAT), None);
-        assert_eq!(WorldScopes::from_bits(WorldScopes::all_recognized().bits()), Some(WorldScopes::all_recognized()));
+        assert_eq!(
+            WorldScopes::from_bits(WorldScopes::all_recognized().bits()),
+            Some(WorldScopes::all_recognized())
+        );
         assert_eq!(WorldScopes::from_bits(0b1000_0000), None);
     }
 }

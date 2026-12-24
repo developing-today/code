@@ -290,15 +290,10 @@ fn delegation_open_rejects_unexpected_envelope_subject() {
         200,
     );
     let mut subject_body = opened.envelope().body.clone();
-    subject_body.subject = Some(
-        ContentId::of_bytes(HashProfile::RawBlake3_256, b"smuggled-subject").unwrap(),
-    );
-    let smuggled = Envelope::sign(
-        subject_body,
-        opened.envelope().payload.clone(),
-        &authority,
-    )
-    .unwrap();
+    subject_body.subject =
+        Some(ContentId::of_bytes(HashProfile::RawBlake3_256, b"smuggled-subject").unwrap());
+    let smuggled =
+        Envelope::sign(subject_body, opened.envelope().payload.clone(), &authority).unwrap();
     assert!(matches!(
         open(smuggled, &ProfileDispatch::default()),
         Err(NamespaceDelegationError::Invalid {

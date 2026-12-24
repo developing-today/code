@@ -547,7 +547,12 @@ mod tests {
         assert_eq!(Value::Int(-7).as_i64(), Some(-7));
         assert_eq!(Value::Bytes(vec![1, 2]).as_bytes(), Some(&[1u8, 2][..]));
         assert_eq!(Value::Text("id".into()).as_text(), Some("id"));
-        assert_eq!(Value::Array(vec![Value::Null]).as_array().map(<[Value]>::len), Some(1));
+        assert_eq!(
+            Value::Array(vec![Value::Null])
+                .as_array()
+                .map(<[Value]>::len),
+            Some(1)
+        );
 
         let record = Value::Map(vec![
             (Value::Text("b".into()), Value::UInt(2)),
@@ -569,10 +574,7 @@ mod tests {
         let bytes = encode_canonical(&input).unwrap();
         let decoded = decode_canonical(&bytes).unwrap();
         let entries = decoded.as_map().unwrap();
-        let keys: Vec<&str> = entries
-            .iter()
-            .map(|(k, _)| k.as_text().unwrap())
-            .collect();
+        let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_text().unwrap()).collect();
         assert_eq!(keys, vec!["a", "b", "longer"]);
     }
 

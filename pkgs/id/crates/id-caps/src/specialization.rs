@@ -310,7 +310,9 @@ impl SpecializationManifest {
     /// Whether any entry in this manifest requires a blocking interstitial.
     #[must_use]
     pub fn has_blocking_divergence(&self) -> bool {
-        self.entries.iter().any(SpecializationEntry::requires_interstitial)
+        self.entries
+            .iter()
+            .any(SpecializationEntry::requires_interstitial)
     }
 }
 

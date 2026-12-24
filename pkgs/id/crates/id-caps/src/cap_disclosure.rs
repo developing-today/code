@@ -479,7 +479,10 @@ mod tests {
         };
         let release_report =
             ReleaseCapabilityDisclosure::from_bound_scan(target, req, Some(bound)).unwrap();
-        assert_eq!(release_report.format_name(), "id.release-capability-audit.v1");
+        assert_eq!(
+            release_report.format_name(),
+            "id.release-capability-audit.v1"
+        );
         assert_eq!(release_report.release_blake3(), "11".repeat(32));
         assert_eq!(release_report.program_blake3(), "22".repeat(32));
         assert_eq!(

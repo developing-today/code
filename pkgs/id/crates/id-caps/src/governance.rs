@@ -295,7 +295,8 @@ mod tests {
     #[test]
     fn attenuate_rejects_unknown_bits_even_when_holder_deserialized_them() {
         let unknown_bit: u16 = 0b10_0000_0000;
-        let holder_bits = GovernanceScopes::DELEGATE.bits() | GovernanceScopes::FLAG.bits() | unknown_bit;
+        let holder_bits =
+            GovernanceScopes::DELEGATE.bits() | GovernanceScopes::FLAG.bits() | unknown_bit;
         let holder: GovernanceScopes =
             serde_json::from_str(&holder_bits.to_string()).expect("deserialize raw bits");
         let requested_unknown: GovernanceScopes =

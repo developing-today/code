@@ -948,13 +948,7 @@ fn canonical_cbor_closed_schema_strict_ed25519_and_idempotency() {
     // The waiver round-trip needs a transition that requires a waiver
     // (widening); the execution plan above tightens Unscoped -> eu-west,
     // for which a waiver is not issuable (waiver-necessity rule).
-    let waiver_src = make_plaintext_source(
-        51,
-        bytes,
-        "text/plain",
-        scoped(&["eu-west"]),
-        &author,
-    );
+    let waiver_src = make_plaintext_source(51, bytes, "text/plain", scoped(&["eu-west"]), &author);
     let waiver_plan = make_plan(
         78,
         &waiver_src,

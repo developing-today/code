@@ -271,7 +271,10 @@ impl Plan {
     /// Count projected items matching `status`.
     #[must_use]
     pub fn count_with_status(&self, status: &Status) -> usize {
-        self.items.iter().filter(|item| &item.status == status).count()
+        self.items
+            .iter()
+            .filter(|item| &item.status == status)
+            .count()
     }
 
     /// Returns `true` when at least one record was requested and every requested record is ready.

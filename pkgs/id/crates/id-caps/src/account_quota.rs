@@ -141,7 +141,8 @@ impl FuelRateRefusal {
     /// the refused charge asked for.
     #[must_use]
     pub const fn deficit(&self) -> u64 {
-        self.requested_fuel.saturating_sub(self.remaining_in_window())
+        self.requested_fuel
+            .saturating_sub(self.remaining_in_window())
     }
 
     /// Whether the requested charge exceeds the per-second limit on its own,

@@ -535,7 +535,9 @@ mod tests {
     use super::*;
 
     fn valid_delegate_key() -> [u8; 32] {
-        SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes()
+        SigningKey::from_bytes(&[7u8; 32])
+            .verifying_key()
+            .to_bytes()
     }
 
     #[test]
