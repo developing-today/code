@@ -165,4 +165,18 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
+# 9. A dirty tree or a clone parked off main stalls deployment the same
+#    way divergence does (#12520): both failures carry the ALERT marker
+#    the journal watch greps for, and neither pulls.
+git -C "$clone" checkout -q main
+echo dirty >>"$clone/tracked.txt"
+if out="$(bash "$sync" 2>&1)"; then fail "a dirty tree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*working tree is dirty' || fail "dirty tree not alerted: $out"
+git -C "$clone" checkout -q -- tracked.txt
+git -C "$clone" checkout -q -b parked
+if out="$(bash "$sync" 2>&1)"; then fail "a clone off main did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q "ALERT (#12520) FAIL .*on branch 'parked', not main" || fail "off-main clone not alerted: $out"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked
+
 echo "pm-git-sync markers suite passed."
