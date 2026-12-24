@@ -659,8 +659,12 @@ extract_explicit_ask_overrides() {
   ts_drift_extract overrides "$1"
 }
 
-# Extract ENV variable names set to `1` via active `Environment=VAR=1`
-# lines inside the `[Service]` section of a systemd unit file.
+# Extract ENV variable names whose final effective value is `1` inside the
+# `[Service]` section(s) of a systemd unit file, following systemd.syntax(7)
+# and systemd.exec(5) semantics (line continuations, comment skipping, quoted
+# single-assignment parsing, Environment= reset, last-write-wins, and
+# UnsetEnvironment= removal). Fails closed (non-zero) on unterminated quotes
+# or dangling continuations.
 extract_systemd_env_ones() {
   python3 - "$1" <<'PY'
 import re
@@ -674,45 +678,146 @@ except OSError as exc:
     sys.stderr.write(f"error reading systemd unit {path}: {exc}\n")
     sys.exit(1)
 
-# Join systemd backslash line continuations (skipping comment lines).
+# Join systemd backslash line continuations per systemd.syntax(7).
+# Comment lines (# or ;) are ignored even inside continuations.
 logical_lines = []
 buf = ""
 for raw in raw_lines:
     stripped = raw.lstrip(" \t")
-    if not buf and (stripped.startswith("#") or stripped.startswith(";")):
+    if stripped.startswith("#") or stripped.startswith(";"):
         continue
-    if raw.endswith("\\") and not raw.endswith("\\\\"):
+    bs_count = len(raw) - len(raw.rstrip("\\"))
+    if bs_count % 2 == 1:
         buf += raw[:-1] + " "
         continue
     logical_lines.append(buf + raw)
     buf = ""
 if buf:
-    logical_lines.append(buf)
+    sys.stderr.write(f"error parsing systemd unit {path}: unterminated line continuation\n")
+    sys.exit(1)
 
 SECTION_RE = re.compile(r"^[ \t]*\[([^][]*)\][ \t]*$")
-ENV_RE = re.compile(r"^[ \t]*Environment[ \t]*=(.*)$")
-ASSIGN_ONE_RE = re.compile(
-    r"""(?:^|(?<=[ \t"']))([A-Za-z_][A-Za-z0-9_]*)=1(?=[ \t"']|$)"""
-)
+DIRECTIVE_RE = re.compile(r"^[ \t]*(Environment|UnsetEnvironment)[ \t]*=(.*)$")
+KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+C_ESCAPES = {
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "s": " ",
+    "\\": "\\",
+    '"': '"',
+    "'": "'",
+}
+
+
+def tokenize_systemd_words(rhs):
+    """Tokenize systemd Environment=/UnsetEnvironment= RHS per systemd.exec(5).
+
+    Supports whitespace-separated words with double-quoted, single-quoted, and
+    backslash-escaped segments. Each token represents at most one assignment.
+    Raises ValueError on unterminated quotes or dangling trailing backslash.
+    """
+    words = []
+    n = len(rhs)
+    i = 0
+    while i < n:
+        while i < n and rhs[i] in (" ", "\t"):
+            i += 1
+        if i >= n:
+            break
+        out = []
+        quote = ""
+        while i < n:
+            ch = rhs[i]
+            if quote:
+                if ch == "\\":
+                    if i + 1 >= n:
+                        raise ValueError("dangling backslash inside quote")
+                    nxt = rhs[i + 1]
+                    out.append(C_ESCAPES.get(nxt, "\\" + nxt))
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = ""
+                    i += 1
+                    continue
+                out.append(ch)
+                i += 1
+                continue
+            if ch in (" ", "\t"):
+                break
+            if ch in ('"', "'"):
+                quote = ch
+                i += 1
+                continue
+            if ch == "\\":
+                if i + 1 >= n:
+                    raise ValueError("dangling trailing backslash")
+                nxt = rhs[i + 1]
+                out.append(C_ESCAPES.get(nxt, nxt))
+                i += 2
+                continue
+            out.append(ch)
+            i += 1
+        if quote:
+            raise ValueError(f"unterminated {quote} quote")
+        words.append("".join(out))
+    return words
+
 
 in_service = False
-for line in logical_lines:
+env = {}
+unset_entries = []
+
+for line_idx, line in enumerate(logical_lines, start=1):
     sec_m = SECTION_RE.match(line)
     if sec_m:
         in_service = sec_m.group(1) == "Service"
         continue
     if not in_service:
         continue
-    env_m = ENV_RE.match(line)
-    if not env_m:
+    dir_m = DIRECTIVE_RE.match(line)
+    if not dir_m:
         continue
-    rhs = env_m.group(1).strip()
-    for m in ASSIGN_ONE_RE.finditer(rhs):
-        start = m.start()
-        # Reject nested assignment values such as FOO="BAR=1" or FOO='BAR=1'.
-        if start > 0 and rhs[start - 1] in ("'", '"') and start >= 2 and rhs[start - 2] == "=":
-            continue
-        print(m.group(1))
+    directive, raw_rhs = dir_m.group(1), dir_m.group(2)
+    rhs = raw_rhs.strip(" \t")
+    if rhs == "":
+        if directive == "Environment":
+            env.clear()
+        else:
+            unset_entries.clear()
+        continue
+    try:
+        words = tokenize_systemd_words(rhs)
+    except ValueError as exc:
+        sys.stderr.write(
+            f"error parsing systemd unit {path} ({directive}= on logical line {line_idx}): {exc}\n"
+        )
+        sys.exit(1)
+    if directive == "Environment":
+        for word in words:
+            if "=" not in word:
+                continue
+            key, val = word.split("=", 1)
+            if KEY_RE.match(key):
+                env[key] = val
+    else:
+        for word in words:
+            if "=" in word:
+                key, val = word.split("=", 1)
+                if KEY_RE.match(key):
+                    unset_entries.append((key, val))
+            elif KEY_RE.match(word):
+                unset_entries.append((word, None))
+
+# Apply UnsetEnvironment= after all Environment= entries per systemd.exec(5).
+for key, match_val in unset_entries:
+    if key in env and (match_val is None or env[key] == match_val):
+        del env[key]
+
+for key, val in env.items():
+    if val == "1":
+        print(key)
 PY
 }
 

@@ -797,22 +797,82 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
 
     def test_systemd_env_only_accepted_in_service_section(self):
-        # Oracle: systemd only honors Environment= directives under [Service].
+        # Oracle: systemd.syntax(7) / systemd.exec(5) only honors Environment=
+        # and UnsetEnvironment= directives under [Service], treats each quoted
+        # word as a single assignment, resets on empty Environment=, applies
+        # last-write-wins, and unsets matching keys via UnsetEnvironment=.
         bad_units = [
             "[Unit]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
             "[Install]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
             "Environment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
             '[Service]\nEnvironment=FOO="META_RENEWAL_DISABLED=1"\n',
+            # Per systemd.exec(5), double quotes wrap a single assignment whose
+            # value may contain spaces (sets META_RENEWAL_DISABLED="1 OTHER=1").
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1 OTHER=1"\n',
+            '[Service]\nEnvironment="FOO=bar META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment='FOO=bar META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=FOO="bar META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment=FOO='bar META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment="FOO=bar\\" META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment='FOO=bar\\' META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED="1 "\n',
             "[Service]\nEnvironment=FAKE_META_RENEWAL_DISABLED=1\n",
             "[Service]\nEnvironment=META_RENEWAL_DISABLED=10\n",
             "[Service]\nEnvironment=META_RENEWAL_DISABLED=1;comment\n",
+            # Empty Environment= resets all prior Environment= entries.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=   \n",
+            # Last-write-wins overrides (later line and same line).
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=META_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 META_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=META_RENEWAL_DISABLED=\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 META_RENEWAL_DISABLED=\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment="META_RENEWAL_DISABLED=0"\n',
+            # UnsetEnvironment= removes named keys regardless of order relative
+            # to Environment=, or removes matching KEY=VAL.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED\n",
+            "[Service]\nUnsetEnvironment=META_RENEWAL_DISABLED\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Even trailing backslash count (\\) does NOT continue the line.
+            "[Service]\nEnvironment=A=\\\\\n  META_RENEWAL_DISABLED=1\n",
+            # Reset in a second [Service] section clears earlier assignment.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n[Install]\nWantedBy=multi-user.target\n[Service]\nEnvironment=\n",
+            # Commented-out directive ignored.
+            "[Service]\n# Environment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\n; Environment=META_RENEWAL_DISABLED=1\n",
         ]
         good_units = [
             '[Service]\nEnvironment="META_RENEWAL_DISABLED=1" "OTHER=1"\n',
-            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1 OTHER=1"\n',
+            '[Service]\nEnvironment="OTHER=val with spaces" "META_RENEWAL_DISABLED=1"\n',
             "[Service]\nEnvironment='META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED="1"\n',
+            "[Service]\nEnvironment='FOO=\\\\' 'META_RENEWAL_DISABLED=1'\n",
             "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 # note\n",
             "[Service]\nEnvironment= \\\n  META_RENEWAL_DISABLED=1\n",
+            # Comment lines (# and ;) inside a continuation are skipped.
+            "[Service]\nEnvironment= \\\n# comment inside continuation\n; semicolon comment\n  META_RENEWAL_DISABLED=1\n",
+            # Comment line ending in backslash does NOT swallow the next directive.
+            "[Service]\n# comment \\\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Odd trailing backslash count (\\\) continues the line.
+            "[Service]\nEnvironment=A=\\\\\\\n  META_RENEWAL_DISABLED=1\n",
+            # Last-write-wins back to 1, and reset followed by re-assignment.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=0 META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Non-matching UnsetEnvironment= value leaves =1 active.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=0\n",
+            # Empty UnsetEnvironment= clears prior unset entries.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED\nUnsetEnvironment=\n",
+            # UnsetEnvironment= outside [Service] is ignored.
+            "[Unit]\nUnsetEnvironment=META_RENEWAL_DISABLED\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Multiple [Service] sections accumulate.
+            "[Service]\nEnvironment=OTHER=1\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+        ]
+        malformed_units = [
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED=1\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1 FOO="unterminated\n',
+            '[Service]\nEnvironment="FOO=bar\\"\n',
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\\\n",
         ]
         for idx, unit_text in enumerate(bad_units):
             with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-bad-") as tmp:
@@ -836,7 +896,11 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                         str(unit),
                     ]
                 )
-                self.assertEqual(res.returncode, 1, f"bad unit {idx} passed: {unit_text!r}")
+                self.assertEqual(
+                    res.returncode,
+                    1,
+                    f"bad unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
+                )
 
         for idx, unit_text in enumerate(good_units):
             with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-ok-") as tmp:
@@ -862,6 +926,35 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 )
                 self.assertEqual(
                     res.returncode, 0, f"good unit {idx} failed: {unit_text!r} {res.stderr}"
+                )
+
+        # Malformed/unterminated quotes or continuations must fail closed (exit 2).
+        for idx, unit_text in enumerate(malformed_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-malformed-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    2,
+                    f"malformed unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
                 )
 
     def test_tos_warnings_backticks_multiline_body_and_block_comments(self):
