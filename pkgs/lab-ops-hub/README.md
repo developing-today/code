@@ -80,7 +80,7 @@ first: `python3 -m pip install -r container/requirements.txt`. Neither
 suite needs `npm install`. CI installs that Python dependency and runs
 the same `npm test` command nightly at 07:17 UTC (`17 7 * * *`) and on
 `workflow_dispatch` (`.github/workflows/lab-ops-hub.yml`, tracked in
-`doc/fleet-schedule-registry.md` Surface 6; no `pull_request` trigger).
+`doc/fleet-schedule-registry.md` Surface 4; no `pull_request` trigger).
 Worker-code pushes to `main` (excluding `container/**`,
 `container-image.nix`, and `wrangler.jsonc`) also run `npm test` before
 release via `.github/workflows/lab-ops-hub-deploy.yml`.
