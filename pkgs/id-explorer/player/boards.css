@@ -293,6 +293,13 @@
   max-height: none;
   padding: 10px;
 }
+@media (max-width: 480px) {
+  /* At 390px, preserve enough room for all eight chess columns without
+     letting a hit target overflow its square or widening the page. */
+  [data-table] #surface:has(.tabletop.chess) {
+    padding-inline: 7px;
+  }
+}
 [data-table] #keys button {
   flex: 1 1 auto;
   padding: 5px;
@@ -412,5 +419,144 @@
   .shogi-hand-piece {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Puzzle controls are part of the board so their state stays in view on phones. */
+body[data-cabinet="play"]:has(.touch-puzzle) #controls {
+  display: none;
+}
+body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
+  grid-template-areas: "bar" "field";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+#surface:has(.touch-puzzle) {
+  max-height: none;
+}
+.touch-puzzle {
+  width: min(100%, 72dvh, 42rem);
+  margin: auto;
+  display: grid;
+  gap: 10px;
+  text-align: center;
+}
+.puzzle-status {
+  font-size: clamp(0.9rem, 3vw, 1.2rem);
+  text-wrap: balance;
+  color: var(--accent);
+  padding: 6px;
+}
+.puzzle-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--side), minmax(0, 1fr));
+  container-type: inline-size;
+  gap: 2px;
+  background: #10182a;
+  border: 4px solid #23324d;
+  border-radius: 12px;
+  color: #cce9ff;
+  align-items: center;
+}
+[data-puzzle="nonogram-picross"] .puzzle-grid {
+  grid-template-columns: 18% repeat(var(--side), minmax(0, 1fr));
+  gap: 1px;
+}
+.puzzle-clue {
+  display: block;
+  white-space: pre-line;
+  font-size: clamp(9px, 2.75cqw, 16px);
+  font-weight: 650;
+}
+#surface .touch-puzzle .puzzle-cell {
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  color: #a0ffdc;
+  background: #233b58;
+  border: 1px solid #4d6380;
+  border-radius: min(1cqw, 6px);
+  font: 700 clamp(13px, calc(52cqw / var(--side)), 36px) / 1 system-ui;
+  touch-action: manipulation;
+}
+#surface .touch-puzzle .puzzle-cell:is(:active, :focus-visible, [aria-pressed="true"]) {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+#surface .touch-puzzle .puzzle-cell.gold {
+  color: #452109;
+  background: #ffd578;
+  box-shadow: 0 0 9px #ffbe4c66;
+}
+#surface .touch-puzzle .puzzle-cell.lit {
+  color: #ffcf7c;
+  background: #564c3e;
+}
+#surface .touch-puzzle .puzzle-cell.target,
+.puzzle-actions button[aria-pressed="true"] {
+  color: #062c29;
+  background: var(--accent, #79f7d7);
+}
+#surface .touch-puzzle .puzzle-cell.danger {
+  color: #fff;
+  background: #b4274f;
+}
+#surface .touch-puzzle .puzzle-cell.duplicate {
+  color: #ffbd7c;
+}
+#surface .touch-puzzle .puzzle-cell.shade,
+#surface .touch-puzzle .puzzle-cell.muted {
+  color: #7896ad;
+  background: #152035;
+}
+#surface .touch-puzzle .puzzle-cell.shade {
+  text-decoration: line-through;
+}
+#surface .touch-puzzle .puzzle-cell.wall {
+  color: #eef7ff;
+  background: #101628;
+}
+#surface .touch-puzzle .puzzle-cell.hole {
+  background: #0b1421;
+  border-color: transparent;
+}
+#surface .touch-puzzle .puzzle-cell.notes {
+  font-size: clamp(9px, 2.6cqw, 17px);
+  overflow-wrap: anywhere;
+}
+#surface [data-puzzle="sudoku"] .puzzle-cell:nth-child(3n + 1) {
+  border-left: 2px solid #90e7f0;
+}
+#surface
+  [data-puzzle="sudoku"]
+  .puzzle-cell:is(:nth-child(-n + 9), :nth-child(n + 28):nth-child(-n + 36), :nth-child(n + 55):nth-child(-n + 63)) {
+  border-top: 2px solid #90e7f0;
+}
+.puzzle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.puzzle-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.puzzle-guide {
+  color: var(--muted, #bed2df);
+  margin: 0 0 6px;
+  text-wrap: balance;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  .touch-puzzle {
+    width: min(100%, 85dvh + 22rem);
+    grid-template-columns: min(77dvh, 60%) minmax(0, 1fr);
+    align-items: center;
+  }
+  .puzzle-grid {
+    grid-area: 1 / 1 / 4 / 2;
   }
 }

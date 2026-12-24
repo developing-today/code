@@ -1,0 +1,23 @@
+[app]
+id = "deck-delver"
+name = "Deck Delver"
+version = "0.1.0"
+description = "Roguelike deckbuilder with branching 8-floor spire map, combo multipliers, relics, telegraphed enemy intents, shop economy, multi-phase bosses, and persistent run history."
+primary_genre = "deckbuilder"
+genres = ["deckbuilder", "roguelike", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/deck-delver"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/deck-delver-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

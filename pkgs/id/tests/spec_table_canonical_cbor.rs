@@ -30,7 +30,11 @@ fn spec_table_canonical_cbor_primitive_and_integer_width_boundaries() {
         ("uint_24_u8_min", Value::UInt(24), vec![0x18, 0x18]),
         ("uint_255_u8_max", Value::UInt(255), vec![0x18, 0xff]),
         ("uint_256_u16_min", Value::UInt(256), vec![0x19, 0x01, 0x00]),
-        ("uint_65535_u16_max", Value::UInt(65_535), vec![0x19, 0xff, 0xff]),
+        (
+            "uint_65535_u16_max",
+            Value::UInt(65_535),
+            vec![0x19, 0xff, 0xff],
+        ),
         (
             "uint_65536_u32_min",
             Value::UInt(65_536),
@@ -149,7 +153,10 @@ fn spec_table_canonical_cbor_nesting_depth_boundary() {
 
     // Depth == MAX_NESTING_DEPTH + 1 (65) must reject on both encode and decode.
     let over_limit = Value::Array(vec![at_limit]);
-    assert_eq!(encode_canonical(&over_limit), Err(CborError::TooDeeplyNested));
+    assert_eq!(
+        encode_canonical(&over_limit),
+        Err(CborError::TooDeeplyNested)
+    );
 
     let mut raw_over = vec![0x81u8; (MAX_NESTING_DEPTH as usize) + 1];
     raw_over.push(0x00);

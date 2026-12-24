@@ -210,6 +210,29 @@ test("control bodies and stored fences are validated strictly", () => {
       ),
     /unreadable/,
   );
+  // Arrays and invalid programmatic requests / corrupted epoch floors must fail closed.
+  const arrayBody = Object.assign([], { migration_id: "m:1", routing_epoch: 2 });
+  assert.throws(() => parseFenceRequest(arrayBody), FailClosed);
+  assert.throws(
+    () => planFreeze(null, -1, { migrationId: "m-1", routingEpoch: 1 }, 0, 0),
+    (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+  );
+  assert.throws(
+    () => planFreeze(null, Number.NaN, { migrationId: "m-1", routingEpoch: 1 }, 0, 0),
+    (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+  );
+  assert.throws(
+    () => planUnfreeze(null, { migrationId: "m-1", routingEpoch: 0 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_routing_epoch",
+  );
+  assert.throws(
+    () => planUnfreeze(null, { migrationId: "bad id", routingEpoch: 2 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_migration_id",
+  );
+  assert.throws(
+    () => planSeal(null, { migrationId: "m-1", routingEpoch: 0 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_routing_epoch",
+  );
 });
 
 // ----- the fence on the object -----
@@ -358,13 +381,19 @@ test("readEpochFloor, readFence, and planFreeze fail closed on malformed numeric
   assert.equal(readEpochFloor("0"), 0);
   assert.equal(readEpochFloor("42"), 42);
   for (const bad of ["", "   ", "01", "0x10", "1e2", "-1", " 5", "5 ", "NaN", "9007199254740992"]) {
-    assert.throws(() => readEpochFloor(bad), (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt");
+    assert.throws(
+      () => readEpochFloor(bad),
+      (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+    );
   }
   for (const badFence of [
     "[]",
     JSON.stringify({ v: 1, migration_id: "m", routing_epoch: 1, state: "frozen", frozen_at_ms: -1, watermark: 0 }),
   ]) {
-    assert.throws(() => readFence(badFence), (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt");
+    assert.throws(
+      () => readFence(badFence),
+      (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+    );
   }
   assert.throws(
     () => planFreeze(null, 0, { migrationId: "m-1", routingEpoch: 1 }, -1, 1000),

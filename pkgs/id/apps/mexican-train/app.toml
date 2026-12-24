@@ -3,6 +3,8 @@ id = "mexican-train"
 name = "Mexican Train"
 version = "0.1.0"
 description = "Mexican Train dominoes with a double-twelve set for two to four seats: personal trains from the centre double, the open Mexican train, train markers, doubles that must be covered and pip scores where the lowest total wins, with per-viewer hands and seeded deals."
+primary_genre = "board"
+genres = ["board", "tabletop"]
 
 [program]
 kind = "roc-world"

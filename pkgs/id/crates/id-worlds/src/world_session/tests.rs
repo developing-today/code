@@ -16,6 +16,7 @@ mod tests {
     use crate::world_compile::Compiler;
     use crate::world_hub::WorldHub;
     use crate::world_session::*;
+    use crate::world_store::FileJournal;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -581,6 +582,348 @@ mod tests {
         let refused = next_reply(&mut peer).await;
         assert_eq!(refused["type"], "error");
         peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn form_retry_after_host_process_restart_returns_one_durable_response() {
+        // Oracle: a synced journal receipt survives a real actor shutdown and
+        // restore; the same capability/attempt returns the original response,
+        // while changed values are refused without adding another receipt.
+        let dir = tempfile::tempdir().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let (capability, issued_revision) =
+            submit_form_to_durable_host(&journal_path, None, None).await;
+        retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
+    }
+
+    #[test]
+    fn form_retry_across_separate_host_executables_returns_one_durable_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let mut pids = Vec::new();
+        for phase in ["submit", "retry"] {
+            let output = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "world_session::tests::tests::form_restart_child_phase",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+                .env("ID_FORM_RESTART_FIXTURE_PHASE", phase)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "phase {phase} failed: {stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let marker = format!("ID_FORM_PROCESS_{phase}=");
+            pids.push(
+                stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&marker))
+                    .expect("phase must report a completed process")
+                    .parse::<u32>()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(pids[0], pids[1]);
+        assert!(!pids.contains(&std::process::id()));
+        println!("ID_FORM_SEPARATE_HOST_PROCESSES_OK");
+    }
+
+    #[test]
+    fn form_retry_after_abrupt_host_exit_keeps_one_durable_response() {
+        use std::io::{BufRead as _, BufReader};
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let command = |phase| {
+            let mut cmd = Command::new(&exe);
+            cmd.args([
+                "--exact",
+                "world_session::tests::tests::form_restart_child_phase",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+            .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
+            cmd
+        };
+        let mut original = command("crash").stdout(Stdio::piped()).spawn().unwrap();
+        let output = original.stdout.take().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if line.contains("ID_FORM_COMMITTED_BEFORE_KILL") {
+                    let _ = ready_tx.send(());
+                    break;
+                }
+            }
+        });
+        let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(20));
+        let killed = original.kill();
+        let status = original.wait().unwrap();
+        reader.join().unwrap();
+        ready.expect("first process did not commit before the deadline");
+        killed.expect("first process must still be alive when killed");
+        assert!(!status.success(), "first phase must not exit gracefully");
+
+        let retry = command("retry").output().unwrap();
+        let stdout = String::from_utf8_lossy(&retry.stdout);
+        assert!(
+            retry.status.success()
+                && stdout.contains("1 passed; 0 failed")
+                && stdout.contains("ID_FORM_PROCESS_retry="),
+            "fresh process did not verify the receipt: {stdout} {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        println!("ID_FORM_ABRUPT_HOST_RESTART_OK");
+    }
+
+    #[tokio::test]
+    #[ignore = "internal subprocess phase; launched by the parent test"]
+    async fn form_restart_child_phase() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("ID_FORM_RESTART_FIXTURE_DIR").expect("fixture directory"),
+        );
+        let journal = dir.join("journal.jsonl");
+        let attempt = dir.join("synthetic-attempt.json");
+        let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
+        match phase.as_str() {
+            "submit" => {
+                let wire = submit_form_to_durable_host(&journal, None, None).await;
+                std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
+            }
+            "crash" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), None).await;
+                panic!("crash phase must never shut down normally");
+            }
+            "browser-submit" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), Some(&dir)).await;
+                panic!("browser submit phase must wait for process replacement");
+            }
+            "browser-retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                let frame = read_fixture_frame(&dir.join("retry.json")).await;
+                retry_form_on_restored_host(&journal, &capability, revision, Some(frame)).await;
+            }
+            "retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                retry_form_on_restored_host(&journal, &capability, revision, None).await;
+            }
+            _ => panic!("unknown fixture phase"),
+        }
+        println!("ID_FORM_PROCESS_{phase}={}", std::process::id());
+    }
+
+    async fn submit_form_to_durable_host(
+        journal_path: &std::path::Path,
+        crash_attempt_path: Option<&std::path::Path>,
+        browser_dir: Option<&std::path::Path>,
+    ) -> (String, u64) {
+        let limits = WorldLimits::default();
+        let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
+        let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        core.ledger.set_granted(form_caps.clone());
+
+        let form_token = Arc::new(std::sync::Mutex::new(None));
+        let results = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let world = WorldHandle::spawn_durable_with_device_manifest(
+            core,
+            Box::new(FormSessionProgram {
+                token: Arc::clone(&form_token),
+                results: Arc::clone(&results),
+            }),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut first = Peer::connect(
+            WorldService::new(world.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        first
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+            }))
+            .await;
+        assert_eq!(first.next().await.unwrap()["type"], "snapshot");
+        let view = first.next().await.unwrap();
+        assert_eq!(view["surface"]["kind"], "form");
+        // Form documents that omit a revision use the version-one surface default.
+        let issued_revision = view["surface"]["revision"].as_u64().unwrap_or(1);
+        let presentation_token = view["surface"]["presentation_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let submitted = if let Some(dir) = browser_dir {
+            let mut surface = view["surface"].clone();
+            surface["revision"] = issued_revision.into();
+            let pending = dir.join("view.tmp");
+            std::fs::write(&pending, serde_json::to_vec(&surface).unwrap()).unwrap();
+            std::fs::rename(pending, dir.join("view.json")).unwrap();
+            read_fixture_frame(&dir.join("submit.json")).await
+        } else {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": presentation_token,
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        };
+        let attempt_id = submitted["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(submitted["values"]["name"], "Ada");
+        first.say(submitted).await;
+        let lost_ack = next_reply(&mut first).await;
+        assert_eq!(lost_ack["type"], "form_result_status");
+        assert_eq!(
+            lost_ack["ok"], true,
+            "fixture submission refused: {}",
+            lost_ack["reason"]
+        );
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], attempt_id);
+        if let Some(attempt_path) = crash_attempt_path {
+            // The harness keeps the synthetic client's retry input. It never
+            // delivers the server's result frame to an external client.
+            let wire = (capability.expose().to_string(), issued_revision);
+            std::fs::write(attempt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            println!("ID_FORM_COMMITTED_BEFORE_KILL");
+            std::io::Write::flush(&mut std::io::stdout()).unwrap();
+            std::future::pending::<()>().await;
+        }
+        first.close().await;
+        world.shutdown().await.unwrap();
+        (capability.expose().to_string(), issued_revision)
+    }
+
+    async fn retry_form_on_restored_host(
+        journal_path: &std::path::Path,
+        capability: &str,
+        issued_revision: u64,
+        browser_frame: Option<serde_json::Value>,
+    ) {
+        let limits = WorldLimits::default();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        // The fixture client's capability and attempt survive; actor-local
+        // pending forms do not. Open a fresh handle to the on-disk journal.
+        let (journal, entries) = FileJournal::open(journal_path, "lobby").unwrap();
+        fn is_form_receipt(event: &WorldEvent) -> bool {
+            matches!(&event.kind, crate::world::WorldEventKind::System { event } if
+                serde_json::from_str::<serde_json::Value>(event)
+                    .is_ok_and(|event| event["cap"] == "form.result"))
+        }
+        let journal_count = entries.iter().filter(|entry| {
+            matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
+        }).count();
+        let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
+        assert_eq!(journal_count, 1);
+        assert_eq!(
+            restored
+                .admin_history
+                .iter()
+                .filter(|event| is_form_receipt(event))
+                .count(),
+            1
+        );
+        restored.ledger.set_granted(form_caps);
+        let restarted = WorldHandle::spawn_restored(
+            restored,
+            Box::new(NoProgram),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let mut retry_peer = Peer::connect(
+            WorldService::new(restarted.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        retry_peer
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability,
+            }))
+            .await;
+        assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
+
+        let mut retried = browser_frame.unwrap_or_else(|| {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        });
+        let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(retried["values"]["name"], "Ada");
+        retry_peer.say(retried.clone()).await;
+        let retry = next_reply(&mut retry_peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], attempt_id);
+        assert_eq!(retry["revision"], issued_revision);
+
+        retried["values"]["name"] = "Grace".into();
+        retry_peer.say(retried).await;
+        let conflict = next_reply(&mut retry_peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        retry_peer.close().await;
+
+        let (events, _) = admin_history(WorldService::new(
+            restarted.clone(),
+            Some("admin".to_owned()),
+        ))
+        .await;
+        let form_events = events
+            .iter()
+            .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|event| event["cap"] == "form.result")
+            .collect::<Vec<_>>();
+        // Startup invalidates stale form views. This is a distinct
+        // notification, not a second accepted submission receipt.
+        let (invalidations, receipts): (Vec<_>, Vec<_>) = form_events
+            .into_iter()
+            .partition(|event| event["event"] == "invalidated");
+        assert_eq!(invalidations.len(), 1);
+        assert_eq!(invalidations[0]["reason"], "restarted");
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["attempt_id"], attempt_id);
+        assert_eq!(receipts[0]["values"]["name"], "Ada");
+        restarted.shutdown().await.unwrap();
+    }
+
+    async fn read_fixture_frame(path: &std::path::Path) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        loop {
+            match std::fs::read(path) {
+                Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "browser frame timed out"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("reading test-only browser frame: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "sandbox-exec")]
@@ -5238,6 +5581,273 @@ mod tests {
             crate::world::journal_version_required_by(entry),
             crate::world::JOURNAL_VERSION_PROGRAM_BUNDLE
         );
+    }
+
+    // #28216 item 3 oracle: default WorldService has no tombstone set;
+    // with_tombstones isolates its clone while set_tombstones updates shared
+    // clones dynamically; operator tombstones match content_hash while author
+    // tombstones match only the full ProgramIdentity.
+    #[tokio::test]
+    async fn world_service_tombstone_set_builder_and_dynamic_updates_match_oracle() {
+        use crate::program_bundle::{ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use std::collections::BTreeSet;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let operator = SigningKey::from_bytes(&[52; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let author_hex = crate::world_session::hex::encode_hex(author.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_a = export(
+            wasm.clone(),
+            ProgramSpec {
+                name: "alpha",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_b = export(
+            wasm,
+            ProgramSpec {
+                name: "beta",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+
+        let base = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("tomb-cfg", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        );
+        // Default None allows both bundles.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+        assert!(base.check_bundle_tombstone(&bundle_b).is_ok());
+
+        // Author tombstone for alpha matches alpha only, not beta (same payload hash).
+        let mut author_set = TombstoneSet::default();
+        let author_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Author,
+                issuer: author_hex,
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Policy,
+                note: None,
+            },
+            &author,
+        )
+        .unwrap();
+        author_set.apply(author_tomb, &trusted_ops).unwrap();
+
+        let with_author = base.clone().with_tombstones(author_set);
+        assert_eq!(
+            with_author.check_bundle_tombstone(&bundle_a),
+            Err(TombstoneError::Tombstoned(bundle_a.identity().content_hash))
+        );
+        assert!(with_author.check_bundle_tombstone(&bundle_b).is_ok());
+        // `with_tombstones` does not mutate the prior clone.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+
+        // `set_tombstones` mutates the shared slot observed by existing clones.
+        let base_clone = base.clone();
+        let mut op_set = TombstoneSet::default();
+        let op_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Operator,
+                issuer: op_hex,
+                seq: 1,
+                issued_at: 1_800_000_002,
+                reason: ReasonClass::Malware,
+                note: None,
+            },
+            &operator,
+        )
+        .unwrap();
+        op_set.apply(op_tomb, &trusted_ops).unwrap();
+        base.set_tombstones(Some(op_set));
+        assert_eq!(
+            base_clone.check_bundle_tombstone(&bundle_b),
+            Err(TombstoneError::Tombstoned(bundle_b.identity().content_hash)),
+            "operator tombstone covers every bundle sharing content_hash"
+        );
+        base.set_tombstones(None);
+        assert!(base_clone.check_bundle_tombstone(&bundle_b).is_ok());
+    }
+
+    // #28216 item 3 oracle: install_bundle_with_policy_and_scan refuses a
+    // tombstoned bundle strictly BEFORE try_reserve_module_upload / install,
+    // dynamic set_tombstones blocks subsequent sideloads, and update_bundle
+    // refuses a tombstoned candidate before reserving upload slots or charging
+    // storage quota.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn sideloaded_bundle_and_update_refuse_tombstoned_bundles_before_upload_reservation() {
+        use crate::program_bundle::{BundleInstallError, ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use crate::program_update::BundleUpdateError;
+        use iroh_blobs::store::mem::MemStore;
+        use std::collections::BTreeSet;
+
+        let wasm_v1 = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let mut wasm_v2 = wasm_v1.clone();
+        wasm_v2.extend_from_slice(&[0x00, 0x05, 0x03, b't', b's', b't', 0x01]);
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let operator = SigningKey::from_bytes(&[62; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_v1 = export(
+            wasm_v1,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_v2 = export(
+            wasm_v2,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let v1_bytes = bundle_v1.to_bytes();
+        let v2_bytes = bundle_v2.to_bytes();
+
+        let make_op_set = |target: &crate::program_bundle::ProgramBundle| {
+            let mut set = TombstoneSet::default();
+            let tomb = SignedProgramTombstone::sign(
+                &ProgramTombstone {
+                    record: target.identity(),
+                    role: TombstoneRole::Operator,
+                    issuer: op_hex.clone(),
+                    seq: 1,
+                    issued_at: 1_800_000_010,
+                    reason: ReasonClass::Malware,
+                    note: None,
+                },
+                &operator,
+            )
+            .unwrap();
+            set.apply(tomb, &trusted_ops).unwrap();
+            set
+        };
+        let installs = |entries: &[crate::world::JournalEntry]| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry,
+                        crate::world::JournalEntry::Committed { event }
+                            if matches!(event.kind, crate::world::WorldEventKind::ProgramInstalled { .. })
+                    )
+                })
+                .count()
+        };
+
+        let journal = CapturingJournal::default();
+        let world = WorldHandle::spawn_durable(
+            WorldCore::new("sideload-tomb", WorldLimits::default()).unwrap(),
+            Box::new(NoProgram),
+            Some(Box::new(journal.clone())),
+        );
+        let quota = Arc::new(std::sync::Mutex::new(
+            crate::account_charge::AccountStorageQuota::new(10_000_000),
+        ));
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&quota), "acct-1")
+            .with_tombstones(make_op_set(&bundle_v1));
+
+        // Exhaust all upload slots to prove the tombstone check runs BEFORE
+        // `try_reserve_module_upload` (otherwise we would get Install(Unavailable)).
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v1_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v1.identity().content_hash
+            )))
+        );
+        assert_eq!(installs(&journal.entries()), 0);
+        drop(permits);
+
+        // Clear tombstones: non-delisted bundle_v1 installs cleanly.
+        service.set_tombstones(None);
+        let (installed_hash, _) = service
+            .install_bundle(Some("admin"), &v1_bytes, 5)
+            .await
+            .expect("non-delisted bundle installs cleanly");
+        assert_eq!(installed_hash, bundle_v1.identity().content_hash);
+        assert_eq!(installs(&journal.entries()), 1);
+
+        // Dynamically attach tombstone for bundle_v2 and exhaust upload slots:
+        // both direct install_bundle and update_bundle refuse before reserving
+        // an upload slot or charging storage quota.
+        service.set_tombstones(Some(make_op_set(&bundle_v2)));
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        let used_before = quota.lock().unwrap().charged_by("acct-1");
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v2_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(
+            service
+                .update_bundle(Some("admin"), &v2_bytes, 5, true)
+                .await,
+            Err(BundleUpdateError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(quota.lock().unwrap().charged_by("acct-1"), used_before);
+        assert_eq!(
+            service.active_module_hash().await.as_deref(),
+            Some(bundle_v1.identity().content_hash.as_str())
+        );
+        assert_eq!(installs(&journal.entries()), 1);
     }
 
     /// #8546: a counter release line for the update tests. Version 2's

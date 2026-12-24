@@ -1,6 +1,6 @@
 # Spades (spades)
 
-Four-seat partnership Spades for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Four-seat partnership Spades for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 

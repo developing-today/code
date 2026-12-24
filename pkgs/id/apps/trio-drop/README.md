@@ -43,12 +43,23 @@ that play could not leave (an unknown piece or key, a piece overlapping the
 well, a full row left in it, or a next piece the generator did not draw)
 restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+(`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`,
+`purity = "impure"`, `permissions = ["time.tick"]`). All 31 `expect` tests live in
+`game/Game.roc` (`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not
+checked in yet).
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/trio-drop.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/trio-drop-web.wasm)
+bash web/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

@@ -12,8 +12,9 @@ fleet queue dispatch --repo developing-today/code --ref <sha> \
   --dispatch --json
 ```
 
-Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
-without building. Replace selectors with `--all` for all thirteen checks; the runner
+Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list all 18 exact selectors
+without building, or `--help` (`-h`) for usage (usage and precondition errors exit
+`64`). Replace selectors with `--all` for all supported checks; the runner
 never builds all by default. Pass only changed examples in normal development.
 Every argument is checked before the first build, then each selected example
 runs independently and prints PASS or FAIL. A failed example does not suppress
@@ -22,8 +23,12 @@ the others, but the final status is nonzero. The all-passed marker is
 
 Pass `--list-changed BASE HEAD` for a read-only selection preview, or
 `--changed BASE HEAD` to run it on the exact checked-out `HEAD`. Both Git
-commits must be available. App or package changes select that example,
-shared native tooling changes select all thirteen, and documentation-only changes
+commits must be available. Changed-mode execution also refuses staged or
+unstaged tracked edits, so a checkout cannot report evidence for one commit
+while using edits from another. The selection preview still works with local
+edits because it compares only the supplied commits. App or package changes
+select that example,
+shared native tooling changes select every supported example, and documentation-only changes
 select none. No selected examples is a successful no-op, reported as
 `ID_ROC_NATIVE_SMOKE_NO_CHANGES`. Cage Sudoku covers both playable sizes.
 
@@ -44,7 +49,24 @@ Lexicon Ledger covers both journals, edition switching, and local LL1 checkpoint
 Changes under id-lexicon-ledger or lexicon-ledger-stdio select that example independently.
 
 Star Sector covers the starter voyage, transaction refusals, and SS1 replay and undo.
-Changes under id-star-sector or star-sector-stdio select that example independently.
+Changes under `id-star-sector`, `id-ui-widgets`, or `star-sector-stdio` select it.
 
 Dragon Inn covers daily restoration, DI1 saves, and the unlocked cellar commissions.
-Changes under id-dragon-inn or dragon-inn-stdio select that example independently.
+Changes under `id-dragon-inn`, `id-ui-widgets`, or `dragon-inn-stdio` select it.
+
+Clockwork Courier covers three terminal routes, local undo, replay checkpoints,
+and per-route records. Changes to id-skill-cooldown select Clockwork Courier.
+Festival Flags covers three standalone flag puzzles. Changes to id-mastermind
+select Festival Flags; examples can also be selected by their own paths.
+
+Tower Shift tests all three disk sizes and legal move previews. Changes
+under id-tower-shift or tower-shift-stdio select it independently.
+
+Bastion Turn plays through Canal, Relay and Tidegate and checks flooding,
+blocked moves, legal order previews, checkpoints and a timeout. Changes under `id-bastion-turn` or
+`bastion-turn-stdio` select this native example independently.
+
+Archivist's Conspiracy (`archivists-conspiracy-stdio`, package `id-archivists-conspiracy`),
+Brass Lantern (`brass-lantern-stdio`, packages `id-brass-lantern` and `id-ui-widgets`),
+and Tetromino (`tetromino-stdio`, package `id-tetromino`) are also supported selectors
+in `roc-native-smoke.sh`.

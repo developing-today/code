@@ -1,0 +1,23 @@
+[app]
+id = "defender-scroll"
+name = "Defender Scroll"
+version = "0.1.0"
+description = "Wrap-around 64x10 side-scrolling planetary rescue shooter with live radar minimap, Lander abductions, Mutant mutations, mid-air humanoid catches, smart-bombs, and seeded-cooldown hyperspace."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/defender-scroll"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = false
+wasm_bundle = "web/defender-scroll-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

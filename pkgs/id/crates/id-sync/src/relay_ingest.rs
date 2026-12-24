@@ -28,6 +28,7 @@
 //! store; the ingest acceptance tests below run against both
 //! backings.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -85,6 +86,60 @@ pub async fn forward_message(
     send(endpoint, CHAINED_RELAY_ALPN, target.into(), &json).await
 }
 
+/// Lock-free snapshot of chained-relay ingest outcomes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelayIngestMetrics {
+    /// Frames admitted by the relay gate and delivered to the sink.
+    pub forwarded: u64,
+    /// Duplicate message IDs suppressed without redelivery.
+    pub duplicates: u64,
+    /// Frames rejected due to malformed or duplicate-key JSON.
+    pub decode_refused: u64,
+    /// Frames rejected by the optional shared boundary gate.
+    pub boundary_refused: u64,
+    /// Frames rejected by the relay gate (forged, unauthorized, hop errors).
+    pub gate_refused: u64,
+}
+
+impl RelayIngestMetrics {
+    /// Total frames observed across all ingest outcomes.
+    #[must_use]
+    pub const fn total_received(&self) -> u64 {
+        self.forwarded
+            .saturating_add(self.duplicates)
+            .saturating_add(self.total_refused())
+    }
+
+    /// Total frames refused across decode, boundary, and gate layers.
+    #[must_use]
+    pub const fn total_refused(&self) -> u64 {
+        self.decode_refused
+            .saturating_add(self.boundary_refused)
+            .saturating_add(self.gate_refused)
+    }
+}
+
+#[derive(Default)]
+struct RelayIngestCounters {
+    forwarded: AtomicU64,
+    duplicates: AtomicU64,
+    decode_refused: AtomicU64,
+    boundary_refused: AtomicU64,
+    gate_refused: AtomicU64,
+}
+
+impl RelayIngestCounters {
+    fn snapshot(&self) -> RelayIngestMetrics {
+        RelayIngestMetrics {
+            forwarded: self.forwarded.load(Ordering::Relaxed),
+            duplicates: self.duplicates.load(Ordering::Relaxed),
+            decode_refused: self.decode_refused.load(Ordering::Relaxed),
+            boundary_refused: self.boundary_refused.load(Ordering::Relaxed),
+            gate_refused: self.gate_refused.load(Ordering::Relaxed),
+        }
+    }
+}
+
 /// Accepts chained messages over Iroh and runs each one through a
 /// [`RelayGate`] before it can be delivered or forwarded.
 ///
@@ -95,6 +150,7 @@ pub struct ChainedRelayProtocol<F, S> {
     gate: Arc<Mutex<RelayGate<F>>>,
     sink: S,
     boundary_gate: Option<Arc<dyn RelayBoundaryGate>>,
+    counters: Arc<RelayIngestCounters>,
 }
 
 impl<F, S> ChainedRelayProtocol<F, S> {
@@ -106,6 +162,7 @@ impl<F, S> ChainedRelayProtocol<F, S> {
             gate: Arc::new(Mutex::new(gate)),
             sink,
             boundary_gate: None,
+            counters: Arc::new(RelayIngestCounters::default()),
         }
     }
 
@@ -115,6 +172,18 @@ impl<F, S> ChainedRelayProtocol<F, S> {
     pub fn with_boundary_gate(mut self, gate: Arc<dyn RelayBoundaryGate>) -> Self {
         self.boundary_gate = Some(gate);
         self
+    }
+
+    /// Lock-free snapshot of inbound relay ingest outcome counters.
+    #[must_use]
+    pub fn metrics(&self) -> RelayIngestMetrics {
+        self.counters.snapshot()
+    }
+
+    /// Whether a shared boundary evaluator adapter is installed.
+    #[must_use]
+    pub fn has_boundary_gate(&self) -> bool {
+        self.boundary_gate.is_some()
     }
 
     fn lock_gate(&self) -> std::sync::MutexGuard<'_, RelayGate<F>> {
@@ -142,11 +211,21 @@ where
         let gate = Arc::clone(&self.gate);
         let sink = self.sink.clone();
         let boundary_gate = self.boundary_gate.clone();
+        let counters = Arc::clone(&self.counters);
         answer_frames(&conn, move |body| {
             let gate = Arc::clone(&gate);
             let sink = sink.clone();
             let boundary_gate = boundary_gate.clone();
-            async move { receive_with_boundary_gate(&gate, boundary_gate.as_deref(), &sink, &body) }
+            let counters = Arc::clone(&counters);
+            async move {
+                receive_with_boundary_gate_counted(
+                    &gate,
+                    boundary_gate.as_deref(),
+                    &sink,
+                    &body,
+                    Some(&counters),
+                )
+            }
         })
         .await
     }
@@ -156,15 +235,29 @@ where
 /// boundary gate before the relay state machine, then deliver only on
 /// a forward. Never panics on malformed input — every failure is a
 /// [`Reply::Refused`] (or [`Reply::Duplicate`]) the sender can act on.
+#[cfg(test)]
 fn receive_with_boundary_gate<F: MembershipFrontier, S: ChainedSink>(
     gate: &Mutex<RelayGate<F>>,
     boundary_gate: Option<&dyn RelayBoundaryGate>,
     sink: &S,
     body: &[u8],
 ) -> Reply {
+    receive_with_boundary_gate_counted(gate, boundary_gate, sink, body, None)
+}
+
+fn receive_with_boundary_gate_counted<F: MembershipFrontier, S: ChainedSink>(
+    gate: &Mutex<RelayGate<F>>,
+    boundary_gate: Option<&dyn RelayBoundaryGate>,
+    sink: &S,
+    body: &[u8],
+    counters: Option<&RelayIngestCounters>,
+) -> Reply {
     let msg: RelayedMessage = match crate::checked_json::from_slice_unique(body) {
         Ok(msg) => msg,
         Err(error) => {
+            if let Some(c) = counters {
+                c.decode_refused.fetch_add(1, Ordering::Relaxed);
+            }
             return Reply::Refused {
                 message: format!("not a chained message: {error:#}"),
             };
@@ -173,6 +266,9 @@ fn receive_with_boundary_gate<F: MembershipFrontier, S: ChainedSink>(
     if let Some(boundary_gate) = boundary_gate {
         let outcome = boundary_gate.check_relay(&msg.envelope.origin);
         if !outcome.is_allow() {
+            if let Some(c) = counters {
+                c.boundary_refused.fetch_add(1, Ordering::Relaxed);
+            }
             return Reply::Refused {
                 message: format!("relay boundary refused ({})", outcome.name()),
             };
@@ -189,13 +285,26 @@ fn receive_with_boundary_gate<F: MembershipFrontier, S: ChainedSink>(
     };
     match decision {
         GateDecision::Forward(forwarded) => {
+            if let Some(c) = counters {
+                c.forwarded.fetch_add(1, Ordering::Relaxed);
+            }
             sink.deliver(&forwarded);
             Reply::Applied
         }
-        GateDecision::Refuse(GateRefusal::Duplicate) => Reply::Duplicate,
-        GateDecision::Refuse(refusal) => Reply::Refused {
-            message: refusal.to_string(),
-        },
+        GateDecision::Refuse(GateRefusal::Duplicate) => {
+            if let Some(c) = counters {
+                c.duplicates.fetch_add(1, Ordering::Relaxed);
+            }
+            Reply::Duplicate
+        }
+        GateDecision::Refuse(refusal) => {
+            if let Some(c) = counters {
+                c.gate_refused.fetch_add(1, Ordering::Relaxed);
+            }
+            Reply::Refused {
+                message: refusal.to_string(),
+            }
+        }
     }
 }
 
@@ -340,6 +449,79 @@ mod tests {
         assert!(matches!(reply, Reply::Refused { .. }));
         assert_eq!(gate.lock().unwrap().forwarded(), 0);
         assert_eq!(sink.received(), [] as [RelayedMessage; 0]);
+    }
+
+    #[test]
+    fn ingest_metrics_track_all_outcome_classes() {
+        let mut frontier = AllowlistFrontier::new();
+        frontier.allow("group-1", &key_id(1));
+        let sink = CollectSink::default();
+        let protocol = ChainedRelayProtocol::new(RelayGate::new(&key(7), frontier), sink.clone());
+        assert!(!protocol.has_boundary_gate());
+        let with_boundary = protocol
+            .clone()
+            .with_boundary_gate(Arc::new(DenyRelayBoundary));
+        assert!(with_boundary.has_boundary_gate());
+
+        // Malformed JSON -> decode_refused
+        let reply = receive_with_boundary_gate_counted(
+            &protocol.gate,
+            None,
+            &protocol.sink,
+            b"{not-json",
+            Some(&protocol.counters),
+        );
+        assert!(matches!(reply, Reply::Refused { .. }));
+
+        // Boundary denial -> boundary_refused
+        let valid_msg = RelayedMessage::new(envelope(1, 0));
+        let valid_body = serde_json::to_vec(&valid_msg).unwrap();
+        let reply = receive_with_boundary_gate_counted(
+            &protocol.gate,
+            with_boundary.boundary_gate.as_deref(),
+            &protocol.sink,
+            &valid_body,
+            Some(&protocol.counters),
+        );
+        assert!(matches!(reply, Reply::Refused { .. }));
+
+        // Unauthorized origin -> gate_refused
+        let unauth_body = serde_json::to_vec(&RelayedMessage::new(envelope(9, 0))).unwrap();
+        let reply = receive_with_boundary_gate_counted(
+            &protocol.gate,
+            None,
+            &protocol.sink,
+            &unauth_body,
+            Some(&protocol.counters),
+        );
+        assert!(matches!(reply, Reply::Refused { .. }));
+
+        // First valid delivery -> forwarded; second -> duplicate
+        let reply1 = receive_with_boundary_gate_counted(
+            &protocol.gate,
+            None,
+            &protocol.sink,
+            &valid_body,
+            Some(&protocol.counters),
+        );
+        assert!(matches!(reply1, Reply::Applied));
+        let reply2 = receive_with_boundary_gate_counted(
+            &protocol.gate,
+            None,
+            &protocol.sink,
+            &valid_body,
+            Some(&protocol.counters),
+        );
+        assert!(matches!(reply2, Reply::Duplicate));
+
+        let m = protocol.metrics();
+        assert_eq!(m.decode_refused, 1);
+        assert_eq!(m.boundary_refused, 1);
+        assert_eq!(m.gate_refused, 1);
+        assert_eq!(m.forwarded, 1);
+        assert_eq!(m.duplicates, 1);
+        assert_eq!(m.total_refused(), 3);
+        assert_eq!(m.total_received(), 5);
     }
 
     #[tokio::test]

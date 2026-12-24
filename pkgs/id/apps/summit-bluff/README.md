@@ -19,5 +19,28 @@ hosts. Easy makes small raises, normal considers its own dice and the
 number of unseen dice, and hard compares support for all six faces.
 Bots receive no information about other cups. **reset** restarts.
 
-The deterministic replay contains enough information to reproduce
-every roll. The cover screen is intended for trusted local games.
+The deterministic replay uses the `S4` snapshot encoding in `game/Game.roc`
+(odd length 17 to 963 UTF-8 bytes encoding the offset seed, human count,
+difficulty, cursor, and action path; malformed or non-canonical snapshots
+fall back to `init(0)`). The cover screen is intended for trusted local games.
+
+## Platforms and capabilities
+
+Declared in `app.toml`:
+
+- Route: `/summit-bluff` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/summit-bluff-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+
+## Tests and builds
+
+Run in the pinned ID build environment from `pkgs/id/apps/summit-bluff/` (each build script delegates to `scripts/build-midway.sh`):
+
+```sh
+roc test game/main.roc        # 25 expect checks in game/Game.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

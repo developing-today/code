@@ -40,6 +40,7 @@
 //! performs the physical compare-and-delete against shared storage is
 //! a later slice.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
@@ -105,18 +106,24 @@ pub trait ScopeSecrets {
 
 /// An in-memory secret table, for tests and single-process hosts.
 #[derive(Debug, Clone, Default)]
-pub struct SecretTable(BTreeMap<(TenantId, Jurisdiction), ScopeSecret>);
+pub struct SecretTable(BTreeMap<TenantId, BTreeMap<Jurisdiction, ScopeSecret>>);
 
 impl SecretTable {
     /// Sets the secret for `tenant` in `jurisdiction`.
     pub fn insert(&mut self, tenant: TenantId, jurisdiction: Jurisdiction, secret: ScopeSecret) {
-        self.0.insert((tenant, jurisdiction), secret);
+        self.0
+            .entry(tenant)
+            .or_default()
+            .insert(jurisdiction, secret);
     }
 }
 
 impl ScopeSecrets for SecretTable {
     fn secret(&self, tenant: &TenantId, jurisdiction: &Jurisdiction) -> Option<ScopeSecret> {
-        self.0.get(&(tenant.clone(), jurisdiction.clone())).cloned()
+        self.0
+            .get(tenant)
+            .and_then(|by_jurisdiction| by_jurisdiction.get(jurisdiction))
+            .cloned()
     }
 }
 
@@ -261,7 +268,7 @@ impl DedupIndex {
         }
         let key = dedup_key(scope, content, secrets)?;
         let references = self.objects.entry(key).or_insert(0);
-        *references += 1;
+        *references = references.saturating_add(1);
         Ok(if *references == 1 {
             Admitted::Stored(key)
         } else {
@@ -307,17 +314,21 @@ impl DedupIndex {
             return Err(DedupError::LocalScopeInSharedBucket);
         }
         let key = dedup_key(scope, content, secrets)?;
-        let Some(references) = self.objects.get_mut(&key) else {
-            return Err(DedupError::UnknownObject);
-        };
-        *references -= 1;
-        if *references > 0 {
-            return Ok(Released::StillReferenced {
-                remaining: *references,
-            });
+        match self.objects.entry(key) {
+            Entry::Vacant(_) => Err(DedupError::UnknownObject),
+            Entry::Occupied(mut entry) => {
+                let references = entry.get_mut();
+                *references = references.saturating_sub(1);
+                if *references > 0 {
+                    Ok(Released::StillReferenced {
+                        remaining: *references,
+                    })
+                } else {
+                    entry.remove();
+                    Ok(Released::LastReference { key })
+                }
+            }
         }
-        self.objects.remove(&key);
-        Ok(Released::LastReference { key })
     }
 }
 
@@ -570,5 +581,23 @@ mod tests {
         assert!(authority.fence_tombstone(&canonical(file), 50).is_err());
         // Once the lease expires, the fence succeeds.
         assert!(authority.fence_tombstone(&canonical(file), 100).is_ok());
+    }
+
+    #[test]
+    fn secret_table_handles_multiple_jurisdictions_and_missing_entries() {
+        let mut table = SecretTable::default();
+        let us = Jurisdiction("us".into());
+        table.insert(tenant('a'), eu(), ScopeSecret::new([1; 32]));
+        table.insert(tenant('a'), us.clone(), ScopeSecret::new([2; 32]));
+        assert_eq!(
+            table.secret(&tenant('a'), &eu()),
+            Some(ScopeSecret::new([1; 32]))
+        );
+        assert_eq!(
+            table.secret(&tenant('a'), &us),
+            Some(ScopeSecret::new([2; 32]))
+        );
+        assert_eq!(table.secret(&tenant('b'), &eu()), None);
+        assert_eq!(table.secret(&tenant('a'), &Jurisdiction("jp".into())), None);
     }
 }

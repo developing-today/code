@@ -342,6 +342,20 @@ elif sys.argv[1] == "build":
         self.assertIn('id="seed"', html)
         self.assertIn('id="variant"', html)
         raw_html = (dest / "web/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('href="./live.css"', html)
+        self.assertEqual(html.count("Content-Security-Policy"), 1)
+        original = '<link rel="stylesheet" href="./live.css">'
+        formatted = '<link rel="stylesheet" href="./live.css" />'
+        template = raw_html.replace(formatted, original)
+        self.assertEqual(template.count(original), 1)
+        for binding in (original, formatted, "", original + formatted):
+            with self.subTest(binding=binding):
+                (dest / "web/index.html").write_text(template.replace(original, binding), encoding="utf-8")
+                if binding in (original, formatted):
+                    self.assertEqual(live_page(ROOT, dest / "web", fake_wasm), html)
+                else:
+                    with self.assertRaisesRegex(ValueError, "required binding"):
+                        live_page(ROOT, dest / "web", fake_wasm)
         self.assertEqual(raw_html.count("<body>"), 1)
         self.assertEqual(raw_html.count('href="/try/store/" id="home">Launchpad</a>'), 1)
         raw_js = (dest / "web/live.mjs").read_text(encoding="utf-8")

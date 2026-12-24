@@ -10,6 +10,11 @@ import archivist.Notebook
 import archivist.Seal
 import archivist.SealNotebook
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts in `FolioCase` (ignoring the host `U64` seed/mode code), caps `ACA1`
+## `load all` lines at 170 UTF-8 bytes (160-byte payload), and emits plain text.
+
 Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
 Selection : [FolioCase, SealCase, BellCase]
@@ -24,6 +29,9 @@ init = |seed| { folio: folio_start(seed), seal: seal_start({}), bell: bell_start
 
 update : Model, Str -> Model
 update = |session, line| match Str.trim(line) {
+    "progress" => session_reply(session, progress_line(session))
+    "save all" => save_all(session)
+    "load all" => session_reply(session, "ERROR invalid ACA1 bundle")
     "cases" => match session.selected {
         FolioCase => { ..session, folio: { ..session.folio, reply: case_list } }
         SealCase => { ..session, seal: { ..session.seal, reply: case_list } }
@@ -35,11 +43,94 @@ update = |session, line| match Str.trim(line) {
         seal: { ..session.seal, reply: "The Misplaced Seal selected." } }
     "bell" => { ..session, selected: BellCase,
         bell: { ..session.bell, reply: "The Bell at Midnight selected." } }
-    _ => match session.selected {
+    command => if Str.starts_with(command, "load all ") { if List.len(Str.to_utf8(command)) > 170 { session_reply(session, "ERROR invalid ACA1 bundle") }
+        else { load_all(session, load_payload(command)) } }
+        else { match session.selected {
         FolioCase => { ..session, folio: folio_update(session.folio, line) }
         SealCase => { ..session, seal: seal_update(session.seal, line) }
         BellCase => { ..session, bell: bell_update(session.bell, line) }
+    } }
+}
+
+load_payload : Str -> Str
+load_payload = |command| match List.keep_if(Str.split_on(command, " "), |piece| piece != "") {
+    ["load", "all", token] => token
+    _ => ""
+}
+
+session_reply : Model, Str -> Model
+session_reply = |session, reply| match session.selected {
+    FolioCase => { ..session, folio: { ..session.folio, reply } }
+    SealCase => { ..session, seal: { ..session.seal, reply } }
+    BellCase => { ..session, bell: { ..session.bell, reply } }
+}
+
+progress_line : Model -> Str
+progress_line = |session| {
+    selected = match session.selected {
+        FolioCase => "folio"
+        SealCase => "seal"
+        BellCase => "bell"
     }
+    Str.join_with(["PROGRESS active=",
+        selected,
+        progress_case("folio", List.len(session.folio.rows), 3, session.folio.solved),
+        progress_case("seal", List.len(session.seal.rows), 4, session.seal.solved),
+        progress_case("bell", List.len(session.bell.rows), 4, session.bell.solved)], "")
+}
+
+progress_case : Str, U64, U64, Bool -> Str
+progress_case = |name, count, total, solved| {
+    # Filled rows are not necessarily correct. Only submit closes a case.
+    state = if solved { "closed" }
+        else if count == total { "review" }
+        else { "open" }
+    Str.join_with([" ", name, "=", U64.to_str(count), "/", U64.to_str(total), "(", state, ")"], "")
+}
+
+save_all : Model -> Model
+save_all = |session| {
+    folio : Notebook.Snapshot
+    folio = { rows: session.folio.rows, solved: session.folio.solved }
+    seal : SealNotebook.Snapshot
+    seal = { rows: session.seal.rows, solved: session.seal.solved }
+    bell : BellNotebook.Snapshot
+    bell = { rows: session.bell.rows, solved: session.bell.solved }
+    selected = match session.selected {
+        FolioCase => "folio"
+        SealCase => "seal"
+        BellCase => "bell"
+    }
+    match (Notebook.save(folio), SealNotebook.save(seal), BellNotebook.save(bell)) {
+        (Ok(f), Ok(s), Ok(b)) => session_reply(session, Str.join_with(["SAVE ALL ", Str.join_with(["ACA1", selected, f, s, b], "|")], ""))
+        _ => session_reply(session, "ERROR invalid notebook state")
+    }
+}
+
+load_all : Model, Str -> Model
+load_all = |session, token| {
+    invalid = session_reply(session, "ERROR invalid ACA1 bundle")
+    if List.len(Str.to_utf8(token)) > 160 { invalid }
+    else { match Str.split_on(token, "|") {
+        ["ACA1", selected, f, s, b] => {
+            choice = match selected {
+                "folio" => Ok(FolioCase)
+                "seal" => Ok(SealCase)
+                "bell" => Ok(BellCase)
+                _ => Err("unknown case")
+            }
+            match (choice, Notebook.load(f), SealNotebook.load(s), BellNotebook.load(b)) {
+                (Ok(active), Ok(folio), Ok(seal), Ok(bell)) => session_reply({
+                    selected: active,
+                    folio: { rows: folio.rows, solved: folio.solved, reply: "" },
+                    seal: { rows: seal.rows, solved: seal.solved, reply: "" },
+                    bell: { rows: bell.rows, solved: bell.solved, reply: "" },
+                }, "LOADED ACA1")
+                _ => invalid
+            }
+        }
+        _ => invalid
+    } }
 }
 
 view : Model -> Str
@@ -56,7 +147,7 @@ folio_start : U64 -> Folio
 folio_start = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
 
 help : Str
-help = "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
+help = "cases; progress; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit."
 
 folio_update : Folio, Str -> Folio
 folio_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
@@ -184,7 +275,7 @@ seal_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE ivo nera sol tavi; ROOMS vault roof archive cellar; OBJECTS lens seal map chalk." }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
+    ["help"] => { ..model, reply: "cases; progress; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
     ["restart"] => seal_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {
@@ -286,7 +377,7 @@ bell_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
     }
     ["options"] => { ..model, reply: "PEOPLE edda faris lio uma; WATCHES dawn midday dusk midnight; OBJECTS compass quill clapper ledger." }
     ["timeline"] => { ..model, reply: bell_timeline(model.rows) }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; timeline; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
+    ["help"] => { ..model, reply: "cases; progress; folio; seal; bell; clues; read <clue>; options; timeline; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
     ["restart"] => bell_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {

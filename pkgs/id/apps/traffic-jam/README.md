@@ -23,7 +23,7 @@ with an independent breadth-first solver.
 
 | Surface     | Action                                                                                            |
 | ----------- | ------------------------------------------------------------------------------------------------- |
-| stdio, text | `<car><u\|d\|l\|r>[cells]`, such as `Bl2` or `xr4`; also `b left 2` or `c up` (one cell)          |
+| stdio, text | `<car><u                                                                                          | d   | l   | r>[cells]`, such as `Bl2`or`xr4`; also `b left 2`or`c up` (one cell) |
 | stdio, text | `select <car>` marks a vehicle; `undo` takes back the last move; `restart` lays the lot out again |
 | stdio, text | `episode <1-8>` switches lot; `new <seed>` starts over                                            |
 | web, world  | Click a vehicle to select it, then click an empty cell in line with it to slide it there.         |
@@ -37,23 +37,35 @@ count, par and the best for each episode.
 
 ## State
 
-`snapshot` holds the seed and the history of every slide, selection, undo,
-restart and episode change, each in its canonical form (a slide is always
-recorded as `Bl2`); `restore` replays it from the seed and restores a fresh
-seed-zero game if any command does not apply, is not canonical, or the
-board disagrees. `records` shows the whole lot, each vehicle's position,
-length and axis, the selection, par, the counters and the best scores;
-Traffic Jam has no hidden information.
+`snapshot` encodes a JSON object (`version: 1`) holding the seed and the
+history of every slide, selection, undo, restart and episode change, each
+in its canonical form (a slide is always recorded as `Bl2`), alongside
+`episode`, `moves`, `cars`, and `won` as replay checks; `restore` replays
+it from the seed and restores a fresh seed-zero game (`init(0)`) if any
+command does not apply, is not canonical, or the board disagrees. `records`
+shows the whole lot, each vehicle's position, length and axis, the
+selection, par, the counters and the best scores; Traffic Jam has no hidden
+information.
+
+## Platforms and capabilities
+
+Declared in `app.toml`:
+
+- Route: `/traffic-jam` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/traffic-jam-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Build and test
 
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-jam/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-jam/game/main.roc   # 30 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/program/build.sh   # builds program/traffic-jam.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/web/build.sh       # builds web/traffic-jam-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/stdio/build.sh     # builds stdio/traffic-jam-stdio
 node pkgs/id/apps/traffic-jam/test-web.mjs
 ```
 

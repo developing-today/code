@@ -13,3 +13,5 @@ wasm-tools strip mind-map-web.wasm -o mind-map-web.wasm.s
 mv mind-map-web.wasm.s mind-map-web.wasm
 wasm-tools validate mind-map-web.wasm
 echo "Built mind-map-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mind-map mind-map-web.wasm

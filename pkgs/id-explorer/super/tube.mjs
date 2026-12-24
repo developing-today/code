@@ -41,6 +41,33 @@ export function fitLabel(text, maxChars = 12, maxLines = 1) {
   if (current) lines.push(current)
   return lines
 }
+// Pure case-insensitive search matcher for Warehouse kiosk entries.
+export function matchesWarehouseQuery(entry, needle) {
+  const q = String(needle ?? '').trim().toLowerCase()
+  if (!q) return true
+  if (!entry || typeof entry !== 'object') return false
+  const fields = []
+  const add = v => {
+    if (typeof v === 'string') {
+      if (v) fields.push(v)
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      fields.push(String(v))
+    }
+  }
+  add(entry.title)
+  add(entry.id)
+  if (typeof entry.address === 'string') add(entry.address)
+  else if (validPt(entry.address)) add(dot(entry.address))
+  add(entry.slot)
+  add(entry.primaryGenre)
+  if (Array.isArray(entry.genres)) {
+    for (const g of entry.genres) add(g)
+  }
+  for (const f of fields) {
+    if (f.toLowerCase().includes(q)) return true
+  }
+  return false
+}
 // Normalize registered walk-in collection (object map, array, Set) to unique valid entry coords.
 function listWalkIns(registeredWalkIns) {
   const raw = Array.isArray(registeredWalkIns)
@@ -258,6 +285,54 @@ const CABINET_LAYOUT_ROW0 = [
   [360,-670],[505,-650],[650,-670],
   [795,-650],[440,-800],[620,-800]
 ]
+// Keep inner district (r === 0) pinned verbatim so existing cabinet locations never move.
+// Outer rings (r >= 1) progressively spread cabinets further apart while staying clear
+// of perimeter shelves, crates, aisles, and tile boundaries.
+export function layoutForStation(p) {
+  const base = p.y ? CABINET_LAYOUT_SOUTH : CABINET_LAYOUT_ROW0
+  const r = Math.max(Math.floor(p.x / 4), Math.floor(p.y / 4))
+  if (r <= 0 || !p.y) return base
+  const spread = 1 + Math.min(0.18, r * 0.03)
+  return base.map(([x, y]) => {
+    const sx = Math.round(Math.max(-855, Math.min(875, x * spread)))
+    const sy = Math.round(Math.max(-760, Math.min(760, y * spread)))
+    return [sx, sy]
+  })
+}
+
+// Per-walk-in knowledge map: every walk-in knows at most ONE copy per catalog title.
+// Origin (0,0) maps straight to primary directory(i). Other walk-ins deterministically
+// substitute a local district copy for select indices, keeping other physical duplicates
+// unlisted from this walk-in's map.
+export function walkInDirectory(walkIn, catalogue) {
+  const len = catalogue?.length ?? 0
+  const out = new Map()
+  const wx = Math.floor((walkIn?.x ?? 0) / 4) * 4
+  const wy = Math.floor((walkIn?.y ?? 0) / 4) * 4
+  const isOrigin = wx === 0 && wy === 0
+  for (let i = 0; i < len; i++) {
+    const g = catalogue[i]
+    if (!g?.id || out.has(g.id)) continue
+    if (isOrigin) {
+      out.set(g.id, directory(i))
+    } else {
+      const alt = ((Math.imul(wx + 1, 193) + Math.imul(wy + 1, 311) + i * 17) >>> 0) % 15
+      const localStation = { x: wx + (alt % 4), y: wy + Math.floor(alt / 4) }
+      const useLocal = ((i + wx + wy) & 3) === 0 && address(localStation.x, localStation.y)
+      out.set(g.id, useLocal ? localStation : directory(i))
+    }
+  }
+  return out
+}
+
+// Pick a deterministic-or-random valid reachable cabinet station.
+export function pickRandomCabinetStation(catalogue, rand = Math.random) {
+  const len = catalogue?.length ?? 0
+  if (len <= 0) return { station: { x: 0, y: 0 }, game: null }
+  const idx = Math.min(len - 1, Math.max(0, Math.floor(rand() * len)))
+  return { station: directory(idx), game: catalogue[idx] ?? null, index: idx }
+}
+
 function tile(p, catalog) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
@@ -270,7 +345,7 @@ function tile(p, catalog) {
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
     const start=first(p)
-    const layout=p.y?CABINET_LAYOUT_SOUTH:CABINET_LAYOUT_ROW0
+    const layout=layoutForStation(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
       const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
@@ -465,8 +540,7 @@ export function warehouse(api) {
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
-  function registered() {
-    const remote=api.freight?.()
+  function registered(remote=api.freight?.()) {
     if(!remote)return prefs.entries
     if(remote!==lastStops){
       // Existing v1 keys are already scoped to a Launchpad profile. Never
@@ -564,13 +638,17 @@ export function warehouse(api) {
   function signal(phase) {
     api.transit?.({phase,source:trip.from.station,target:trip.to.station,returning:trip.from.kind==='iris'})
   }
-  function begin(o,target) {
+  function begin(o,target,history) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
     let plan
     if(returning){
       let stops
-      try{stops=registered()}catch{api.say('Maintenance');return}
+      try{
+        const current=api.freight?.()??null
+        if(history&&current!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history?history.stops:registered(current)
+      }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
       if(!plan.length) return
     } else {
@@ -595,7 +673,13 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    const confirmed=registered()
+    let recent,snapshot
+    try{
+      const current=api.freight?.()??null
+      recent=registered(current)
+      snapshot=back&&api.stationPage?current:null
+    }catch{api.say('Maintenance');return true}
+    let confirmed=recent,history=null
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
@@ -604,36 +688,29 @@ export function warehouse(api) {
     }
     const panel=api.panel('FREIGHT  /  '+dot(s))
     if(full)api.contacts?.protect()
-    panel.innerHTML=`<style>
-    .freight{width:min(100%,420px);margin:auto;box-sizing:border-box;border:7px ridge #859796;border-radius:8px;background:#031b14;color:#84ffb0;padding:10px;font:15px/1.45 ui-monospace,monospace;box-shadow:inset 0 0 25px #000}
-    .freight canvas{display:block;width:100%;aspect-ratio:1.22;background:#041a12;cursor:crosshair}
-    .freight :is(input,button){background:#102d21;color:inherit;font:inherit;min-height:42px;border-radius:3px;border:1px solid #42845e;padding:5px 6px;min-width:0;box-sizing:border-box;touch-action:manipulation}
-    .freight button:hover,.freight button:focus-visible{background:#206041}
-    .freight form{display:flex;align-items:center;gap:5px;margin-block:6px}
-    .freight form input{font-size:16px;width:calc(2ch + 10px);text-align:right;flex:none}
-    .freight form button{flex:auto}
-    .freight [role=status]{overflow-wrap:anywhere;min-height:1.6em;color:#c1ffbc;font-weight:bold}
-    .freight nav{max-height:176px;overflow:auto}
-    .freight nav button{width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .freight [type=search]{width:100%;margin-bottom:5px;font-size:16px}
-    .freight aside{display:flex;gap:4px;flex-wrap:wrap}
-    .freight aside button{flex:1}
-    .freight [hidden]{display:none}
-    </style>
+    panel.innerHTML=`
     <section class="freight">
     <div role="status" aria-live="polite"></div>
     <canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>
     <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
+    <div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>
     <input type="search" aria-label="Find" placeholder="Search">
     <nav></nav></section>`
     const q=sel=>panel.querySelector('.freight '+sel)
-    const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav')
+    const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav'),randBtn=q('[data-random-cabinet]')
     const [X,Y,mark,copy]=form.elements
     const c=screen.getContext('2d')
     screen.hidden=!full
     form.hidden=mode==='quick'
+    if(randBtn){
+      randBtn.hidden=!full
+      randBtn.onclick=()=>{
+        const pick=pickRandomCabinetStation(catalogue)
+        choose(pick.station,pick.game?.title??dot(pick.station),pick.game?.id??'')
+      }
+    }
     const allowed=p=>p && (full || (back?confirmed[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
     let chosen=s, hits=[], focused='', pages=16
     function choose(p,text,focus='') {
@@ -713,14 +790,50 @@ export function warehouse(api) {
       b.onclick=fn
       list.append(b)
     }
+    // Hold one private page at a time. Historical rows never become local
+    // discoveries or entitlements, and the server rechecks the selected trip.
+    let cursor=snapshot?.nextCursor,loading=false,closed=false
+    if(snapshot)api.onClose(()=>{closed=true})
+    async function older(){
+      if(loading||closed)return
+      loading=true
+      status.textContent='Loading older stops…'
+      try{
+        const page=await api.stationPage(cursor)
+        if(closed)return
+        if(!snapshot||api.freight?.()!==snapshot||page?.actor!==snapshot.actor||
+           !Array.isArray(page.entries)||page.entries.length>128||
+           !page.entries.every(p=>validPt(p)&&entry(p))||
+           (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
+          throw Error('Invalid station page')
+        confirmed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])confirmed['0,0']=recent['0,0']
+        history={snapshot,stops:confirmed}
+        cursor=page.hasMore?page.nextCursor:null
+        pages=16
+        refresh()
+        status.textContent='Older stops'
+      }catch{if(!closed)status.textContent='Could not load stops. Reopen the map or retry.'}
+      finally{loading=false}
+    }
     function refresh() {
       list.replaceChildren()
-      const needle=search.value.trim().toLowerCase()
+      const needle=search.value
       let n=0
-      function row(p,title,focus) {
+      function row(p,title,focus,meta) {
         if(!allowed(p))return
-        const label=(mode==='quick'?'Go  ':'')+title+'  '+dot(p)
-        if(label.toLowerCase().includes(needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
+        const genre=typeof meta?.primaryGenre==='string'?meta.primaryGenre.trim():''
+        const addr=dot(p)
+        const label=(mode==='quick'?'Go  ':'')+title+(genre?' · '+genre:'')+'  '+addr
+        const entry={
+          title:label,
+          id:meta?.id??focus,
+          address:addr,
+          slot:meta?.slot,
+          primaryGenre:meta?.primaryGenre,
+          genres:meta?.genres
+        }
+        if(matchesWarehouseQuery(entry,needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
       }
       for(const p of Object.values(back?confirmed:prefs.marks)) row(p,back?'↩':'★')
       if(full){
@@ -731,14 +844,32 @@ export function warehouse(api) {
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
+          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id,machine.game)
         }
+        const wx = Math.floor(s.x / 4) * 4, wy = Math.floor(s.y / 4) * 4
+        const isOrigin = wx === 0 && wy === 0
+        const seenIds = new Set()
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]
-          row(directory(i),g.title,g.id)
+          if(!g?.id || seenIds.has(g.id)) continue
+          seenIds.add(g.id)
+          let loc = directory(i)
+          if(!isOrigin){
+            const alt=((Math.imul(wx+1,193)+Math.imul(wy+1,311)+i*17)>>>0)%15
+            const localPt={x:wx+(alt%4),y:wy+Math.floor(alt/4)}
+            if(((i+wx+wy)&3)===0 && address(localPt.x,localPt.y)) loc=localPt
+          }
+          row(loc,g.title,g.id,g)
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })
+      if(cursor)button('Older stops',older)
+      if(history)button('Recent stops',()=>{
+        if(loading)return
+        history=null;confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        refresh()
+        status.textContent='Recent stops'
+      })
     }
     mark.hidden=!full
     mark.onclick=()=>{
@@ -786,7 +917,7 @@ export function warehouse(api) {
         if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
-      begin(o,p)
+      begin(o,p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
@@ -797,12 +928,17 @@ export function warehouse(api) {
       if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
-        api.registerStation(s,undefined,receipt=>{
+        const receive=receipt=>{
           if(closed)return
           try{registered()}catch{status.textContent='MAINTENANCE';return}
-          if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message)status.textContent=receipt.greeting
-        })
+          if(receipt?.error){status.textContent=receipt.error;return}
+          if(status.textContent===message)status.textContent=receipt?.greeting||'MAINTENANCE'
+        }
+        // The socket can close between reading the registry and sending.
+        // Keep the map usable, without implying that the host recorded it.
+        try{
+          if(api.registerStation(s,undefined,receive)===false)status.textContent='MAINTENANCE'
+        }catch{status.textContent='MAINTENANCE'}
       }
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
@@ -814,7 +950,8 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
       if(Object.keys(confirmed).length) map(o,'return')

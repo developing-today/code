@@ -3,11 +3,32 @@
 # Proves that a mis-signed ABI symbol stops the roc-world host build with
 # the structured diagnostic from src/host.zig (#26084), naming the symbol,
 # both signatures and the ownership rule, instead of a bare linker error.
-if [[ $# -ne 0 ]]; then echo "Usage: abi-diagnostics-test.sh" >&2; exit 2; fi
+# ABI reference: exercises the `../platform.roc` host glue (`./src/host.zig`,
+# `./src/roc_platform_abi.zig`) implementing `../ABI.md` (Plaza ABI v1,
+# 16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`).
 set -euo pipefail
+if [[ $# -ne 0 ]]; then
+  echo "Usage: abi-diagnostics-test.sh (takes no arguments)" >&2
+  printf 'abi-diagnostics-test.sh: usage error: unexpected argument: %q\n' "$1" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 ZIG="${ZIG:-zig}"
+if ! command -v "$ZIG" >/dev/null 2>&1; then
+  printf 'abi-diagnostics-test.sh: required Zig compiler not found: %q\n' "$ZIG" >&2
+  exit 1
+fi
+for src in src/roc_platform_abi.zig src/host.zig; do
+  if [ ! -f "$src" ]; then
+    printf 'abi-diagnostics-test.sh: missing required source file: %s\n' "$src" >&2
+    exit 1
+  fi
+done
 work="$(mktemp -d)"
+if [ -z "$work" ] || [ ! -d "$work" ]; then
+  echo "abi-diagnostics-test.sh: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$work"' EXIT
 cp src/roc_platform_abi.zig "$work/"
 
