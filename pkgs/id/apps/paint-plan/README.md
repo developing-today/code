@@ -25,11 +25,11 @@ The app multiplies before rounding up to whole cans. Even a fractional excess be
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "paint-plan"`, `version = "0.1.0"`, web adapter route `/paint-plan`):
+Declared in `app.toml` (`id = "paint-plan"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/paint-plan`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paint-plan-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`; no network requests)
+- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` with no network requests and defines 21 inline `expect` checks)
 
 ## Checks
 

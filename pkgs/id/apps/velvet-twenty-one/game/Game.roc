@@ -25,16 +25,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -45,19 +35,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -124,8 +108,8 @@ deal : Model -> Model
 deal = |m| {
     hand = shoe(m.rng, 22)
     c = hand.cards
-    player = [at(c, 0), at(c, 2)]
-    dealer = [at(c, 1), at(c, 3)]
+    player = [(List.get(c, 0) ?? 0), (List.get(c, 2) ?? 0)]
+    dealer = [(List.get(c, 1) ?? 0), (List.get(c, 3) ?? 0)]
     next = {
         ..m, active: Bool.True, rng: hand.rng, player: player, dealer: dealer,
         reserve: List.drop_first(c, 4), status: "Stake 2 / dealer stands on 17",
@@ -144,7 +128,7 @@ update = |m, _pid, ev|
     else if !m.active { if ev == "x" { deal(m) } else { m } }
     else if ev == "z" { settle({ ..m, logbook: "${m.logbook}z" }, 2) }
     else if ev == "x" or (ev == "d" and can_double(m)) {
-        player = List.append(m.player, at(m.reserve, 0))
+        player = List.append(m.player, (List.get(m.reserve, 0) ?? 0))
         hit = {
             ..m, player: player, reserve: List.drop_first(m.reserve, 1),
             logbook: "${m.logbook}${ev}",
@@ -158,7 +142,7 @@ view : Model -> Str
 view = |m| {
     head = "VELVET 21  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}"
     empty = List.is_empty(m.player)
-    visible = if m.active { [at(m.dealer, 0)] } else { m.dealer }
+    visible = if m.active { [(List.get(m.dealer, 0) ?? 0)] } else { m.dealer }
     d_label = if empty { "-" } else if m.active { "?" } else { total(visible).to_str() }
     d_cards = if empty { "?? ??" } else if m.active { "${faces(visible)} ??" } else { faces(visible) }
     p_label = if empty { "-" } else { total(m.player).to_str() }
