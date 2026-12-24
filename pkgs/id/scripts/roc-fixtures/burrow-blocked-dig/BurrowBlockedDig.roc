@@ -1,5 +1,3 @@
-module [BurrowBlockedDig]
-
 import burrow.Game
 
 BurrowBlockedDig := {}.{}
