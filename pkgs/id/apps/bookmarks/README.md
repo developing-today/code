@@ -8,10 +8,13 @@ also **clip** a page: paste its text into the bookmark, and the words stay
 searchable after the page changes or goes away. `find` searches titles,
 URLs, tags, notes and clipped text.
 
-The app is pure (L1, `permissions = ["graph", "graph.read"]`): it never
-fetches a page itself, and exposes structured ID Graph triples alongside
-its Netscape export. One `core/App.roc` drives every surface (roc-world,
-roc-web-wasm and roc-stdio, plus the line-mode text surfaces).
+The app is pure (`purity = "pure"`, `permissions = ["graph", "graph.read"]`,
+web route `/bookmarks`): it never fetches a page itself, and exposes structured
+ID Graph triples alongside its Netscape export. One `core/App.roc` drives all
+eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`;
+`default_surface = "semantic"`, `line_mode = true`,
+`wasm_bundle = "web/bookmarks-web.wasm"`).
 
 ## Commands
 
@@ -35,7 +38,6 @@ roc-web-wasm and roc-stdio, plus the line-mode text surfaces).
 - `graph export` emits newline-delimited `id.bookmarks/v1` triples (`subject<TAB>predicate<TAB>json_object`) under subject `id.bookmarks/v1:mark:<id>` with predicates `type`, `id`, `url`, `title`, `read`, `archived`, optional `note`, and one `tagged` triple per tag. Empty collections return `GRAPH_EXPORT empty`.
 - Page archive bodies are omitted from graph records to keep exports concise and bounded.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
-
 
 ## URL rules
 

@@ -1,5 +1,7 @@
 # Cistern Keep. The distributor can pass six units per night, split
 # evenly. Unused shares stay upstream, where only two units can wait.
+import lib.RocText
+
 Model : {
     shift : U64,
     pos : U64,
@@ -91,7 +93,7 @@ route = |m| {
 }
 
 mask_text : U64 -> Str
-mask_text = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+mask_text = |n| RocText.zero_pad(n, 2)
 
 # At sundown rain enters, the gates route water, the basin spills,
 # then all districts draw together, even on the losing night.

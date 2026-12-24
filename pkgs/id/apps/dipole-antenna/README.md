@@ -1,6 +1,8 @@
 # Dipole and Antenna Lengths (dipole-antenna)
 
-A dipole and antenna length calculator for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26023).
+A dipole and antenna length calculator (`0.1.0`) for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26023).
+
+- **Manifest (`app.toml`)**: `default_surface = "semantic"`, `line_mode = true`, `route = "/dipole-antenna"` (`interfaces.web.mode = "adapter"`), `wasm_bundle = "web/dipole-antenna-web.wasm"`, `purity = "pure"`, `permissions = []`.
 
 The app is pure and exact. Every length is a Roc `Dec` worked out from the speed of light, 299792458 m/s, so a 146 MHz half wave is exactly 1.0266865 m. Results are shown in m, cm or mm, rounded half up to three decimals.
 

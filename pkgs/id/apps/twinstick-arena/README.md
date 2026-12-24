@@ -34,3 +34,17 @@ You have five lives. A touch costs one, resets the multiplier and sends you back
 Everything follows the seed and the tick count in a fixed order: doors, hostage and spawner cells, the order enemies move and which bullet hits first. A snapshot holds the seed, the clock and each change of direction with its tick, so restoring replays the game exactly, and the same seed with the same commands always gives the same snapshot.
 
 Records are JSON with the tick, wave, phase, score, multiplier, lives, enemy, queue and hostage counts, kills, live projectiles and the player's cell, plus an `app_result` block of kind `score`. `test-web.mjs` plays a scripted pilot, a dodging pilot and random input on five seeds and checks every tick, and every snapshot, against an independent JavaScript model.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = false`, web route `/twinstick-arena`, `wasm_bundle = "web/twinstick-arena-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]` (matching `game/Game.roc`'s `time.tick:50` subscription while active).
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

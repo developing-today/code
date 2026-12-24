@@ -11,8 +11,8 @@
 use super::*;
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockExpr, LockRef, LockResolver, Verb, decode_key_hex, evaluate, validate_lock,
-    validate_references,
+    AdmissionFacts, LockError, LockExpr, LockRef, LockResolver, Verb, decode_key_hex, evaluate,
+    validate_lock, validate_references, validate_stored_lock,
 };
 
 /// The one domain locks name until parcels and rooms land (#6015).
@@ -82,13 +82,19 @@ fn check_tag(tag: &str) -> Result<()> {
 
 impl WorldCore {
     /// Check a lock's own shape, live and on replay: the domain is
-    /// `world`, the lock is well formed and it names no zero key.
-    fn validate_lock_shape(domain: &str, lock: &LockExpr) -> Result<()> {
+    /// `world`, the lock is well formed and it names no zero key. `validate`
+    /// is the well-formedness check: [`validate_lock`] for a lock being set,
+    /// [`validate_stored_lock`] for one already in the journal.
+    fn validate_lock_shape(
+        domain: &str,
+        lock: &LockExpr,
+        validate: fn(&LockExpr) -> Result<(), LockError>,
+    ) -> Result<()> {
         ensure!(
             domain == WORLD_LOCK_DOMAIN,
             "locks name the {WORLD_LOCK_DOMAIN:?} domain only, not {domain:?}"
         );
-        validate_lock(lock).map_err(|error| anyhow::anyhow!("{error} ({})", error.code()))?;
+        validate(lock).map_err(|error| anyhow::anyhow!("{error} ({})", error.code()))?;
         ensure!(
             !names_zero_key(lock),
             "a lock may not name the all-zero key"
@@ -110,7 +116,7 @@ impl WorldCore {
         verb: Verb,
         lock: &LockExpr,
     ) -> Result<()> {
-        Self::validate_lock_shape(domain, lock)?;
+        Self::validate_lock_shape(domain, lock, validate_lock)?;
         let mut locks: BTreeMap<LockRef, LockExpr> = self
             .admission_locks
             .iter()
@@ -165,7 +171,7 @@ impl WorldCore {
         lock: LockExpr,
         version: u64,
     ) -> Result<()> {
-        Self::validate_lock_shape(domain, &lock)?;
+        Self::validate_lock_shape(domain, &lock, validate_stored_lock)?;
         let current = self
             .admission_locks
             .get(&verb)

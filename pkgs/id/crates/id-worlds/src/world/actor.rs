@@ -86,7 +86,7 @@ fn authority_identity(authority: &Authority) -> String {
 /// The most unsigned inputs one group-commit batch may stage (#8239):
 /// bounding the drain bounds how long the actor loop spends staging
 /// before it persists, and how much one sync must cover.
-const MAX_INPUT_BATCH: usize = 64;
+pub(super) const MAX_INPUT_BATCH: usize = 64;
 
 /// Whether `error` is a fuel-rate admission refusal (#1067): the
 /// program never ran, so the actor stays healthy and the input may
@@ -3197,6 +3197,42 @@ mod replication_feed_tests {
                 prop_assert_eq!(tx.len(), 0);
             }
         });
+
+        // Oracle (#28258 item 3): persist_batch delegates to
+        // publish_replication_appends, skipping emission when unsubscribed and
+        // emitting [stamp, entries...] in order when a subscriber is attached.
+        let batch = vec![
+            JournalEntry::KvSet {
+                key: "b1".to_owned(),
+                value: "v1".to_owned(),
+            },
+            JournalEntry::KvSet {
+                key: "b2".to_owned(),
+                value: "v2".to_owned(),
+            },
+        ];
+        drop(late_sub);
+        actor.persist_batch(&batch).unwrap();
+        assert_eq!(actor.replication_sender.len(), 0);
+        let mut sub = actor.replication_sender.subscribe();
+        let expected_stamp = actor.core.append_stamp();
+        actor.persist_batch(&batch).unwrap();
+        let mut seen = Vec::new();
+        while let Ok(update) = sub.try_recv() {
+            match update {
+                ReplicationUpdate::Append {
+                    header_version,
+                    entry,
+                } => {
+                    assert_eq!(header_version, JOURNAL_VERSION_APPEND_STAMP);
+                    seen.push(entry);
+                }
+                _ => panic!("expected Append update from persist_batch"),
+            }
+        }
+        let mut expected_lines = vec![journal_entry_line(&expected_stamp)];
+        expected_lines.extend(batch.iter().map(journal_entry_line));
+        assert_eq!(seen, expected_lines);
     }
 
     #[test]

@@ -7,11 +7,15 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.SensorManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -60,6 +64,8 @@ public final class GraphActivity extends Activity {
     private boolean fetching, failed, retryOlder;
     private Object backCallback;
     private String catalogNote = "";
+    private TiltSensor tilt;
+    private Button tiltToggle;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,6 +86,16 @@ public final class GraphActivity extends Activity {
             history.clear();
             show(graph.nodes.get(LaunchGraph.ROOT));
         }));
+        // #21844: hands-light navigation. Off until the user turns it on; a
+        // flick moves focus like Tab and Shift+Tab, so the same step also
+        // works from a keyboard, and Enter or a tap opens the focused item.
+        tiltToggle = button("Tilt", this::toggleTilt);
+        bar.addView(tiltToggle);
+        tilt = new TiltSensor(new GyroscopeSource(getSystemService(SensorManager.class)));
+        tilt.addListener(new TiltNavigation(TiltNavigation.DEFAULT_TRIGGER_RAD_S,
+                TiltNavigation.DEFAULT_NEUTRAL_RAD_S, TiltNavigation.DEFAULT_MAX_GAP_US,
+                this::screenRotationDegrees, this::tiltStep));
+        showTiltState();
         Button account = button("Sign in", () -> badge.openAccount());
         account.setTextColor(MINT);
         account.setTextSize(13);
@@ -207,6 +223,9 @@ public final class GraphActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        // Stop on background; a resumed graph starts with tilt off again.
+        if (tilt != null) tilt.stop();
+        showTiltState();
         badge.pause();
         super.onPause();
     }
@@ -220,7 +239,7 @@ public final class GraphActivity extends Activity {
         super.onDestroy();
     }
 
-    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
     // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
@@ -237,6 +256,50 @@ public final class GraphActivity extends Activity {
             if (previous != null) restore(previous, step);
             else finish();
         }
+    }
+
+    private void toggleTilt() {
+        if (tilt.isActive()) {
+            tilt.stop();
+        } else {
+            TiltSensor.Activation result = tilt.activate(SystemClock.elapsedRealtimeNanos());
+            if (result == TiltSensor.Activation.UNAVAILABLE) {
+                Toast.makeText(this, "This device has no gyroscope.", Toast.LENGTH_SHORT).show();
+            } else if (result == TiltSensor.Activation.REFUSED) {
+                Toast.makeText(this, "The motion sensor could not be started.", Toast.LENGTH_SHORT).show();
+            }
+        }
+        showTiltState();
+    }
+
+    private void showTiltState() {
+        if (tiltToggle == null) return;
+        boolean on = tilt != null && tilt.isActive();
+        tiltToggle.setText(on ? "Tilt on" : "Tilt");
+        tiltToggle.setTextColor(on ? MINT : BLUE);
+        tiltToggle.setContentDescription(on
+                ? "Tilt navigation on. Flick right or left to move focus."
+                : "Tilt navigation off");
+    }
+
+    private int screenRotationDegrees() {
+        Display display = Build.VERSION.SDK_INT >= 30 ? getDisplay() : null;
+        @SuppressWarnings("deprecation")
+        int rotation = display != null ? display.getRotation()
+                : getWindowManager().getDefaultDisplay().getRotation();
+        return TiltNavigation.degreesForSurfaceRotation(rotation);
+    }
+
+    /** One tilt step: the focus move Tab (right) or Shift+Tab (left) makes. */
+    private void tiltStep(TiltNavigation.Action action) {
+        View from = getCurrentFocus();
+        if (from == null) from = body;
+        if (from.isInTouchMode()) {
+            // Leave touch mode so the buttons become focus targets.
+            from.requestFocusFromTouch();
+        }
+        View next = from.focusSearch(TiltNavigation.focusDirection(action));
+        if (next != null) next.requestFocus();
     }
 
     private void navigate(Node n) {

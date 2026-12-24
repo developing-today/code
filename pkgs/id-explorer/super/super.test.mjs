@@ -10,7 +10,7 @@ import {
   parseChatChannel,
   canHearMessage,
   makeChatEntry,
-  parseGotoTarget,
+  parseGotoTarget,visibleWaypoint,
   locateCabinetByGameId,
   createChatTimestamps,
 } from './main.mjs'
@@ -239,6 +239,10 @@ test('goto deep-link oracle • parseGotoTarget validates safe IDs and locateCab
   const wh = locateCabinetByGameId('sokoban', hotelObjects, warehouseCatalog)
   assert.ok(wh)
   assert.equal(wh.zone, 'warehouse')
+  assert.equal(visibleWaypoint(wh,{y:2500}),false)
+  assert.equal(visibleWaypoint(wh,{y:220}),false)
+  assert.equal(visibleWaypoint(wh,{y:219}),true)
+  assert.equal(visibleWaypoint(arc,{y:2500}),true)
   assert.ok(wh.station && Number.isFinite(wh.station.x) && Number.isFinite(wh.station.y))
   assert.ok(Number.isFinite(wh.x) && Number.isFinite(wh.y))
   assert.equal(wh.hint, `Warehouse ${wh.station.x}.${wh.station.y}`)
