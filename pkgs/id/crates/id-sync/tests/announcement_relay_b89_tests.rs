@@ -18,8 +18,10 @@ fn relay_sinks_accepts_default_and_multiple_https_bases() {
 
 #[test]
 fn relay_sinks_rejects_empty_or_invalid_bases() {
+    // Production contract (announcement_relay.rs RelaySinks::new docs):
+    // "An empty list is valid and publishes nowhere."
     let empty: [&str; 0] = [];
-    assert!(RelaySinks::new(empty).is_err());
+    assert_eq!(RelaySinks::new(empty).unwrap().bases().len(), 0);
     assert!(RelaySinks::new([""]).is_err());
     assert!(RelaySinks::new(["ftp://invalid.example.com"]).is_err());
 }

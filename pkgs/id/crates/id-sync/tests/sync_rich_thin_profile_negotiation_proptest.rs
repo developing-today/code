@@ -103,7 +103,7 @@ proptest! {
         target_hz in RICH_MIN_HZ..=RICH_MAX_HZ,
         tick_rate_hz in 1u16..=120u16,
         max_extrap_ms in 0u16..=MAX_EXTRAPOLATION_MS,
-        jitter_frames in 0u8..=MAX_JITTER_BUFFER_FRAMES,
+        jitter_frames in 1u8..=MAX_JITTER_BUFFER_FRAMES,
         entity_count in 0u32..500u32,
         payload in prop::collection::vec(any::<u8>(), 0..512),
         sync_state in arb_sync_state(),

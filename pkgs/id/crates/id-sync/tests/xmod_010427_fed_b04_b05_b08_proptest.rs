@@ -155,12 +155,12 @@ proptest! {
             Crossing::Cross
         );
 
-        // Retiring the identity causes b05 verification to fail with UnknownKey,
+        // Retiring the identity causes b05 verification to fail with UnknownIdentity,
         // and failing GateEvidence withholds b08 crossing even for FullyTrusted.
         prop_assert_eq!(bindings.retire_identity("node-alpha"), 1);
         prop_assert_eq!(
             verify_bound_signature(&bindings, "node-alpha", &pk, &preimage, &sig),
-            Err(BindingError::UnknownKey)
+            Err(BindingError::UnknownIdentity("node-alpha".to_owned()))
         );
         let failed_gate = GateEvidence {
             signer_authorized: false,

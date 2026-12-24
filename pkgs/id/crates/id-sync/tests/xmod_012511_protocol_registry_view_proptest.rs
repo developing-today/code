@@ -224,10 +224,10 @@ proptest! {
         prop_assert!(rows_count.is_empty());
         prop_assert!(rows_first.len() <= limit as usize);
         prop_assert!(rows_last.len() <= limit as usize);
-        prop_assert_eq!(rows_first.as_slice(), &rows_all[..rows_all.len().min(limit as usize)]);
+        prop_assert_eq!(format!("{:?}", rows_first.as_slice()), format!("{:?}", &rows_all[..rows_all.len().min(limit as usize)]));
         prop_assert_eq!(
-            rows_last.as_slice(),
-            &rows_all[rows_all.len().saturating_sub(limit as usize)..]
+            format!("{:?}", rows_last.as_slice()),
+            format!("{:?}", &rows_all[rows_all.len().saturating_sub(limit as usize)..])
         );
     }
 

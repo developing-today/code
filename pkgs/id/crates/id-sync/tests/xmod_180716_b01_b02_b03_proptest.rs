@@ -60,10 +60,14 @@ proptest! {
         // Historical attribution under generation 1 remains valid at t0 and at t1 + overlap.
         let attr_t0 = lineage.verify_at(&vk1, &msg, &sig1, t0).expect("gen 1 valid at t0");
         prop_assert_eq!(attr_t0.generation, 1);
-        let attr_end = lineage
-            .verify_at(&vk1, &msg, &sig1, t1.saturating_add(overlap))
-            .expect("gen 1 valid at overlap end");
-        prop_assert_eq!(attr_end.generation, 1);
+        // Production KeyGeneration::covers is half-open: valid_until is
+        // exclusive (b01_key_lifecycle.rs covers(): at < until), and rotate
+        // sets valid_until = t1 + overlap, so gen 1 is already invalid at
+        // the overlap end itself.
+        prop_assert_eq!(
+            lineage.verify_at(&vk1, &msg, &sig1, t1.saturating_add(overlap)),
+            Err(LifecycleError::KeyNotValidAtTime { generation: 1, at: t1.saturating_add(overlap) })
+        );
 
         // Strictly past overlap, generation 1 is rejected.
         let past = t1.saturating_add(overlap).saturating_add(1);

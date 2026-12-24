@@ -74,7 +74,7 @@ proptest! {
             signature: [0; 64],
         };
         response.sign(&resp_key);
-        let receipt = ForwardingReceipt::issue(&relay_key, &grant, response.digest(), issued_at);
+        let receipt = ForwardingReceipt::issue(&relay_key, &grant, &response, issued_at);
         let relayed = RelayedResponse {
             response: response.clone(),
             grants: vec![grant],

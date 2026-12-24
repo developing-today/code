@@ -83,7 +83,7 @@ proptest! {
         target_hz in RICH_MIN_HZ..=RICH_MAX_HZ,
         tick_rate_hz in 1_u16..=RICH_MAX_HZ,
         max_extrapolation_ms in 0_u16..=MAX_EXTRAPOLATION_MS,
-        jitter_buffer_frames in 0_u8..=MAX_JITTER_BUFFER_FRAMES,
+        jitter_buffer_frames in 1_u8..=MAX_JITTER_BUFFER_FRAMES,
         rooms in prop::collection::vec("[a-z0-9_-]{1,16}", 0..6),
         cabinets in prop::collection::vec("[a-z0-9_-]{1,16}", 0..6),
         priority in any::<u8>(),

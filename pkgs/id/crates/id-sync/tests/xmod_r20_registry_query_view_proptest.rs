@@ -111,7 +111,7 @@ proptest! {
         prop_assert!(list_freshness(&list_b, now).is_ok());
 
         let lists = [list_a, list_b];
-        let rows = attributed_search(&lists, now);
+        let rows = attributed_search(&lists, "", None, now);
         prop_assert_eq!(rows.len(), 1);
         let row = &rows[0];
         prop_assert_eq!(row.shown.announcement.announcement.world_id, world_id);

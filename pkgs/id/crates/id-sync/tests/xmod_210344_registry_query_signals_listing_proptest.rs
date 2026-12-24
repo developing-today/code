@@ -160,7 +160,8 @@ proptest! {
 
         // Fresh at published_at + 1.
         prop_assert!(list_freshness(&signed, published_at + 1).is_ok());
-        let res_fresh = fresh_search(&[signed.clone()], &name, Some(Occupancy::HasRoom), published_at + 1);
+        let fresh_lists = [signed.clone()];
+        let res_fresh = fresh_search(&fresh_lists, &name, Some(Occupancy::HasRoom), published_at + 1);
         prop_assert_eq!(res_fresh.lists.len(), 1);
         prop_assert!(res_fresh.refused.is_empty());
         prop_assert_eq!(res_fresh.rows.len(), 1);
@@ -168,7 +169,8 @@ proptest! {
         // Stale well past staleness_bound.
         let stale_now = published_at.saturating_add(bound).saturating_add(10);
         prop_assert!(list_freshness(&signed, stale_now).is_err());
-        let res_stale = fresh_search(&[signed], &name, None, stale_now);
+        let stale_lists = [signed];
+        let res_stale = fresh_search(&stale_lists, &name, None, stale_now);
         prop_assert!(res_stale.lists.is_empty());
         prop_assert_eq!(res_stale.refused.len(), 1);
         prop_assert!(res_stale.rows.is_empty());
@@ -217,7 +219,7 @@ proptest! {
         let hist = sl.history(&world_id);
         prop_assert_eq!(hist.len(), 1);
         prop_assert!(!hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Included { .. })), "expected Included");
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { .. })), "expected Included");
 
         let cont = sl.continuity(&world_id);
         prop_assert_eq!(cont.span_seconds(), 0);
@@ -264,7 +266,7 @@ proptest! {
 
         let row = &rows[0];
         prop_assert_eq!(row.listed_by(), vec![reg_sk.verifying_key().to_bytes()]);
-        let verified_listing = verify_listing(row.announcement, None, ListingSource::Registry, now)
+        let verified_listing = verify_listing(row.shown.announcement, None, ListingSource::Registry, now)
             .expect("search row verifies as registry listing");
         prop_assert_eq!(verified_listing.world_id(), world_sk.verifying_key().to_bytes());
     }

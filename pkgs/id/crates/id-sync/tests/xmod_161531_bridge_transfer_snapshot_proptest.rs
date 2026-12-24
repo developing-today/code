@@ -63,7 +63,8 @@ proptest! {
 
         let mut mutated = body.clone();
         mutated.push(0xA5);
-        prop_assert_ne!(h1.as_str(), body_hash_hex(&mutated).as_str());
+        let mutated_hash = body_hash_hex(&mutated);
+        prop_assert_ne!(h1.as_str(), mutated_hash.as_str());
 
         let t1 = auth_transcript(&binding_id, &nonce_hex, &context, &h1);
         let t2 = auth_transcript(&binding_id, &nonce_hex, &context, &h1);

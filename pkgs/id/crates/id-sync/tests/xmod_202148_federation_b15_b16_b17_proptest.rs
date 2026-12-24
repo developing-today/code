@@ -82,8 +82,8 @@ proptest! {
         let mut disabled = BTreeSet::new();
         disabled.insert("p-disabled".to_owned());
 
-        let plan1 = b15::plan(req_id, &remotes, &policies, &disabled, None, now);
-        let plan2 = b15::plan(req_id, &remotes, &policies, &disabled, None, now);
+        let plan1 = b15::plan(b20_request_identity::RequestId(req_id), &remotes, &policies, &disabled, None, now);
+        let plan2 = b15::plan(b20_request_identity::RequestId(req_id), &remotes, &policies, &disabled, None, now);
         prop_assert_eq!(plan1.order.clone(), plan2.order);
         prop_assert_eq!(plan1.skipped.clone(), plan2.skipped);
         prop_assert_eq!(plan1.order.len(), 2);
@@ -108,13 +108,13 @@ proptest! {
 
         let first = match search.next(now).expect("first remote") {
             Next::Ask(peer) => peer,
-            Next::Stop(reason) => prop_assert!(false, "unexpected stop {reason:?}").map(|()| String::new())?,
+            Next::Stop(reason) => { prop_assert!(false, "unexpected stop {reason:?}"); String::new() },
         };
         search.record_remote(&first, Answer::NotFound).expect("first remote answers");
 
         let second = match search.next(now).expect("second remote") {
             Next::Ask(peer) => peer,
-            Next::Stop(reason) => prop_assert!(false, "unexpected stop {reason:?}").map(|()| String::new())?,
+            Next::Stop(reason) => { prop_assert!(false, "unexpected stop {reason:?}"); String::new() },
         };
         prop_assert_ne!(first, second);
         search.record_remote(&second, Answer::NotFound).expect("second remote answers");
@@ -132,7 +132,7 @@ proptest! {
     ) {
         let mut limits = BTreeMap::new();
         limits.insert((Scope::Node, Dimension::PeerSlots), cap_slots);
-        limits.insert((Scope::Query(req_id), Dimension::PeerSlots), cap_slots);
+        limits.insert((Scope::Query(b20_request_identity::RequestId(req_id)), Dimension::PeerSlots), cap_slots);
         let mut ledger = ScopedLedger::new(limits, 60);
 
         let mut vec_req = Vector::new();
@@ -140,7 +140,7 @@ proptest! {
 
         // Missing Scope::Node fails closed.
         prop_assert_eq!(
-            ledger.reserve(res_id, vec_req.clone(), vec![Scope::Query(req_id)], now + 100, now),
+            ledger.reserve(res_id, vec_req.clone(), vec![Scope::Query(b20_request_identity::RequestId(req_id))], now + 100, now),
             Err(BudgetError::MissingNodeScope)
         );
 
@@ -150,7 +150,7 @@ proptest! {
             Err(BudgetError::DuplicateScope(Scope::Node))
         );
 
-        let scopes = vec![Scope::Node, Scope::Query(req_id)];
+        let scopes = vec![Scope::Node, Scope::Query(b20_request_identity::RequestId(req_id))];
         if reserve_slots > cap_slots {
             prop_assert!(matches!(
                 ledger.reserve(res_id, vec_req, scopes, now + 100, now),

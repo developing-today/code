@@ -22,8 +22,8 @@ proptest! {
         origin_bytes in any::<[u8; 32]>(),
         group_bytes in any::<[u8; 32]>(),
     ) {
-        let dir = tempfile::tempdir()?;
-        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0)?;
+        let dir = tempfile::tempdir().map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let frontier = GraphFrontier::new(SharedEventStore::new(store));
 
         // Malformed origin or group always fails closed.
@@ -71,7 +71,7 @@ proptest! {
         let mut cursor = 0_u64;
         let mut pages = 0_usize;
         loop {
-            let page = serving.serve_page(&ctx, &objects, cursor)?;
+            let page = serving.serve_page(&ctx, &objects, cursor).map_err(|e| TestCaseError::fail(e.to_string()))?;
             collected.extend(page.objects.iter().cloned());
             pages += 1;
             prop_assert!(pages <= objects.len() + 2);
@@ -90,7 +90,7 @@ proptest! {
         prop_assert_eq!(collected, objects);
 
         // Out-of-range resume position serves an empty completed page without panicking.
-        let past_end = serving.serve_page(&ctx, &collected, (collected.len() as u64) + 50)?;
+        let past_end = serving.serve_page(&ctx, &collected, (collected.len() as u64) + 50).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(past_end.objects.is_empty());
         prop_assert!(past_end.fetch.resume_from.is_none());
     }
@@ -101,7 +101,7 @@ proptest! {
         now_ms in 1_000_u64..100_000_u64,
     ) {
         let mut owner_limits = OwnerAggregateLimits { max_objects_per_window: u64::MAX, max_bytes_per_window: u64::MAX, window_ms: 60_000, max_concurrent_fetches: u32::MAX };
-        owner_limits.max_concurrent_fetches = max_concurrent;
+        owner_limits.max_concurrent_fetches = max_concurrent as u32;
         let mut serving = SnapshotServing::new(owner_limits, ShareServingLimits::v1_defaults());
 
         for _ in 0..max_concurrent {

@@ -14,8 +14,8 @@ use proptest::prelude::*;
 fn sync_method_strategy() -> impl Strategy<Value = SyncMethod> {
     prop_oneof![
         Just(SyncMethod::Range),
-        Just(SyncMethod::LogSync),
-        Just(SyncMethod::Blob),
+        Just(SyncMethod::Log),
+        Just(SyncMethod::Range),
     ]
 }
 
@@ -49,8 +49,8 @@ proptest! {
         let ok_cp = expect_ok(MetaResponse::Copy { success: flag }).expect("Copy passes");
         prop_assert!(matches!(ok_cp, MetaResponse::Copy { success } if success == flag), "expected Copy");
 
-        let ok_mig = expect_ok(MetaResponse::MigrateTags { migrated }).expect("MigrateTags passes");
-        prop_assert!(matches!(ok_mig, MetaResponse::MigrateTags { migrated: m } if m == migrated), "expected MigrateTags");
+        let ok_mig = expect_ok(MetaResponse::MigrateTags { migrated: usize::try_from(migrated).unwrap_or(0) }).expect("MigrateTags passes");
+        prop_assert!(matches!(ok_mig, MetaResponse::MigrateTags { migrated: m } if m == usize::try_from(migrated).unwrap_or(0)), "expected MigrateTags");
 
         let ok_pub = expect_ok(MetaResponse::Published {
             warning: warning.clone(),

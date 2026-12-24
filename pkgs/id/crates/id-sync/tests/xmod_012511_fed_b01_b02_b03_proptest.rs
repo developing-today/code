@@ -53,9 +53,17 @@ proptest! {
         let attr_hist = lineage.verify_at(&vk1, &msg, &sig1, t0).unwrap();
         prop_assert_eq!(attr_hist.generation, 1);
 
-        // During overlap window [t1, t1 + overlap], both gen 1 and gen 2 verify.
-        let attr_ov1 = lineage.verify_at(&vk1, &msg, &sig1, t1 + overlap).unwrap();
-        prop_assert_eq!(attr_ov1.generation, 1);
+        // Overlap window is half-open [t1, t1 + overlap) for gen 1
+        // (b01 covers(): at < valid_until): at t1 + overlap gen 1 is out,
+        // gen 2 (valid from t1) verifies.
+        prop_assert_eq!(
+            lineage.verify_at(&vk1, &msg, &sig1, t1 + overlap),
+            Err(LifecycleError::KeyNotValidAtTime { generation: 1, at: t1 + overlap })
+        );
+        if overlap > 0 {
+            let attr_ov1 = lineage.verify_at(&vk1, &msg, &sig1, t1 + overlap - 1).unwrap();
+            prop_assert_eq!(attr_ov1.generation, 1);
+        }
         let attr_ov2 = lineage.verify_at(&vk2, &msg, &sig2, t1).unwrap();
         prop_assert_eq!(attr_ov2.generation, 2);
 

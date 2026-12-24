@@ -87,7 +87,7 @@ proptest! {
         };
         let verified = verify_response(&query, &relay_id, &relayed, now + 3)
             .expect("relayed response verifies");
-        let body_digest = verified.responder.digest();
+        let body_digest = verified.response_digest;
 
         let mut results = ResultSet::new();
         prop_assert_eq!(

@@ -90,7 +90,12 @@ proptest! {
         prop_assert!(eff.max_objects_per_fetch <= ceiling.max_objects_per_fetch);
         prop_assert!(eff.max_bytes_per_fetch <= ceiling.max_bytes_per_fetch);
         prop_assert!(eff.max_requests_per_minute <= ceiling.max_requests_per_minute);
-        prop_assert_eq!(ShareServingLimits::effective(None, &ceiling), ceiling);
+        // Production effective(): None owner -> v1_defaults clamped to ceilings.
+        let defaults = ShareServingLimits::v1_defaults();
+        let eff_none = ShareServingLimits::effective(None, &ceiling);
+        prop_assert_eq!(eff_none.max_objects_per_fetch, defaults.max_objects_per_fetch.min(ceil_objs));
+        prop_assert_eq!(eff_none.max_bytes_per_fetch, defaults.max_bytes_per_fetch.min(ceil_bytes));
+        prop_assert_eq!(eff_none.max_requests_per_minute, defaults.max_requests_per_minute.min(ceil_rpm));
 
         let owner_limits = OwnerAggregateLimits {
             max_objects_per_window: 100,

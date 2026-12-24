@@ -180,7 +180,7 @@ proptest! {
             verify_listing(&signed_bound, Some(&facts), ListingSource::Registry, now).unwrap();
         prop_assert_eq!(listing_ok.world_id(), world_key.verifying_key().to_bytes());
         prop_assert_eq!(listing_ok.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing_ok.facts, ListingFacts::Verified(facts.clone()));
+        prop_assert_eq!(listing_ok.facts.clone(), ListingFacts::Verified(facts.clone()));
         prop_assert_eq!(listing_ok.operator(), Some(&facts.facts.operator));
 
         // Missing facts on a bound announcement -> Absent in facts_state, FactsMissing in listing.

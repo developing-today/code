@@ -77,7 +77,7 @@ proptest! {
         prop_assert_eq!(reg_listing.clone(), dir_listing);
         prop_assert_eq!(reg_listing.world_id(), world_listed.announcement.world_id);
         prop_assert_eq!(reg_listing.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(reg_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(reg_listing.facts.clone(), ListingFacts::Unbound);
         prop_assert!(reg_listing.operator().is_none());
 
         // Expired announcement is refused with Announcement(_).

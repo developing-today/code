@@ -115,7 +115,7 @@ proptest! {
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             origin,
             scope: scope.clone(),
             terms,

@@ -70,14 +70,22 @@ proptest! {
         let sig1 = sk1.sign(&msg).to_bytes();
         let sig2 = sk2.sign(&msg).to_bytes();
 
-        // Gen 1 verifies at t0 and at t1 + overlap (inclusive), fails after t1 + overlap.
+        // Gen 1 verifies at t0; its window is half-open [t0, t1 + overlap).
         let attr1 = lineage.verify_at(&vk1, &msg, &sig1, t0).expect("gen 1 valid at t0");
         prop_assert_eq!(attr1.generation, 1);
-        let attr1_end = lineage
-            .verify_at(&vk1, &msg, &sig1, t1.saturating_add(overlap))
-            .expect("gen 1 valid at overlap end");
-        prop_assert_eq!(attr1_end.generation, 1);
-        prop_assert_eq!(attr1.fingerprint, attr1_end.fingerprint);
+        // Half-open validity (b01 covers(): at < valid_until): gen 1 is
+        // invalid at t1 + overlap itself; the last valid instant is one
+        // before it (when overlap > 0).
+        prop_assert_eq!(
+            lineage.verify_at(&vk1, &msg, &sig1, t1.saturating_add(overlap)),
+            Err(LifecycleError::KeyNotValidAtTime { generation: 1, at: t1.saturating_add(overlap) })
+        );
+        if overlap > 0 {
+            let attr1_last = lineage
+                .verify_at(&vk1, &msg, &sig1, t1.saturating_add(overlap) - 1)
+                .expect("gen 1 valid just before overlap end");
+            prop_assert_eq!(attr1.fingerprint, attr1_last.fingerprint);
+        }
 
         let past_overlap = t1.saturating_add(overlap).saturating_add(1);
         prop_assert_eq!(

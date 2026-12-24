@@ -185,12 +185,12 @@ proptest! {
                 filename: filename.clone(),
             },
             MetaRequest::Rename {
-                old_name: filename.clone(),
-                new_name: other.clone(),
+                from: filename.clone(),
+                to: other.clone(),
             },
             MetaRequest::Copy {
-                source_name: filename.clone(),
-                dest_name: other,
+                from: filename.clone(),
+                to: other,
             },
             MetaRequest::DelTag {
                 subject: filename.as_bytes().to_vec(),

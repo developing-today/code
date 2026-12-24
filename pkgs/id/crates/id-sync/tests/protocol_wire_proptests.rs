@@ -18,15 +18,15 @@ use proptest::prelude::*;
 fn arb_read_request() -> impl Strategy<Value = MetaRequest> {
     prop_oneof![
         any::<String>().prop_map(|filename| MetaRequest::Get { filename }),
-        Just(MetaRequest::List),
+        any::<()>().prop_map(|()| MetaRequest::List),
         (any::<String>(), any::<bool>())
             .prop_map(|(query, prefer_name)| MetaRequest::Find { query, prefer_name }),
         prop::option::of(prop::collection::vec(any::<u8>(), 0..32))
             .prop_map(|subject| MetaRequest::GetTags { subject }),
         any::<String>().prop_map(|query| MetaRequest::SearchTags { query }),
-        Just(MetaRequest::ListPeers),
-        Just(MetaRequest::Whoami),
-        Just(MetaRequest::AbuseCounters),
+        any::<()>().prop_map(|()| MetaRequest::ListPeers),
+        any::<()>().prop_map(|()| MetaRequest::Whoami),
+        any::<()>().prop_map(|()| MetaRequest::AbuseCounters),
     ]
 }
 

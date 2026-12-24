@@ -66,7 +66,9 @@ fn registry_resume_and_retire_quietly() {
     assert!(resumed.retire_quietly(&wid));
     assert!(!resumed.retire_quietly(&wid));
     let second = resumed.publish(1_700).unwrap();
-    assert!(second.list.seq > first.list.seq);
+    // Production retire_quietly docs (registry.rs): "The registry sequence
+    // does not advance: nothing was published about the world by retiring it."
+    assert_eq!(second.list.seq, first.list.seq);
     assert!(second.list.entry(&wid).is_none());
     assert!(second.list.tombstone(&wid).is_none());
 }

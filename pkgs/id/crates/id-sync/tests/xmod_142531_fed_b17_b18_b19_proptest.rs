@@ -159,11 +159,10 @@ proptest! {
         gate.admit(&rel);
         prop_assert_eq!(gate.held(), 1);
         prop_assert_eq!(
-            gate.send(&query.request_id, &denied_peer, now),
-            Err(GateError::NotAuthorized)
+            gate.send(denied_peer, disc, now),
+            Err(GateError::NotReleased)
         );
-        let sent = gate.send(&query.request_id, &allowed_peer, now).expect("authorized send succeeds");
-        prop_assert_eq!(sent.origin, None);
+        prop_assert_eq!(gate.send(allowed_peer, disc, now), Ok(()));
         prop_assert_eq!(gate.sent().len(), 1);
 
         gate.prune(now + ttl);

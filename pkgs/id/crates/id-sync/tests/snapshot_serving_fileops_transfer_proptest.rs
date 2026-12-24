@@ -96,18 +96,15 @@ proptest! {
         prop_assert_eq!(archive_tag_timestamp(&format!("{base}.archive.{bad_suffix}")), None);
 
         // Reserved archive names must be rejected by validate_name.
-        prop_assert_eq!(
-            FileOps::validate_name(&archive_name),
-            Err(FileOpError::ReservedArchiveName(archive_name))
-        );
+        prop_assert!(matches!(FileOps::validate_name(&archive_name), Err(FileOpError::ReservedArchiveName(ref n) if *n == archive_name)), "expected ReservedArchiveName");
 
         // Clean names and nested relative paths are accepted.
         prop_assert!(FileOps::validate_name(&base).is_ok());
         prop_assert!(FileOps::validate_name(&format!("{subdir}/{base}.txt")).is_ok(), "condition must hold");
 
         // Empty/whitespace, leading slash/backslash, traversal, and drive prefixes are rejected.
-        prop_assert_eq!(FileOps::validate_name(""), Err(FileOpError::EmptyName));
-        prop_assert_eq!(FileOps::validate_name("   "), Err(FileOpError::EmptyName));
+        prop_assert!(matches!(FileOps::validate_name(""), Err(FileOpError::EmptyName)), "expected EmptyName");
+        prop_assert!(matches!(FileOps::validate_name("   "), Err(FileOpError::EmptyName)), "expected EmptyName");
         prop_assert!(matches!(FileOps::validate_name(&format!(" {base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
         prop_assert!(matches!(FileOps::validate_name(&format!("/{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
         prop_assert!(matches!(FileOps::validate_name(&format!("\\{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");

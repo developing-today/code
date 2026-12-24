@@ -46,7 +46,13 @@ proptest! {
         prop_assert_eq!(eff.max_objects_per_fetch, owner_objs.min(plat_objs));
         prop_assert_eq!(eff.max_bytes_per_fetch, owner_bytes.min(plat_bytes));
         prop_assert_eq!(eff.max_requests_per_minute, owner_rpm.min(plat_rpm));
-        prop_assert_eq!(ShareServingLimits::effective(None, &platform), platform);
+        // Production effective(): a None owner falls back to v1_defaults,
+        // then clamps field-by-field to the ceilings (serving_limits.rs:117).
+        let defaults = ShareServingLimits::v1_defaults();
+        let eff_none = ShareServingLimits::effective(None, &platform);
+        prop_assert_eq!(eff_none.max_objects_per_fetch, defaults.max_objects_per_fetch.min(plat_objs));
+        prop_assert_eq!(eff_none.max_bytes_per_fetch, defaults.max_bytes_per_fetch.min(plat_bytes));
+        prop_assert_eq!(eff_none.max_requests_per_minute, defaults.max_requests_per_minute.min(plat_rpm));
 
         let zero_obj = ShareServingLimits {
             max_objects_per_fetch: 0,

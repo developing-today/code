@@ -46,12 +46,14 @@ proptest! {
         let mut first_finder = RankedFind::new("a", true, Some(FindWindow::First(window_n)), &[]).unwrap();
         let mut last_finder = RankedFind::new("a", true, Some(FindWindow::Last(window_n)), &[]).unwrap();
 
-        for t in &tags {
-            all_finder.push(t.clone()).unwrap();
-            count_finder.push(t.clone()).unwrap();
-            first_finder.push(t.clone()).unwrap();
-            last_finder.push(t.clone()).unwrap();
+        for (i, n) in names.iter().enumerate() {
+            let byte = u8::try_from(i % 251).unwrap_or(0);
+            all_finder.push(make_tag(n, byte)).unwrap();
+            count_finder.push(make_tag(n, byte)).unwrap();
+            first_finder.push(make_tag(n, byte)).unwrap();
+            last_finder.push(make_tag(n, byte)).unwrap();
         }
+        let _ = &tags;
 
         let (all_total, all_rows) = all_finder.finish();
         let (cnt_total, cnt_rows) = count_finder.finish();
@@ -66,8 +68,8 @@ proptest! {
         let n = usize::try_from(window_n).unwrap_or(0);
         prop_assert_eq!(first_rows.len(), all_rows.len().min(n));
         prop_assert_eq!(last_rows.len(), all_rows.len().min(n));
-        prop_assert_eq!(&first_rows[..], &all_rows[..first_rows.len()]);
-        prop_assert_eq!(&last_rows[..], &all_rows[all_rows.len() - last_rows.len()..]);
+        prop_assert_eq!(format!("{:?}", &first_rows[..]), format!("{:?}", &all_rows[..first_rows.len()]));
+        prop_assert_eq!(format!("{:?}", &last_rows[..]), format!("{:?}", &all_rows[all_rows.len() - last_rows.len()..]));
     }
 
     #[test]

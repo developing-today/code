@@ -32,7 +32,7 @@ fn hex_encode_lower(bytes: &[u8]) -> String {
 struct NoopChainedSink;
 
 impl ChainedSink for NoopChainedSink {
-    fn deliver(&self, _msg: RelayedMessage) {}
+    fn deliver(&self, _msg: &RelayedMessage) {}
 }
 
 proptest! {
@@ -86,9 +86,10 @@ proptest! {
             }
         };
         prop_assert_eq!(forwarded1.message_id().unwrap(), orig_msg_id);
-        prop_assert_eq!(forwarded1.envelope.clone(), inbound.envelope);
+        prop_assert_eq!(forwarded1.envelope.clone(), inbound.envelope.clone());
         prop_assert_eq!(forwarded1.hops.len(), 1);
-        prop_assert_eq!(forwarded1.hops[0].relay.as_str(), gate1.relay_id().as_str());
+        let relay_id1 = gate1.relay_id();
+        prop_assert_eq!(forwarded1.hops[0].relay.as_str(), relay_id1.as_str());
         prop_assert_eq!(gate1.forwarded(), 1);
 
         // 3. Replaying same message to gate1 is refused as Duplicate.
@@ -193,6 +194,6 @@ proptest! {
         DropLocal.deliver(&RelayedMessage::new(env));
 
         let peers: Vec<(String, iroh::EndpointAddr)> = Vec::new();
-        prop_assert!(peers.peers().is_empty());
+        prop_assert!(peers.next_peers().is_empty());
     }
 }

@@ -100,31 +100,31 @@ proptest! {
         let err = expect_ok(MetaResponse::Error { message: msg.clone() }).unwrap_err();
         prop_assert_eq!(err.to_string(), msg);
 
-        let put = expect_ok(MetaResponse::Put { success: flag })?;
+        let put = expect_ok(MetaResponse::Put { success: flag }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(put, MetaResponse::Put { success } if success == flag), "expected Put");
 
-        let del = expect_ok(MetaResponse::Delete { success: flag })?;
+        let del = expect_ok(MetaResponse::Delete { success: flag }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
-        let ren = expect_ok(MetaResponse::Rename { success: flag })?;
+        let ren = expect_ok(MetaResponse::Rename { success: flag }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(ren, MetaResponse::Rename { success } if success == flag), "expected Rename");
 
-        let cpy = expect_ok(MetaResponse::Copy { success: flag })?;
+        let cpy = expect_ok(MetaResponse::Copy { success: flag }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(cpy, MetaResponse::Copy { success } if success == flag), "expected Copy");
 
-        let set_tag = expect_ok(MetaResponse::SetTag { success: flag })?;
+        let set_tag = expect_ok(MetaResponse::SetTag { success: flag }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(set_tag, MetaResponse::SetTag { success } if success == flag), "expected SetTag");
 
-        let del_tag = expect_ok(MetaResponse::DelTag { success: flag, deleted })?;
+        let del_tag = expect_ok(MetaResponse::DelTag { success: flag, deleted }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(
             del_tag,
             MetaResponse::DelTag { success, deleted: d } if success == flag && d == deleted
         ), "expected DelTag");
 
-        let get_none = expect_ok(MetaResponse::Get { hash: None })?;
+        let get_none = expect_ok(MetaResponse::Get { hash: None }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(get_none, MetaResponse::Get { hash: None }), "expected Get");
 
-        let list_empty = expect_ok(MetaResponse::List { items: Vec::new() })?;
+        let list_empty = expect_ok(MetaResponse::List { items: Vec::new() }).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(list_empty, MetaResponse::List { items } if items.is_empty()), "expected List");
     }
 
@@ -136,7 +136,7 @@ proptest! {
         after_seq in any::<u64>(),
     ) {
         let rt = tokio::runtime::Builder::new_current_thread()
-            .build()?;
+            .build().map_err(|e| TestCaseError::fail(e.to_string()))?;
         let signer = SigningKey::from_bytes(&key_seed);
         let from = hex_encode(&signer.verifying_key().to_bytes());
         let to = hex_encode(&[0x44; 32]);
@@ -148,13 +148,13 @@ proptest! {
             "world-host",
             None,
             at_ms,
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let host = StubSessionHost::new(busy);
 
         rt.block_on(async {
-            let first = host.receive_envelope(env.clone()).await?;
-            let second = host.receive_envelope(env).await?;
-            let page = host.read_artifacts(from, after_seq).await?;
+            let first = host.receive_envelope(env.clone()).await.map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let second = host.receive_envelope(env).await.map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let page = host.read_artifacts(from, after_seq).await.map_err(|e| TestCaseError::fail(e.to_string()))?;
 
             if busy {
                 prop_assert!(matches!(first, Availability::Busy));
@@ -172,6 +172,6 @@ proptest! {
                 prop_assert!(matches!(page, Availability::Available(ref v) if v.is_empty()));
             }
             Ok::<(), proptest::test_runner::TestCaseError>(())
-        })?;
+        }).map_err(|e| TestCaseError::fail(e.to_string()))?;
     }
 }

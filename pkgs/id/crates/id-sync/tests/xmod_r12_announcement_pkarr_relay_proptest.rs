@@ -193,7 +193,7 @@ proptest! {
             "https://relay-c.example/pkarr",
         ])
         .unwrap();
-        prop_assert_eq!(sinks.bases()[0], "https://relay-a.example/pkarr");
+        prop_assert_eq!(&sinks.bases()[0], "https://relay-a.example/pkarr");
         prop_assert!(RelaySinks::new([
             "https://relay-a.example/pkarr",
             "https://relay-a.example/pkarr/",

@@ -24,17 +24,17 @@ fn arb_qos_tier() -> impl Strategy<Value = QosTier> {
     prop_oneof![
         Just(QosTier::ControlCritical),
         Just(QosTier::StateReliable),
-        Just(QosTier::Standard),
+        Just(QosTier::PresenceBestEffort),
         Just(QosTier::BulkBackfill),
     ]
 }
 
 fn arb_sync_state() -> impl Strategy<Value = SyncState> {
     prop_oneof![
-        Just(SyncState::Synced),
-        Just(SyncState::CatchingUp),
-        Just(SyncState::Degraded),
-        Just(SyncState::Offline),
+        Just(SyncState::Live),
+        Just(SyncState::Stale),
+        Just(SyncState::Stale),
+        Just(SyncState::OfflineAuthored),
     ]
 }
 
@@ -146,7 +146,8 @@ proptest! {
             chunk_index: chunk_index % total_chunks,
             total_chunks,
             total_bytes,
-            stream_blake3: digest,
+            full_blake3: digest,
+            chunk_blake3: digest,
         };
         let bytes = hdr.encode_canonical().unwrap();
         let rt = ChunkHeader::decode_canonical(&bytes).unwrap();

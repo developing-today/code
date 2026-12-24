@@ -83,23 +83,23 @@ proptest! {
             issued_at_ms,
             ttl_ms,
             facts_hash,
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let expires = ticket.expires_at_ms();
         prop_assert_eq!(expires, issued_at_ms.saturating_add(ttl_ms));
         prop_assert!(!ticket.is_expired(issued_at_ms));
         prop_assert!(ticket.is_expired(expires));
 
-        let parsed_ep = ticket.verify(Some(issued_at_ms))?;
+        let parsed_ep = ticket.verify(Some(issued_at_ms)).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket.clone());
         prop_assert!(matches!(
             ticket.verify(Some(expires)),
             Err(LanTicketError::Expired { .. })
         ), "expected Expired");
 
-        let uri = ticket.to_uri()?;
+        let uri = ticket.to_uri().map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
-        let decoded = Shape2Ticket::from_uri(&uri, Some(issued_at_ms))?;
+        let decoded = Shape2Ticket::from_uri(&uri, Some(issued_at_ms)).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(&decoded, &ticket);
 
         // Wrong prefix must fail closed with InvalidUriPrefix.
@@ -135,8 +135,8 @@ proptest! {
             issued_at_ms,
             ttl_ms,
             [0xAA; 32],
-        )?;
-        dir.upsert_ticket(t0.clone(), "Match 0", 1, 4, issued_at_ms)?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        dir.upsert_ticket(t0.clone(), "Match 0", 1, 4, issued_at_ms).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(dir.len(), 1);
 
         // Different signer for same unexpired (world_id, instance_id) must fail closed.
@@ -149,7 +149,7 @@ proptest! {
             issued_at_ms + 1,
             ttl_ms,
             [0xBB; 32],
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(
             dir.upsert_ticket(spoof, "Spoof", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::SignerMismatch { .. })
@@ -165,7 +165,7 @@ proptest! {
             issued_at_ms - 1,
             ttl_ms + 10,
             [0xCC; 32],
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(matches!(
             dir.upsert_ticket(stale, "Stale", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::StaleTicket { .. })
@@ -182,8 +182,8 @@ proptest! {
                 issued_at_ms + idx as u64,
                 ttl_ms,
                 [idx as u8; 32],
-            )?;
-            dir.upsert_ticket(t, format!("Match {idx}"), 1, 4, issued_at_ms + idx as u64)?;
+            ).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            dir.upsert_ticket(t, format!("Match {idx}"), 1, 4, issued_at_ms + idx as u64).map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert!(dir.len() <= dir.max_entries());
         }
 
@@ -200,7 +200,7 @@ proptest! {
         at_ms in 1_000_u64..10_000_000_u64,
         finish_refused in any::<bool>(),
     ) {
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::tempdir().map_err(|e| TestCaseError::fail(e.to_string()))?;
         let path = dir.path().join("outbox.jsonl");
         let signer = SigningKey::from_bytes(&key_seed);
         let from = hex_encode(&signer.verifying_key().to_bytes());
@@ -214,7 +214,7 @@ proptest! {
             "world-a",
             None,
             at_ms,
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let env_b = Envelope::signed(
             &signer,
             EnvelopeKind::FriendAccept,
@@ -223,19 +223,19 @@ proptest! {
             "world-a",
             Some(&env_a.id),
             at_ms + 1,
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let id_a = Payload::Envelope(env_a.clone()).key("target-node");
         prop_assert_eq!(&id_a, &env_a.id);
 
         {
-            let mut outbox = Outbox::open(&path)?;
-            outbox.enqueue("target-node", env_a.clone())?;
-            outbox.enqueue("target-node", env_b.clone())?;
+            let mut outbox = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            outbox.enqueue("target-node", env_a.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            outbox.enqueue("target-node", env_b.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert!(outbox.due(at_ms).contains(&env_a.id));
             prop_assert!(outbox.due(at_ms).contains(&env_b.id));
 
-            outbox.record(&env_a.id, at_ms, Outcome::Retry("transient".to_owned()))?;
+            outbox.record(&env_a.id, at_ms, Outcome::Retry("transient".to_owned())).map_err(|e| TestCaseError::fail(e.to_string()))?;
             let e_retry = outbox.entry(&env_a.id).unwrap();
             prop_assert_eq!(e_retry.attempts, 1);
             prop_assert!(e_retry.next_at > at_ms);
@@ -246,12 +246,12 @@ proptest! {
             } else {
                 Outcome::Delivered
             };
-            outbox.record(&env_a.id, e_retry.next_at, final_outcome)?;
-            outbox.withdraw(&env_b.id)?;
+            outbox.record(&env_a.id, e_retry.next_at, final_outcome).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            outbox.withdraw(&env_b.id).map_err(|e| TestCaseError::fail(e.to_string()))?;
         }
 
         // Reopen journal and verify exact state reconstruction.
-        let reopened = Outbox::open(&path)?;
+        let reopened = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let expected_finish = if finish_refused {
             Finish::Refused
         } else {
@@ -268,7 +268,7 @@ proptest! {
         key_seed in any::<[u8; 32]>(),
         start_ms in 1_000_u64..1_000_000_u64,
     ) {
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::tempdir().map_err(|e| TestCaseError::fail(e.to_string()))?;
         let path = dir.path().join("outbox-max.jsonl");
         let signer = SigningKey::from_bytes(&key_seed);
         let from = hex_encode(&signer.verifying_key().to_bytes());
@@ -281,13 +281,13 @@ proptest! {
             "world-b",
             None,
             start_ms,
-        )?;
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
-        let mut outbox = Outbox::open(&path)?;
-        outbox.enqueue("target-node", env.clone())?;
+        let mut outbox = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        outbox.enqueue("target-node", env.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mut now = start_ms;
         for attempt in 1..=MAX_ATTEMPTS {
-            outbox.record(&env.id, now, Outcome::Retry(format!("err-{attempt}")))?;
+            outbox.record(&env.id, now, Outcome::Retry(format!("err-{attempt}"))).map_err(|e| TestCaseError::fail(e.to_string()))?;
             let entry = outbox.entry(&env.id).unwrap();
             now = entry.next_at;
         }
@@ -296,7 +296,7 @@ proptest! {
         prop_assert_eq!(finished.finish, Some(Finish::GaveUp));
         prop_assert!(outbox.due(u64::MAX).is_empty());
 
-        let reopened = Outbox::open(&path)?;
+        let reopened = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(reopened.entry(&env.id).unwrap().finish, Some(Finish::GaveUp));
     }
 }

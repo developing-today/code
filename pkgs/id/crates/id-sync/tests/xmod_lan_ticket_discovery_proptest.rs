@@ -242,7 +242,7 @@ proptest! {
         }
 
         // Verify signer-mismatch and stale-ticket refusal on the newest retained entry.
-        if let Some(latest) = dir.list().first().cloned() {
+        if let Some(latest) = dir.list().first().map(|entry| (*entry).clone()) {
             let other_key = SigningKey::from_bytes(&[251u8; 32]);
             let hijack = Shape2Ticket::sign(
                 make_payload(
@@ -338,22 +338,18 @@ proptest! {
             seq: 1,
             facts_hash: None,
         };
-        let signed = SignedAnnouncement::sign(ann, &key).expect("announcement signs");
+        let signed = SignedAnnouncement::sign(&key, ann).expect("announcement signs");
         let resolution = arbitrate(
             &key.verifying_key().to_bytes(),
-            vec![(Layer::Invite, Offer::Found(signed))],
+            vec![(Layer::Invite, Offer::Announcement(signed))],
             now_secs,
         )
         .expect("arbitrate does not error");
 
         if now_secs > expires_secs {
-            prop_assert!(resolution.chosen.is_none());
-            prop_assert!(matches!(
-                resolution.layers.first().map(|(_, o)| o),
-                Some(Outcome::Rejected(_))
-            ));
+            prop_assert!(resolution.is_err());
         } else {
-            prop_assert!(resolution.chosen.is_some());
+            prop_assert!(resolution.is_ok());
         }
     }
 }

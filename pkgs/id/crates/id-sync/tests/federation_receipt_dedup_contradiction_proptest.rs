@@ -168,7 +168,7 @@ proptest! {
         );
 
         // Evicting results never causes a rerun: reports ResultEvicted instead.
-        prop_assert!(coord.evict_results(&req_id, 130));
+        prop_assert!(coord.evict_results(&req_id.0, 130));
         prop_assert_eq!(
             coord.observe(req_id.0, res_id, 1_000, 140),
             ShortCircuit::ResultEvicted { reservation: res_id }

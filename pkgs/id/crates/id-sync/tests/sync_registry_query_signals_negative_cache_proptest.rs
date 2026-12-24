@@ -120,7 +120,8 @@ proptest! {
         prop_assert_eq!(stale_err.bound, lifetime);
         prop_assert_eq!(stale_err.list.copy_age, lifetime.saturating_add(excess_age));
 
-        let search = fresh_search(&[list], "", None, stale_now);
+        let lists = [list];
+        let search = fresh_search(&lists, "", None, stale_now);
         prop_assert!(search.lists.is_empty());
         prop_assert_eq!(search.refused.len(), 1);
         prop_assert!(search.rows.is_empty());

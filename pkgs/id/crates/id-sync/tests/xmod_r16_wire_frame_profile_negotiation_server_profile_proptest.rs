@@ -52,7 +52,7 @@ proptest! {
         // Trailing byte must fail with FrameError::TrailingBytes.
         let mut extra = encoded;
         extra.push(trailing);
-        prop_assert_eq!(FrameV1::decode(&extra), Err(FrameError::TrailingBytes));
+        prop_assert!(matches!(FrameV1::decode(&extra), Err(FrameError::Trailing(_))), "expected Trailing");
 
         // Reserved extension type 0x0000 is refused on encode.
         let mut reserved = frame;

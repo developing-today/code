@@ -139,7 +139,7 @@ proptest! {
         let verified = verify_listing(&listed, Some(&facts), ListingSource::Registry, BASE_NOW).unwrap();
         prop_assert_eq!(verified.world_id(), SigningKey::from_bytes(&world_seed).verifying_key().to_bytes());
         prop_assert_eq!(verified.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(verified.facts, ListingFacts::Verified(facts.clone()));
+        prop_assert_eq!(verified.facts.clone(), ListingFacts::Verified(facts.clone()));
         prop_assert_eq!(
             verified.operator(),
             Some(&ProviderIdentity::from_verifying_key(

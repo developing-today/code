@@ -106,7 +106,7 @@ proptest! {
             issued_at,
         };
         prop_assert_eq!(
-            guard.admit(&zero_evt, issued_at),
+            guard.admit(zero_evt.clone(), issued_at),
             Err(ReplayError::MalformedEnvelope { event_id: [0u8; 32] })
         );
 
@@ -118,23 +118,23 @@ proptest! {
 
         // Too old -> Expired.
         prop_assert!(matches!(
-            guard.admit(&evt, issued_at + max_age + 1),
+            guard.admit(evt.clone(), issued_at + max_age + 1),
             Err(ReplayError::Expired { .. })
         ), "expected Expired");
 
         // Too far in future -> NotYetValid.
         prop_assert!(matches!(
-            guard.admit(&evt, issued_at.saturating_sub(max_future_skew + 1)),
+            guard.admit(evt.clone(), issued_at.saturating_sub(max_future_skew + 1)),
             Err(ReplayError::NotYetValid { .. })
         ), "expected NotYetValid");
         prop_assert_eq!(guard.ledger_len(), 0);
 
         // Fresh admission succeeds once; identical replay is refused.
         let now = issued_at + (max_age / 2);
-        prop_assert!(guard.admit(&evt, now).is_ok());
+        prop_assert!(guard.admit(evt.clone(), now).is_ok());
         prop_assert_eq!(guard.ledger_len(), 1);
         prop_assert!(matches!(
-            guard.admit(&evt, now),
+            guard.admit(evt.clone(), now),
             Err(ReplayError::Replay { .. })
         ), "expected Replay");
     }

@@ -107,7 +107,7 @@ proptest! {
         prop_assert_eq!(listing.content_address, expected_addr);
         prop_assert_eq!(listing.world_id(), announcement.announcement.world_id);
         prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing.facts, ListingFacts::Verified(record.clone()));
+        prop_assert_eq!(listing.facts.clone(), ListingFacts::Verified(record.clone()));
         prop_assert_eq!(listing.operator(), Some(&record.facts.operator));
     }
 
@@ -137,7 +137,7 @@ proptest! {
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         let direct_ok = verify_listing(&announcement, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct_ok.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct_ok.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(direct_ok.operator(), None);
     }
 

@@ -33,8 +33,8 @@ proptest! {
         let (_, vk2) = make_key(seed2);
         let mut lineage = KeyLineage::new();
 
-        let gen = lineage.enroll(vk1, t1);
-        prop_assert_eq!(gen, Ok(1));
+        let gen1 = lineage.enroll(vk1, t1);
+        prop_assert_eq!(gen1, Ok(1));
         prop_assert_eq!(lineage.generations().len(), 1);
 
         let cur = lineage.current();

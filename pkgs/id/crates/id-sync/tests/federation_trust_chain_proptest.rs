@@ -95,7 +95,7 @@ proptest! {
         prop_assert!(matches!(at_rec.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
         prop_assert_eq!(
             at_rec.status.historical_validity(),
-            HistoricalValidity::Quarantined
+            HistoricalValidity::Indeterminate
         );
     }
 

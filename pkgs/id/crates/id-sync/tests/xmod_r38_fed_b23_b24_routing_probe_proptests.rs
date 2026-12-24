@@ -228,7 +228,7 @@ proptest! {
         prop_assert_eq!(ev.expires_at, now + 1 + ttl);
 
         let obs = prober.observation(now + 1).expect("observation emitted");
-        prop_assert_eq!(obs.observer, "peer-a");
+        prop_assert_eq!(obs.observer.clone(), "peer-a");
         prop_assert_eq!(obs.scope.clone(), "scope-1");
         prop_assert_eq!(obs.links.get("peer-b"), Some(&LinkStatus::Reachable));
         prop_assert_eq!(RouteObservation::decode(&obs.encode()), Some(obs));

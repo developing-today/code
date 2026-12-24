@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b17_query_grants::{
     HOP_CEILING, ORIGIN_QUERY_DOMAIN, RECEIPT_DOMAIN, RELAY_GRANT_DOMAIN, RESPONSE_DOMAIN,
 };
@@ -92,7 +93,7 @@ proptest! {
         vector.insert(Dimension::Hops, parent_hops);
         vector.insert(Dimension::Work, parent_work);
         let grant = Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector,
             deadline,
         };
@@ -118,7 +119,7 @@ proptest! {
             prop_assert_eq!(res, Err(AllocError::Exhausted(Dimension::Work)));
         } else {
             let child_grant = res.expect("valid child allocation");
-            prop_assert_eq!(child_grant.request_id, req_id);
+            prop_assert_eq!(child_grant.request_id, RequestId(req_id));
             prop_assert_eq!(child_grant.deadline, deadline);
             prop_assert_eq!(
                 alloc.remaining().get(&Dimension::Work).copied().unwrap_or(0),

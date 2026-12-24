@@ -175,9 +175,12 @@ proptest! {
                 PeerPolicy {
                     peer_id: pid,
                     class: PeerClass::AcceptSignedFrom,
-                    effective_at: 0,
-                    expires_at: None,
+                    operations: BTreeSet::new(),
+                    relay_granted: false,
+                    scope: String::new(),
                     policy_version: 1,
+                    valid_from: Some(0),
+                    expires_at: None,
                 },
             );
         }

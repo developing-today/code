@@ -264,7 +264,7 @@ proptest! {
             .expect("release evaluates");
         prop_assert!(rel.recipients().contains(&peer_allowed));
         prop_assert!(!rel.recipients().contains(&peer_denied));
-        prop_assert_eq!(rel.withheld.get(&peer_denied), Some(&Withheld::RecipientNotAllowed));
+        prop_assert_eq!(rel.withheld.get(&peer_denied), Some(&Withheld::NotAuthorized));
 
         let mut gate = Gate::new();
         gate.admit(&rel);

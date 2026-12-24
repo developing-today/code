@@ -78,14 +78,20 @@ fn fresh_search_partitions_fresh_and_stale_lists() {
     let k2 = SigningKey::from_bytes(&[77; 32]);
     let mut r1 = Registry::new(k1, "fresh").unwrap();
     let mut r2 = Registry::new(k2, "stale").unwrap();
-    let w = signed_world(78, "Beacon", 1, 100_000);
-    r1.include(w.clone(), 10_000).unwrap();
-    r2.include(w, 1_000).unwrap();
+    // The staleness bound is per-list (max entry lifetime, registry_query.rs
+    // staleness_bound): give the stale registry a short-lived world so its
+    // list goes stale while the fresh registry's long-lived world is still
+    // live and shown at `now` (search filters expired announcements).
+    let w_fresh = signed_world(79, "Beacon", 1, 100_000);
+    let w_stale = signed_world(78, "Beacon", 1, 5_000);
+    r1.include(w_fresh, 10_000).unwrap();
+    r2.include(w_stale, 1_000).unwrap();
 
     let fresh_list = r1.publish(10_000).unwrap();
     let stale_list = r2.publish(1_000).unwrap();
     let bound = staleness_bound(&stale_list.list);
-    let now = 1_000 + bound + 10;
+    assert_eq!(bound, 4_000);
+    let now = 20_000;
 
     let lists = [fresh_list, stale_list];
     let res = fresh_search(&lists, "beacon", None, now);

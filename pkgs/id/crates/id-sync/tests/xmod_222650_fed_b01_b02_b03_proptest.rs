@@ -192,10 +192,10 @@ proptest! {
         prop_assert_eq!(accepted.fresh_until, now.saturating_add(max_age));
         prop_assert_eq!(guard.ledger_len(), 1);
 
-        // Identical re-presentation is Duplicate.
-        prop_assert!(matches!(guard.admit(ev, now), Err(ReplayError::Duplicate { .. })), "expected Duplicate");
+        // Identical re-presentation is Replay.
+        prop_assert!(matches!(guard.admit(ev, now), Err(ReplayError::Replay { .. })), "expected Duplicate");
 
-        // Same event_id with different payload_digest is ConflictingBinding.
+        // Same event_id with different payload_digest is BindingConflict.
         let conflict = guard.admit(
             PresentedEvent {
                 event_id,
@@ -204,7 +204,7 @@ proptest! {
             },
             now,
         );
-        prop_assert!(matches!(conflict, Err(ReplayError::ConflictingBinding { .. })), "expected ConflictingBinding");
+        prop_assert!(matches!(conflict, Err(ReplayError::BindingConflict { .. })), "expected ConflictingBinding");
 
         // Backwards clock must fail closed.
         let regressed = guard.admit(

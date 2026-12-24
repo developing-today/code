@@ -43,9 +43,12 @@ proptest! {
         let art = make_artifact(seed, 1, &text);
         let id = Payload::Artifact(art.clone()).key(&target);
 
-        // Enqueue twice -> deduplicated to 1 entry.
+        // Production enqueue now fails closed on a duplicate key
+        // (envelope_outbox.rs:241/269 ensure! "{key} is already queued");
+        // the queue still holds exactly 1 entry.
         outbox.enqueue_artifact(&target, art.clone()).unwrap();
-        outbox.enqueue_artifact(&target, art).unwrap();
+        let dup = outbox.enqueue_artifact(&target, art);
+        prop_assert!(dup.is_err(), "duplicate enqueue must be refused: {dup:?}");
         prop_assert_eq!(outbox.entries().count(), 1);
         prop_assert!(outbox.due(0).contains(&id));
 

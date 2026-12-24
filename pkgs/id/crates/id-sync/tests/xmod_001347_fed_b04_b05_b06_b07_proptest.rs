@@ -16,7 +16,8 @@ use id_sync::federation::slices::b04_signature_suites::{
     KNOWN_SUITES, SIGNATURE_DOMAIN_PREFIX, SUITE_ED25519_DET_CBOR_V1, known_suite, signing_preimage,
 };
 use id_sync::federation::slices::b05_signer_binding::{
-    BindingError, BindingRegistry, verify_bound_signature, verify_signature_presence,
+    BindingError, BindingRegistry, key_fingerprint, verify_bound_signature,
+    verify_signature_presence,
 };
 use id_sync::federation::slices::b06_rejection_events::{
     ChainError, GENESIS, ObservedGate, Visibility, policy_digest as b06_policy_digest, verify_chain,
@@ -89,7 +90,7 @@ proptest! {
 
         let verified = verify_bound_signature(&reg, &id_a, &vk_a, &pre_a, &sig_a).unwrap();
         prop_assert_eq!(verified.identity, id_a);
-        prop_assert_eq!(verified.verifying_key, vk_a);
+        prop_assert_eq!(verified.key_fingerprint, key_fingerprint(&vk_a));
 
         // Claiming a different identity with the same key fails.
         prop_assert!(verify_bound_signature(&reg, &id_b, &vk_a, &pre_a, &sig_a).is_err());

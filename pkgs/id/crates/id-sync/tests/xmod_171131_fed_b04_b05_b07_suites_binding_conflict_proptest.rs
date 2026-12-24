@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use cbor_core::{Value, encode_canonical};
+use id_core::canonical_cbor::{Value, encode_canonical};
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::federation::slices::b04_signature_suites::{
     SUITE_ED25519_DET_CBOR_V1, SuiteError, SuiteRegistry, signing_preimage,

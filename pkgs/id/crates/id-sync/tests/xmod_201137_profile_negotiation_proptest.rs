@@ -178,7 +178,7 @@ proptest! {
             &msg,
         )
         .expect("encode rich frame");
-        let (decoded, _meta) = decode_rich_frame(&srv_sess, &frame).expect("decode rich frame");
+        let (_frame, _meta, decoded) = decode_rich_frame(&srv_sess, &frame).expect("decode rich frame");
         prop_assert_eq!(decoded, msg);
     }
 

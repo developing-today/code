@@ -116,7 +116,7 @@ proptest! {
 
         // Completing caches the deterministic outcome.
         ledger
-            .complete(&id.id, outcome, issued_at + 3)
+            .complete(&id, outcome)
             .expect("complete in-flight request");
         prop_assert_eq!(ledger.cached_outcome(&id.id), Some(outcome));
         prop_assert_eq!(ledger.observe(&id, issued_at + 4), Classification::DuplicateCompleted);
@@ -162,7 +162,7 @@ proptest! {
             .expect("declare server takeover");
         prop_assert_eq!(resp.incidents().len(), 1);
         prop_assert!(resp.blast_radius("inc-1").is_some());
-        prop_assert!(!blast.exposures.is_empty());
+        prop_assert!(!blast.records.is_empty());
 
         // Hostile server and its lineage keys are refused after declaration.
         prop_assert!(matches!(

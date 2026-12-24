@@ -18,9 +18,9 @@ use proptest::prelude::*;
 
 fn arb_path_kind() -> impl Strategy<Value = ConnectionPathKind> {
     prop_oneof![
-        Just(ConnectionPathKind::DirectLan),
-        Just(ConnectionPathKind::DirectWan),
-        Just(ConnectionPathKind::Relayed),
+        Just(ConnectionPathKind::LanDirect),
+        Just(ConnectionPathKind::WanDirectHolePunched),
+        Just(ConnectionPathKind::EncryptedRelay),
     ]
 }
 
@@ -89,7 +89,7 @@ proptest! {
             ttl_ms,
             port,
         );
-        let ticket = Shape2Ticket::sign(&sk, payload).expect("valid payload signs");
+        let ticket = Shape2Ticket::sign(payload, &sk).expect("valid payload signs");
         let expires_at = issued_at_ms.saturating_add(ttl_ms);
 
         prop_assert_eq!(ticket.expires_at_ms(), expires_at);
@@ -147,20 +147,17 @@ proptest! {
         let sk_a = SigningKey::from_bytes(&[signer_a_seed; 32]);
         let sk_b = SigningKey::from_bytes(&[signer_b_seed; 32]);
 
-        let t1 = Shape2Ticket::sign(
-            &sk_a,
-            make_payload(
+        let t1 = Shape2Ticket::sign(make_payload(
                 endpoint_seed,
                 world_id.clone(),
                 "app-1".to_owned(),
                 inst1.clone(),
                 facts_hash,
-                ConnectionPathKind::Relayed,
+                ConnectionPathKind::EncryptedRelay,
                 issued_at_ms,
                 ttl_ms,
                 7777,
-            ),
-        )
+            ), &sk_a)
         .expect("t1 signs");
 
         dir.upsert_ticket(t1.clone(), "World One", 1, 4, issued_at_ms)
@@ -168,20 +165,17 @@ proptest! {
         prop_assert_eq!(dir.len(), 1);
 
         // Signer mismatch on same (world_id, instance_id) fails closed.
-        let t1_wrong_signer = Shape2Ticket::sign(
-            &sk_b,
-            make_payload(
+        let t1_wrong_signer = Shape2Ticket::sign(make_payload(
                 endpoint_seed,
                 world_id.clone(),
                 "app-1".to_owned(),
                 inst1.clone(),
                 facts_hash,
-                ConnectionPathKind::Relayed,
+                ConnectionPathKind::EncryptedRelay,
                 issued_at_ms + 1,
                 ttl_ms,
                 7777,
-            ),
-        )
+            ), &sk_b)
         .expect("t1_wrong_signer signs");
         prop_assert_eq!(
             dir.upsert_ticket(t1_wrong_signer, "Hijack", 1, 4, issued_at_ms + 1),
@@ -192,20 +186,17 @@ proptest! {
         );
 
         // Stale issued_at_ms from same signer fails closed.
-        let t1_stale = Shape2Ticket::sign(
-            &sk_a,
-            make_payload(
+        let t1_stale = Shape2Ticket::sign(make_payload(
                 endpoint_seed,
                 world_id.clone(),
                 "app-1".to_owned(),
                 inst1.clone(),
                 facts_hash,
-                ConnectionPathKind::Relayed,
+                ConnectionPathKind::EncryptedRelay,
                 issued_at_ms - 1,
                 ttl_ms + 10,
                 7777,
-            ),
-        )
+            ), &sk_a)
         .expect("t1_stale signs");
         prop_assert_eq!(
             dir.upsert_ticket(t1_stale, "Stale", 1, 4, issued_at_ms),
@@ -232,20 +223,17 @@ proptest! {
         // Inserting a second distinct instance respects max_entries == 1.
         let distinct_inst = format!("{inst2}-b");
         if distinct_inst != inst1 {
-            let t2 = Shape2Ticket::sign(
-                &sk_b,
-                make_payload(
+            let t2 = Shape2Ticket::sign(make_payload(
                     endpoint_seed,
                     world_id.clone(),
                     "app-1".to_owned(),
                     distinct_inst.clone(),
                     facts_hash,
-                    ConnectionPathKind::DirectLan,
+                    ConnectionPathKind::LanDirect,
                     issued_at_ms + 10,
                     ttl_ms,
                     7778,
-                ),
-            )
+                ), &sk_b)
             .expect("t2 signs");
             dir.upsert_ticket(t2, "World Two", 2, 8, issued_at_ms + 10)
                 .expect("t2 upsert succeeds");
@@ -257,7 +245,7 @@ proptest! {
             prop_assert!(!dir.record_path_upgrade(
                 &world_id,
                 &distinct_inst,
-                ConnectionPathKind::DirectLan,
+                ConnectionPathKind::LanDirect,
                 Some(5),
                 None,
                 after_expiry,

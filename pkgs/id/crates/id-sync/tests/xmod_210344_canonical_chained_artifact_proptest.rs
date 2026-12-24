@@ -119,7 +119,7 @@ proptest! {
         // Max-hops cap refuses forwarding when hops.len() >= max_hops.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, "fresh-relay", 2),
-            Some(RelayRefusal::MaxHops)
+            Some(RelayRefusal::CapReached)
         );
 
         let mut dedupe = DedupeSet::with_capacity(4);

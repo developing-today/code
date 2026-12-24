@@ -106,7 +106,7 @@ proptest! {
 
         // Regressing logical clock fails closed with ClockRegressed.
         prop_assert!(matches!(
-            guard.admit(&ev, now - 1),
+            guard.admit(ev.clone(), now - 1),
             Err(ReplayError::ClockRegressed { .. })
         ), "expected ClockRegressed");
 
@@ -153,18 +153,23 @@ proptest! {
     #[test]
     fn b17_origin_query_sign_verify_and_expiry_invariants(
         seed in 1u8..=200u8,
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         scope in prop::collection::vec(any::<u8>(), 1..24),
         terms in prop::collection::vec(any::<u8>(), 1..24),
         now in 1_000u64..50_000u64,
         ttl in 1u64..1_000u64,
     ) {
         let sk = key_from_seed(seed);
+        let mut query_digest = [0u8; 32];
+        for (i, b) in terms.iter().enumerate() {
+            query_digest[i % 32] ^= b;
+        }
         let binding = QueryBinding {
+            query_digest,
             scope,
-            terms,
-            limit: Some(10),
+            issued_at: now,
             expires_at: now + ttl,
+            initial_max_hops: 4,
         };
         let query = OriginQuery::sign(&sk, nonce, binding);
         prop_assert!(query.verify(now).is_ok());
@@ -191,8 +196,8 @@ proptest! {
         include_origin in any::<bool>(),
     ) {
         prop_assume!(allowed_peer != blocked_peer);
-        let allowed_key = PeerKey(allowed_peer);
-        let blocked_key = PeerKey(blocked_peer);
+        let allowed_key = allowed_peer;
+        let blocked_key = blocked_peer;
 
         let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
         if include_origin {
@@ -222,7 +227,7 @@ proptest! {
 
         let shared_query = Query {
             request_id: RequestId(req_id),
-            origin: OriginKey(origin_bytes),
+            origin: origin_bytes,
             scope: b"shared".to_vec(),
             terms: terms.clone(),
             limit: Some(5),

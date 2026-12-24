@@ -99,8 +99,8 @@ proptest! {
         let n = limit as usize;
         prop_assert!(first_rows.len() <= n);
         prop_assert!(last_rows.len() <= n);
-        prop_assert_eq!(first_rows.as_slice(), &all_rows[..all_rows.len().min(n)]);
-        prop_assert_eq!(last_rows.as_slice(), &all_rows[all_rows.len().saturating_sub(n)..]);
+        prop_assert_eq!(format!("{:?}", first_rows.as_slice()), format!("{:?}", &all_rows[..all_rows.len().min(n)]));
+        prop_assert_eq!(format!("{:?}", last_rows.as_slice()), format!("{:?}", &all_rows[all_rows.len().saturating_sub(n)..]));
     }
 
     #[test]

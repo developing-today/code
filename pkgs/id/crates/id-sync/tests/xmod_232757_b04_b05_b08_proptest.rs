@@ -189,7 +189,7 @@ proptest! {
         ), "expected IdentityMismatch");
 
         // Unbound key B passes signature presence, but fails bound verification.
-        prop_assert!(verify_signature_presence(&pk_b, &preimage, &sig_b));
+        prop_assert!(verify_signature_presence(&pk_b, &preimage, &sig_b).is_ok());
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_b, &preimage, &sig_b),
             Err(BindingError::UnboundKey { .. })

@@ -105,7 +105,7 @@ proptest! {
             if status == HopStatus::Answered {
                 let item = u32::try_from(idx).unwrap_or(0);
                 prop_assert_eq!(
-                    collector.record_answer(peer, vec![item], Some("sig".to_owned()), None, local_at + 1),
+                    collector.record_answer(peer, vec![item], "sig".to_owned(), None, local_at + 1),
                     Ok(())
                 );
             } else {
@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(answer.unanswered_peers.is_empty(), !any_partial);
 
         // Confirm `ListingRefusal::code` returns stable non-empty codes.
-        let refusal = ListingRefusal::UnrecognizedSource;
+        let refusal = ListingRefusal::UnlistedInRegistry;
         prop_assert!(!refusal.code().is_empty());
     }
 }

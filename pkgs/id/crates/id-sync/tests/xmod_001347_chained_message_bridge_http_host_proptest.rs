@@ -144,7 +144,7 @@ proptest! {
                 1_000 + i as u64,
             )
             .unwrap();
-            let _mid = env.message_id().unwrap();
+            let mid = env.message_id().unwrap();
             let first_outcome = if dedupe.observe(&env).expect("observe succeeds") {
                 EnvelopeReceived::Applied
             } else {

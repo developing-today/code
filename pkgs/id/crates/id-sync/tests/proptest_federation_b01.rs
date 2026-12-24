@@ -141,9 +141,9 @@ proptest! {
         for i in 0..rot_count {
             let (delta, overlap) = steps[i];
             cursor += delta;
-            let gen = lineage.rotate(pairs[i + 1].1, cursor, overlap).unwrap();
+            let gen_n = lineage.rotate(pairs[i + 1].1, cursor, overlap).unwrap();
             let sig = pairs[i + 1].0.sign(&msg).to_bytes();
-            signed_history.push((gen, pairs[i + 1].1, sig, cursor));
+            signed_history.push((gen_n, pairs[i + 1].1, sig, cursor));
         }
 
         // Every historical event still verifies with its original generation and fingerprint.

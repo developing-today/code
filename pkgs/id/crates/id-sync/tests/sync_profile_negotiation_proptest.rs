@@ -136,11 +136,13 @@ proptest! {
             max_extrapolation_ms: 100,
             jitter_buffer_frames: 2,
         };
+        // Production RichReplicaEnvelope::new rejects head_seq < base_seq
+        // (InvalidReplica); generate the head as base + a non-negative delta.
         let env = RichReplicaEnvelope::new(
             room.clone(),
             epoch,
             base_seq,
-            head_seq,
+            base_seq + head_seq,
             is_full,
             sync_state,
             cadence,

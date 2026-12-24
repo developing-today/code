@@ -184,8 +184,10 @@ proptest! {
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join("outbox.jsonl");
         let mut outbox = Outbox::open(&path).expect("outbox opens");
-        outbox.enqueue("target-a", env_giveup.clone()).expect("enqueue 1");
-        outbox.enqueue("target-a", env_withdraw.clone()).expect("enqueue 2");
+        // Production check_target requires a real node ID (64-hex) or an
+        // endpoint ticket; use the envelope recipient's node ID hex.
+        outbox.enqueue(&to_hex, env_giveup.clone()).expect("enqueue 1");
+        outbox.enqueue(&to_hex, env_withdraw.clone()).expect("enqueue 2");
 
         for i in 0..MAX_ATTEMPTS {
             outbox

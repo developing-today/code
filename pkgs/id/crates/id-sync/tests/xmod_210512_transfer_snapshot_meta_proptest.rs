@@ -248,7 +248,7 @@ proptest! {
                 matches: Vec::new(),
             },
             MetaResponse::List {
-                entries: Vec::new(),
+                items: Vec::new(),
             },
         ];
 

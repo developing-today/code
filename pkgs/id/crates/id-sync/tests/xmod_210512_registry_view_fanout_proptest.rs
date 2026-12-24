@@ -284,14 +284,8 @@ proptest! {
         bad_hex in "[g-zG-Z!@#]{2,12}",
         hex_prefix in "[0-9a-f]{4,12}",
     ) {
-        prop_assert_eq!(
-            detail(&[], &bad_hex, 1_000),
-            Err(DetailError::NotHex)
-        );
-        prop_assert_eq!(
-            detail(&[], &hex_prefix, 1_000),
-            Err(DetailError::NotFound)
-        );
+        prop_assert!(matches!(detail(&[], &bad_hex, 1_000), Err(DetailError::NotHex(_))), "expected NotHex");
+        prop_assert!(matches!(detail(&[], &hex_prefix, 1_000), Err(DetailError::NotFound(_))), "expected NotFound");
 
         let mut collector: FanoutCollector<u8> =
             FanoutCollector::new("local".to_owned(), Vec::new(), 10, 500);

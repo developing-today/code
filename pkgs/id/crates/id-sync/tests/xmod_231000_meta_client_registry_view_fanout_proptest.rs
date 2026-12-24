@@ -106,10 +106,10 @@ proptest! {
         prop_assert!(!once.contains("  "));
 
         let reg_key = SigningKey::from_bytes(&reg_seed);
-        let reg = Registry::new(reg_key);
+        let reg = Registry::new(reg_key, "test registry").unwrap();
         let signed_list = reg.sign_list(1_000).unwrap();
         let res = detail(&[signed_list], &bad_hex, 1_000);
-        prop_assert!(matches!(res, Err(DetailError::NotHex)));
+        prop_assert!(matches!(res, Err(DetailError::NotHex(_))));
     }
 
     /// `fanout_answer::HopStatus` partitions every variant into exactly one outcome class
@@ -123,7 +123,7 @@ proptest! {
     ) {
         let status = ALL_HOP_STATUSES[status_idx];
         let flags = [
-            status.counts_as_answered(),
+            status.is_answer(),
             status.leaves_partial(),
         ];
         prop_assert_eq!(flags.into_iter().filter(|f| *f).count(), 1);
@@ -154,7 +154,7 @@ proptest! {
     ) {
         prop_assume!(w1_seed != w2_seed);
         let reg_key = SigningKey::from_bytes(&reg_seed);
-        let mut reg = Registry::new(reg_key);
+        let mut reg = Registry::new(reg_key, "test registry").unwrap();
 
         let a1 = make_signed_announcement(w1_seed, "Alpha World", vec![tag.clone()], Occupancy::HasRoom, now);
         let a2 = make_signed_announcement(w2_seed, "Beta World", vec!["other".to_owned()], Occupancy::Full, now);

@@ -294,7 +294,7 @@ proptest! {
 
         // Gate enforces admission, exact disclosure match, and expiry.
         let mut gate = Gate::new();
-        let disclosure = rel.disclosures.get(&auth_pk).expect("disclosed to auth_pk").clone();
+        let disclosure = rel.sends.get(&auth_pk).expect("disclosed to auth_pk").clone();
         prop_assert_eq!(gate.send(auth_pk, &disclosure, now), Err(GateError::NotReleased));
 
         gate.admit(&rel);

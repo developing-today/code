@@ -39,12 +39,23 @@ fn collector_complete_when_all_planned_peers_answer_or_excluded() {
 
 #[test]
 fn collector_partial_on_unanswered_or_finish_at_limit() {
+    // finish() (deadline path): an unanswered planned peer leaves the
+    // answer Partial (fanout_answer.rs build: unrecorded -> Timeout).
+    let mut c = FanoutCollector::new("local".to_owned(), Vec::<String>::new(), 100, 500);
+    c.plan("peer-slow", vec!["local".to_owned(), "peer-slow".to_owned()])
+        .unwrap();
+    let answer = c.finish();
+    assert_eq!(answer.completeness, Some(Completeness::Partial));
+    assert_eq!(answer.unanswered_peers, vec!["peer-slow".to_owned()]);
+
+    // finish_at_limit(): production docs (fanout_answer.rs:300) — remotes
+    // never asked are left out entirely and do not make the answer partial.
     let mut c = FanoutCollector::new("local".to_owned(), Vec::<String>::new(), 100, 500);
     c.plan("peer-slow", vec!["local".to_owned(), "peer-slow".to_owned()])
         .unwrap();
     let answer = c.finish_at_limit();
-    assert_eq!(answer.completeness, Some(Completeness::Partial));
-    assert_eq!(answer.unanswered_peers, vec!["peer-slow".to_owned()]);
+    assert_eq!(answer.completeness, Some(Completeness::Complete));
+    assert!(answer.unanswered_peers.is_empty());
 }
 
 #[test]

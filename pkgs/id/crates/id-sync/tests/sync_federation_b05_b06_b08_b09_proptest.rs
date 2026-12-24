@@ -47,7 +47,7 @@ use b05_signer_binding::{
     BindingError, BindingRegistry, LegacyBodyV1, legacy_preimage_v1, verify_bound_signature,
 };
 use b06_rejection_events::{ObservedGate, REASON_CLASSES, policy_digest, verify_chain};
-use b07_conflict_report::{ObjectId, RetentionPolicy};
+use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy};
 use b08_sync_scope::{Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
 use b09_anti_entropy::{Replica, reconcile};
 use b31_peer_classes::GateEvidence;
@@ -269,11 +269,11 @@ proptest! {
         ];
         let scope_cfg = SyncScopeConfig::new(SHARED_SCOPE, DOMAIN).with_capacity(128);
 
-        let mut rep_a = Replica::new("a", signers.clone(), FRESHNESS, RETENTION);
-        let mut rep_b = Replica::new("b", signers, FRESHNESS, RETENTION);
+        let mut rep_a = Replica::new("a", DOMAIN, ConflictStore::new(signers.clone(), FRESHNESS, RETENTION));
+        let mut rep_b = Replica::new("b", DOMAIN, ConflictStore::new(signers, FRESHNESS, RETENTION));
 
-        let shared_obj = ObjectId([1u8; 32]);
-        let private_obj = ObjectId([2u8; 32]);
+        let shared_obj: ObjectId = [1u8; 32];
+        let private_obj: ObjectId = [2u8; 32];
 
         for i in 0..shared_writes_a {
             let env = sign_envelope(&alice, "alice", SHARED_SCOPE, now + i as u64, &[1, i as u8]);

@@ -15,6 +15,7 @@ use id_sync::thin_codec::{
     THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, ThinCodecError, ThinMessage,
     decode_thin_frame, encode_thin_frame,
 };
+use id_wire::ThinWireError;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 
@@ -227,7 +228,7 @@ proptest! {
             head_seq: 1,
             sync_state: bad_sync_state,
         };
-        prop_assert!(matches!(bad_head.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_head.validate(), Err(ThinWireError::Invalid(_))));
 
         let bad_strip = ThinMessage::DisplayStrip {
             room_id,
@@ -239,7 +240,7 @@ proptest! {
             height: 2,
             rgb565_bytes: vec![0_u8; 16],
         };
-        prop_assert!(matches!(bad_strip.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_strip.validate(), Err(ThinWireError::Invalid(_))));
     }
 
     #[test]

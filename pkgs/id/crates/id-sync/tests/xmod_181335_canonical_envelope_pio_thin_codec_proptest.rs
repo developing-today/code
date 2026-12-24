@@ -130,7 +130,7 @@ proptest! {
 
         let ann1 = PioAnnouncement::new(&i1, &cap_hash, epoch);
         let ann2 = PioAnnouncement::new(&i2, &cap_hash, epoch);
-        let matched = overlap(&[ann1.clone()], &[ann1, ann2]);
+        let matched = overlap(&[(i1.clone(), cap_hash)], &[ann1, ann2], epoch);
         prop_assert_eq!(matched.len(), 1);
         prop_assert_eq!(matched[0], b1);
 

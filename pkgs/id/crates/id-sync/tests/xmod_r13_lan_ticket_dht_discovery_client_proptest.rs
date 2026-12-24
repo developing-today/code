@@ -107,7 +107,7 @@ proptest! {
 
         // Directory upsert, signer-mismatch protection, stale rejection, and eviction.
         let mut dir = LanGameDirectory::new(8);
-        dir.upsert_ticket(&ticket, now_ms).unwrap();
+        dir.upsert_ticket(ticket.clone(), "Game", 1, 4, now_ms).unwrap();
         prop_assert_eq!(dir.len(), 1);
         prop_assert!(dir.get(&world_id, &instance_id).is_some());
 
@@ -118,7 +118,7 @@ proptest! {
             hijack.issued_at_ms = issued_at_ms + 1;
             let hijack_ticket = Shape2Ticket::sign(hijack, &other_key).unwrap();
             prop_assert!(matches!(
-                dir.upsert_ticket(&hijack_ticket, now_ms),
+                dir.upsert_ticket(hijack_ticket, "Game", 1, 4, now_ms),
                 Err(LanTicketError::SignerMismatch { .. })
             ), "expected SignerMismatch");
         }
@@ -128,7 +128,7 @@ proptest! {
         older.issued_at_ms = issued_at_ms - 1;
         let older_ticket = Shape2Ticket::sign(older, &key).unwrap();
         prop_assert!(matches!(
-            dir.upsert_ticket(&older_ticket, now_ms),
+            dir.upsert_ticket(older_ticket, "Game", 1, 4, now_ms),
             Err(LanTicketError::StaleTicket { .. })
         ), "expected StaleTicket");
 

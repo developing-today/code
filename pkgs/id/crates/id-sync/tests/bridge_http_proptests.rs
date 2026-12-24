@@ -81,6 +81,14 @@ proptest! {
         issued_at_ms in 0_u64..1_000_000_000_u64,
         ttl_ms in 1_u64..=B02_SNAPSHOT_MAX_TTL_MS,
     ) {
+        // Production b02_snapshot_wire sorts by record_id only (stable
+        // sort, bridge_http.rs:437); a real registry keys records by
+        // record_id, so make the generated ids unique by construction.
+        let records: Vec<RevocationRecord> = records
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| RevocationRecord { record_id: format!("{}-{i}", r.record_id), ..r })
+            .collect();
         let expires_at_ms = issued_at_ms.saturating_add(ttl_ms);
         prop_assume!(expires_at_ms > issued_at_ms && expires_at_ms - issued_at_ms <= B02_SNAPSHOT_MAX_TTL_MS);
 
