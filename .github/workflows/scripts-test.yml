@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run zstd-backup/embed-provenance/unowned-pr/pool-candidate guard tests (#14515 #6029 #7297 #6254 lane-IN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_zstd_backup_leg_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_embed_provenance_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_unowned_pr_disposition.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_candidate_flag_gate.py' -v
+          python3 scripts/zstd_backup_leg_policy.py
+          python3 scripts/embed_provenance_audit.py
+          python3 scripts/unowned_pr_disposition.py
+          python3 scripts/pool_candidate_flag_gate.py
       - name: Run cose-typ/k8s-limited-swap/cose-countersign/pkcs12-pbmac1 tests (#27062 #27057 #27002 #26993 lane-IJ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cose_typ_rfc9596.py' -v
