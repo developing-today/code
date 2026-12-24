@@ -3,12 +3,13 @@
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b216` / Track B (`B286`-`B288`)
 - **Primary References**:
-  - R. Barnes, K. Bhargavan, B. Lipp, C. Wood, *Hybrid Public Key Encryption*, IRTF CFRG RFC 9180, Informational, February 2022 (`https://www.rfc-editor.org/info/rfc9180/`).
+  - R. Barnes, K. Bhargavan, B. Lipp, C. Wood, _Hybrid Public Key Encryption_, IRTF CFRG RFC 9180, Informational, February 2022 (`https://www.rfc-editor.org/info/rfc9180/`).
   - IETF HPKE Working Group successor draft (`https://datatracker.ietf.org/doc/html/draft-ietf-hpke-hpke-05`).
 
 ## 1. Modular Construction (KEM + KDF + AEAD)
 
 RFC 9180 defines a standard two-step Hybrid Public Key Encryption construction -- first establishing a shared encryption context, then encrypting or decrypting arbitrary-length plaintexts -- composed from three independent cryptographic primitives:
+
 1. **KEM (Key Encapsulation Mechanism)**: Produces an encapsulated key `enc` and shared keying material (e.g., DHKEM over ECDH / X25519).
 2. **KDF (Key Derivation Function)**: Combines KEM output, mode byte, application `info`, and optional PSK inputs via a common `KeySchedule` (e.g., HKDF-SHA2).
 3. **AEAD (Authenticated Encryption with Associated Data)**: Encrypts and authenticates plaintexts with tag length `Nt = 16` bytes for all RFC 9180 AEADs (e.g., AES-128-GCM, ChaCha20Poly1305).

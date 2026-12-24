@@ -3,8 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 
 use id_core::ip_evidence::{
-    IpEvidence, IpObservation, IpVerdict, MAX_RAW_RETENTION_SECS, Retention, RetentionError,
-    retain,
+    IpEvidence, IpObservation, IpVerdict, MAX_RAW_RETENTION_SECS, Retention, RetentionError, retain,
 };
 use id_core::residency::PrivacyClass;
 

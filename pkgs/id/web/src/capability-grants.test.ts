@@ -121,10 +121,7 @@ describe("renderCapabilityGrants", () => {
 
 describe("deduplication, capability lookup, and history label fallback", () => {
   it("deduplicates repeated capability names while preserving first-seen order", () => {
-    expect(parseMissingCapabilities({ missing_capabilities: ["net", "fs.write", "net"] })).toEqual([
-      "net",
-      "fs.write",
-    ]);
+    expect(parseMissingCapabilities({ missing_capabilities: ["net", "fs.write", "net"] })).toEqual(["net", "fs.write"]);
     expect(parseMissingCapabilities("does not grant: net, fs.write, net")).toEqual(["net", "fs.write"]);
     expect(capabilityRefusalMessage({ missing: ["net", "net"] })).toContain('missing capability "net"');
   });

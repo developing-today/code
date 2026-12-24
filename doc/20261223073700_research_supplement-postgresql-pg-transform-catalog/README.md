@@ -11,13 +11,13 @@ The `pg_transform` system catalog stores **transforms** registered via `CREATE T
 
 ## Catalog Schema (`pg_transform`)
 
-| Column | Type | References | Semantics |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier for the transform entry. |
-| `trftype` | `oid` | `pg_type.oid` | OID of the SQL data type that this transform adapts. |
-| `trflang` | `oid` | `pg_language.oid` | OID of the procedural language that this transform targets. |
-| `trffromsql` | `regproc` | `pg_proc.oid` | Function invoked to convert the SQL data type into the procedural language representation on input (e.g., function parameters). `0` indicates default conversion behavior. |
-| `trftosql` | `regproc` | `pg_proc.oid` | Function invoked to convert a procedural language value back into the SQL data type on output (e.g., function return values). `0` indicates default conversion behavior. |
+| Column       | Type      | References        | Semantics                                                                                                                                                                  |
+| ------------ | --------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`        | `oid`     | --                | Row identifier for the transform entry.                                                                                                                                    |
+| `trftype`    | `oid`     | `pg_type.oid`     | OID of the SQL data type that this transform adapts.                                                                                                                       |
+| `trflang`    | `oid`     | `pg_language.oid` | OID of the procedural language that this transform targets.                                                                                                                |
+| `trffromsql` | `regproc` | `pg_proc.oid`     | Function invoked to convert the SQL data type into the procedural language representation on input (e.g., function parameters). `0` indicates default conversion behavior. |
+| `trftosql`   | `regproc` | `pg_proc.oid`     | Function invoked to convert a procedural language value back into the SQL data type on output (e.g., function return values). `0` indicates default conversion behavior.   |
 
 ## Behavioral Rules and Operational Notes
 

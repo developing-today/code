@@ -12,15 +12,16 @@ Whenever `to_tsvector(regconfig, text)` or `to_tsquery(regconfig, text)` execute
 
 ## 2. Schema and Column Semantics
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier (`regconfig` OID) |
-| `cfgname` | `name` | -- | Configuration name (unique per `cfgnamespace`) |
-| `cfgnamespace` | `oid` | `pg_namespace.oid` | Schema containing the configuration |
-| `cfgowner` | `oid` | `pg_authid.oid` | Owning role permitted to `ALTER`/`DROP` |
-| `cfgparser` | `oid` | `pg_ts_parser.oid` | Parser OID used to tokenize raw text |
+| Column         | Type   | References         | Description                                    |
+| -------------- | ------ | ------------------ | ---------------------------------------------- |
+| `oid`          | `oid`  | --                 | Row identifier (`regconfig` OID)               |
+| `cfgname`      | `name` | --                 | Configuration name (unique per `cfgnamespace`) |
+| `cfgnamespace` | `oid`  | `pg_namespace.oid` | Schema containing the configuration            |
+| `cfgowner`     | `oid`  | `pg_authid.oid`    | Owning role permitted to `ALTER`/`DROP`        |
+| `cfgparser`    | `oid`  | `pg_ts_parser.oid` | Parser OID used to tokenize raw text           |
 
 Unique index invariants:
+
 - `pg_ts_config_oid_index` on `(oid)`
 - `pg_ts_config_cfgname_index` on `(cfgname, cfgnamespace)`
 

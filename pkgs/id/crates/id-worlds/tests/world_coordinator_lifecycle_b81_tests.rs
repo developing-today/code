@@ -14,7 +14,10 @@ fn coordinator_completes_full_handoff_lifecycle() {
     coord
         .start_handoff("hf-1", "ent-1", "us-west", "mod-hash", "schema-v1", 1000)
         .unwrap();
-    assert_eq!(coord.active_handoff("ent-1").unwrap().stage, HandoffStage::Started);
+    assert_eq!(
+        coord.active_handoff("ent-1").unwrap().stage,
+        HandoffStage::Started
+    );
 
     let exp = ExportReceipt {
         handoff_id: "hf-1".to_owned(),
@@ -27,8 +30,14 @@ fn coordinator_completes_full_handoff_lifecycle() {
         payload_schema: "schema-v1".to_owned(),
         payload_digest: "digest-abc".to_owned(),
     };
-    assert_eq!(coord.observe_export(&exp, 1100).unwrap(), ObserveOutcome::Appended);
-    assert_eq!(coord.observe_export(&exp, 1101).unwrap(), ObserveOutcome::AlreadyRecorded);
+    assert_eq!(
+        coord.observe_export(&exp, 1100).unwrap(),
+        ObserveOutcome::Appended
+    );
+    assert_eq!(
+        coord.observe_export(&exp, 1101).unwrap(),
+        ObserveOutcome::AlreadyRecorded
+    );
 
     let imp = ImportReceipt {
         handoff_id: "hf-1".to_owned(),
@@ -42,7 +51,10 @@ fn coordinator_completes_full_handoff_lifecycle() {
         payload_schema: "schema-v1".to_owned(),
         payload_digest: "digest-abc".to_owned(),
     };
-    assert_eq!(coord.observe_import(&imp, 1200).unwrap(), ObserveOutcome::Appended);
+    assert_eq!(
+        coord.observe_import(&imp, 1200).unwrap(),
+        ObserveOutcome::Appended
+    );
     let completion = coord.complete("hf-1").unwrap();
     assert_eq!(completion.new_owner_epoch, 2);
     assert_eq!(coord.owner_of("ent-1").unwrap().region, "us-west");

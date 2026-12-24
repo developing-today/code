@@ -14,7 +14,10 @@ fn signs_verifies_and_persists_operator_collection_and_overlay() {
     let op = SigningKey::from_bytes(&[25_u8; 32]);
     let author_hex = encode_hex(&op.verifying_key().to_bytes());
     assert!(check_author_key(&author_hex).is_ok());
-    assert!(matches!(check_author_key("bad-key"), Err(OperatorError::AuthorKey)));
+    assert!(matches!(
+        check_author_key("bad-key"),
+        Err(OperatorError::AuthorKey)
+    ));
 
     let item = ProgramIdentity {
         author: author_hex.clone(),

@@ -18,16 +18,16 @@ Most basic test cases use a **single-bottleneck dumbbell topology**:
 
 ## 3. Core Test Case Matrix (RFC 8867 Section 5)
 
-| Test Case | Scenario | Primary Stress Signal |
-| --- | --- | --- |
-| `5.1` Variable Available Capacity (Single Flow) | Stepwise capacity drops and recoveries (e.g., `1 -> 2.5 -> 0.6 -> 1 Mbps`) | Ramp-up responsiveness without overshoot or sustained queueing delay |
-| `5.2` Variable Available Capacity (Multiple Flows) | Two concurrent RMCAT flows sharing a shifting bottleneck | Intra-protocol fairness and convergence speed |
-| `5.3` Congested Feedback Link | Bottleneck congestion on *both* forward media path and reverse RTCP feedback path | Resilience to delayed or dropped RTCP feedback packets |
-| `5.4` Competing Media Flows (Same CC) | Staggered start/stop of 3 RMCAT flows | Fair bandwidth share convergence when flows enter/leave |
-| `5.5` Round-Trip Time Fairness | Competing RMCAT flows with distinct RTTs (`10 ms` vs. `100 ms` vs. `300 ms`) | Preventing short-RTT flows from starving long-RTT peers |
-| `5.6` Media Flow Competing with Long TCP | RMCAT flow sharing bottleneck with a long-lived greedy TCP (NewReno/CUBIC) flow | Avoiding starvation under loss-based TCP buffer-filling |
-| `5.7` Media Flow Competing with Short TCP Flows | Periodic bursts of short HTTP/web TCP transfers | Absorbing transient queue spikes without bitrate collapse |
-| `5.8` Media Pause and Resume | One of two competing flows pauses transmission then resumes | Releasing unused capacity quickly and reclaiming fair share cleanly |
+| Test Case                                          | Scenario                                                                          | Primary Stress Signal                                                |
+| -------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `5.1` Variable Available Capacity (Single Flow)    | Stepwise capacity drops and recoveries (e.g., `1 -> 2.5 -> 0.6 -> 1 Mbps`)        | Ramp-up responsiveness without overshoot or sustained queueing delay |
+| `5.2` Variable Available Capacity (Multiple Flows) | Two concurrent RMCAT flows sharing a shifting bottleneck                          | Intra-protocol fairness and convergence speed                        |
+| `5.3` Congested Feedback Link                      | Bottleneck congestion on _both_ forward media path and reverse RTCP feedback path | Resilience to delayed or dropped RTCP feedback packets               |
+| `5.4` Competing Media Flows (Same CC)              | Staggered start/stop of 3 RMCAT flows                                             | Fair bandwidth share convergence when flows enter/leave              |
+| `5.5` Round-Trip Time Fairness                     | Competing RMCAT flows with distinct RTTs (`10 ms` vs. `100 ms` vs. `300 ms`)      | Preventing short-RTT flows from starving long-RTT peers              |
+| `5.6` Media Flow Competing with Long TCP           | RMCAT flow sharing bottleneck with a long-lived greedy TCP (NewReno/CUBIC) flow   | Avoiding starvation under loss-based TCP buffer-filling              |
+| `5.7` Media Flow Competing with Short TCP Flows    | Periodic bursts of short HTTP/web TCP transfers                                   | Absorbing transient queue spikes without bitrate collapse            |
+| `5.8` Media Pause and Resume                       | One of two competing flows pauses transmission then resumes                       | Releasing unused capacity quickly and reclaiming fair share cleanly  |
 
 ## 4. Relevance to `developing-today/code`
 

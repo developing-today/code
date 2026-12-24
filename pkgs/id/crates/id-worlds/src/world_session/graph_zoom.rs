@@ -8,10 +8,14 @@ pub const MIN_GRAPH_SCALE: f64 = 0.5;
 /// Largest graph zoom scale.
 pub const MAX_GRAPH_SCALE: f64 = 4.0;
 
+/// Local 2D pan/zoom transform applied to the graph viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportTransform {
+    /// Horizontal viewport translation in screen coordinates.
     pub offset_x: f64,
+    /// Vertical viewport translation in screen coordinates.
     pub offset_y: f64,
+    /// Uniform viewport scale, clamped to `[MIN_GRAPH_SCALE, MAX_GRAPH_SCALE]`.
     pub scale: f64,
 }
 
@@ -25,31 +29,64 @@ impl Default for ViewportTransform {
     }
 }
 
+/// Active multi-touch gesture phase tracked by [`GraphZoomModel`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ZoomGesture {
+    /// No active contacts.
     #[default]
     Idle,
+    /// One active contact; waiting for a second contact or lift.
     Single {
+        /// Identifier of the single active pointer.
         pointer_id: u64,
     },
+    /// Two active contacts driving a focal-point-preserving pinch transform.
     Pinch {
+        /// Lower pointer identifier participating in the pinch.
         first_pointer_id: u64,
+        /// Higher pointer identifier participating in the pinch.
         second_pointer_id: u64,
     },
+    /// Gesture cancelled (duplicate or 3+ contacts) until all contacts lift.
     Cancelled,
 }
 
+/// Observable gesture phase and viewport transform returned after each input.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZoomSnapshot {
+    /// Current gesture phase.
     pub gesture: ZoomGesture,
+    /// Current viewport transform.
     pub transform: ViewportTransform,
 }
 
+/// Pointer lifecycle event fed into [`GraphZoomModel::handle`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ZoomInput {
-    Down { pointer_id: u64, x: f64, y: f64 },
-    Move { pointer_id: u64, x: f64, y: f64 },
-    Up { pointer_id: u64 },
+    /// A pointer contact touched down at `(x, y)`.
+    Down {
+        /// Platform pointer identifier.
+        pointer_id: u64,
+        /// Horizontal screen coordinate.
+        x: f64,
+        /// Vertical screen coordinate.
+        y: f64,
+    },
+    /// An active pointer contact moved to `(x, y)`.
+    Move {
+        /// Platform pointer identifier.
+        pointer_id: u64,
+        /// Horizontal screen coordinate.
+        x: f64,
+        /// Vertical screen coordinate.
+        y: f64,
+    },
+    /// A pointer contact lifted.
+    Up {
+        /// Platform pointer identifier.
+        pointer_id: u64,
+    },
+    /// Explicit gesture cancellation clearing all tracked contacts.
     Cancel,
 }
 
@@ -62,8 +99,8 @@ struct Point {
 impl Point {
     fn midpoint(self, other: Self) -> Self {
         Self {
-            x: (self.x + other.x) / 2.0,
-            y: (self.y + other.y) / 2.0,
+            x: self.x / 2.0 + other.x / 2.0,
+            y: self.y / 2.0 + other.y / 2.0,
         }
     }
 
@@ -81,6 +118,7 @@ struct PinchBaseline {
     transform: ViewportTransform,
 }
 
+/// Stateful local pinch-to-zoom model for the graph viewport.
 #[derive(Clone, Debug, Default)]
 pub struct GraphZoomModel {
     transform: ViewportTransform,
@@ -91,6 +129,7 @@ pub struct GraphZoomModel {
 }
 
 impl GraphZoomModel {
+    /// Apply one pointer lifecycle input and return the updated snapshot.
     pub fn handle(&mut self, input: ZoomInput) -> ZoomSnapshot {
         match input {
             ZoomInput::Down { pointer_id, x, y } => {
@@ -202,6 +241,9 @@ impl GraphZoomModel {
         };
         let centroid = first.midpoint(second);
         let distance = first.distance(second);
+        if !centroid.x.is_finite() || !centroid.y.is_finite() || !distance.is_finite() {
+            return;
+        }
         let Some(baseline) = self.baseline else {
             if distance > 0.0 {
                 self.baseline = Some(PinchBaseline {
@@ -216,18 +258,27 @@ impl GraphZoomModel {
         };
         if baseline.first_pointer_id != first_pointer_id
             || baseline.second_pointer_id != second_pointer_id
+            || !baseline.distance.is_finite()
             || baseline.distance <= 0.0
         {
             return;
         }
-        let requested_scale = baseline.transform.scale * distance / baseline.distance;
+        let requested_scale = baseline.transform.scale * (distance / baseline.distance);
+        if !requested_scale.is_finite() {
+            return;
+        }
         let scale = requested_scale.clamp(MIN_GRAPH_SCALE, MAX_GRAPH_SCALE);
         let scale_ratio = scale / baseline.transform.scale;
+        let offset_x =
+            centroid.x - scale_ratio * (baseline.centroid.x - baseline.transform.offset_x);
+        let offset_y =
+            centroid.y - scale_ratio * (baseline.centroid.y - baseline.transform.offset_y);
+        if !offset_x.is_finite() || !offset_y.is_finite() || !scale.is_finite() {
+            return;
+        }
         self.transform = ViewportTransform {
-            offset_x: centroid.x
-                - scale_ratio * (baseline.centroid.x - baseline.transform.offset_x),
-            offset_y: centroid.y
-                - scale_ratio * (baseline.centroid.y - baseline.transform.offset_y),
+            offset_x,
+            offset_y,
             scale,
         };
     }
@@ -362,6 +413,110 @@ mod tests {
             prop_assert!((MIN_GRAPH_SCALE..=MAX_GRAPH_SCALE).contains(&snapshot.transform.scale));
             prop_assert!(snapshot.transform.offset_x.is_finite());
             prop_assert!(snapshot.transform.offset_y.is_finite());
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn extreme_finite() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            Just(f64::MAX),
+            Just(f64::MIN),
+            Just(f64::MAX / 2.0),
+            Just(f64::MIN / 2.0),
+            Just(0.0),
+            Just(-0.0),
+            -1e150f64..1e150f64,
+        ]
+    }
+
+    fn non_finite() -> impl Strategy<Value = f64> {
+        prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(f64::NEG_INFINITY),]
+    }
+
+    proptest! {
+        #[test]
+        fn extreme_finite_coordinates_never_produce_nan_or_infinite_transform(
+            x1 in extreme_finite(),
+            y1 in extreme_finite(),
+            x2 in extreme_finite(),
+            y2 in extreme_finite(),
+            mx in extreme_finite(),
+            my in extreme_finite(),
+        ) {
+            let mut model = GraphZoomModel::default();
+            let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: x1, y: y1 });
+            let _ = model.handle(ZoomInput::Down { pointer_id: 2, x: x2, y: y2 });
+            let snap = model.handle(ZoomInput::Move { pointer_id: 2, x: mx, y: my });
+            prop_assert!(snap.transform.scale.is_finite());
+            prop_assert!((MIN_GRAPH_SCALE..=MAX_GRAPH_SCALE).contains(&snap.transform.scale));
+            prop_assert!(snap.transform.offset_x.is_finite());
+            prop_assert!(snap.transform.offset_y.is_finite());
+        }
+
+        #[test]
+        fn non_finite_inputs_never_mutate_gesture_or_transform(
+            x1 in -1_000.0f64..1_000.0,
+            y1 in -1_000.0f64..1_000.0,
+            x2 in -1_000.0f64..1_000.0,
+            y2 in -1_000.0f64..1_000.0,
+            bad in non_finite(),
+            bad_on_x in any::<bool>(),
+            is_move in any::<bool>(),
+        ) {
+            let mut model = GraphZoomModel::default();
+            let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: x1, y: y1 });
+            let before = model.handle(ZoomInput::Down { pointer_id: 2, x: x2, y: y2 });
+            let (bx, by) = if bad_on_x { (bad, 10.0) } else { (10.0, bad) };
+            let input = if is_move {
+                ZoomInput::Move { pointer_id: 2, x: bx, y: by }
+            } else {
+                ZoomInput::Down { pointer_id: 3, x: bx, y: by }
+            };
+            let after = model.handle(input);
+            prop_assert_eq!(after, before);
+        }
+
+        #[test]
+        fn cancel_always_resets_to_idle_and_preserves_transform(
+            x1 in -500.0f64..500.0,
+            y1 in -500.0f64..500.0,
+            x2 in -500.0f64..500.0,
+            y2 in -500.0f64..500.0,
+            mx in -500.0f64..500.0,
+            my in -500.0f64..500.0,
+        ) {
+            let mut model = GraphZoomModel::default();
+            let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: x1, y: y1 });
+            let _ = model.handle(ZoomInput::Down { pointer_id: 2, x: x2, y: y2 });
+            let before_cancel = model.handle(ZoomInput::Move { pointer_id: 2, x: mx, y: my });
+            let after_cancel = model.handle(ZoomInput::Cancel);
+            prop_assert_eq!(after_cancel.gesture, ZoomGesture::Idle);
+            prop_assert_eq!(after_cancel.transform, before_cancel.transform);
+            let resumed = model.handle(ZoomInput::Down { pointer_id: 7, x: 0.0, y: 0.0 });
+            prop_assert_eq!(resumed.gesture, ZoomGesture::Single { pointer_id: 7 });
+        }
+
+        #[test]
+        fn third_contact_cancels_until_all_contacts_lift(
+            p1 in 0_u64..100,
+            p2 in 100_u64..200,
+            p3 in 200_u64..300,
+        ) {
+            let mut model = GraphZoomModel::default();
+            let _ = model.handle(ZoomInput::Down { pointer_id: p1, x: 0.0, y: 0.0 });
+            let _ = model.handle(ZoomInput::Down { pointer_id: p2, x: 10.0, y: 0.0 });
+            let cancelled = model.handle(ZoomInput::Down { pointer_id: p3, x: 20.0, y: 0.0 });
+            prop_assert_eq!(cancelled.gesture, ZoomGesture::Cancelled);
+            prop_assert_eq!(model.handle(ZoomInput::Up { pointer_id: p1 }).gesture, ZoomGesture::Cancelled);
+            prop_assert_eq!(model.handle(ZoomInput::Up { pointer_id: p2 }).gesture, ZoomGesture::Cancelled);
+            prop_assert_eq!(model.handle(ZoomInput::Up { pointer_id: p3 }).gesture, ZoomGesture::Idle);
         }
     }
 }

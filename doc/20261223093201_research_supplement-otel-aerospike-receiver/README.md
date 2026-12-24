@@ -12,15 +12,15 @@ Unlike HTTP-based scrapers, `aerospikereceiver` opens an Aerospike Go client con
 
 ## 2. Configuration Surface
 
-| Field | Default | Semantics |
-| --- | --- | --- |
-| `endpoint` | `localhost:3000` | Seed Aerospike node `<host>:<port>` |
-| `username` / `password` | unset | Aerospike Enterprise ACL credentials (injected via env vars, never hardcoded) |
-| `collect_cluster_metrics` | `false` | When `false`, scrapes only the target `endpoint`; when `true`, discovers and scrapes all peer nodes in the Aerospike cluster |
-| `collection_interval` | `1m` | Scrape cadence |
-| `timeout` | `20s` | Info-command / connection timeout |
-| `tls` | optional `configtls` | TLS CA, client cert/key for mTLS, and `server_name_override` (`tlsname` matching Aerospike's cluster TLS name) |
-| `metrics` | `metadata.yaml` defaults | Per-metric `enabled: true|false` overrides |
+| Field                     | Default                  | Semantics                                                                                                                    |
+| ------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`                | `localhost:3000`         | Seed Aerospike node `<host>:<port>`                                                                                          |
+| `username` / `password`   | unset                    | Aerospike Enterprise ACL credentials (injected via env vars, never hardcoded)                                                |
+| `collect_cluster_metrics` | `false`                  | When `false`, scrapes only the target `endpoint`; when `true`, discovers and scrapes all peer nodes in the Aerospike cluster |
+| `collection_interval`     | `1m`                     | Scrape cadence                                                                                                               |
+| `timeout`                 | `20s`                    | Info-command / connection timeout                                                                                            |
+| `tls`                     | optional `configtls`     | TLS CA, client cert/key for mTLS, and `server_name_override` (`tlsname` matching Aerospike's cluster TLS name)               |
+| `metrics`                 | `metadata.yaml` defaults | Per-metric `enabled: true                                                                                                    | false` overrides |
 
 ## 3. Metric Taxonomy
 

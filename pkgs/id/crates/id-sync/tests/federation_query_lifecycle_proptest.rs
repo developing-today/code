@@ -30,7 +30,10 @@ fn b_slice_registry_is_sorted_unique_and_well_formed() {
     assert_eq!(B_SLICE_REGISTRY.len(), 26);
     let mut seen = BTreeSet::new();
     for entry in B_SLICE_REGISTRY {
-        assert!(seen.insert(*entry), "duplicate slice registry entry: {entry}");
+        assert!(
+            seen.insert(*entry),
+            "duplicate slice registry entry: {entry}"
+        );
         let bytes = entry.as_bytes();
         assert!(bytes.len() > 4, "slice name too short: {entry}");
         assert_eq!(bytes[0], b'b');

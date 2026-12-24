@@ -20,10 +20,16 @@ fn storage_constants_and_defaults_match_contract() {
     assert_eq!(resolved, ResolvedStorage::default());
     assert_eq!(resolved.local_store.adapter, "redb");
     assert_eq!(resolved.local_store.durability, "fsync");
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
     assert_eq!(resolved.event_log.adapter, "redb");
     assert_eq!(resolved.event_log.durability, "fsync");
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
     assert!(resolved.object_store.is_none());
 }
 
@@ -43,8 +49,14 @@ fn explicit_nulls_and_default_storage_preserve_resolved_digest() {
     );
 
     let res_a = ConfigDocument::parse(absent).unwrap().resolve().unwrap();
-    let res_b = ConfigDocument::parse(&with_nulls).unwrap().resolve().unwrap();
+    let res_b = ConfigDocument::parse(&with_nulls)
+        .unwrap()
+        .resolve()
+        .unwrap();
     assert_eq!(res_a, res_b);
-    assert_eq!(resolved_digest(&res_a).unwrap(), resolved_digest(&res_b).unwrap());
+    assert_eq!(
+        resolved_digest(&res_a).unwrap(),
+        resolved_digest(&res_b).unwrap()
+    );
     assert!(!res_a.canonical_json().unwrap().contains("\"storage\""));
 }

@@ -50,7 +50,8 @@ unchanged.
 
 `app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
 for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
-and `roc-stdio` with `default_surface = "text"`, `line_mode = true`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
 `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"won":...}`

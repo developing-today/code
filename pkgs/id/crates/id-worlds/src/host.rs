@@ -995,6 +995,18 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     let mut census = Census::default();
     let snapshot_root = file.snapshot_root(root);
     for (name, record) in &file.worlds {
+        // A recorded name that is not a plain directory name must
+        // never reach a path join (#25201): census it as missing
+        // with zero bytes instead of reading outside `root`.
+        if validate_name(name).is_err() {
+            census.add(WorldCensus {
+                name: name.clone(),
+                state: record.state,
+                missing: true,
+                ..WorldCensus::default()
+            });
+            continue;
+        }
         let dir = root.join(name);
         let snapshots = usage(&snapshot_root, name);
         let mut row = WorldCensus {
@@ -1088,8 +1100,11 @@ pub fn archive_proposals(
 
 /// The bytes `root/name` holds on disk, counted as the census counts
 /// them (journal, modules and every other file), or `None` when the
-/// directory cannot be read.
+/// directory cannot be read. A `name` that is not a plain directory
+/// name (absolute, or carrying `..`/separators) is refused before
+/// the join (#25201), so it can never read outside `root`.
 pub fn world_disk_bytes(root: &Path, name: &str) -> Option<u64> {
+    validate_name(name).ok()?;
     let inv = inventory(&root.join(name), WalkLimits::default()).ok()?;
     Some(
         inv.journal
@@ -3010,6 +3025,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(host.state("w"), Some(LifecycleState::Archived));
+    }
+
+    #[test]
+    fn disk_bytes_refuses_names_that_escape_the_root() {
+        // Oracle (#25201): an absolute or `..` name must never reach
+        // the path join, so it reads as unreadable; a benign plain
+        // name still counts.
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 10]).unwrap();
+        assert!(world_disk_bytes(root.path(), "w").is_some());
+        assert_eq!(world_disk_bytes(root.path(), ".."), None);
+        assert_eq!(world_disk_bytes(root.path(), "../w"), None);
+        assert_eq!(world_disk_bytes(root.path(), "/etc"), None);
+        assert_eq!(world_disk_bytes(root.path(), "w/../w"), None);
     }
 
     #[test]

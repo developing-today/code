@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_sync::protocol::{
-    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN,
-    MatchKind, MetaResponse, WireTag, decode_meta_exact, match_kind,
+    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN, MatchKind,
+    MetaResponse, WireTag, decode_meta_exact, match_kind,
 };
 
 #[test]

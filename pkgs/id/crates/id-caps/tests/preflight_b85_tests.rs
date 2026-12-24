@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 
 #[test]
 fn matching_declared_scanned_and_offered_sides_pass_preflight() {
@@ -38,11 +36,21 @@ fn uncertified_scan_and_missing_offer_produce_blocking_disagreements() {
     let offered = OfferedSide::default();
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report.blocking().any(|d| d.kind == DisagreementKind::ScanUncertified));
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared));
-    assert!(report.blocking().any(|d| d.kind == DisagreementKind::NotOffered));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScanUncertified)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::NotOffered)
+    );
 }
 
 #[test]

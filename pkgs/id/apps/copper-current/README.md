@@ -17,12 +17,12 @@ rail. The authored solution switches before moving and reaches the bonus fork.
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` and `game/Game.roc`:
+Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
-- **Route:** `/copper-current`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Route:** `/copper-current` (`[interfaces.web]`, `mode = "adapter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "screen"`, `line_mode = true`
 - **Web WASM bundle:** `web/copper-current-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
 - **Accessibility:** `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"`
-- **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+- **Build & test:** `roc test game/main.roc` (16 inline `expect` checks in `game/Game.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`

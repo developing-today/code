@@ -13,15 +13,15 @@ The `oracledbreceiver` component in `opentelemetry-collector-contrib` periodical
 
 `oracledbreceiver` supports two mutually prioritized connection configuration styles (if both are supplied, the primary option takes precedence):
 
-| Parameter | Default / Format | Role |
-| --- | --- | --- |
-| `endpoint` | `host:port` (required in primary config) | Oracle Database server listener address. |
-| `service` | string (required) | Target Oracle Database service name. |
-| `username` / `password` | credentials (required) | Monitoring user credentials (special characters allowed; Kerberos auth also supported via `KerberosConfig`). |
-| `datasource` | `oracle://user:pass@host:port/SERVICE` | Secondary DSN connection string form. |
-| `collection_interval` | `10s` | Scraping cadence for emitted metrics. |
-| `initial_delay` | `1s` | Startup delay before the first scrape cycle. |
-| `timeout` | `0` (disabled) | Per-request timeout for Oracle DB queries. |
+| Parameter               | Default / Format                         | Role                                                                                                         |
+| ----------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `endpoint`              | `host:port` (required in primary config) | Oracle Database server listener address.                                                                     |
+| `service`               | string (required)                        | Target Oracle Database service name.                                                                         |
+| `username` / `password` | credentials (required)                   | Monitoring user credentials (special characters allowed; Kerberos auth also supported via `KerberosConfig`). |
+| `datasource`            | `oracle://user:pass@host:port/SERVICE`   | Secondary DSN connection string form.                                                                        |
+| `collection_interval`   | `10s`                                    | Scraping cadence for emitted metrics.                                                                        |
+| `initial_delay`         | `1s`                                     | Startup delay before the first scrape cycle.                                                                 |
+| `timeout`               | `0` (disabled)                           | Per-request timeout for Oracle DB queries.                                                                   |
 
 Selective metric toggling is supported under `metrics:` (for example, enabling `oracledb.query.physical_read_requests` or disabling `oracledb.query.cpu_time`).
 
@@ -44,6 +44,7 @@ Beyond periodic metrics, `oracledbreceiver` supports structured database events:
 - `db.server.top_procedure`
 
 **SQL Comment Extraction** is opt-in and disabled by default:
+
 1. When `allowed_comment_keys` is empty or unset, no SQL comments are extracted.
 2. Only keys explicitly listed in `allowed_comment_keys` are emitted; all other keys are ignored.
 3. Only **leading** block comments are parsed; comments appearing later in the SQL text are ignored.

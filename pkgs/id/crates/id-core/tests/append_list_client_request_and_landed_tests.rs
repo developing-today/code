@@ -45,12 +45,12 @@ fn client_submits_and_reads_own_state_against_in_process_server() {
         owner_client.state(&mut srv, "c/list", b"hello"),
         Ok(Some(SubmissionState::Appended(0)))
     );
-    assert_eq!(
-        guest_client.state(&mut srv, "c/list", b"other"),
-        Ok(None)
-    );
+    assert_eq!(guest_client.state(&mut srv, "c/list", b"other"), Ok(None));
 
-    assert_eq!(Landed::from(SubmitOutcome::AlreadyAppended(3)), Landed::Appended(3));
+    assert_eq!(
+        Landed::from(SubmitOutcome::AlreadyAppended(3)),
+        Landed::Appended(3)
+    );
     assert_eq!(
         Landed::from(SubmitOutcome::AlreadyPending(SubmissionId(7))),
         Landed::Pending(SubmissionId(7))

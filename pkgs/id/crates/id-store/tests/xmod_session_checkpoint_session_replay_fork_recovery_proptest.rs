@@ -27,7 +27,11 @@ fn make_header(purpose: String, started_ms: u64, participant_seeds: &[u8]) -> Se
     SessionHeader {
         session_id: Hash::digest(b"session-id"),
         purpose,
-        participants: participant_seeds.iter().copied().map(verifying_key).collect(),
+        participants: participant_seeds
+            .iter()
+            .copied()
+            .map(verifying_key)
+            .collect(),
         started_ms,
         nonce: Hash::digest(b"session-nonce"),
         mac_key_commitment: Hash::digest(b"mac-commit"),

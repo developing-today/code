@@ -8,39 +8,39 @@ simultaneous multi-attempt ghost replay traces and failure markers.
 
 ## Controls
 
-| Command | Action |
-| --- | --- |
-| `w`, `up`, `n`, `north` | Move North (`w` always maps to North) |
-| `s`, `down`, `south` | Move South |
-| `a`, `left`, `west` | Move West |
-| `d`, `right`, `e`, `east` | Move East |
-| `.`, `wait` | Wait one turn (ghost still moves) |
-| `stage <1-5>` | Switch directly to stage 1–5 (records `"switch"` failure on open attempt) |
-| `retry` | Restart the current stage with 3 lives (records `"retry"` failure; keeps best score & replay trace) |
-| `next` | Advance to the next stage after `stage_clear` |
-| `reset` | Reset to Stage 1 with 3 lives and 0 turns (keeps best score & replay trace) |
-| `trace` | Toggle simultaneous replay overlay view (`id-replay-overlay`) |
-| `graph` | Toggle `id.chomper-maze/v1:...` graph triple view |
-| `help` | Toggle controls and scoring summary |
-| `legend` | Toggle ASCII tile legend |
-| `play`, `back` | Return to board view from any panel |
-| `records` (`roc-stdio`) | Show JSON export view until the next non-`records` command |
+| Command                   | Action                                                                                              |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `w`, `up`, `n`, `north`   | Move North (`w` always maps to North)                                                               |
+| `s`, `down`, `south`      | Move South                                                                                          |
+| `a`, `left`, `west`       | Move West                                                                                           |
+| `d`, `right`, `e`, `east` | Move East                                                                                           |
+| `.`, `wait`               | Wait one turn (ghost still moves)                                                                   |
+| `stage <1-5>`             | Switch directly to stage 1–5 (records `"switch"` failure on open attempt)                           |
+| `retry`                   | Restart the current stage with 3 lives (records `"retry"` failure; keeps best score & replay trace) |
+| `next`                    | Advance to the next stage after `stage_clear`                                                       |
+| `reset`                   | Reset to Stage 1 with 3 lives and 0 turns (keeps best score & replay trace)                         |
+| `trace`                   | Toggle simultaneous replay overlay view (`id-replay-overlay`)                                       |
+| `graph`                   | Toggle `id.chomper-maze/v1:...` graph triple view                                                   |
+| `help`                    | Toggle controls and scoring summary                                                                 |
+| `legend`                  | Toggle ASCII tile legend                                                                            |
+| `play`, `back`            | Return to board view from any panel                                                                 |
+| `records` (`roc-stdio`)   | Show JSON export view until the next non-`records` command                                          |
 
 Commands are case-insensitive and whitespace-trimmed. Blocked wall moves and
 unknown commands leave the game state untouched and take no turn.
 
 ## Maze Legend
 
-| Glyph | Meaning |
-| --- | --- |
-| `#` | Wall (closed outer border) |
-| `@` | Player (Chomper) |
-| `G` | Ghost (chasing — unpowered contact costs 1 life) |
-| `g` | Ghost (frightened — catch for +200 and respawn) |
-| `X` | Collision / replay failure marker |
-| `.` | Pellet (+10) |
-| `O` | Power pellet (+50; 4 power turns including pickup; stored as `o` in raw maps) |
-| ` ` | Open floor |
+| Glyph | Meaning                                                                       |
+| ----- | ----------------------------------------------------------------------------- |
+| `#`   | Wall (closed outer border)                                                    |
+| `@`   | Player (Chomper)                                                              |
+| `G`   | Ghost (chasing — unpowered contact costs 1 life)                              |
+| `g`   | Ghost (frightened — catch for +200 and respawn)                               |
+| `X`   | Collision / replay failure marker                                             |
+| `.`   | Pellet (+10)                                                                  |
+| `O`   | Power pellet (+50; 4 power turns including pickup; stored as `o` in raw maps) |
+| ` `   | Open floor                                                                    |
 
 ## Scoring
 

@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    is_known, parse_wants, validate_kv_key, validate_schedule_id, CapLedger, Decision,
-    LocationConsent, Subscription,
+    CapLedger, Decision, LocationConsent, Subscription, is_known, parse_wants, validate_kv_key,
+    validate_schedule_id,
 };
 
 #[test]
 fn subscription_parsing_and_known_catalog_lookup_work() {
     assert_eq!(Subscription::parse("players"), Subscription::Players);
-    assert_eq!(Subscription::parse("time.tick:1000"), Subscription::Tick(1000));
+    assert_eq!(
+        Subscription::parse("time.tick:1000"),
+        Subscription::Tick(1000)
+    );
     assert!(is_known("time.now"));
     assert!(!is_known("definitely.not.a.cap"));
 }

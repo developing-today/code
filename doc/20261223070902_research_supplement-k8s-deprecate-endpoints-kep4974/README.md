@@ -21,12 +21,12 @@ The legacy `v1.Endpoints` API stores all backend endpoints for a Kubernetes `Ser
 
 ## Upgrade, Downgrade, and Resource Impact
 
-| Operational Aspect | Behavior Under KEP-4974 |
-| --- | --- |
-| Automatic behavior change on upgrade | None -- `v1.Endpoints` is marked deprecated, but disabling controllers is an explicit administrator action. |
-| Controller opt-out mechanism | `kube-controller-manager --controllers=-endpoints,-endpointslice-mirroring` (per operator choice). |
-| Control-plane resource impact | Disabling the controllers reduces `kube-controller-manager`, `kube-apiserver`, and `etcd` CPU usage and significantly reduces etcd database size. |
-| Rollback / downgrade safety | Re-enabling the controllers restores mirroring; `endpoints.kubernetes.io/managed-by` labels distinguish controller-managed objects from custom/manual `Endpoints`. |
+| Operational Aspect                   | Behavior Under KEP-4974                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Automatic behavior change on upgrade | None -- `v1.Endpoints` is marked deprecated, but disabling controllers is an explicit administrator action.                                                        |
+| Controller opt-out mechanism         | `kube-controller-manager --controllers=-endpoints,-endpointslice-mirroring` (per operator choice).                                                                 |
+| Control-plane resource impact        | Disabling the controllers reduces `kube-controller-manager`, `kube-apiserver`, and `etcd` CPU usage and significantly reduces etcd database size.                  |
+| Rollback / downgrade safety          | Re-enabling the controllers restores mirroring; `endpoints.kubernetes.io/managed-by` labels distinguish controller-managed objects from custom/manual `Endpoints`. |
 
 ## Operational Takeaways
 

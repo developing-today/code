@@ -28,3 +28,7 @@ Building on the `+xml` convention introduced in RFC 3023 and the registry framew
 Refs #21513
 Refs #18437
 Refs #20785
+
+## Follow-up
+
+- [SPEC.md](SPEC.md) -- structured-suffix dispatch spec (#27240).
