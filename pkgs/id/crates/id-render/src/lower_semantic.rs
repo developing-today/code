@@ -498,7 +498,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     attrs.get("alt").map(String::as_str).unwrap_or("")
                 };
                 if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
-                    let hidden = if decorative { " aria-hidden=\"true\"" } else { "" };
+                    let hidden = if decorative {
+                        " aria-hidden=\"true\""
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         out,
                         "<img src=\"{}\" alt=\"{}\"{hidden}>",
@@ -1659,12 +1663,18 @@ mod tests {
             actions: vec![],
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
-        assert!(html.contains("<img src=\"https://example.com/a.png\" alt=\"A cat\">"), "{html}");
+        assert!(
+            html.contains("<img src=\"https://example.com/a.png\" alt=\"A cat\">"),
+            "{html}"
+        );
         assert!(
             html.contains("<img src=\"https://example.com/b.png\" alt=\"\" aria-hidden=\"true\">"),
             "{html}"
         );
-        assert!(html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"), "{html}");
+        assert!(
+            html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"),
+            "{html}"
+        );
         assert!(!html.contains("alt=\"image\""), "{html}");
     }
 
