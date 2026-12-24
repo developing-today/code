@@ -1,11 +1,13 @@
 """RFC 2387 multipart/related tests (#27484). Oracle: RFC 2387 sec. 3."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "rfc2387_multipart_related.py"
 spec = importlib.util.spec_from_file_location("rfc2387", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod  # dataclass resolution needs registration
 spec.loader.exec_module(mod)
 
 PARTS = [
