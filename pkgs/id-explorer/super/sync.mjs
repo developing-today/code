@@ -384,7 +384,7 @@ export function connect(api,route=null) {
   })
   let draft=null,fullNotice=false
   function pose(frameSeconds) {
-    if(riding||recovering||closed||restoring||checking) return
+    if(riding||recovering||closed||restoring) return
     const frame=Number.isFinite(frameSeconds)&&!online()
     const now=performance.now(),ms=Math.max(0,now-last,frame?Math.min(.05,frameSeconds)*1000:0)
     const tail=pending.at(-1)??anchor
@@ -573,12 +573,11 @@ export function connect(api,route=null) {
       else if(currentInterest!==null)lastSentInterest=JSON.stringify(currentInterest)
       if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
-      const waiting=pending.length
       acknowledge(initial)
       if(pending.length)return verifyPending()
       Object.assign(p,{x:initial.x,y:initial.y})
       thaw()
-      if(waiting)persist()
+      persist()
       return
     }
     if(m.type==='recover') return reset(m)
