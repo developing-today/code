@@ -356,7 +356,7 @@ records = |model| {
     })
     done = finished(model)
     outcome = if !done { "in_progress" } else if model.score >= pass_mark { "won" } else { "lost" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("cube-drills") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -378,6 +378,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -386,7 +387,7 @@ records = |model| {
 ## Canonical complete state: the seed fixes the ten positions and the
 ## answers replay the drill. The score and streaks are kept as a check.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -395,6 +396,7 @@ snapshot = |model| encode(
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; an answer that does not apply, or a score or streak
@@ -402,15 +404,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !has_numeric_field(doc, "seed") {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "answers"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, choice| {
+            replayed = List.fold(strings_field(doc, "answers"), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, choice| {
                 next = answer(acc.model, choice)
                 { model: next, ok: acc.ok and List.len(next.answers) == List.len(acc.model.answers) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "score") == m.score and number_field(doc, "streak") == m.streak and number_field(doc, "best_streak") == m.best_streak
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "score", 0) == m.score and RocJson.get_number_u64_or(doc, "streak", 0) == m.streak and RocJson.get_number_u64_or(doc, "best_streak", 0) == m.best_streak
             if consistent { m } else { init(0) }
         }
     }
@@ -425,16 +427,8 @@ put = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
