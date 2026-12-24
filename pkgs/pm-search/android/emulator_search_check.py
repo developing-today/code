@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Emulator search check for the PM app (#30686).
+
+Drives the installed PM app on a running emulator: types a query,
+taps Search, and polls the UI hierarchy until the app renders its
+"result(s) across N sources" status (success) or a "Search failed"
+status (failure). Writes ui-*.xml dumps and screenshot-final.png to
+$GITHUB_WORKSPACE (or the cwd) for the workflow's evidence artifact.
+
+Usage: emulator_search_check.py "<query>"
+Exit: 0 = results rendered, 1 = anything else.
+
+Exists as a file (not a workflow inline script) because
+android-emulator-runner executes its script block line-by-line under
+/usr/bin/sh — heredocs and other multi-line constructs do not
+survive it (runs 51650797895 / 51652023147).
+"""
+
+import os
+import re
+import subprocess
+import sys
+import time
+
+WORKSPACE = os.environ.get("GITHUB_WORKSPACE", ".")
+
+
+def adb(*args, **kwargs):
+    return subprocess.run(["adb", *args], **kwargs)
+
+
+def dump(name):
+    out = adb("exec-out", "uiautomator", "dump", "/dev/tty",
+              capture_output=True, text=True).stdout
+    with open(os.path.join(WORKSPACE, name), "w") as fh:
+        fh.write(out)
+    return out
+
+
+def center(xml, pred):
+    for match in re.finditer(
+            r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml):
+        if pred(match.group(0)):
+            x1, y1, x2, y2 = (int(match.group(i)) for i in range(1, 5))
+            return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def tap(point):
+    adb("shell", "input", "tap", str(point[0]), str(point[1]), check=True)
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: emulator_search_check.py \"<query>\"")
+        return 1
+    query = sys.argv[1]
+
+    xml = dump("ui-step1.xml")
+    field = center(xml, lambda n: "android.widget.EditText" in n)
+    if not field:
+        print("EditText not found")
+        return 1
+    tap(field)
+    adb("shell", "input", "text", query.replace(" ", "%s"), check=True)
+    time.sleep(1)
+
+    xml = dump("ui-step2.xml")
+    button = center(
+        xml, lambda n: 'text="Search"' in n and "android.widget.Button" in n)
+    if not button:
+        print("Search button not found")
+        return 1
+    tap(button)
+
+    deadline = time.time() + 180
+    ok = False
+    while time.time() < deadline:
+        time.sleep(10)
+        xml = dump("ui-poll.xml")
+        if "result(s) across" in xml:
+            ok = True
+            break
+        if "Search failed" in xml:
+            print("App reported: Search failed")
+            break
+
+    with open(os.path.join(WORKSPACE, "screenshot-final.png"), "wb") as fh:
+        adb("exec-out", "screencap", "-p", stdout=fh)
+    print("SEARCH RENDERED RESULTS" if ok else "SEARCH DID NOT RENDER RESULTS")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
