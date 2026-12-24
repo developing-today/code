@@ -210,3 +210,22 @@ batch is checked before it merges.
   `build-midway-test.sh`, broken since the size budget landed.
 - #29845 added `Commands.dispatch` to id-app-kit; it is now the whole
   `update` of 32 one-calculation apps.
+
+## 2026-12-24T06-12-00Z Update: rows, viewer apps, the seated table and board-game stdio
+
+- #29848 and #29850 moved 26 more apps onto `Commands.dispatch` and
+  `dispatch_rows`. #29855 added `Commands.route_event` for six
+  host-driven viewer apps.
+- #29859 added `Rng.park_miller_sample` for 24 games that kept only the
+  next state and index of a draw.
+- #29863 and #29871 added `WorkspaceModes.preset`, `preset_with` and
+  `pin`, which take the app's own first step as a phrase, for eight apps.
+- #29867 added `Panel.seated_table`, the whole view of six seated card games.
+- #29877 made `roc-kit.py list` show unannotated kit functions by their
+  parameters, and print each module's whole first sentence.
+- #29893 added `Inspect.stdio_turns`, the line protocol of six two-seat
+  board games' stdio mains. Their native binaries print byte-identical
+  output to the old adapters.
+- A census of main now finds no helper of two or more lines repeated across
+  six or more apps. Web mains have two shapes and program mains three. A
+  full remote sweep passes all 1,489 entrypoints and 448 package suites.
