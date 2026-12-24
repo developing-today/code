@@ -65,8 +65,10 @@ program = Game.program
 ```
 
 `program/main.roc` differs only in its platform, `roc-world/platform.roc`.
-An app with a `core/` package uses `core:` and `App` instead. A host that
-needs more than this belongs in the package, not in the host.
+An app with a `core/` package uses `core:` and `App` instead, and a host on
+`roc-world/platform-pure.roc` exports `program_pure`. Anything more belongs
+in the package, not in the host: `scripts/roc_app_host_shape.py`, run by
+`roc-test.sh`, fails a web or program host of any other shape.
 
 The stdio host is where apps differ. Pick the first row that fits:
 
