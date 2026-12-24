@@ -50,7 +50,7 @@
 //!   and appeals carry no world, so they appear only in the
 //!   operator-level [`QueueCounts`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Read};
 
 use serde::{Deserialize, Serialize};
@@ -270,8 +270,12 @@ impl DashboardBuilder {
                 continue;
             }
             match fact.state {
-                ProgramPublishState::Draft => world.draft_programs += 1,
-                ProgramPublishState::Published => world.published_programs += 1,
+                ProgramPublishState::Draft => {
+                    world.draft_programs = world.draft_programs.saturating_add(1);
+                }
+                ProgramPublishState::Published => {
+                    world.published_programs = world.published_programs.saturating_add(1);
+                }
             }
         }
         self.worlds.insert(world_id.to_owned(), world);
@@ -293,14 +297,14 @@ impl DashboardBuilder {
             for item in queue.open() {
                 if let Some(world_id) = target_world(&item.report.target) {
                     if let Some(world) = worlds.iter_mut().find(|w| w.world_id == world_id) {
-                        world.queue_open += 1;
+                        world.queue_open = world.queue_open.saturating_add(1);
                     }
                 }
             }
             for item in queue.closed() {
                 if let Some(world_id) = target_world(&item.report.target) {
                     if let Some(world) = worlds.iter_mut().find(|w| w.world_id == world_id) {
-                        world.queue_closed += 1;
+                        world.queue_closed = world.queue_closed.saturating_add(1);
                     }
                 }
             }
@@ -310,11 +314,13 @@ impl DashboardBuilder {
             ..DashboardTotals::default()
         };
         for world in &worlds {
-            totals.joins_issued += world.joins_issued;
-            totals.joins_revoked += world.joins_revoked;
-            totals.program_runs += world.program_runs;
-            totals.draft_programs += world.draft_programs;
-            totals.published_programs += world.published_programs;
+            totals.joins_issued = totals.joins_issued.saturating_add(world.joins_issued);
+            totals.joins_revoked = totals.joins_revoked.saturating_add(world.joins_revoked);
+            totals.program_runs = totals.program_runs.saturating_add(world.program_runs);
+            totals.draft_programs = totals.draft_programs.saturating_add(world.draft_programs);
+            totals.published_programs = totals
+                .published_programs
+                .saturating_add(world.published_programs);
         }
         AuthorDashboard {
             schema_version: DASHBOARD_SCHEMA_VERSION,
@@ -394,7 +400,7 @@ fn read_journal<R: BufRead>(
                 world_id: world_id.to_owned(),
                 line,
             })?;
-        world.journal_entries += 1;
+        world.journal_entries = world.journal_entries.saturating_add(1);
         if !header {
             let JournalEntry::Created {
                 world_id: found,
@@ -422,21 +428,27 @@ fn read_journal<R: BufRead>(
             continue;
         }
         match entry {
+            JournalEntry::Created { .. } => {
+                return Err(DashboardError::Malformed {
+                    world_id: world_id.to_owned(),
+                    line,
+                });
+            }
             JournalEntry::Issued { issued_at, .. } => {
-                world.joins_issued += 1;
+                world.joins_issued = world.joins_issued.saturating_add(1);
                 if let Some(at) = issued_at {
                     world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Revoked { revoked_at, .. } => {
-                world.joins_revoked += 1;
+                world.joins_revoked = world.joins_revoked.saturating_add(1);
                 if let Some(at) = revoked_at {
                     world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Committed { event } | JournalEntry::System { event } => {
                 if let WorldEventKind::ProgramInstalled { module_hash, .. } = event.kind {
-                    world.program_runs += 1;
+                    world.program_runs = world.program_runs.saturating_add(1);
                     world.active_module = Some(module_hash);
                 }
             }
@@ -470,7 +482,33 @@ impl AuthorDashboard {
         if version != u64::from(DASHBOARD_SCHEMA_VERSION) {
             return None;
         }
-        serde_json::from_value(value).ok()
+        let dashboard: Self = serde_json::from_value(value).ok()?;
+        if parse_hex::<32>(&dashboard.author).is_none() {
+            return None;
+        }
+        let mut seen_worlds = BTreeSet::new();
+        let mut expected = DashboardTotals {
+            worlds: dashboard.worlds.len() as u64,
+            ..DashboardTotals::default()
+        };
+        for world in &dashboard.worlds {
+            if !seen_worlds.insert(world.world_id.as_str()) {
+                return None;
+            }
+            expected.joins_issued = expected.joins_issued.saturating_add(world.joins_issued);
+            expected.joins_revoked = expected.joins_revoked.saturating_add(world.joins_revoked);
+            expected.program_runs = expected.program_runs.saturating_add(world.program_runs);
+            expected.draft_programs = expected
+                .draft_programs
+                .saturating_add(world.draft_programs);
+            expected.published_programs = expected
+                .published_programs
+                .saturating_add(world.published_programs);
+        }
+        if dashboard.totals != expected {
+            return None;
+        }
+        Some(dashboard)
     }
 
     /// The dashboard row for `world_id`.
@@ -791,5 +829,42 @@ mod tests {
             serde_json::from_str(&dashboard.to_json().unwrap()).unwrap();
         value["schema_version"] = serde_json::json!(999);
         assert!(AuthorDashboard::from_json(&value.to_string()).is_none());
+    }
+
+    #[test]
+    fn duplicate_created_header_mid_journal_refuses_world() {
+        let mut builder = DashboardBuilder::new(&my_key(), NOW).unwrap();
+        let mut journal = header("quiz-hall");
+        journal.push_str(&joined(1, "visitor-one", 100));
+        journal.push_str(&header("quiz-hall"));
+        let err = builder
+            .add_world("quiz-hall", journal.as_bytes(), &Records::new())
+            .unwrap_err();
+        assert!(matches!(err, DashboardError::Malformed { line: 3, .. }));
+    }
+
+    #[test]
+    fn stored_dashboard_rejects_tampered_totals_author_or_duplicate_worlds() {
+        let dashboard = build(None);
+        let base_json = dashboard.to_json().unwrap();
+
+        let mut bad_totals: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        bad_totals["totals"]["joins_issued"] = serde_json::json!(999);
+        assert!(AuthorDashboard::from_json(&bad_totals.to_string()).is_none());
+
+        let mut bad_author: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        bad_author["author"] = serde_json::json!("not-hex");
+        assert!(AuthorDashboard::from_json(&bad_author.to_string()).is_none());
+
+        let mut dup_worlds: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        let first_world = dup_worlds["worlds"][0].clone();
+        dup_worlds["worlds"].as_array_mut().unwrap().push(first_world);
+        dup_worlds["totals"]["worlds"] = serde_json::json!(2);
+        dup_worlds["totals"]["joins_issued"] = serde_json::json!(6);
+        dup_worlds["totals"]["joins_revoked"] = serde_json::json!(2);
+        dup_worlds["totals"]["program_runs"] = serde_json::json!(4);
+        dup_worlds["totals"]["draft_programs"] = serde_json::json!(2);
+        dup_worlds["totals"]["published_programs"] = serde_json::json!(2);
+        assert!(AuthorDashboard::from_json(&dup_worlds.to_string()).is_none());
     }
 }
