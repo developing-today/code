@@ -374,11 +374,11 @@ snapshot = |model| {
         "",
         |acc, r| {
             alive = if r.alive { "1" } else { "0" }
-            "${acc}${pad(r.x, 2)}${pad(r.y, 2)}${r.heading}${r.want}${alive}"
+            "${acc}${RocText.zero_pad(r.x, 2)}${RocText.zero_pad(r.y, 2)}${r.heading}${r.want}${alive}"
         },
     )
     cells = List.fold(model.grid, "", |acc, v| "${acc}${v.to_str()}")
-    "${model.count.to_str()}${pad(model.ticks, 10)}${riders}${cells}${pad(model.seed, 20)}"
+    "${model.count.to_str()}${RocText.zero_pad(model.ticks, 10)}${riders}${cells}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: two to four
@@ -470,13 +470,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

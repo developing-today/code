@@ -436,12 +436,6 @@ do_next = |model| if model.phase == "solve" { fail(model, "puzzle_in_progress") 
 
 # --- Projection ----------------------------------------------------------------
 
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
-
 ## One cell, five characters wide.
 cell_text : Model, U64 -> Str
 cell_text = |model, i| {
@@ -456,7 +450,7 @@ cell_text = |model, i| {
         if List.is_empty(across) and List.is_empty(down) {
             "  #  "
         } else {
-            left = if List.is_empty(down) { "  " } else { pad(U64.to_str(dn.sum), 2) }
+            left = if List.is_empty(down) { "  " } else { RocText.pad_left(U64.to_str(dn.sum), 2) }
             right = if List.is_empty(across) { "  " } else { "${U64.to_str(a.sum)}${spaces(2 - List.len(Str.to_utf8(U64.to_str(a.sum))))}" }
             "${left}\\${right}"
         }
@@ -465,8 +459,8 @@ cell_text = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.width), |c| "${pad(U64.to_str(c), 3)}  "), "|")
-    rows = List.map(seq(model.height), |r| "${pad(U64.to_str(r), 2)} ${Str.join_with(List.map(seq(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
+    header = Str.join_with(List.map(seq(model.width), |c| "${RocText.pad_left(U64.to_str(c), 3)}  "), "|")
+    rows = List.map(seq(model.height), |r| "${RocText.pad_left(U64.to_str(r), 2)} ${Str.join_with(List.map(seq(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
     List.prepend(rows, "   ${header}")
 }
 
@@ -607,9 +601,6 @@ at = |list, idx| List.get(list, idx) ?? 0
 
 bool_at : List(Bool), U64 -> Bool
 bool_at = |list, idx| List.get(list, idx) ?? Bool.False
-
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
 
 ## The bit that stands for pencil mark `d`.
 bit : U64 -> U64
@@ -815,3 +806,6 @@ expect {
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
 }
+
+spaces : U64 -> Str
+spaces = |n| Str.join_with(List.repeat(" ", n), "")

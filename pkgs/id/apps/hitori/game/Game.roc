@@ -375,8 +375,8 @@ view = |model| {
             }
         "${body}${flag}"
     }
-    lines = List.map(RocList.range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
-    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
+    lines = List.map(RocList.range(0, n), |r| "${RocText.pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
+    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| RocText.pad_left(c.to_str(), 2)), " ")}"
     status =
         if model.won {
             "SOLVED in ${List.len(model.history).to_str()} moves"
@@ -463,12 +463,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
 
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {

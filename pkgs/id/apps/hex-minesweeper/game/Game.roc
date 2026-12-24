@@ -370,7 +370,7 @@ view : Model -> Str
 view = |model| {
     lines = List.map_with_index(row_chars(model), |chars, b| {
         indent = Str.join_with(List.repeat(" ", distance(b, model.radius)), "")
-        "${pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
+        "${RocText.pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
     })
     title = "HEX MINESWEEPER radius=${model.radius.to_str()} seed=${model.seed.to_str()}"
     help = "reveal|flag|chord <row> <place>, reset, new <seed> [3|4|5]"
@@ -448,12 +448,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
 
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {

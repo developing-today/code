@@ -298,7 +298,7 @@ snapshot = |model| {
     right = if model.rightward { "1" } else { "0" }
     down = if model.downward { "1" } else { "0" }
     wall = List.fold(model.bricks, "", |acc, b| if b { "${acc}1" } else { "${acc}0" })
-    "${pad(model.paddle, 2)}${pad(model.x, 2)}${pad(model.y, 2)}${right}${down}${model.lives.to_str()}${pad(model.score, 3)}${pad(model.ticks, 10)}${wall}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${RocText.zero_pad(model.paddle, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.lives.to_str()}${RocText.zero_pad(model.score, 3)}${RocText.zero_pad(model.ticks, 10)}${wall}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: the paddle and
@@ -375,13 +375,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

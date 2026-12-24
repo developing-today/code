@@ -374,7 +374,7 @@ view : Model -> Str
 view = |model| {
     waste_top = last_or_none(model.waste)
     shown = if waste_top == none_card { "--" } else { card_text(waste_top) }
-    row0 = "[draw] stock ${pad(List.len(model.stock), 2)} waste ${shown}"
+    row0 = "[draw] stock ${RocText.zero_pad(List.len(model.stock), 2)} waste ${shown}"
     row1 = "found ${Str.join_with(List.map(suits, |s| found_text(model, s)), " ")}"
     header = " 1   2   3   4   5   6   7"
     height = List.fold(model.tab, 0, |acc, pile| if List.len(pile) > acc { List.len(pile) } else { acc })
@@ -469,15 +469,15 @@ records = |model| {
 snapshot : Model -> Str
 snapshot = |model| {
     sel = if model.picked == "" { "-" } else { model.picked }
-    homes = List.fold(model.found, "", |acc, f| "${acc}${pad(f, 2)}")
+    homes = List.fold(model.found, "", |acc, f| "${acc}${RocText.zero_pad(f, 2)}")
     hidden = List.fold(model.down, "", |acc, d| "${acc}${d.to_str()}")
     piles = List.concat([model.stock, model.waste], model.tab)
     body = Str.join_with(List.map(piles, cards_text), "/")
-    "${pad(model.seed, 20)}${pad(model.moves, 5)}${pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
+    "${RocText.zero_pad(model.seed, 20)}${RocText.zero_pad(model.moves, 5)}${RocText.zero_pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
 }
 
 cards_text : List(U64) -> Str
-cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: every card exactly
 ## once across the piles and the foundations, foundations no higher than
@@ -597,13 +597,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64
