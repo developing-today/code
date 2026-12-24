@@ -91,5 +91,17 @@ class StagingReconcileTest(unittest.TestCase):
                 reconcile_mod.reconcile(payload)
 
 
+    def test_absurd_grace_window_fails_closed(self):
+        for bad in (float("nan"), float("inf"), -1, 24 * 367):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                reconcile_mod.reconcile(listing(), grace_hours=bad)
+
+    def test_future_initiated_upload_fails_closed(self):
+        with self.assertRaises(ValueError):
+            reconcile_mod.reconcile(listing(incomplete_uploads=[
+                {"key": "staging/x", "upload_id": "u",
+                 "initiated_at": "2026-11-02T00:00:00Z"}]))
+
+
 if __name__ == "__main__":
     unittest.main()

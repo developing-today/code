@@ -165,6 +165,18 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
+# 8b. A path inside another checkout is not this clone: pointing
+#     PM_GIT_SYNC_REPO at a subdirectory must refuse, not sync the
+#     enclosing clone (#13126).
+mkdir -p "$clone/subdir"
+head_before="$(head_of "$clone")"
+if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then fail "a subdirectory repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "subdirectory refusal not named: $out"
+[ "$(head_of "$clone")" = "$head_before" ] || fail "enclosing clone moved despite subdirectory refusal"
+rmdir "$clone/subdir"
+if out="$(PM_GIT_SYNC_REPO="$tmp" bash "$sync" 2>&1)"; then fail "a non-clone repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "non-clone refusal not named: $out"
+
 # 9. A dirty tree or a clone parked off main stalls deployment the same
 #    way divergence does (#12520): both failures carry the ALERT marker
 #    the journal watch greps for, and neither pulls.
