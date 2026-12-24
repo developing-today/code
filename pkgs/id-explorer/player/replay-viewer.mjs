@@ -594,6 +594,8 @@ export function createRunSyncClient({
       keepalive: Boolean(keepalive && utf8.encode(body).length < 60000),
     });
     const data = await res.json().catch(() => ({}));
+    // A final frame or verification can complete after an account switch.
+    if (ownerId() !== expectedOwner) return { skipped: true };
     if (!res.ok) return { ok: false, status: res.status, data };
     return { ok: true, status: res.status, data };
   }
@@ -2157,7 +2159,11 @@ export function mountReplayPanel({
       if (bundle.frames.at(-1)?.kind !== "end") {
         throw new Error("Finish or restart the run before verifying on server.");
       }
-      const up = await syncClient.uploadBundle(bundle);
+      const up = await syncClient.uploadBundle({
+        ...bundle,
+        header: { ...bundle.header, consent: { ...bundle.header.consent,
+          publicGraph: consent.publicGraph === true && bundle.header.consent?.publicGraph === true } },
+      });
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
         statusEl.textContent = up.skipped

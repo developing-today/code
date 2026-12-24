@@ -772,6 +772,7 @@ function flushQueuedRuns() {
       // Scan the whole bounded cache before filtering by owner or sync state.
       // Otherwise fifty recent synced runs can permanently hide older work.
       const all = await runStore.listRuns({ limit: Infinity }).catch(() => []);
+      if (verifiedRunSyncOwner() !== owner) return;
       const pendingRuns = all.filter((r) => {
         const p0 = r?.header?.participants?.[0]?.playerId;
         if (p0 !== owner) return false;
@@ -801,7 +802,8 @@ function flushQueuedRuns() {
         const pool = isPoolApp(full.appId);
         const runConsent = {
           privateArchive: true,
-          publicGraph: !pool && savedConsent.publicGraph === true,
+          publicGraph: !pool && savedConsent.publicGraph === true &&
+            replayPanel?.getConsent?.()?.publicGraph === true,
         };
         activeSyncRunId = runId;
         try {
@@ -811,6 +813,7 @@ function flushQueuedRuns() {
               header: { ...full.header, consent: runConsent },
               frames: full.frames,
             }).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner) return;
             if (!up?.ok) continue;
             full.synced = true;
             syncedRunIds.add(runId);
@@ -846,6 +849,7 @@ function flushQueuedRuns() {
           } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
             if (typeof inlineVerify?.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
             const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner) return;
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
@@ -877,6 +881,7 @@ function flushQueuedRuns() {
             full.verificationStatus = inlineVerify.verificationStatus;
           }
           await runStore.putRun(full).catch(() => null);
+          if (verifiedRunSyncOwner() !== owner) return;
         } finally {
           if (activeSyncRunId === runId) activeSyncRunId = null;
         }
@@ -884,6 +889,7 @@ function flushQueuedRuns() {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
       const stats = await runStore.stats().catch(() => null);
+      if (verifiedRunSyncOwner() !== owner) return;
       const remaining = stats?.unsyncedCount ?? 0;
       if (remaining > 0) {
         emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
