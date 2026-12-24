@@ -182,6 +182,8 @@ def package_inventory(root):
             "import_policy": policy,
             "import_observations": imports,
             "consumer_manifests": [],
+            "has_consumer_example": (
+                root / "packages" / name / "tests" / "Consumer.roc").is_file(),
         })
         row["modules"].append(module["module"])
 
@@ -201,6 +203,12 @@ def package_inventory(root):
             row = by_manifest.get((fixture.parent / alias).resolve())
             if row is not None and relative not in row["consumer_manifests"]:
                 row["consumer_manifests"].append(relative)
+    for row in inventory.values():
+        # #26105: a package with neither a consumer manifest nor a
+        # tests/Consumer.roc example has no compiled consumer witness;
+        # flag the gap in the catalogue instead of leaving it implicit.
+        row["test_gap"] = not row["consumer_manifests"] \
+            and not row["has_consumer_example"]
     return [inventory[name] for name in sorted(inventory)]
 
 
@@ -217,6 +225,7 @@ def show_packages(root, args):
                   file=sys.stderr)
             return 1
         rows = selected
+    missing = [row["package"] for row in rows if not row["consumer_manifests"]] if args.require_consumers else []
     if args.without_consumers:
         rows = [row for row in rows if not row["consumer_manifests"]]
     elif args.consumer_manifest:
@@ -227,8 +236,13 @@ def show_packages(root, args):
         for row in rows:
             fixtures = row["consumer_manifests"]
             witness = ", ".join(fixtures) if fixtures else "no consumer manifest found"
-            print(f"{row['package']}: {', '.join(row['modules'])} ({row['import_policy']})")
+            gap = " [test gap]" if row["test_gap"] else ""
+            print(f"{row['package']}: {', '.join(row['modules'])} "
+                  f"({row['import_policy']}){gap}")
             print(f"    {row['manifest']} | {witness}")
+    if missing:
+        print("No Roc consumer manifest found for: " + ", ".join(missing), file=sys.stderr)
+        return 1
     return 0
 
 

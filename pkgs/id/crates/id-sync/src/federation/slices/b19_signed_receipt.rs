@@ -212,6 +212,12 @@ impl<'a> Reader<'a> {
 }
 
 impl ReceiptBody {
+    /// Whether `now` falls within the receipt's inclusive validity interval.
+    #[must_use]
+    pub const fn is_valid_at(&self, now: LogicalTime) -> bool {
+        now >= self.valid_from && now <= self.valid_until
+    }
+
     /// The canonical bytes the signature covers.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = RECEIPT_DOMAIN.to_vec();
@@ -636,5 +642,95 @@ impl ReceiptLedger {
     /// Whether nothing is retained.
     pub fn is_empty(&self) -> bool {
         self.receipts.is_empty()
+    }
+
+    /// Count retained receipts making a specific [`Assertion`].
+    #[must_use]
+    pub fn count_by_assertion(&self, assertion: Assertion) -> usize {
+        self.receipts
+            .values()
+            .filter(|r| r.assertion() == assertion)
+            .count()
+    }
+
+    /// Count retained receipts whose validity interval covers `now`.
+    #[must_use]
+    pub fn active_count_at(&self, now: LogicalTime) -> usize {
+        self.receipts
+            .values()
+            .filter(|r| r.receipt.body.is_valid_at(now))
+            .count()
+    }
+
+    /// Point-in-time observability summary of retained receipts by assertion and validity.
+    #[must_use]
+    pub fn summary_at(&self, now: LogicalTime) -> LedgerSummary {
+        let mut summary = LedgerSummary {
+            total: self.receipts.len(),
+            ..LedgerSummary::default()
+        };
+        for verified in self.receipts.values() {
+            match verified.assertion() {
+                Assertion::Accepted => summary.accepted += 1,
+                Assertion::RetainedUntil => summary.retained_until += 1,
+                Assertion::VerifiedPresent => summary.verified_present += 1,
+            }
+            if verified.receipt.body.is_valid_at(now) {
+                summary.active_at_now += 1;
+            } else if now > verified.receipt.body.valid_until {
+                summary.expired_at_now += 1;
+            }
+        }
+        summary
+    }
+}
+
+/// Point-in-time telemetry snapshot of a [`ReceiptLedger`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LedgerSummary {
+    /// Total retained verified receipts.
+    pub total: usize,
+    /// Receipts asserting `accepted`.
+    pub accepted: usize,
+    /// Receipts asserting `retained_until`.
+    pub retained_until: usize,
+    /// Receipts asserting `verified_present`.
+    pub verified_present: usize,
+    /// Receipts whose validity window covers the query instant.
+    pub active_at_now: usize,
+    /// Receipts whose validity window ended before the query instant.
+    pub expired_at_now: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Assertion, ReceiptBody, ReceiptClaim, ReceiptLedger};
+
+    #[test]
+    fn receipt_validity_window_and_empty_ledger_summary() {
+        let body = ReceiptBody {
+            receipt_id: [1u8; 32],
+            claim: ReceiptClaim::Accepted,
+            payload_digest: [2u8; 32],
+            signer: "node-a".into(),
+            signer_key: [3u8; 32],
+            recipient_key: [4u8; 32],
+            scope: "global".into(),
+            issued_at: 100,
+            epoch: 1,
+            policy_digest: [5u8; 32],
+            valid_from: 100,
+            valid_until: 200,
+        };
+        assert!(!body.is_valid_at(99));
+        assert!(body.is_valid_at(100));
+        assert!(body.is_valid_at(200));
+        assert!(!body.is_valid_at(201));
+
+        let ledger = ReceiptLedger::new();
+        let summary = ledger.summary_at(150);
+        assert_eq!(summary.total, 0);
+        assert_eq!(ledger.count_by_assertion(Assertion::Accepted), 0);
+        assert_eq!(ledger.active_count_at(150), 0);
     }
 }

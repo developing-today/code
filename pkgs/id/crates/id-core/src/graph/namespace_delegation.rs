@@ -424,7 +424,7 @@ pub fn open(
     })
 }
 
-fn comparison_token(profile: BindingComparison) -> &'static str {
+const fn comparison_token(profile: BindingComparison) -> &'static str {
     match profile {
         BindingComparison::Exact => "exact",
         BindingComparison::NfkcCaseFold => "nfkc-casefold",
@@ -448,7 +448,7 @@ fn has_component_prefix(prefix: &[String], path: &[String]) -> bool {
 fn text(value: &str) -> Value {
     Value::Text(value.to_owned())
 }
-fn invalid(field: &'static str, problem: &'static str) -> NamespaceDelegationError {
+const fn invalid(field: &'static str, problem: &'static str) -> NamespaceDelegationError {
     NamespaceDelegationError::Invalid { field, problem }
 }
 

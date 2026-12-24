@@ -274,7 +274,7 @@ export function cabinetPreviewMeta(game={}){
 const nameOf=row=>{
   if(typeof row?.name==='string'&&row.name.trim())return row.name.slice(0,32)
   const owner=row?.playerId??row?.owner
-  return typeof owner==='string'?'Player · '+owner.slice(-8):'Player'
+  return 'Player'
 }
 
 export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal}={}){

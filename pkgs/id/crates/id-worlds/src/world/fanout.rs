@@ -54,6 +54,56 @@ impl EventFanout {
             .subscribe()
     }
 
+    /// Ring capacity configured for each lazily allocated broadcast feed.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) const fn capacity() -> usize {
+        Self::CAPACITY
+    }
+
+    /// Active subscriber count on the owned `WorldEvent` broadcast ring
+    /// without allocating the ring if no owned subscriber has joined yet.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn owned_receiver_count(&self) -> usize {
+        self.0
+            .owned
+            .get()
+            .map_or(0, broadcast::Sender::receiver_count)
+    }
+
+    /// Active subscriber count on the shared `LiveEvent` broadcast ring
+    /// without allocating the ring if no live subscriber has joined yet.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn live_receiver_count(&self) -> usize {
+        self.0
+            .live
+            .get()
+            .map_or(0, broadcast::Sender::receiver_count)
+    }
+
+    /// Combined active subscriber count across both owned and live feeds.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn total_receiver_count(&self) -> usize {
+        self.owned_receiver_count() + self.live_receiver_count()
+    }
+
+    /// Whether at least one receiver is currently attached to either feed.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn has_subscribers(&self) -> bool {
+        self.total_receiver_count() > 0
+    }
+
+    /// Whether the `(owned, live)` broadcast rings have been lazily allocated.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn rings_allocated(&self) -> (bool, bool) {
+        (self.0.owned.get().is_some(), self.0.live.get().is_some())
+    }
+
     /// Send from the single world actor. A session subscribes before
     /// asking that same actor for its snapshot, closing the join race.
     pub(super) fn send(&self, event: WorldEvent) -> usize {
@@ -91,6 +141,36 @@ mod tests {
         assert_eq!(actor.send(event.clone()), 1);
         assert!(actor.0.owned.get().is_none());
         assert_eq!(live.try_recv().ok().map(|v| v.event.clone()), Some(event));
+    }
+
+    #[test]
+    fn observability_helpers_reflect_lazy_rings_and_subscriber_counts() {
+        let fanout = EventFanout::new();
+        assert_eq!(EventFanout::capacity(), 256);
+        assert_eq!(fanout.rings_allocated(), (false, false));
+        assert_eq!(fanout.owned_receiver_count(), 0);
+        assert_eq!(fanout.live_receiver_count(), 0);
+        assert_eq!(fanout.total_receiver_count(), 0);
+        assert!(!fanout.has_subscribers());
+
+        let live_rx = fanout.subscribe_live();
+        assert_eq!(fanout.rings_allocated(), (false, true));
+        assert_eq!(fanout.owned_receiver_count(), 0);
+        assert_eq!(fanout.live_receiver_count(), 1);
+        assert_eq!(fanout.total_receiver_count(), 1);
+        assert!(fanout.has_subscribers());
+
+        let owned_rx = fanout.subscribe();
+        assert_eq!(fanout.rings_allocated(), (true, true));
+        assert_eq!(fanout.owned_receiver_count(), 1);
+        assert_eq!(fanout.live_receiver_count(), 1);
+        assert_eq!(fanout.total_receiver_count(), 2);
+
+        drop(live_rx);
+        drop(owned_rx);
+        assert_eq!(fanout.total_receiver_count(), 0);
+        assert!(!fanout.has_subscribers());
+        assert_eq!(fanout.rings_allocated(), (true, true));
     }
 
     proptest! {

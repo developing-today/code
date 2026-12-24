@@ -1,6 +1,9 @@
 // Run after staging with id-explorer's playwright-core and CHROME_BIN.
 // Oracles: moving pixels, true input on a phone viewport, exact snapshots
 // after edits and reload, and a normal physics tick after resuming a file.
+// ABI boundary: Playwright browser oracle for the pure-JS simulator (./sim.mjs,
+// ./engine.mjs); exercises Canvas/DOM state and saves without directly invoking
+// Wasm guest exports from ../../roc-web-wasm/ABI.md (`web_*`, v1).
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";

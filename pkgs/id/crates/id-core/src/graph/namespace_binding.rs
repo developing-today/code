@@ -666,6 +666,6 @@ fn uint_field(
     }
 }
 
-fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
+const fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
     NamespaceBindingError::Invalid { field, problem }
 }

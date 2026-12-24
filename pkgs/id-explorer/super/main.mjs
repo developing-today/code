@@ -774,6 +774,48 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
   return { x:camX+sx, y:camY+sy, angle:Math.atan2(dy,dx), side }
 }
 
+// Reconcile the HTML <link rel="preload" href="/try/store/api"> against automatic
+// device sign-in. On a fresh visit the preload runs before openDeviceSession()
+// mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
+// upgrade authenticates as u-*, causing 4002 Account changed.
+export async function fetchBootStore({
+  fetchFn=fetch,
+  openSession=null,
+  canAutoSignIn=false,
+  timeoutMs=3000,
+}={}) {
+  const signal=()=>AbortSignal.timeout(timeoutMs)
+  const readStore=async(noStore)=>{
+    const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
+    const res=await fetchFn('/try/store/api',opts)
+    return res&&typeof res.json==='function'?await res.json():null
+  }
+  let sessionOpened=false
+  if(canAutoSignIn&&typeof openSession==='function'){
+    sessionOpened=Boolean(await openSession().catch(()=>false))
+  }
+  if(sessionOpened){
+    return await readStore(true).catch(()=>null)
+  }
+  const store=await readStore(false).catch(()=>null)
+  // Guard against cross-tab races where another tab finished openDeviceSession()
+  // between this tab's HTML preload and openSession() checking profile.id.
+  if(canAutoSignIn&&hotelScope(store?.actor)==='guest'){
+    try{
+      const res=await fetchFn('/try/player/profile',{
+        mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:signal(),
+      })
+      const profile=res?.ok?await res.json():null
+      if(account(profile?.id)){
+        const fresh=await readStore(true).catch(()=>null)
+        if(fresh&&hotelScope(fresh.actor)===profile.id)return fresh
+        return {...(store&&typeof store==='object'?store:{}),actor:{id:profile.id,guest:false}}
+      }
+    }catch{ /* Offline or transient error: keep existing store/guest fallback. */ }
+  }
+  return store
+}
+
 function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
   if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
   const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
@@ -1902,10 +1944,10 @@ if (HAS_DOM) {
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.
     // Never put the personalized response in the service worker's shell cache.
-    if(location.protocol==='https:'&&window===window.top){
-      await import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()).catch(()=>false)
-    }
-    const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
+    const store=await fetchBootStore({
+      canAutoSignIn:location.protocol==='https:'&&window===window.top,
+      openSession:()=>import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()),
+    })
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()

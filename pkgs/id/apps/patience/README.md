@@ -42,7 +42,6 @@ face-up run out of order, or a pick of an empty pile) restores a new game.
 ```sh
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
@@ -59,6 +58,7 @@ Additional build and test targets from `pkgs/id/apps/patience/`:
 
 ```sh
 roc test game/main.roc
+roc test stdio/main.roc
 bash web/build.sh
 bash stdio/build.sh
 ```

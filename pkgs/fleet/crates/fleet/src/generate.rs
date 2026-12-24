@@ -166,6 +166,12 @@ pub enum Algorithm {
     /// identifier, never a bearer token: the artifact is always
     /// classified [`Classification::Public`].
     Uuid4,
+    /// An RFC 9562 UUIDv7 identifier (#21759): a 48-bit Unix
+    /// millisecond timestamp plus random bits. Produced by
+    /// [`generate_uuid7`], which owns the construction and takes
+    /// the timestamp explicitly; [`generate`] refuses this
+    /// algorithm. Public, like [`Algorithm::Uuid4`].
+    Uuid7,
     /// A 32-byte bearer token in the `base64url-nopad` profile
     /// (GEN-03 slice 2, #18919). Produced by
     /// [`generate_token_urlsafe`], which owns the construction;
@@ -185,6 +191,7 @@ impl Algorithm {
             Algorithm::GraphemePassword { .. } => "grapheme-password",
             Algorithm::Passphrase { .. } => "passphrase",
             Algorithm::Uuid4 => "uuid4",
+            Algorithm::Uuid7 => "uuid7",
             Algorithm::TokenUrlsafe => "token-urlsafe",
         }
     }
@@ -197,6 +204,7 @@ impl Algorithm {
             Algorithm::GraphemePassword { .. } => false,
             Algorithm::Passphrase { .. } => false,
             Algorithm::Uuid4 => false,
+            Algorithm::Uuid7 => false,
             Algorithm::TokenUrlsafe => false,
         }
     }
@@ -212,6 +220,7 @@ impl Algorithm {
             (Algorithm::GraphemePassword { .. }, Format::Raw) => true,
             (Algorithm::Passphrase { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
+            (Algorithm::Uuid7, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
             _ => false,
         }
@@ -599,6 +608,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 "uuid4 generation is parameter-free; use generate_uuid4",
             ));
         }
+        Algorithm::Uuid7 => {
+            return Err(GenerateError::UnsupportedCapability(
+                "uuid7 generation takes a timestamp; use generate_uuid7",
+            ));
+        }
         Algorithm::TokenUrlsafe => {
             return Err(GenerateError::UnsupportedCapability(
                 "token generation is parameter-free; use generate_token_urlsafe",
@@ -639,6 +653,7 @@ pub fn generate(
         | Algorithm::GraphemePassword { .. }
         | Algorithm::Passphrase { .. }
         | Algorithm::Uuid4
+        | Algorithm::Uuid7
         | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
         }
@@ -2176,6 +2191,64 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         format: Format::Raw,
         locator: None,
         effective_entropy_bits: 122.0,
+        password_profile: None,
+        passphrase: None,
+        password_constraints: None,
+        material: Material::Public(text.into_bytes()),
+    })
+}
+
+/// The largest Unix millisecond timestamp a UUIDv7 can carry:
+/// the 48-bit `unix_ts_ms` field of RFC 9562 §5.7.
+pub const UUID7_MAX_UNIX_MS: u64 = (1 << 48) - 1;
+
+/// Generate one UUIDv7 identifier artifact for `unix_ms`.
+///
+/// The timestamp is caller-supplied so generation stays pure apart
+/// from the entropy draw and tests can pin the exact bytes; a
+/// timestamp past [`UUID7_MAX_UNIX_MS`] is refused before any
+/// entropy is drawn. The remaining 74 bits are drawn, with the
+/// version and variant bits overwritten per RFC 9562 §5.7. Like a
+/// UUIDv4 this is a public identifier, never secret material, and
+/// its effective entropy is the 74 random bits — the timestamp
+/// contributes none.
+pub fn generate_uuid7(
+    entropy: &mut dyn EntropySource,
+    unix_ms: u64,
+) -> Result<GeneratedArtifact, GenerateError> {
+    if unix_ms > UUID7_MAX_UNIX_MS {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "uuid7 timestamp exceeds the 48-bit unix_ts_ms field",
+        ));
+    }
+    let mut bytes = [0u8; UUID4_BYTE_LEN];
+    entropy
+        .fill(&mut bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    bytes[..6].copy_from_slice(&unix_ms.to_be_bytes()[2..]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x70;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    let mut text = String::with_capacity(UUID4_TEXT_LEN);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text.push_str(&format!("{b:02x}"));
+    }
+    debug_assert_eq!(text.len(), UUID4_TEXT_LEN);
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::Uuid7,
+        format: Format::Raw,
+        locator: None,
+        effective_entropy_bits: 74.0,
         password_profile: None,
         passphrase: None,
         password_constraints: None,
@@ -4580,6 +4653,7 @@ mod tests {
                 IdEncoding::Base32Lower,
                 IdEncoding::Base64NoPad,
                 IdEncoding::Base32HexLower,
+                IdEncoding::Base62,
             ]
         );
         let encoding = id_encodings()[0];
@@ -5060,5 +5134,109 @@ mod tests {
         let mut entropy = FailingEntropy { draws: 0 };
         let result = generate_passphrase(&PassphrasePolicy::default(), &mut entropy);
         assert_eq!(result.unwrap_err(), GenerateError::EntropyUnavailable);
+    }
+    #[test]
+    fn uuid7_deterministic_fake_proves_timestamp_placement() {
+        // Oracle: RFC 9562 §5.7 by hand — unix_ms 0x0123456789ab
+        // fills bytes 0..6, fixture bytes 6..16 keep their low bits
+        // under version 7 / variant 10.
+        let mut e = CountingEntropy::new(0x00);
+        let a = generate_uuid7(&mut e, 0x0123_4567_89ab).unwrap();
+        assert_eq!(uuid4_text(&a), "01234567-89ab-7607-8809-0a0b0c0d0e0f");
+        assert_eq!(e.draws, 2);
+        assert_eq!(a.classification(), Classification::Public);
+        assert_eq!(a.algorithm(), Algorithm::Uuid7);
+        assert_eq!(a.effective_entropy_bits(), 74.0);
+        let receipt = a.receipt().to_string();
+        assert!(receipt.contains("\"algorithm\":\"uuid7\""), "{receipt}");
+        // Monotonic in the timestamp prefix at fixed entropy.
+        let mut e2 = CountingEntropy::new(0x00);
+        let later = generate_uuid7(&mut e2, 0x0123_4567_89ac).unwrap();
+        assert!(uuid4_text(&later) > uuid4_text(&a));
+    }
+
+    #[test]
+    fn uuid7_refuses_oversized_timestamp_before_drawing() {
+        let mut e = CountingEntropy::new(0x00);
+        assert!(matches!(
+            generate_uuid7(&mut e, UUID7_MAX_UNIX_MS + 1),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(e.draws, 0, "a refused timestamp draws no entropy");
+        let mut e = CountingEntropy::new(0x00);
+        assert!(generate_uuid7(&mut e, UUID7_MAX_UNIX_MS).is_ok());
+    }
+
+    #[test]
+    fn id_encoding_base62_has_stable_vector_and_preserves_zeroes() {
+        let encoding = IdEncoding::Base62;
+        assert_eq!(encoding.as_str(), "base62");
+        // Oracle: 0x0102 = 258 = 4*62 + 10, digit 10 is 'A' in the
+        // 0-9A-Za-z order; leading zero bytes become leading '0's.
+        assert_eq!(encoding.encode(&[0x00, 0x00, 0x01, 0x02]), "004A");
+        assert_eq!(encoding.decode("004A").unwrap(), [0x00, 0x00, 0x01, 0x02]);
+        assert_eq!(encoding.encode(&[]), "");
+        assert_eq!(encoding.decode("").unwrap(), Vec::<u8>::new());
+        assert_eq!(encoding.decode("0"), Ok(vec![0x00]));
+        // Leading zero digits are leading zero bytes, so they are
+        // canonical and round-trip.
+        assert_eq!(encoding.decode("01"), Ok(vec![0x00, 0x01]));
+        assert_eq!(encoding.decode("00"), Ok(vec![0x00, 0x00]));
+        assert_eq!(encoding.decode("-"), Err(IdEncodingError::InvalidDigit));
+        assert_eq!(encoding.decode("+"), Err(IdEncodingError::InvalidDigit));
+    }
+
+    proptest! {
+        // Oracle: decoding the canonical encoding must preserve every
+        // source byte, including leading zero bytes.
+        #[test]
+        fn id_encoding_base62_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoded = IdEncoding::Base62.encode(&bytes);
+            let decoded = IdEncoding::Base62.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+    }
+
+    #[test]
+    fn secret_material_stays_out_of_debug_receipt_and_errors() {
+        // #21757: the surfaces a log line could capture — Debug of
+        // the artifact and its secret, the receipt, and every error
+        // rendering — must not carry the material in hex, decimal
+        // list, or raw form.
+        let mut e = CountingEntropy::new(0x40);
+        let a = generate(&GenerateRequest::secret_random_bytes(32), &mut e, None).unwrap();
+        let material = a.secret().unwrap().expose().to_vec();
+        assert_no_material(&format!("{a:?}"), &material);
+        assert_no_material(&format!("{:?}", a.secret().unwrap()), &material);
+        assert_no_material(&a.receipt().to_string(), &material);
+        for error in [
+            GenerateError::InvalidRequest("x"),
+            GenerateError::PolicyUnsatisfiable("x"),
+            GenerateError::EntropyUnavailable,
+            GenerateError::UnsupportedCapability("x"),
+            GenerateError::SignerDenied("x"),
+            GenerateError::SinkDenied("x"),
+            GenerateError::SinkFailure("x"),
+            GenerateError::IntegrityFailure("x"),
+        ] {
+            assert_no_material(&format!("{error} {error:?}"), &material);
+        }
+        // The passphrase receipt records word count/separator/wordlist
+        // identity only, never the words.
+        let mut e = CountingEntropy::new(0x07);
+        let p = generate_passphrase(&PassphrasePolicy::default(), &mut e).unwrap();
+        let words = String::from_utf8(p.secret().unwrap().expose().to_vec()).unwrap();
+        let receipt = p.receipt().to_string();
+        assert!(
+            !receipt.contains(&words),
+            "passphrase in receipt: {receipt}"
+        );
+        for word in words.split('-') {
+            assert!(
+                !receipt.contains(&format!("\"{word}\"")),
+                "passphrase word as receipt value: {receipt}"
+            );
+        }
+        assert!(!format!("{p:?}").contains(&words));
     }
 }

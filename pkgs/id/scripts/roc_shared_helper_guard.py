@@ -19,6 +19,46 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "json_field_2": (
+        "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
+        "RocJson.get_or_null",
+    ),
+    "pointer_click": (
+        'click : Str, U64, U64 -> Str\nclick = |button, x, y| "{\\"type\\":\\"pointer\\",\\"event\\":\\"release\\",\\"button\\":\\"${button}\\",\\"is_click\\":true,\\"x\\":${x.to_str()},\\"y\\":${y.to_str()}}"\n',
+        "Pointer.click",
+    ),
+    "json_strings_field": (
+        "strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }\n",
+        "RocJson.get_strings_or",
+    ),
+    "json_string_value": (
+        'string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }\n',
+        "RocJson.as_string_or",
+    ),
+    "json_encode": (
+        'encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }\n',
+        "RocJson.encode_or",
+    ),
+    "json_field": (
+        "field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }\n",
+        "RocJson.get_or_null",
+    ),
+    "json_string_field": (
+        "string_field = |json, key| string_value(field(json, key))\n",
+        "RocJson.get_string_or",
+    ),
+    "json_bool_field": (
+        "bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }\n",
+        "RocJson.get_bool_or",
+    ),
+    "json_number_field": (
+        "number_field = |json, key| number_value(field(json, key))\n",
+        "RocJson.get_number_u64_or",
+    ),
+    "json_has_numeric_field": (
+        "has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {\n    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }\n    Err(_) => Bool.False\n}\n",
+        "RocJson.has_number_u64",
+    ),
     "pad_right_1": (
         "pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    len = List.len(Str.to_utf8(s))\n    if len >= target {\n        s\n    } else {\n        spaces = List.repeat(32, target - len)\n        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {\n            Ok(out) => out\n            Err(_) => s\n        }\n    }\n}\n",
         "RocText.pad_right",

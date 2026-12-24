@@ -99,6 +99,16 @@ impl SuiteRegistry {
         self.allowed
     }
 
+    /// Number of suites allowed by this registry.
+    pub const fn len(&self) -> usize {
+        self.allowed.len()
+    }
+
+    /// Whether this registry allows no suites (fail-closed mode).
+    pub const fn is_empty(&self) -> bool {
+        self.allowed.is_empty()
+    }
+
     /// Verify one signed envelope.
     ///
     /// `public_key` is the verifying key resolved by the caller from
@@ -251,6 +261,33 @@ pub enum SuiteError {
     InvalidSignature,
 }
 
+impl SuiteError {
+    /// Low-cardinality metric label for observability counters.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Cbor(_) => "cbor",
+            Self::UnknownSuite(_) => "unknown_suite",
+            Self::DisallowedSuite(_) => "disallowed_suite",
+            Self::UnimplementedSuite(_) => "unimplemented_suite",
+            Self::MissingField(_) => "missing_field",
+            Self::WrongType(_) => "wrong_type",
+            Self::MissingSignature => "missing_signature",
+            Self::BadSignatureLength(_) => "bad_signature_length",
+            Self::BadKey => "bad_key",
+            Self::InvalidSignature => "invalid_signature",
+        }
+    }
+
+    /// Whether this error rejected the envelope on suite policy
+    /// (unknown, disallowed, or unimplemented) before signature work.
+    pub const fn is_policy_rejection(&self) -> bool {
+        matches!(
+            self,
+            Self::UnknownSuite(_) | Self::DisallowedSuite(_) | Self::UnimplementedSuite(_)
+        )
+    }
+}
+
 impl std::fmt::Display for SuiteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -280,7 +317,7 @@ fn split_signature(record: Value) -> Result<(Value, Vec<u8>), SuiteError> {
     let mut body = Vec::with_capacity(entries.len());
     let mut signature = None;
     for (key, value) in entries {
-        if key == Value::Text(SIGNATURE_FIELD.to_string()) {
+        if matches!(&key, Value::Text(k) if k == SIGNATURE_FIELD) {
             let Value::Bytes(bytes) = value else {
                 return Err(SuiteError::MissingSignature);
             };
@@ -299,7 +336,7 @@ fn required_field<'a>(body: &'a Value, name: &'static str) -> Result<&'a Value, 
     };
     entries
         .iter()
-        .find(|(key, _)| *key == Value::Text(name.to_string()))
+        .find(|(key, _)| matches!(key, Value::Text(k) if k == name))
         .map(|(_, value)| value)
         .ok_or(SuiteError::MissingField(name))
 }
@@ -331,7 +368,7 @@ fn optional_uint(body: &Value, name: &'static str) -> Result<Option<u64>, SuiteE
     };
     match entries
         .iter()
-        .find(|(key, _)| *key == Value::Text(name.to_string()))
+        .find(|(key, _)| matches!(key, Value::Text(k) if k == name))
     {
         None => Ok(None),
         Some((_, Value::UInt(value))) => Ok(Some(*value)),
@@ -345,7 +382,7 @@ fn optional_text(body: &Value, name: &'static str) -> Result<Option<String>, Sui
     };
     match entries
         .iter()
-        .find(|(key, _)| *key == Value::Text(name.to_string()))
+        .find(|(key, _)| matches!(key, Value::Text(k) if k == name))
     {
         None => Ok(None),
         Some((_, Value::Text(value))) => Ok(Some(value.clone())),
@@ -359,7 +396,7 @@ fn optional_bytes_array(body: &Value, name: &'static str) -> Result<Vec<Vec<u8>>
     };
     match entries
         .iter()
-        .find(|(key, _)| *key == Value::Text(name.to_string()))
+        .find(|(key, _)| matches!(key, Value::Text(k) if k == name))
     {
         None => Ok(Vec::new()),
         Some((_, Value::Array(items))) => items
@@ -370,5 +407,39 @@ fn optional_bytes_array(body: &Value, name: &'static str) -> Result<Vec<Vec<u8>>
             })
             .collect(),
         Some(_) => Err(SuiteError::WrongType(name)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_len_and_is_empty() {
+        let v1 = SuiteRegistry::v1();
+        assert_eq!(v1.len(), 1);
+        assert!(!v1.is_empty());
+
+        let empty = SuiteRegistry::with_allowlist(&[]);
+        assert_eq!(empty.len(), 0);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn suite_error_labels_and_policy_classification() {
+        assert_eq!(SuiteError::UnknownSuite(99).label(), "unknown_suite");
+        assert!(SuiteError::UnknownSuite(99).is_policy_rejection());
+        assert_eq!(SuiteError::DisallowedSuite(1).label(), "disallowed_suite");
+        assert!(SuiteError::DisallowedSuite(1).is_policy_rejection());
+        assert_eq!(
+            SuiteError::UnimplementedSuite(2).label(),
+            "unimplemented_suite"
+        );
+        assert!(SuiteError::UnimplementedSuite(2).is_policy_rejection());
+
+        assert_eq!(SuiteError::MissingSignature.label(), "missing_signature");
+        assert!(!SuiteError::MissingSignature.is_policy_rejection());
+        assert_eq!(SuiteError::InvalidSignature.label(), "invalid_signature");
+        assert!(!SuiteError::InvalidSignature.is_policy_rejection());
     }
 }

@@ -33,7 +33,7 @@ Clues are rejected with `ERROR: clue_word_on_board` when they match a word on th
 All rules, projections, and 14 inline `expect` tests live in `core/App.roc`; `program/main.roc` is the `roc-world` source entrypoint (there is no `program/build.sh`). From `pkgs/id`, in the Roc toolchain environment:
 
 ```sh
-roc test apps/codenames/program/main.roc
+roc test apps/codenames/core/main.roc
 bash apps/codenames/web/build.sh
 bash apps/codenames/stdio/build.sh
 ```
