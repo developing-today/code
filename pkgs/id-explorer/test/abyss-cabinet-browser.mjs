@@ -46,11 +46,14 @@ try {
   assert.equal((await read()).turns,1,"swipe exactly one turn");
   assert.equal(await choose.count(),0);
   assert.equal(await key("f").innerText(),"Shadow Step");
+  await key("quests").scrollIntoViewIfNeeded();
   await key("quests").tap();
-  const quests=await frame.locator("#surface").innerText();
+  await panel.waitFor({state:"visible"});
+  const quests=await panel.innerText();
   console.log("Quest panel",quests.slice(0,340));
-  assert.match(quests,/Quests/);
+  assert.equal(await panel.locator(".abyss-hero strong").innerText(),"Quests");
   assert.ok(await panel.locator(".abyss-entry").count()>0,quests);
+  assert.equal(await map.count(),0);
   await act("map").tap();
   const rows=frame.locator(".midway-source");
   const before=await rows.textContent();
@@ -70,6 +73,8 @@ try {
   const turns=(await read()).turns;
   await page.keyboard.press("ArrowDown");
   assert.equal((await read()).turns,turns+1);
+  await key("quests").click();
+  assert.equal(await panel.locator(".abyss-hero strong").innerText(),"Quests");
   await key("inv").click();
   await act("use tonic").click();
   assert.equal((await read()).turns,turns+2);
