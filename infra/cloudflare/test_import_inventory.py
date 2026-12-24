@@ -255,6 +255,25 @@ def _assert_no_destroy_statements(testcase: unittest.TestCase, hcl: str) -> None
 
 
 class TestImportInventory(unittest.TestCase):
+    def test_local_map_for_each_expands_worker_custom_domains(self) -> None:
+        """Oracle: local map keys become resource addresses with matching each.key/value."""
+        config = inv.load_tf_dir(HERE)
+        domains = {
+            resource.each_key: resource
+            for resource in config.resources
+            if resource.resource_type == "cloudflare_workers_custom_domain"
+        }
+        self.assertEqual(len(domains), 23)
+        self.assertEqual(
+            domains["agent-inbox"].address,
+            'cloudflare_workers_custom_domain.developing_today["agent-inbox"]',
+        )
+        self.assertEqual(
+            domains["agent-inbox"].attrs["hostname"], "agent-inbox.developing.today"
+        )
+        self.assertEqual(domains["agent-inbox"].attrs["service"], "agent-inbox")
+        self.assertEqual(domains["github-ci"].attrs["service"], "github-ci")
+
     def test_strict_cli_rejects_bad_args(self) -> None:
         """Oracle: operator script argument contract (#3352)."""
         cases = [

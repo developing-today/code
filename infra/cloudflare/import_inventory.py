@@ -66,6 +66,7 @@ class ExistingImport:
 @dataclass
 class ParsedConfig:
     variables: dict[str, Any] = field(default_factory=dict)
+    locals: dict[str, Any] = field(default_factory=dict)
     resources: list[DeclaredResource] = field(default_factory=list)
     existing_imports: dict[str, ExistingImport] = field(default_factory=dict)
 
@@ -372,6 +373,8 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
             attrs = _parse_body_attrs(body)
             if "default" in attrs:
                 config.variables[labels[0]] = attrs["default"]
+        elif block_type == "locals" and len(labels) == 0:
+            config.locals.update(_parse_body_attrs(body))
         elif block_type == "import" and len(labels) == 0:
             attrs = _parse_body_attrs(body)
             to_expr = attrs.get("to")
@@ -396,6 +399,7 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
             if "for_each" in attrs:
                 fe = attrs["for_each"]
                 keys: list[str]
+                each_values: dict[str, Any] | None = None
                 if isinstance(fe, dict) and "__toset__" in fe:
                     raw_keys = fe["__toset__"]
                     if not all(isinstance(k, str) for k in raw_keys):
@@ -403,14 +407,30 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
                             f"{path}: resource {rtype}.{rname} has non-string for_each key"
                         )
                     keys = sorted(set(raw_keys))
-                elif isinstance(fe, dict) and "__ref__" not in fe:
+                elif isinstance(fe, dict) and "__ref__" in fe:
+                    ref = fe["__ref__"].strip()
+                    local_match = re.fullmatch(r"local\.([A-Za-z_][A-Za-z0-9_-]*)", ref)
+                    local_value = (
+                        config.locals.get(local_match.group(1)) if local_match else None
+                    )
+                    if not isinstance(local_value, dict) or "__ref__" in local_value:
+                        raise ParseError(
+                            f"{path}: resource {rtype}.{rname} uses unsupported dynamic for_each: {fe!r}"
+                        )
+                    keys = sorted(str(k) for k in local_value)
+                    each_values = local_value
+                elif isinstance(fe, dict):
                     keys = sorted(str(k) for k in fe.keys())
+                    each_values = fe
                 else:
                     raise ParseError(
                         f"{path}: resource {rtype}.{rname} uses unsupported dynamic for_each: {fe!r}"
                     )
                 for key in keys:
-                    expanded = _substitute_each(attrs, key)
+                    each_value = (
+                        each_values.get(key) if each_values is not None else key
+                    )
+                    expanded = _substitute_each(attrs, key, each_value)
                     expanded.pop("for_each", None)
                     addr = f'{rtype}.{rname}["{key}"]'
                     config.resources.append(
@@ -436,13 +456,15 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
                 )
 
 
-def _substitute_each(value: Any, key: str) -> Any:
+def _substitute_each(value: Any, key: str, each_value: Any | None = None) -> Any:
     if isinstance(value, dict):
-        if value.get("__ref__") in ("each.key", "each.value"):
+        if value.get("__ref__") == "each.key":
             return key
-        return {k: _substitute_each(v, key) for k, v in value.items()}
+        if value.get("__ref__") == "each.value":
+            return each_value if each_value is not None else key
+        return {k: _substitute_each(v, key, each_value) for k, v in value.items()}
     if isinstance(value, list):
-        return [_substitute_each(v, key) for v in value]
+        return [_substitute_each(v, key, each_value) for v in value]
     return value
 
 
