@@ -30,6 +30,12 @@ def nonempty_path(raw):
     return Path(raw)
 
 
+def consumer_manifest_name(raw):
+    if not re.fullmatch(r"(?:packages|scripts/roc-fixtures)/(?:[A-Za-z0-9_-]+/)+package\.roc", raw):
+        raise argparse.ArgumentTypeError("use an ID-relative consumer package.roc path")
+    return raw
+
+
 def new_destination(raw):
     path = nonempty_path(raw)
     if raw != raw.strip():
@@ -87,8 +93,11 @@ def parse_args(argv=None):
     inventory = commands.add_parser("packages", help="list known Roc packages and consumer fixtures", allow_abbrev=False)
     inventory.add_argument("--package", type=nonempty_slug,
                            help="show manifest and consumer fixtures for one exact package")
-    inventory.add_argument("--without-consumers", action="store_true",
+    consumers = inventory.add_mutually_exclusive_group()
+    consumers.add_argument("--without-consumers", action="store_true",
                            help="only show packages with no discovered consumer manifest (not a test verdict)")
+    consumers.add_argument("--consumer-manifest", type=consumer_manifest_name,
+                           help="only show packages referenced by this ID-relative consumer manifest")
     inventory.add_argument("--json", action="store_true")
 
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
@@ -107,8 +116,9 @@ def parse_args(argv=None):
     scaffold_cmd = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold_cmd.add_argument("destination", type=new_destination, help="new directory with a lower-kebab-case name")
     scaffold_cmd.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
-    scaffold_cmd.add_argument("--template", choices=("editor", "live"), default="editor",
-                              help="one-line editor or a live two-pilot river game")
+    scaffold_cmd.add_argument("--template", choices=("editor", "live", "game", "tool"), default="editor",
+                              help="one-line editor, a live two-pilot river game, a seeded game on the save and record kits, "
+                                   "or a calculator on the workspace kit")
     scaffold_cmd.add_argument("--dry-run", action="store_true",
                               help="validate arguments and print planned files without writing")
 
@@ -151,7 +161,7 @@ def _toml_string(value):
     return f'"{escaped}"'
 
 
-def render_app_toml(slug, title, target, live):
+def render_app_toml(slug, title, target, live, game=False, tool=False):
     if target == "all":
         supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
         prog_kind, prog_source = "roc-world", "program/"
@@ -170,7 +180,9 @@ def render_app_toml(slug, title, target, live):
 
     description = (
         f"{title}: real-time deterministic simulation across web, world, and terminal."
-        if live else f"{title}: portable line-and-panel app across web, world, and terminal."
+        if live else f"{title}: seeded game with replayable saves across web, world, and terminal."
+        if game else f"{title}: calculator with presets, history, comparison and export across web, world, and terminal."
+        if tool else f"{title}: portable line-and-panel app across web, world, and terminal."
     )
     lines = [
         "[app]",
@@ -187,7 +199,9 @@ def render_app_toml(slug, title, target, live):
     if target in ("stdio", "core"):
         cmds = (
             '["frame", "pause", "resume", "next_tick", "restart", "settings"]'
-            if live else '["set", "undo", "redo", "example", "reset", "help"]'
+            if live else '["+", "-", "x", "level", "reset", "help"]'
+            if game else '["brew", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export", "example", "reset", "help"]'
+            if tool else '["set", "undo", "redo", "example", "reset", "help"]'
         )
         lines.extend([
             "",
@@ -239,16 +253,33 @@ def render_app_toml(slug, title, target, live):
 
 def scaffold(root, dest, target, template):
     live = template == "live"
-    source = root / ("examples/roc-kit-live/core" if live else "examples/roc-kit-starter/core")
+    game = template == "game"
+    tool = template == "tool"
+    # The calculator template is the packaged Coffee Brew Ratio app, so its
+    # workspace commands stay the ones that app's own tests prove.
+    source = root / (
+        "examples/roc-kit-live/core" if live
+        else "examples/roc-kit-game/core" if game
+        else "apps/coffee-brew-ratio/core" if tool
+        else "examples/roc-kit-starter/core"
+    )
     title = dest.name.replace("-", " ").title()
     app = (source / "App.roc").read_text(encoding="utf-8")
-    slug, original = ("driftline", "Driftline") if live else ("draft-pad", "Draft Pad")
+    slug, original = (
+        ("driftline", "Driftline") if live
+        else ("number-hunt", "Number Hunt") if game
+        else ("coffee-brew-ratio", "Coffee Brew Ratio") if tool
+        else ("draft-pad", "Draft Pad")
+    )
+    if tool:
+        # Its graph keys and expects spell the app ID inside longer strings.
+        app = app.replace(slug, dest.name)
     app = app.replace(f'"{slug}"', f'"{dest.name}"').replace(f'"{original}"', f'"{title}"')
     deps = (source / "main.roc").read_text(encoding="utf-8")
-    if live:
+    if live or tool:
         deps = deps.replace("../../../examples/roc-world", relative(root / "examples/roc-world", dest / "core"))
     files = {
-        "app.toml": render_app_toml(dest.name, title, target, live),
+        "app.toml": render_app_toml(dest.name, title, target, live, game, tool),
         "core/App.roc": app,
         "core/main.roc": deps.replace("../../../packages", relative(root / "packages", dest / "core")),
     }

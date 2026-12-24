@@ -11,6 +11,10 @@
 # Squares are 0 for blank, 1 for a 0 and 2 for a 1. A line that breaks a rule
 # is marked with ! as soon as it does. The puzzle is solved when every square
 # is filled and no line is marked.
+import kit.Record
+import kit.Tape
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, givens : List(U64), board : List(U64),
     cx : U64, cy : U64, marks : U64, phase : Str, path : Str,
@@ -37,15 +41,6 @@ max_path = 900
 
 seed_count : U64
 seed_count = 90
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -99,7 +94,7 @@ deal = |seed, difficulty| {
     n = side(difficulty)
     text = puzzle_text(seed, difficulty)
     variant = (seed / 12 + seed) % 16
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -125,7 +120,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square_at : Model, U64 -> U64
 square_at = |m, i| List.get(m.board, i) ?? 0
@@ -133,19 +128,19 @@ square_at = |m, i| List.get(m.board, i) ?? 0
 row_line : Model, U64 -> List(U64)
 row_line = |m, r| {
     n = side(m.difficulty)
-    List.map(indices(n), |c| square_at(m, r * n + c))
+    List.map(RocList.indices(n), |c| square_at(m, r * n + c))
 }
 
 col_line : Model, U64 -> List(U64)
 col_line = |m, c| {
     n = side(m.difficulty)
-    List.map(indices(n), |r| square_at(m, r * n + c))
+    List.map(RocList.indices(n), |r| square_at(m, r * n + c))
 }
 
 ## Three equal squares in a row, or more than half of one symbol.
 broken : List(U64), U64 -> Bool
 broken = |line, n| {
-    triple = List.any(indices(n - 2), |k| {
+    triple = List.any(RocList.indices(n - 2), |k| {
         a = List.get(line, k) ?? 0
         a != 0 and (List.get(line, k + 1) ?? 0) == a and (List.get(line, k + 2) ?? 0) == a
     })
@@ -165,15 +160,15 @@ twin = |lines, i| {
 bad_rows : Model -> List(Bool)
 bad_rows = |m| {
     n = side(m.difficulty)
-    lines = List.map(indices(n), |r| row_line(m, r))
-    List.map(indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
+    lines = List.map(RocList.indices(n), |r| row_line(m, r))
+    List.map(RocList.indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
 }
 
 bad_cols : Model -> List(Bool)
 bad_cols = |m| {
     n = side(m.difficulty)
-    lines = List.map(indices(n), |c| col_line(m, c))
-    List.map(indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
+    lines = List.map(RocList.indices(n), |c| col_line(m, c))
+    List.map(RocList.indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
 }
 
 any_bad : Model -> Bool
@@ -215,7 +210,7 @@ mark = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -254,8 +249,8 @@ board = |m| {
     n = side(m.difficulty)
     rows = bad_rows(m)
     cols = bad_cols(m)
-    lines = List.map(indices(n), |r| {
-        cells = Str.join_with(List.map(indices(n), |c| cell_text(m, r, c)), "")
+    lines = List.map(RocList.indices(n), |r| {
+        cells = Str.join_with(List.map(RocList.indices(n), |c| cell_text(m, r, c)), "")
         if (List.get(rows, r) ?? Bool.False) { "${cells} !" } else { cells }
     })
     footer = Str.join_with(List.map(cols, |b| if b { " ! " } else { "   " }), "")
@@ -285,38 +280,23 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"binairo\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Binairo ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"marks\":${m.marks.to_str()},\"blanks\":${blanks(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "binairo", title: "Binairo", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "marks", value: m.marks }, { name: "blanks", value: blanks(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the deal, the cursor and every mark.
 snapshot : Model -> Str
-snapshot = |m| "BN1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("BN1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("BN1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "BN1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

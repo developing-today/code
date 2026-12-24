@@ -1,3 +1,8 @@
+// Unit tests for `../web/runtime.mjs` against `../ABI.md` (`web_*` ABI v1)
+// and `../../roc-world/ABI.md` (`Screen` JSON schema and key encoding):
+// verifies `encodeKeyEvent`, `parseView`, `web_layout` i64 viewport clamping,
+// and `web_error_ptr`/`web_error_len` preservation if `web_free` traps.
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WebWasmApp, encodeKeyEvent, parseView } from "../web/runtime.mjs";

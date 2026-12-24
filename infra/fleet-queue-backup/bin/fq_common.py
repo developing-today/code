@@ -148,9 +148,7 @@ def _get_pooled_conn(scheme, host, port, timeout):
             return key, conn, True
         _evict_pooled_conn(key)
     cls = (
-        http.client.HTTPSConnection
-        if scheme == "https"
-        else http.client.HTTPConnection
+        http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     )
     conn = cls(host, port, timeout=timeout)
     pool[key] = (conn, timeout)
@@ -808,9 +806,7 @@ def build_dump(client, exported_at):
             if len(stmt.encode("utf-8")) <= MAX_IMPORT_STATEMENT_BYTES:
                 t_body.append(stmt)
             else:
-                t_body.extend(
-                    _split_row_insert(name, colnames, row, pk_cols, t_splits)
-                )
+                t_body.extend(_split_row_insert(name, colnames, row, pk_cols, t_splits))
         return sql.rstrip().rstrip(";") + ";", t_body, t_count, t_splits
 
     workers = max(1, int(getattr(client, "parallel_workers", 1)))
