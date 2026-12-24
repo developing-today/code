@@ -662,6 +662,13 @@ jobs:
       - name: Run reserve burn guard tests (#8925 lane-DL)
         run: python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
 
+      - name: Run performance-rank/transport/specialization/deprecation tests (#21481 #21549 #21464 #22041 lane-DM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_performance_rank.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
+
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
     runs-on: ubuntu-latest
