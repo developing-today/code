@@ -314,7 +314,7 @@ snapshot : Model -> Str
 snapshot = |model| {
     right = if model.rightward "1" else "0"
     down = if model.downward "1" else "0"
-    "${pad(model.left_top, 2)}${pad(model.right_top, 2)}${pad(model.x, 2)}${pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${pad(model.ticks, 10)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: paddles and ball
@@ -384,13 +384,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

@@ -489,9 +489,9 @@ snapshot = |model| {
     blocked = if model.blocked == "" { "-" } else { model.blocked }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     padding = RocText.text_of(List.drop_last(twenty_zeros, 16 + List.len(model.dice)))
-    xs = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.x, p), 2)}")
-    os = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.o, p), 2)}")
-    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${pad(model.x_bar, 2)}${pad(model.o_bar, 2)}${pad(model.x_off, 2)}${pad(model.o_off, 2)}${pad(model.selected, 2)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    xs = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.x, p), 2)}")
+    os = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.o, p), 2)}")
+    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${RocText.zero_pad(model.x_bar, 2)}${RocText.zero_pad(model.o_bar, 2)}${RocText.zero_pad(model.x_off, 2)}${RocText.zero_pad(model.o_off, 2)}${RocText.zero_pad(model.selected, 2)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: fifteen checkers a
@@ -640,13 +640,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

@@ -264,8 +264,8 @@ snapshot : Model -> Str
 snapshot = |model| {
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     held = List.fold(model.held, "", |acc, h| if h "${acc}1" else "${acc}0")
-    scores = List.fold(model.scores, "", |acc, s| "${acc}${pad(s, 3)}")
-    "${model.rolls.to_str()}${dice}${held}${scores}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    scores = List.fold(model.scores, "", |acc, s| "${acc}${RocText.zero_pad(s, 3)}")
+    "${model.rolls.to_str()}${dice}${held}${scores}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: dice showing
@@ -488,13 +488,6 @@ twenty_zeros : List(U8)
 twenty_zeros = Str.to_utf8("00000000000000000000")
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

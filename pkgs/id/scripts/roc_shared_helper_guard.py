@@ -19,6 +19,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "pad_zero": (
+        'pad : U64, U64 -> Str\npad = |n, count| {\n    text = n.to_str()\n    short = count - List.len(Str.to_utf8(text))\n    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))\n    "${zeros}${text}"\n}\n',
+        "RocText.zero_pad",
+    ),
+    "pad_zero_2": (
+        'pad : U64, U64 -> Str\npad = |n, width| {\n    text = n.to_str()\n    short = width - List.len(Str.to_utf8(text))\n    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))\n    "${zeros}${text}"\n}\n',
+        "RocText.zero_pad",
+    ),
+    "pad_left": (
+        'pad_left : Str, U64 -> Str\npad_left = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
+    "pad_left_2": (
+        'pad_left : Str, U64 -> Str\npad_left = |text, width| {\n    len = Str.count_utf8_bytes(text)\n    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
+    "pad_spaces": (
+        'pad : Str, U64 -> Str\npad = |text, width| {\n    n = List.len(Str.to_utf8(text))\n    if n >= width { text } else { "${spaces(width - n)}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
     "rng_next": (
         "rng_next : U64 -> U64\nrng_next = |state| {\n    s = if state == 0 { 88172645463325252 } else { state }\n    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))\n    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))\n    U64.bitwise_xor(b, U64.shl_wrap(b, 17))\n}\n",
         "Rng.step",
