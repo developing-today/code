@@ -248,6 +248,35 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
+  // #29890: the held events that can be released (not parked, nothing
+  // missing), kept by triggers so the release drain seeks the next one
+  // instead of reading the whole waiting set (up to 8192 rows) on every
+  // append. Seeded from the rows already held.
+  `CREATE TABLE IF NOT EXISTS bridge_waiting_ready (id TEXT PRIMARY KEY, arrival INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_ready_by_arrival ON bridge_waiting_ready(arrival)`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_age ON bridge_waiting(arrived_at)`,
+  // A REPLACE fires no delete trigger, so clear the row first.
+  `CREATE TRIGGER IF NOT EXISTS bridge_ready_waiting_pre BEFORE INSERT ON bridge_waiting BEGIN
+     DELETE FROM bridge_waiting_ready WHERE id = NEW.id;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_ready_waiting_ins AFTER INSERT ON bridge_waiting
+     WHEN NEW.parked = 0 AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep WHERE id = NEW.id) BEGIN
+     INSERT OR REPLACE INTO bridge_waiting_ready (id, arrival) VALUES (NEW.id, NEW.arrival);
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_ready_waiting_del AFTER DELETE ON bridge_waiting BEGIN
+     DELETE FROM bridge_waiting_ready WHERE id = OLD.id;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_ready_dep_ins AFTER INSERT ON bridge_waiting_by_dep BEGIN
+     DELETE FROM bridge_waiting_ready WHERE id = NEW.id;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_ready_dep_del AFTER DELETE ON bridge_waiting_by_dep
+     WHEN NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep WHERE id = OLD.id) BEGIN
+     INSERT OR REPLACE INTO bridge_waiting_ready (id, arrival)
+       SELECT id, arrival FROM bridge_waiting WHERE id = OLD.id AND parked = 0;
+   END`,
+  `INSERT OR IGNORE INTO bridge_waiting_ready (id, arrival)
+     SELECT id, arrival FROM bridge_waiting w
+      WHERE w.parked = 0 AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)`,
   `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
   // #22870 slice 1: the log's dense commit order, as in BridgeStore.
   `CREATE TABLE IF NOT EXISTS bridge_log_offsets (
@@ -1289,10 +1318,11 @@ export class D1BridgeStore {
   async releasable(): Promise<D1WaitingEvent[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id, author, seq, bytes, arrived_at, arrival, parked FROM bridge_waiting w
+        `SELECT w.id, w.author, w.seq, w.bytes, w.arrived_at, w.arrival, w.parked
+           FROM bridge_waiting_ready r CROSS JOIN bridge_waiting w ON w.id = r.id
           WHERE w.parked = 0
             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
-          ORDER BY w.arrival`,
+          ORDER BY r.arrival`,
       )
       .bind()
       .all<Record<string, unknown>>();
@@ -1317,8 +1347,8 @@ export class D1BridgeStore {
    * `nowMs`; returns their ids. */
   async expireWaiting(nowMs: number, maxAgeMs: number = this.limits.maxAgeMs): Promise<string[]> {
     const { results } = await this.db
-      .prepare("SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ? ORDER BY arrival")
-      .bind(maxAgeMs, nowMs)
+      .prepare("SELECT id FROM bridge_waiting WHERE arrived_at <= ? - ? ORDER BY arrival")
+      .bind(nowMs, maxAgeMs)
       .all<{ id: unknown }>();
     const ids = results.map((r) => String(r.id));
     if (ids.length > 0) await this.db.batch(ids.flatMap((id) => this.leaveWaiting(id)));
@@ -1532,10 +1562,14 @@ export class D1BridgeStore {
     for (;;) {
       const next = await this.db
         .prepare(
-          `SELECT id, author, seq, bytes, arrived_at, arrival FROM bridge_waiting w
+          // The ready set seeks the next one (#29890), read first: a
+          // CROSS JOIN keeps that order without table statistics. The
+          // predicate stays as the check it always was.
+          `SELECT w.id, w.author, w.seq, w.bytes, w.arrived_at, w.arrival
+             FROM bridge_waiting_ready r CROSS JOIN bridge_waiting w ON w.id = r.id
             WHERE w.parked = 0
               AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
-            ORDER BY w.arrival LIMIT 1`,
+            ORDER BY r.arrival LIMIT 1`,
         )
         .bind()
         .first<Record<string, unknown>>();
