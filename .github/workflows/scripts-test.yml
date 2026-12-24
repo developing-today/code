@@ -56,6 +56,9 @@ jobs:
       - name: Run lane CY helper tests (#4604 #5685 #6759 #8575)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_cy_helpers.py' -v
+      - name: Run lane DP helper tests (#1342 #5670 #7079 #9572)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dp_helpers.py' -v
       - name: Run installer symlink-anchor tests (#24251)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
