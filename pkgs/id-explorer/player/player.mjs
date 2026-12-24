@@ -3111,6 +3111,11 @@ async function start() {
     // participant list or raw inputs. Re-check identity after async reads.
     const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
     window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
       async recent(appId,owner) {
         if (appId!==id || !owner || owner!==current()) return [];
         const list=await runStore.listRuns({appId:id,limit:100});
@@ -3123,7 +3128,7 @@ async function start() {
         if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
         replayPanel.details.open=true;
         await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
-        return true;
+        return replayPanel.isReplaying();
       },
     };
     window.dispatchEvent(new Event("id-cabinet-ready"));

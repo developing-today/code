@@ -766,6 +766,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   // Checkpoints refer to local slots, never names or public account IDs.
   return {
     style,sync,
+    openStandings() {
+      if (!services?.online) return false;
+      host.open=true;
+      if (verified) void loadVerified();
+      else void load(false);
+      publicPanel.scrollIntoView({block:"start"});
+      return true;
+    },
     seats:()=>[...book.order],
     restoreSeats(order) {
       if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||

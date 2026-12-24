@@ -286,7 +286,7 @@ export function personalPlays(id,owner,local=[],remote=[]){
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
   if(!signed&&owner!=='local')return []
   for(const r of [...(signed?remote:[]),...local]){
-    if(!r||r.appId!==id||!runKey(r.runId)||r.frameCount<2)continue
+    if(!r||r.appId!==id||!runKey(r.runId)||!Number.isSafeInteger(r.frameCount)||r.frameCount<2)continue
     if(r.owner!==owner)continue
     const prior=rows.get(r.runId)
     const localCopy=r.local===true&&r.replayable===true
@@ -525,7 +525,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           item.type='button'
           item.onclick=async()=>{
             try{
-              const opened=await frame?.contentWindow?.idCabinetHistory?.watch(activeGame.id,currentOwner(),row.id)
+              const opened=await historyClient()?.watch(activeGame.id,currentOwner(),row.id)
               if(opened){tools(false);return}
             }catch{}
             if(drawer){status.textContent='Recording unavailable. Refresh your plays.';drawer.append(status)}
@@ -549,6 +549,15 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           .map(row=>({...row,replay:row.id?'server':''})),true)
       }
       group('Your top scores · Private',top,true)
+      if(top.length&&historyClient()?.review){
+        const review=document.createElement('button')
+        review.type='button'
+        review.textContent='Review public score options'
+        review.onclick=()=>{
+          if(historyClient()?.review?.(activeGame.id,currentOwner()))tools(false)
+        }
+        drawer.append(review)
+      }
       if(!loaded.scores.length&&!failure){
         const empty=document.createElement('p')
         empty.textContent='No public scores yet. Personal plays stay private unless you publish.'
@@ -565,6 +574,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       if(!own.length&&!loaded.replays.length&&!failure){status.textContent='No recordings yet.';drawer.append(status)}
     }
   }
+  function historyClient(){
+    try{return frame?.contentWindow?.idCabinetHistory}catch{return null}
+  }
   const currentOwner=()=>api.owner?.()==='guest'?'local':api.owner?.()
   let request
   async function refresh(){
@@ -572,7 +584,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     request?.abort()
     const current=request=new AbortController()
     const owner=currentOwner()
-    const readLocal=(app,who)=>frame?.contentWindow?.idCabinetHistory?.recent(app,who)??[]
+    const readLocal=(app,who)=>historyClient()?.recent(app,who)??[]
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
