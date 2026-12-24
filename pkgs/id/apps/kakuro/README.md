@@ -44,6 +44,7 @@ bash apps/kakuro/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
 ## Manifest contract (`app.toml`)
 
 - **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`

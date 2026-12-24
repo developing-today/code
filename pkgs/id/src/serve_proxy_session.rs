@@ -555,16 +555,11 @@ impl SessionRegistry {
                 .check_resume(stream_id, delivered)
                 .map_err(|error| ResumeError::Replay { stream_id, error })?;
         }
-        if let Some(stream_id) = session
-            .replay
-            .stream_ids()
-            .into_iter()
-            .find(|stream_id| {
-                ordered
-                    .binary_search_by_key(stream_id, |&(seen_id, _)| seen_id)
-                    .is_err()
-            })
-        {
+        if let Some(stream_id) = session.replay.stream_ids().into_iter().find(|stream_id| {
+            ordered
+                .binary_search_by_key(stream_id, |&(seen_id, _)| seen_id)
+                .is_err()
+        }) {
             return Err(ResumeError::MissingStream { stream_id });
         }
 
