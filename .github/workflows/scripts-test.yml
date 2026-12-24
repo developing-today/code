@@ -46,6 +46,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8428_senml.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8410_x509.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9276_nsec3.py' -v
+      - name: Run k8s/RFC conformance helper tests (#27446 #27467 #26582 #26481)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_label_selector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_finalizer.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8746_typed_arrays.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc6902_json_patch.py' -v
       - name: Run spec contract helper tests (#27485 #27479 #27448 #27447)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_asm_audit.py' -v
