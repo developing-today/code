@@ -418,7 +418,7 @@ restore = |text| match RocJson.decode(text) {
             chans = List.map(RocJson.get_array_or(doc, "channels", []), |item| {
                 name: str_field(item, "name"),
                 topic: str_field(item, "topic"),
-                unread: u64_field(item, "unread"),
+                unread: RocJson.get_number_u64_or(item, "unread", 0),
                 members: List.map(RocJson.get_array_or(item, "members", []), as_str_or_empty),
             })
             msgs = List.map(RocJson.get_array_or(doc, "messages", []), |item| {
@@ -435,8 +435,8 @@ restore = |text| match RocJson.decode(text) {
                 active_channel: str_field(doc, "active"),
                 nick: str_field(doc, "nick"),
                 messages: msgs,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY Chat",
@@ -456,15 +456,6 @@ as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str

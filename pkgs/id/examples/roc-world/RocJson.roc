@@ -190,6 +190,18 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 	from_strings : List(Str) -> RocJson
 	from_strings = |items| Array(List.map(items, |item| String(item)))
 
+	## Look up `key` and read its number with `U64.from_str`, or `fallback`
+	## when the key is missing, the member is not a number, or its text is not
+	## a U64. Unlike `get_u64_or` this has no digit limit.
+	get_number_u64_or : RocJson, Str, U64 -> U64
+	get_number_u64_or = |value, key, fallback| match get_number(value, key) {
+		Ok(text) => match U64.from_str(text) {
+			Ok(n) => n
+			Err(_) => fallback
+		}
+		Err(_) => fallback
+	}
+
 	## Look up `key` and return its string, or `fallback` when the key is
 	## missing, the value is not an object, or the member is another type.
 	get_string_or : RocJson, Str, Str -> Str
@@ -853,3 +865,7 @@ expect {
 expect RocJson.encode_or(RocJson.from_strings(["a", "b\"c"]), "") == "[\"a\",\"b\\\"c\"]"
 expect RocJson.encode_or(RocJson.get_or_null(RocJson.Object([{ key: "a", value: RocJson.Bool(Bool.True) }]), "a"), "") == "true"
 expect RocJson.is_null(RocJson.get_or_null(RocJson.Object([]), "a")) and RocJson.is_null(RocJson.get_or_null(RocJson.Null, "a"))
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.Number("1234567890123456789") }]), "n", 7) == 1234567890123456789
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.Number("-1") }]), "n", 7) == 7
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.String("5") }]), "n", 7) == 7
+expect RocJson.get_number_u64_or(RocJson.Null, "n", 7) == 7

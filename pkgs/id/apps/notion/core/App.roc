@@ -124,7 +124,7 @@ apply_json_cmd = |model, doc| {
     } else if kind == "AddRow" or kind == "row" {
         title = str_field(doc, "title")
         status = str_field(doc, "status")
-        pts = u64_field(doc, "points")
+        pts = RocJson.get_number_u64_or(doc, "points", 0)
         add_row(model, title, if status == "" { "open" } else { status }, pts)
     } else if kind == "Filter" or kind == "filter" {
         { ..model, filter_status: str_field(doc, "status"), outcome: "filtered" }
@@ -452,15 +452,15 @@ restore = |text| match RocJson.decode(text) {
                 id: str_field(item, "id"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
-                points: u64_field(item, "points"),
+                points: RocJson.get_number_u64_or(item, "points", 0),
             })
             {
                 pages: pages,
                 active_page: str_field(doc, "active"),
                 rows: rows,
                 filter_status: str_field(doc, "filter"),
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY notion",
@@ -474,15 +474,6 @@ str_field : RocJson, Str -> Str
 str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str

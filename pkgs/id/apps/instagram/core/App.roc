@@ -115,7 +115,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "album"),
             str_field(doc, "blake3"),
             str_field(doc, "mime"),
-            u64_field(doc, "size"),
+            RocJson.get_number_u64_or(doc, "size", 0),
             str_field(doc, "caption"),
         )
     } else if kind == "album" {
@@ -359,16 +359,16 @@ restore = |text| match RocJson.decode(text) {
                 blake3: str_field(i, "blake3"),
                 mime: str_field(i, "mime"),
                 mime_valid: RocJson.get_bool_or(i, "mime_valid", Bool.False),
-                size: u64_field(i, "size"),
+                size: RocJson.get_number_u64_or(i, "size", 0),
                 caption: str_field(i, "caption"),
-                likes: u64_field(i, "likes"),
+                likes: RocJson.get_number_u64_or(i, "likes", 0),
                 comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
             })
             {
                 albums: if List.is_empty(albums) { init(0).albums } else { albums },
                 media: media,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY instagram",
@@ -382,15 +382,6 @@ str_field : RocJson, Str -> Str
 str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str
