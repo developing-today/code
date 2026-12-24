@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run PSS-hostUsers/QUIC-CID/Bigtable-lease/Spanner-commit-wait tests (#26555 #26506 #26505 #26479 lane-EO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pss_hostusers.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_cid_routing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bigtable_lease_fencing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_spanner_commit_wait.py' -v
+          python3 scripts/k8s_pss_hostusers.py
+          python3 scripts/quic_cid_routing.py
+          python3 scripts/bigtable_lease_fencing.py
+          python3 scripts/spanner_commit_wait.py
       - name: Run cursor/upgrade/redaction/gzip tests (#25874 #25875 #25877 #25882 lane-EB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_cursor_audit.py' -v
