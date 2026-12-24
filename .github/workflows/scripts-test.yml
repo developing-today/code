@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PE priority/high tranche 31 guards (#9568 #8625 #8583 #12406)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_reporting_event_delivery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_mcp_query_authz_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_local_replica_sync_fence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secret_chunk_redaction_proof_guard.py' -v
+          python3 scripts/reporting_event_delivery_guard.py
+          python3 scripts/atlas_mcp_query_authz_guard.py
+          python3 scripts/local_replica_sync_fence_guard.py
+          python3 scripts/secret_chunk_redaction_proof_guard.py
+          echo LANE-PE-VERIFY-PASS
       - name: lane-PI priority/normal tranche 38 guards (#19744 #13984 #22012 #22852)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_signed_world_surface_vm_guard.py' -v
