@@ -578,7 +578,9 @@ defineSuperCase(
         { x: 1450, y: 1830, z: 221, vx: 620, vy: 0, vz: 54, t: now, mask: 0 },
         { x: 1450, y: 1830, z: 0, vx: 801, vy: 0, vz: 54, t: now, mask: 0 },
         { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now - 130000, mask: 0 },
-        { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now, mask: 1024 },
+        // Mask carries eleven barrier bits (0..2047); 1024 is the
+        // valid breakroom bit, so the invalid case is 2048 (#30256).
+        { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now, mask: 2048 },
       ];
       for (const bad of badBalls) {
         const res = await sendEditAndWait(client, { key: "ball0", rev: baseRev, value: bad });

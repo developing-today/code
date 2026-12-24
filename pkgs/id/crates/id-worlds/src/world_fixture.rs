@@ -431,6 +431,42 @@ pub fn replay(
     })
 }
 
+/// Compare two snapshot streams in lockstep, retaining at most the current
+/// snapshot from each side (plus the first divergence). Both streams are
+/// consumed to completion even after a divergence, and the earliest
+/// divergence is never overwritten by a later one (#24453).
+fn compare_snapshot_streams<F, G>(
+    mut next_first: F,
+    mut next_second: G,
+) -> Result<(usize, Option<Divergence>)>
+where
+    F: FnMut() -> Result<Option<RecordSnapshot>>,
+    G: FnMut() -> Result<Option<RecordSnapshot>>,
+{
+    let mut steps = 0usize;
+    let mut divergence = None;
+    loop {
+        let first_step = next_first()?;
+        let second_step = next_second()?;
+        match (&first_step, &second_step) {
+            (None, None) => break,
+            (Some(a), Some(b)) => {
+                steps += 1;
+                if divergence.is_none() {
+                    divergence = step_divergence(a, b);
+                }
+            }
+            _ => {
+                steps += 1;
+                if divergence.is_none() {
+                    divergence = missing_step_divergence(first_step.as_ref(), second_step.as_ref());
+                }
+            }
+        }
+    }
+    Ok((steps, divergence))
+}
+
 /// Verify a fixture's determinism: replay it twice under `seed` and compare
 /// the records after every event the program sees, plus the final records.
 ///
@@ -462,27 +498,10 @@ pub fn verify(
     // reconverges must not cut the comparison short.
     let mut first_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
     let mut second_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
-    let mut steps = 0usize;
-    let mut divergence = None;
-    loop {
-        let first_step = first_run.next_snapshot()?;
-        let second_step = second_run.next_snapshot()?;
-        match (&first_step, &second_step) {
-            (None, None) => break,
-            (Some(a), Some(b)) => {
-                steps += 1;
-                if divergence.is_none() {
-                    divergence = step_divergence(a, b);
-                }
-            }
-            _ => {
-                steps += 1;
-                if divergence.is_none() {
-                    divergence = missing_step_divergence(first_step.as_ref(), second_step.as_ref());
-                }
-            }
-        }
-    }
+    let (steps, divergence) = compare_snapshot_streams(
+        || first_run.next_snapshot(),
+        || second_run.next_snapshot(),
+    )?;
     let first = first_run.finish()?;
     let second = second_run.finish()?;
     Ok(Verification {
@@ -1247,6 +1266,60 @@ mod tests {
             })
             .collect();
         assert_eq!(first_divergence(&steps, &steps.clone()), None);
+    }
+
+    #[test]
+    fn verify_streams_snapshots_with_bounded_retention_and_keeps_earliest_divergence() {
+        // #24453 oracle: the comparator pulls one snapshot per side per
+        // step, so neither stream is ever drained ahead of the other
+        // (retention bounded by two snapshots, independent of length),
+        // both streams are consumed fully, and an early divergence that
+        // later reconverges is the one reported.
+        use std::cell::Cell;
+        const N: u64 = 4096;
+        let produced_first = Cell::new(0u64);
+        let produced_second = Cell::new(0u64);
+        let max_skew = Cell::new(0u64);
+        let make = |sequence: u64, plays: u64| {
+            snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#))
+        };
+        let (steps, divergence) = compare_snapshot_streams(
+            || {
+                let next = produced_first.get() + 1;
+                if next > N {
+                    return Ok(None);
+                }
+                produced_first.set(next);
+                max_skew.set(
+                    max_skew
+                        .get()
+                        .max(produced_first.get().abs_diff(produced_second.get())),
+                );
+                Ok(Some(make(next, next)))
+            },
+            || {
+                let next = produced_second.get() + 1;
+                if next > N {
+                    return Ok(None);
+                }
+                produced_second.set(next);
+                // Diverge early (step 3), reconverge, diverge again late.
+                let plays = if next == 3 || next == N { next + 100 } else { next };
+                Ok(Some(make(next, plays)))
+            },
+        )
+        .unwrap();
+        assert_eq!(steps, N as usize);
+        assert_eq!(produced_first.get(), N, "first stream fully consumed");
+        assert_eq!(produced_second.get(), N, "second stream fully consumed");
+        assert!(
+            max_skew.get() <= 1,
+            "streams advanced in lockstep (max skew {}), so retained snapshots stay bounded by two",
+            max_skew.get()
+        );
+        let divergence = divergence.unwrap();
+        assert_eq!(divergence.sequence, 3, "earliest divergence kept");
+        assert_eq!(divergence.key, "plays");
     }
 
     #[test]

@@ -67,7 +67,7 @@ impl Pos {
     /// Squared distance to `other` (no overflow for world-scale
     /// coordinates: differences are clamped to ±2^20 first).
     #[must_use]
-    pub fn dist2(self, other: Pos) -> i64 {
+    pub fn dist2(self, other: Self) -> i64 {
         let clamp = |d: i64| d.clamp(-(1 << 20), 1 << 20);
         let dx = clamp(self.x - other.x);
         let dy = clamp(self.y - other.y);

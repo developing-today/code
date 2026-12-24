@@ -90,7 +90,7 @@ def read_acl(path):
         raise
 
 
-def probe(path, user, perm):
+def probe(path, user, perm, gid=993):
     # A child reports 0=allowed, 1=denied. Anything else is an inconclusive
     # probe, NOT permission to write. setpriv avoids Python preexec_fn races.
     if not shutil.which("setpriv"):
@@ -103,7 +103,7 @@ def probe(path, user, perm):
             "--regid",
             str(user.pw_gid),
             "--groups",
-            "993",
+            str(gid),
             sys.executable,
             "-I",
             "-c",
@@ -127,13 +127,13 @@ def check_acl(path, gid, perm, user):
     blob = read_acl(path)
     # Parse before probing: malformed/wrong existing entries must stay loud.
     repaired = add_group(blob, info.st_mode, gid, perm)
-    allowed = probe(path, user, perm)
+    allowed = probe(path, user, perm, gid)
     if allowed:
         return None
     if blob == repaired:
         raise ValueError("ACL present but functional probe denied")
     os.setxattr(path, ACL, repaired, follow_symlinks=False)
-    if read_acl(path) != repaired or not probe(path, user, perm):
+    if read_acl(path) != repaired or not probe(path, user, perm, gid):
         raise RuntimeError("ACL repair verification failed")
     return f"nix-acl-repaired({path})"
 
@@ -144,9 +144,15 @@ def check_store(db, watermark):
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
         count = conn.execute("select count(*) from ValidPaths").fetchone()[0]
-    high = int(watermark.read_text()) if watermark.exists() else count
-    if high < 0:
-        raise ValueError("invalid watermark")
+    if watermark.exists():
+        raw = watermark.read_text().strip()
+        # int() alone accepts "+1", "1_000" and non-ASCII digits; a
+        # watermark in any of those shapes is corruption, not a count.
+        if not raw or not all("0" <= ch <= "9" for ch in raw):
+            raise ValueError("invalid watermark")
+        high = int(raw)
+    else:
+        high = count
     if count * 4 < high * 3:
         return f"nix-store-collapse-FAILED(validpaths={count},watermark={high})"
     watermark.parent.mkdir(parents=True, exist_ok=True)
