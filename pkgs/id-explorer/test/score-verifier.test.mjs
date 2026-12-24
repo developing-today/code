@@ -98,7 +98,14 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   assert.equal(db.prepare("SELECT count(*) n FROM runs_public").get().n, 0);
   await post("public-replay/verify", {}, 409);
   await post("public-replay/frames", { frames: frames.slice(2), witnessToken: "forged" });
-  assert.equal((await readPublic()).status, 404);
+  // The final batch verifies the run, so it is public only with its proof and
+  // the simulated score, never the score or witness the client claimed.
+  const finished = await readPublic();
+  assert.equal(finished.status, 200);
+  const { summary } = await finished.json();
+  assert.equal(summary.score, 30);
+  assert.equal(summary.receipt.score, 30);
+  assert.equal(summary.receipt.mode, "replay");
   const result = await post("public-replay/verify", { score: 400, mode: "live", issuer: "peer" });
   assert.equal(result.score, 30, JSON.stringify(result));
   assert.equal(result.receipt.mode, "replay");

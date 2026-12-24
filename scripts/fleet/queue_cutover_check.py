@@ -67,6 +67,9 @@ FROM events WHERE worker_id='fleet-fetcher' AND kind='snapshot_refresh'
 """
 
 
+CHECK_KEYS = ("cadence", "systemd", "writes", "watermarks", "heads")
+
+
 def evidence(read):
     events = read(REFRESH)
     snapshots = {s["repo"]: s for s in read(SNAPSHOTS)}
@@ -109,10 +112,32 @@ def evidence(read):
                 checks["heads"] &= newer_hook or (
                     snap.get("head_sha") == head and snap.get("fetched") == row["ts"]
                 )
-    checks["recent_timer_series"] = all(
-        checks[key] for key in ("cadence", "systemd", "writes", "watermarks", "heads")
-    )
+    checks["recent_timer_series"] = all(checks[key] for key in CHECK_KEYS)
     return checks
+
+
+
+def failure_summary(report):
+    """Name the failed sub-checks (#30093).
+
+    The bare "Pending three fresh systemd refreshes on D1" hid
+    whether the blocker was staleness (cadence), systemd provenance,
+    repo writes, watermarks, or snapshot heads — operators had to
+    re-read the JSON line above the error to tell a dead laptop
+    timer from a write-path break.
+    """
+    failed = [key for key in CHECK_KEYS if not report.get(key)]
+    age = report.get("latest_age_seconds")
+    age_text = (
+        f"latest refresh {age}s old"
+        if isinstance(age, int)
+        else "no refresh events"
+    )
+    return (
+        "Pending three fresh systemd refreshes on D1 — failed checks: "
+        + (", ".join(failed) if failed else "none named")
+        + f" ({age_text}, events={report.get('events', 0)})"
+    )
 
 
 def main(argv=None):
@@ -149,7 +174,7 @@ def main(argv=None):
         report = evidence(read)
         print("snapshot_checks", json.dumps(report))
         if not report["recent_timer_series"]:
-            sys.exit("Pending three fresh systemd refreshes on D1")
+            sys.exit(failure_summary(report))
     else:
         ((count, last, recent),) = parity._read_turso(LEGACY, turso)
         print(
