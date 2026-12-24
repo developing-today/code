@@ -37,7 +37,10 @@ fn arb_visible_component() -> impl Strategy<Value = String> {
 }
 
 fn arb_profile() -> impl Strategy<Value = ComparisonProfile> {
-    prop_oneof![Just(ComparisonProfile::Exact), Just(ComparisonProfile::NfkcCaseFold)]
+    prop_oneof![
+        Just(ComparisonProfile::Exact),
+        Just(ComparisonProfile::NfkcCaseFold)
+    ]
 }
 
 fn arb_label() -> impl Strategy<Value = String> {
