@@ -374,9 +374,9 @@ pub enum RowChange {
     /// A location's row changed.
     Updated {
         /// The row before the fold.
-        before: VfsRow,
+        before: Box<VfsRow>,
         /// The row after it.
-        after: VfsRow,
+        after: Box<VfsRow>,
     },
     /// A location lost its row.
     Removed(VfsRow),
@@ -423,17 +423,19 @@ impl MaterializedRows {
     pub fn apply(&mut self, changes: &[RowChange]) -> bool {
         let fits = changes.iter().all(|change| match change {
             RowChange::Inserted(row) => !self.rows.contains_key(&owned_key(row)),
-            RowChange::Updated { before, .. } | RowChange::Removed(before) => {
-                self.rows.get(&owned_key(before)) == Some(before)
-            }
+            RowChange::Updated { before, .. } => self.holds(before),
+            RowChange::Removed(before) => self.holds(before),
         });
         if !fits {
             return false;
         }
         for change in changes {
             match change {
-                RowChange::Inserted(row) | RowChange::Updated { after: row, .. } => {
+                RowChange::Inserted(row) => {
                     self.rows.insert(owned_key(row), row.clone());
+                }
+                RowChange::Updated { after, .. } => {
+                    self.rows.insert(owned_key(after), (**after).clone());
                 }
                 RowChange::Removed(row) => {
                     self.rows.remove(&owned_key(row));
@@ -441,6 +443,10 @@ impl MaterializedRows {
             }
         }
         true
+    }
+
+    fn holds(&self, row: &VfsRow) -> bool {
+        self.rows.get(&owned_key(row)) == Some(row)
     }
 
     /// The rows, sorted by primary key as [`ScopeState::rows`] sorts them.
@@ -718,7 +724,10 @@ impl ScopeState {
                     (None, Some(row)) => Some(RowChange::Inserted(row)),
                     (Some(row), None) => Some(RowChange::Removed(row)),
                     (Some(before), Some(after)) if before == after => None,
-                    (Some(before), Some(after)) => Some(RowChange::Updated { before, after }),
+                    (Some(before), Some(after)) => Some(RowChange::Updated {
+                        before: Box::new(before),
+                        after: Box::new(after),
+                    }),
                 }
             })
             .collect();

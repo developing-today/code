@@ -18,7 +18,11 @@ fn dispatch() -> ProfileDispatch {
     ProfileDispatch::default()
 }
 
-fn fold(state: &mut ScopeState, view: &mut MaterializedRows, record: &FoldRecord) -> Vec<RowChange> {
+fn fold(
+    state: &mut ScopeState,
+    view: &mut MaterializedRows,
+    record: &FoldRecord,
+) -> Vec<RowChange> {
     let (_, changes) = state.fold_with_diff(record, &dispatch()).unwrap();
     assert!(view.apply(&changes), "diff did not fit the view");
     assert_eq!(view.rows(), state.rows(), "view drifted from the scope");

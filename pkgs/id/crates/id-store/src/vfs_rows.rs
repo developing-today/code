@@ -611,7 +611,9 @@ pub fn project_rows(index: &LocationIndex, presentations: &PresentationTable) ->
 }
 
 /// The row for one location, exactly as [`project_rows`] would produce
-/// it, or `None` when the location has no row. Projecting only the
+/// it, or `None` when the location has no row.
+///
+/// Projecting only the
 /// locations a fold touched is what lets a view stay current from
 /// diffs instead of re-projecting the whole scope (IDEA-0540, #22863).
 #[must_use]
