@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run audio-primitives/plaza-viewer/roc-cap-gen/ws-connect tests (#22031 #21985 #21984 #21547 lane-GB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_audio_primitives.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_plaza_viewer_projection.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_cap_module_gen.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ws_connect_policy.py' -v
+          python3 scripts/audio_primitives.py
+          python3 scripts/plaza_viewer_projection.py
+          python3 scripts/roc_cap_module_gen.py
+          python3 scripts/ws_connect_policy.py
       - name: Run pg-isready/otlphttp/dns-sd/mime tests (#27373 #27372 #27366 #27363 lane-FR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_isready_probe_contract.py' -v
