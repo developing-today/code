@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PI priority/normal tranche 38 guards (#19744 #13984 #22012 #22852)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_signed_world_surface_vm_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_channel_verification_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_graduation_evacuation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_retention_compaction_guard.py' -v
+          python3 scripts/signed_world_surface_vm_guard.py
+          python3 scripts/openclaw_channel_verification_guard.py
+          python3 scripts/world_graduation_evacuation_guard.py
+          python3 scripts/world_retention_compaction_guard.py
+          echo LANE-PI-VERIFY-PASS
       - name: lane-OY kind/bug tranche 42 guards (#19567 #16904 #16096 #18656)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dispatch_saturation_backpressure_guard.py' -v
