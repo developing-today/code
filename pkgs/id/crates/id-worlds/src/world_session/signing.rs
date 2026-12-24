@@ -83,7 +83,8 @@ mod tests {
             let prefix = b"developing-today/id-world-module/v1\0";
             prop_assert_eq!(msg.len(), prefix.len() + 32);
             prop_assert!(msg.starts_with(prefix));
-            prop_assert_eq!(&msg[prefix.len()..], blake3::hash(&wasm).as_bytes());
+            let digest = blake3::hash(&wasm);
+            prop_assert_eq!(&msg[prefix.len()..], digest.as_bytes());
             prop_assert_eq!(msg, module_signing_message(&wasm));
         }
 

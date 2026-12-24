@@ -245,19 +245,19 @@ mod proptests {
                 extract_lock_version(&serde_json::json!({ "version": version })).unwrap(),
                 version
             );
-            prop_assert!(extract_lock_version(&serde_json::json!({})).is_err());
+            prop_assert!(extract_lock_version(&serde_json::json!({})).is_err(), "missing version must fail");
 
             prop_assert_eq!(
                 extract_cleared_flag(&serde_json::json!({ "cleared": cleared })).unwrap(),
                 cleared
             );
-            prop_assert!(extract_cleared_flag(&serde_json::json!({})).is_err());
+            prop_assert!(extract_cleared_flag(&serde_json::json!({})).is_err(), "missing cleared flag must fail");
 
             prop_assert_eq!(
                 extract_changed_flag(&serde_json::json!({ "changed": changed })).unwrap(),
                 changed
             );
-            prop_assert!(extract_changed_flag(&serde_json::json!({})).is_err());
+            prop_assert!(extract_changed_flag(&serde_json::json!({})).is_err(), "missing changed flag must fail");
 
             let items: Vec<serde_json::Value> = (0..lock_count)
                 .map(|i| serde_json::json!({ "verb": format!("v{i}") }))
@@ -265,7 +265,7 @@ mod proptests {
             let mut reply = serde_json::json!({ "locks": items });
             let extracted = extract_locks_array(&mut reply).unwrap();
             prop_assert_eq!(extracted.len(), lock_count);
-            prop_assert!(extract_locks_array(&mut serde_json::json!({ "locks": "not-an-array" })).is_err());
+            prop_assert!(extract_locks_array(&mut serde_json::json!({ "locks": "not-an-array" })).is_err(), "non-array locks must fail");
         }
 
         #[test]

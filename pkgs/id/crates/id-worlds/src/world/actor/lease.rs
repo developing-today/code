@@ -434,8 +434,8 @@ mod tests {
                 prop_assert!(actor.holds_live_do_lease());
                 let recorded = entries.lock().unwrap();
                 prop_assert_eq!(recorded.len(), 2);
-                prop_assert!(matches!(recorded[0], JournalEntry::LeaseRevoked { .. }));
-                prop_assert!(matches!(recorded[1], JournalEntry::LeaseGranted { .. }));
+                prop_assert!(matches!(recorded[0], JournalEntry::LeaseRevoked { .. }), "expected LeaseRevoked");
+                prop_assert!(matches!(recorded[1], JournalEntry::LeaseGranted { .. }), "expected LeaseGranted");
             }
         }
 

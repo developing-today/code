@@ -1054,7 +1054,7 @@ mod journal_io_proptests {
 
             // Append invalid JSON payload (non-empty and never valid JournalEntry).
             let mut f = OpenOptions::new().append(true).open(&path).unwrap();
-            let mut tail = format!("{{"corrupt":{garbage}");
+            let mut tail = format!("{{\"corrupt\":{garbage}");
             if terminate_with_newline {
                 tail.push('\n');
             }

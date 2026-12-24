@@ -94,7 +94,7 @@ mod tests {
 
         #[test]
         fn prop_decode_hex_never_panics_on_arbitrary_strings(
-            raw in "\PC{0,256}",
+            raw in r"\PC{0,256}",
         ) {
             let _ = decode_hex(&raw);
         }

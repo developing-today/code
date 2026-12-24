@@ -1222,7 +1222,7 @@ mod tests {
                         proptest::prop_assert!(matches!(
                             bob_lookup,
                             MemoLookup::Hit { value: ref served, .. } if served == &value
-                        ));
+                        ), "expected a memo hit for the stored value");
                     }
                     stored_keys.push((key_input, value));
                 }

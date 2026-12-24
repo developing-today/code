@@ -1312,7 +1312,10 @@ mod tests {
                 let commit = SegmentCommit {
                     first_seq,
                     frame_count,
-                    blob_id: EnvelopeId::from_content_id(id_core::ContentId::from_bytes([0u8; 32])),
+                    blob_id: EnvelopeId::from_content_id(ContentId::new(
+                        HashProfile::RawBlake3_256,
+                        [0u8; 32],
+                    )),
                     prev_state: [0u8; 32],
                     state: [0u8; 32],
                 };

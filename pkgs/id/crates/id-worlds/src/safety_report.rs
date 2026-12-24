@@ -1305,7 +1305,7 @@ mod tests {
                 if filed_at_ms <= ceiling {
                     prop_assert!(outcome.is_ok());
                 } else {
-                    prop_assert!(matches!(outcome, Err(ReportError::FromTheFuture { .. })));
+                    prop_assert!(matches!(outcome, Err(ReportError::FromTheFuture { .. })), "expected FromTheFuture");
                 }
             }
 

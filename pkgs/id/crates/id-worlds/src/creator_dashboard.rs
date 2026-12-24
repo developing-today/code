@@ -805,38 +805,48 @@ mod tests {
         use super::*;
 
         fn arb_world_dashboard() -> impl Strategy<Value = WorldDashboard> {
+            // Split into two sub-tuples: a flat 14-tuple exceeds proptest's
+            // tuple Strategy arity (12).
             (
-                "[a-z0-9-]{1,24}",
-                any::<u64>(),
-                any::<u64>(),
-                1_u32..=MAX_JOURNAL_VERSION,
-                any::<bool>(),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                proptest::option::of("[0-9a-f]{64}"),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                proptest::option::of(any::<u64>()),
+                (
+                    "[a-z0-9-]{1,24}",
+                    any::<u64>(),
+                    any::<u64>(),
+                    1_u32..=MAX_JOURNAL_VERSION,
+                    any::<bool>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                ),
+                (
+                    any::<u64>(),
+                    proptest::option::of("[0-9a-f]{64}"),
+                    any::<u64>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                    proptest::option::of(any::<u64>()),
+                ),
             )
                 .prop_map(
                     |(
-                        world_id,
-                        journal_bytes,
-                        journal_entries,
-                        journal_version,
-                        torn_tail,
-                        joins_issued,
-                        joins_revoked,
-                        program_runs,
-                        active_module,
-                        draft_programs,
-                        published_programs,
-                        queue_open,
-                        queue_closed,
-                        last_activity_ms,
+                        (
+                            world_id,
+                            journal_bytes,
+                            journal_entries,
+                            journal_version,
+                            torn_tail,
+                            joins_issued,
+                            joins_revoked,
+                        ),
+                        (
+                            program_runs,
+                            active_module,
+                            draft_programs,
+                            published_programs,
+                            queue_open,
+                            queue_closed,
+                            last_activity_ms,
+                        ),
                     )| WorldDashboard {
                         world_id,
                         journal_bytes,

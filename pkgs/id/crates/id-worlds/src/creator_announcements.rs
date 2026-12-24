@@ -1638,7 +1638,7 @@ mod tests {
                 prop_assert!(matches!(
                     log.cancel(&id, fire_at.saturating_add(2), None),
                     Err(AnnouncementError::NotScheduled { .. })
-                ));
+                ), "expected NotScheduled");
             }
 
             #[test]

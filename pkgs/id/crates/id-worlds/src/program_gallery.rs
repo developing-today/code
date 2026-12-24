@@ -1490,7 +1490,7 @@ mod tests {
                 let mut g = Gallery::new(Registry::in_memory(AdmitAll));
                 let b = program(&alice(), "prop-game", 1, "A deterministic game.", &["arcade"]);
                 let record = g.publish(&b.to_bytes()).unwrap();
-                let hash = record.content_hash.clone();
+                let hash = record.verify().unwrap().content_hash;
 
                 prop_assert!(g.lists(&hash));
                 prop_assert!(g.fetch(&hash).is_some());

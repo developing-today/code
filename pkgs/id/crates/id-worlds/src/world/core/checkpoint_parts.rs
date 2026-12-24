@@ -353,7 +353,7 @@ mod checkpoint_parts_proptests {
             1u64..=10_000,
             1u64..=1_000,
             prop_oneof![
-                "\PC{0,64}".prop_map(WorldEventKind::Chat),
+                r"\PC{0,64}".prop_map(WorldEventKind::Chat),
                 proptest::collection::vec(any::<u8>(), 0..48).prop_map(WorldEventKind::Input),
             ],
         )
@@ -367,7 +367,7 @@ mod checkpoint_parts_proptests {
     proptest! {
         #[test]
         fn floor_char_boundary_always_lands_on_maximal_valid_boundary(
-            text in "\PC{0,128}",
+            text in r"\PC{0,128}",
             raw_index in 0usize..=160,
         ) {
             let clamped = raw_index.min(text.len());
@@ -382,7 +382,7 @@ mod checkpoint_parts_proptests {
         #[test]
         fn split_and_reassemble_checkpoint_snapshot_roundtrips_utf8(
             sequence in any::<u64>(),
-            snapshot in "\PC{0,512}",
+            snapshot in r"\PC{0,512}",
         ) {
             let parts = split_checkpoint_snapshot(sequence, &snapshot).unwrap();
             prop_assert!(!parts.is_empty());

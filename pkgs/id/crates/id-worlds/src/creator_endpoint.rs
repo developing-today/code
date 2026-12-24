@@ -924,7 +924,7 @@ mod tests {
                 };
                 let res = serve(&dashboard, Some(&caller), &list);
                 if role != EndpointRole::Author {
-                    prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role));
+                    prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role), "expected WrongRole");
                 } else if other != owner {
                     prop_assert!(matches!(res, Err(EndpointError::NotAuthor)));
                 } else {

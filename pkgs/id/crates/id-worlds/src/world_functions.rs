@@ -1171,7 +1171,7 @@ mod tests {
                                             version,
                                             reason: RejectionReason::RestoreFailed { .. }
                                         } if version == v
-                                    ));
+                                    ), "expected Rejected with RestoreFailed");
                                     prop_assert_eq!(registry.resolve(USER, NAME).map(|a| a.version), Some(active_v));
                                 }
                             }

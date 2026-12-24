@@ -361,7 +361,7 @@ mod tests {
                     None => {
                         let expected = format!("id://{target_id}");
                         prop_assert!(line.contains(&expected));
-                        prop_assert!(!line.contains(&format!("id://{target_id}#")));
+                        prop_assert!(!line.contains(&format!("id://{target_id}#")), "fragment-less link must not carry a hash suffix");
                     }
                 }
             }

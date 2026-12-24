@@ -886,7 +886,7 @@ mod tests {
                     version: MAX_JOURNAL_VERSION,
                 }]);
                 let res = replay(foreign.as_slice(), &ClosureLog::new(), &request("owner"), &ADMINS);
-                prop_assert!(matches!(res, Err(TransparencyError::WrongWorld { found }) if found == other_world));
+                prop_assert!(matches!(res, Err(TransparencyError::WrongWorld { found }) if found == other_world), "expected WrongWorld");
 
                 let future = journal(&[JournalEntry::Created {
                     world_id: WORLD.to_owned(),
@@ -896,7 +896,7 @@ mod tests {
                 prop_assert!(matches!(
                     res,
                     Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version
-                ));
+                ), "expected UnsupportedJournalVersion");
             }
 
             #[test]
@@ -923,7 +923,7 @@ mod tests {
                 let mut req = request("owner");
                 req.limits.max_line_bytes = max_line_bytes;
                 let res = replay(bytes.as_slice(), &ClosureLog::new(), &req, &ADMINS);
-                prop_assert!(matches!(res, Err(TransparencyError::OversizedLine { line: 1 })));
+                prop_assert!(matches!(res, Err(TransparencyError::OversizedLine { line: 1 })), "expected OversizedLine");
             }
         }
     }

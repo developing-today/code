@@ -955,7 +955,7 @@ mod tests {
                     }
                     OnMissing::Hold => {
                         prop_assert_eq!(eff2.source, IntentSource::FallbackHold);
-                        prop_assert_eq!(eff2.action, None);
+                        prop_assert!(eff2.action.is_none());
                     }
                 }
             }

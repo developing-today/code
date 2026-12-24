@@ -942,7 +942,7 @@ mod tests {
             prop_assert!(matches!(
                 appeals.file(too_future, &current, &Revokee, &closures, NOW, None),
                 Err(AppealError::FromTheFuture { .. })
-            ));
+            ), "expected FromTheFuture");
             prop_assert!(appeals.is_empty());
 
             let at_boundary = SignedAppeal::sign(

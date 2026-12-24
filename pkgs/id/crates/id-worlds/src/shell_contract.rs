@@ -1268,7 +1268,7 @@ mod shell_contract_proptests {
         fn whitespace_only_transcripts_always_pass_with_zero_violations(
             blank_lines in proptest::collection::vec("[ \t]{0,8}", 0..12),
         ) {
-            let contract = ShellContract::embedded();
+            let contract = ShellContract::embedded().unwrap();
             let text = blank_lines.join("\n");
             let violations = check_transcript(contract, &text).unwrap();
             prop_assert!(violations.is_empty());
@@ -1279,7 +1279,7 @@ mod shell_contract_proptests {
             leading_blanks in 0usize..8,
             garbage in "[a-zA-Z0-9_]{1,24}",
         ) {
-            let contract = ShellContract::embedded();
+            let contract = ShellContract::embedded().unwrap();
             let mut text = "\n".repeat(leading_blanks);
             text.push_str(&garbage);
             let err = check_transcript(contract, &text).unwrap_err();
@@ -1295,7 +1295,7 @@ mod shell_contract_proptests {
             unknown_types in proptest::collection::vec("nonexistent_[a-z]{1,12}", 1..12),
             is_client in proptest::collection::vec(any::<bool>(), 1..12),
         ) {
-            let contract = ShellContract::embedded();
+            let contract = ShellContract::embedded().unwrap();
             let mut check = Conformance::new(contract);
             let count = unknown_types.len().min(is_client.len());
             for i in 0..count {

@@ -358,7 +358,7 @@ mod tests {
             prop_assert!(matches!(
                 raw_res,
                 Err(PortalSendError::Refused(PortalRefusal::MessageTooLarge { .. }))
-            ));
+            ), "expected MessageTooLarge");
 
             // Control chars escape to 6 bytes each (`\u0001`), pushing a <=16 KiB raw message past MAX_EVENT_BYTES.
             let escaping_len = id_caps::portal::MAX_PORTAL_MESSAGE_BYTES;
@@ -369,7 +369,7 @@ mod tests {
                     env_res,
                     Err(PortalSendError::Refused(PortalRefusal::MessageTooLarge { max, .. }))
                         if max == crate::world_caps::MAX_EVENT_BYTES
-                ));
+                ), "expected MessageTooLarge at MAX_EVENT_BYTES");
             }
         }
 

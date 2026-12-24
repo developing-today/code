@@ -1717,7 +1717,7 @@ mod tests {
                 };
                 prop_assert_eq!(stone.covers_export_head(export_head), export_head <= tomb_head);
 
-                let records = vec![DrillRecord::tombstone(&stone)];
+                let records = vec![DrillRecord::deletion_tombstone(&stone)];
                 let freshness = drill_freshness(&records, "alpha", now_secs, max_age_secs);
                 prop_assert!(freshness.deleted);
                 prop_assert_eq!(freshness.tombstone_at_secs, Some(tomb_at));

@@ -622,7 +622,7 @@ mod tests {
                     journal.push_str(&joined(*pid, &format!("visitor-{pid}"), at));
                 }
                 if add_torn_tail {
-                    journal.push_str("{"entry":"issued","partial":true");
+                    journal.push_str("{\"entry\":\"issued\",\"partial\":true");
                 }
 
                 let mut builder = GrowthBuilder::new(&my_key(), day(10)).unwrap();
