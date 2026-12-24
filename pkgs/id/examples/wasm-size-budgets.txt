@@ -23,6 +23,7 @@ dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
 diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
+fence-post-calc 524288 # measured 444645 bytes, 2026-12-24
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
@@ -30,7 +31,7 @@ heirloom-bazaar 2097152 # measured 1883605 bytes, 2026-12-23
 holdem 786432 # measured 663546 bytes, 2026-12-23
 horde-vanguard 1835008 # measured 1640819 bytes, 2026-12-23
 killer-sudoku 458752 # measured 415560 bytes, 2026-12-23
-layout 589824 # measured 525220 bytes, 2026-12-23
+layout 720896 # measured 641830 bytes, 2026-12-24
 loan-debt-amortizer 524288 # measured 426764 bytes, 2026-12-23
 markdown-table-pivot 524288 # measured 469939 bytes, 2026-12-23
 notebook 524288 # measured 437482 bytes, 2026-12-23
