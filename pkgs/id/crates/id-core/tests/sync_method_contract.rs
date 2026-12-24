@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::sync_method::{
     Answer, CROSSOVER_PER_THOUSAND, Estimate, LogAndRange, LogSyncOnly, Request, SyncMethod,
@@ -41,7 +36,11 @@ fn sync_method_request_and_answer_json_round_trip() {
     let req_dec: Request = serde_json::from_str(&req_json).expect("deserialize request");
     assert_eq!(req_dec, req);
 
-    for ans in [Answer::Agree(SyncMethod::Log), Answer::Agree(SyncMethod::Range), Answer::Refuse] {
+    for ans in [
+        Answer::Agree(SyncMethod::Log),
+        Answer::Agree(SyncMethod::Range),
+        Answer::Refuse,
+    ] {
         let json = serde_json::to_string(&ans).expect("serialize answer");
         let dec: Answer = serde_json::from_str(&json).expect("deserialize answer");
         assert_eq!(dec, ans);

@@ -58,7 +58,8 @@ fn tracker_rejects_malformed_and_wrong_nonce_frames() {
     let base = chain_base_cursor("world-trk", &source, 1);
     // `terminal` argument order is now (world_id, source, header_version,
     // session_nonce, cursor, prev_frame_digest).
-    let term_env = ReplicationEnvelope::terminal("world-trk", source, 1, wrong_nonce, base, [0; 32]);
+    let term_env =
+        ReplicationEnvelope::terminal("world-trk", source, 1, wrong_nonce, base, [0; 32]);
     let frame = SignedReplicationEnvelope::sign(term_env, &key)
         .unwrap()
         .encode_frame()
