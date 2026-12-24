@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PX kind/feature tranche 52 guards (#21533 #13816 #13950 #21455)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_capability_gateway_replay_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_board_theme_contrast_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_embedded_secrets_fallback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_info_reveal_audit_guard.py' -v
+          python3 scripts/capability_gateway_replay_guard.py
+          python3 scripts/board_theme_contrast_guard.py
+          python3 scripts/embedded_secrets_fallback_guard.py
+          python3 scripts/hidden_info_reveal_audit_guard.py
+          echo LANE-PX-VERIFY-PASS
       - name: lane-PU priority/normal tranche 41 guards (#22855 #22866 #22867 #22048)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_attachment_dispatch_seccomp_guard.py' -v
