@@ -116,8 +116,9 @@ def parse_args(argv=None):
     scaffold_cmd = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold_cmd.add_argument("destination", type=new_destination, help="new directory with a lower-kebab-case name")
     scaffold_cmd.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
-    scaffold_cmd.add_argument("--template", choices=("editor", "live", "game"), default="editor",
-                              help="one-line editor, a live two-pilot river game, or a seeded game on the save and record kits")
+    scaffold_cmd.add_argument("--template", choices=("editor", "live", "game", "tool"), default="editor",
+                              help="one-line editor, a live two-pilot river game, a seeded game on the save and record kits, "
+                                   "or a calculator on the workspace kit")
     scaffold_cmd.add_argument("--dry-run", action="store_true",
                               help="validate arguments and print planned files without writing")
 
@@ -160,7 +161,7 @@ def _toml_string(value):
     return f'"{escaped}"'
 
 
-def render_app_toml(slug, title, target, live, game=False):
+def render_app_toml(slug, title, target, live, game=False, tool=False):
     if target == "all":
         supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
         prog_kind, prog_source = "roc-world", "program/"
@@ -180,7 +181,8 @@ def render_app_toml(slug, title, target, live, game=False):
     description = (
         f"{title}: real-time deterministic simulation across web, world, and terminal."
         if live else f"{title}: seeded game with replayable saves across web, world, and terminal."
-        if game else f"{title}: portable line-and-panel app across web, world, and terminal."
+        if game else f"{title}: calculator with presets, history, comparison and export across web, world, and terminal."
+        if tool else f"{title}: portable line-and-panel app across web, world, and terminal."
     )
     lines = [
         "[app]",
@@ -198,7 +200,8 @@ def render_app_toml(slug, title, target, live, game=False):
         cmds = (
             '["frame", "pause", "resume", "next_tick", "restart", "settings"]'
             if live else '["+", "-", "x", "level", "reset", "help"]'
-            if game else '["set", "undo", "redo", "example", "reset", "help"]'
+            if game else '["brew", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export", "example", "reset", "help"]'
+            if tool else '["set", "undo", "redo", "example", "reset", "help"]'
         )
         lines.extend([
             "",
@@ -251,9 +254,13 @@ def render_app_toml(slug, title, target, live, game=False):
 def scaffold(root, dest, target, template):
     live = template == "live"
     game = template == "game"
+    tool = template == "tool"
+    # The calculator template is the packaged Coffee Brew Ratio app, so its
+    # workspace commands stay the ones that app's own tests prove.
     source = root / (
         "examples/roc-kit-live/core" if live
         else "examples/roc-kit-game/core" if game
+        else "apps/coffee-brew-ratio/core" if tool
         else "examples/roc-kit-starter/core"
     )
     title = dest.name.replace("-", " ").title()
@@ -261,14 +268,18 @@ def scaffold(root, dest, target, template):
     slug, original = (
         ("driftline", "Driftline") if live
         else ("number-hunt", "Number Hunt") if game
+        else ("coffee-brew-ratio", "Coffee Brew Ratio") if tool
         else ("draft-pad", "Draft Pad")
     )
+    if tool:
+        # Its graph keys and expects spell the app ID inside longer strings.
+        app = app.replace(slug, dest.name)
     app = app.replace(f'"{slug}"', f'"{dest.name}"').replace(f'"{original}"', f'"{title}"')
     deps = (source / "main.roc").read_text(encoding="utf-8")
-    if live:
+    if live or tool:
         deps = deps.replace("../../../examples/roc-world", relative(root / "examples/roc-world", dest / "core"))
     files = {
-        "app.toml": render_app_toml(dest.name, title, target, live, game),
+        "app.toml": render_app_toml(dest.name, title, target, live, game, tool),
         "core/App.roc": app,
         "core/main.roc": deps.replace("../../../packages", relative(root / "packages", dest / "core")),
     }

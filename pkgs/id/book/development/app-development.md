@@ -34,6 +34,7 @@ browser's Draft field.
 | Goal                                            | Command from `pkgs/id`                                                   |
 | ----------------------------------------------- | ------------------------------------------------------------------------ |
 | Start a seeded game on the save and record kits | `python3 scripts/roc-kit.py new examples/trail-hunt --template game`     |
+| Start a calculator on the workspace kit         | `python3 scripts/roc-kit.py new examples/tally --template tool`          |
 | Rebuild the HTML after edits                    | `python3 scripts/roc-kit.py build examples/field-notes --replace`        |
 | Build the Linux terminal executable             | `python3 scripts/roc-kit.py build examples/field-notes --target stdio`   |
 | Build the ID world module                       | `python3 scripts/roc-kit.py build examples/field-notes --target program` |

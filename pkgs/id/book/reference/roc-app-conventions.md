@@ -7,7 +7,9 @@ live in one platform-agnostic package. Each host gets a thin `main.roc`, and
 the shared kits supply the plumbing that apps used to copy. Follow this shape
 for a new app, so the checks, the roster and the playthroughs can find it
 without special cases. `python3 scripts/roc-kit.py new <dir> --template game` starts a
-seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. [Shared Roc helpers](roc-shared-helpers.md) lists the
+seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. `--template tool`
+starts a calculator with the workspace kit's presets, history, comparison
+and export. [Shared Roc helpers](roc-shared-helpers.md) lists the
 calls this page refers to.
 
 ## Directory layout
