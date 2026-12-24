@@ -199,7 +199,10 @@ public class SearchActivity extends Activity {
         }
         int total = 0;
         for (int i = 0; i < groups.length(); i++) {
-            JSONObject group = groups.getJSONObject(i);
+            JSONObject group = groups.optJSONObject(i);
+            if (group == null) {
+                continue;
+            }
             JSONArray results = group.optJSONArray("results");
             if (results == null) {
                 results = new JSONArray();
@@ -246,7 +249,10 @@ public class SearchActivity extends Activity {
         }
 
         for (int j = 0; j < results.length(); j++) {
-            resultsBox.addView(resultView(results.getJSONObject(j)));
+            JSONObject item = results.optJSONObject(j);
+            if (item != null) {
+                resultsBox.addView(resultView(item));
+            }
         }
     }
 
