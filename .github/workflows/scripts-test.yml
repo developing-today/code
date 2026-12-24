@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run group-tiers/heads-rule/bloom-tail/multi-touch tests (#22363 #22264 #22340 #22321 lane-GN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_group_size_tiers.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_event_heads_rule.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_holder_bloom_tail.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_multi_touch_gesture.py' -v
+          python3 scripts/group_size_tiers.py
+          python3 scripts/event_heads_rule.py
+          python3 scripts/holder_bloom_tail.py
+          python3 scripts/multi_touch_gesture.py
       - name: Run conformance/rng-context/tier-pin/source-check tests (#26124 #26099 #26112 #26108 lane-GA)
         run: |
           python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_kit_catalog.py' -v
