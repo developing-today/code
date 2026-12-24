@@ -1,6 +1,6 @@
 # Pentomino Tiling (pentomino-tiling)
 
-Pentomino tiling on `roc-world`, `roc-web-wasm` and `roc-stdio`. Cover a rectangle of sixty cells with all twelve pentominoes, each used exactly once. Pieces may be turned and flipped.
+Pentomino tiling on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`). Cover a rectangle of sixty cells with all twelve pentominoes, each used exactly once. Pieces may be turned and flipped.
 
 The app is pure: it reads no clock and no random source. Each puzzle's rectangle comes from the match seed and the puzzle number, so the same commands give the same puzzles on every platform. The seed is the world seed, or the number given to `new <seed>`.
 
@@ -19,14 +19,21 @@ Views and records carry the board, the tray, the number of cells covered, the ta
 
 ## Commands
 
-| Command                                     | Effect                                         |
-| ------------------------------------------- | ---------------------------------------------- |
-| `as p1\|spectator`                          | Choose the viewer                              |
-| `show <piece>`                              | List a piece's numbered orientations           |
-| `place <piece> <orientation> <row> <col>`   | Put a piece on the board                       |
-| `remove <piece>`                            | Take a piece back to the tray                  |
-| `undo`                                      | Take back the piece placed last                |
-| `hint`                                      | Fix one wrong piece or place one right piece   |
-| `next`                                      | Deal the next puzzle once this one is tiled    |
-| `new <seed>`                                | Start a new match                              |
-| `help`, `quit`                              | Show the commands, or end the session          |
+| Command                                   | Effect                                       |
+| ----------------------------------------- | -------------------------------------------- |
+| `as p1\|spectator`                        | Choose the viewer                            |
+| `show <piece>`                            | List a piece's numbered orientations         |
+| `place <piece> <orientation> <row> <col>` | Put a piece on the board                     |
+| `remove <piece>`                          | Take a piece back to the tray                |
+| `undo`                                    | Take back the piece placed last              |
+| `hint`                                    | Fix one wrong piece or place one right piece |
+| `next`                                    | Deal the next puzzle once this one is tiled  |
+| `new <seed>`                              | Start a new match                            |
+| `help`, `quit`                            | Show the commands, or end the session        |
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/pentomino-tiling/app.toml` (`id = "pentomino-tiling"`, `version = "0.1.0"`, `route = "/pentomino-tiling"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pentomino-tiling-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/pentomino-tiling/core/main.roc`)

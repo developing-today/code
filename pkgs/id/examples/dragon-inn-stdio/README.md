@@ -1,26 +1,32 @@
 # Dragon Inn terminal restoration
 
 Earn four renown to open the cellar. Each day gives three turns for
-foraging, brewing a batch, repairing the inn, or hosting a story night.
-Repair and story can each happen only once per day. Type tomorrow when
+`forage` (+2 wood, +1 herb, space permitting), `batch` (1 herb -> +4 coins),
+`repair` (2 wood -> +3 coins, +2 renown), or `story` (2 coins -> +1 renown).
+`repair` and `story` can each happen only once per day. Type `tomorrow` when
 your turns run out. Failed commands leave supplies and turns untouched.
 
-Type cellar to check the first restoration milestone, help for commands,
-and restart for a fresh inn. This standalone example does not use a
-real-time clock, account, or hosted BBS service.
+Type `cellar` to check the first restoration milestone, `look` (`Current inn.`),
+`help` for commands, `restart` for a fresh inn, and `quit` (`BYE dragon-inn`).
+This standalone example does not use a real-time clock, account, or hosted
+BBS service.
 
 Build through Fleet using pkgs/id-explorer/starter-tools.nix, then run
 bash build.sh and python3 -B smoke.py ./dragon-inn.
 
-Use save to print a local DI1 checkpoint and load <token> to restore it.
+Use `save` to print a local `DI1` checkpoint and `load <token>` to restore it
+(replies `LOADED DI1` and clears counter focus, or `ERROR invalid DI1 checkpoint.`).
 Loading preserves the current day, remaining turns, supplies and daily
 action limits. An invalid token leaves the inn unchanged. The token is
 a local practice save, not public score proof or a hosted backup.
 
-When the cellar opens, orders shows three commissions with their stock
-costs and payouts. Use dispatch provisions, dispatch preserves, or
-dispatch crates. A completed order uses one turn. Looking at the board
-or attempting an order that cannot be filled never consumes supplies.
+When the cellar opens, `orders` shows three commissions with their stock
+costs and payouts: `provisions` (`2 wood + 1 herbs -> 7 coins`),
+`preserves` (`0 wood + 2 herbs -> 9 coins`), and `crates`
+(`3 wood + 0 herbs -> 6 coins`). Use `dispatch provisions`,
+`dispatch preserves`, or `dispatch crates` (`ORDER SENT.`). A completed
+order uses one turn. Looking at the board or attempting an order that
+cannot be filled never consumes supplies.
 
 Use journal for a read-only run summary: cellar renown, today's repair
 and story, and the number of commissions currently possible. Commissions
@@ -33,3 +39,8 @@ At the counter, use `talk` to see today's repair and story-night options.
 the focused action if it is still available. Disabled choices explain why
 and can't be selected. Browsing doesn't spend a turn. Counter focus isn't
 saved in DI1; the existing direct commands still work.
+
+Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
+[`smoke.py`](smoke.py) (prints `ID_DRAGON_INN_NATIVE_OK`,
+`ID_DRAGON_INN_CHECKPOINT_OK`, `ID_DRAGON_INN_CELLAR_NATIVE_OK`,
+`ID_DRAGON_INN_JOURNAL_NATIVE_OK`, and `ID_DRAGON_INN_DIALOGUE_NATIVE_OK`).

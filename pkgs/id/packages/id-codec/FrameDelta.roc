@@ -22,39 +22,19 @@ FrameDelta := {}.{
 
     ## Decline a whole malformed edit set before building its result.
     apply : List(U8), List(Edit), U64 -> Try(List(U8), Failure)
-    apply = |old, edits, max_bytes| {
-        limit = budget(max_bytes)
-        size = List.len(old)
-        count = List.len(edits)
-        if size > limit or count > limit { Err(Failure.OverBudget) }
-        else if count > size { Err(Failure.Malformed) }
-        else {
-            checked = List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
-                Err(reason) => Break(Err(reason))
-                Ok(next_index) => {
-                    if edit.index < next_index or edit.index >= size { Break(Err(Failure.Malformed)) }
-                    else { match List.get(old, edit.index) {
-                        Err(_) => Break(Err(Failure.Malformed))
-                        Ok(previous) => if previous == edit.byte { Break(Err(Failure.Malformed)) }
-                            else { Continue(Ok(edit.index + 1)) }
-                    } }
-                }
-            })
-            match checked {
-                Err(reason) => Err(reason)
-                Ok(_) => {
-                    built = List.fold_with_index(old, { cursor: 0.U64, bytes: [] }, |acc, byte, i| {
-                        match List.get(edits, acc.cursor) {
-                            Ok(edit) => if edit.index == i {
-                                { cursor: acc.cursor + 1, bytes: List.append(acc.bytes, edit.byte) }
-                            } else { { ..acc, bytes: List.append(acc.bytes, byte) } }
-                            Err(_) => { ..acc, bytes: List.append(acc.bytes, byte) }
-                        }
-                    })
-                    Ok(built.bytes)
-                }
-            }
-        }
+    apply = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(build_slice(old, edits, 0))
+    }
+
+    ## Prepare an undo delta against the frame that applying edits would
+    ## produce. The caller still owns history and picks the correct frame.
+    ## Validate all edits without building the full resulting frame.
+    reverse_edits : List(U8), List(Edit), U64 -> Try(List(Edit), Failure)
+    reverse_edits = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.map(edits, |edit|
+            { index: edit.index, byte: List.get(old, edit.index) ?? edit.byte }))
     }
 
     ## Version 1, little-endian U16 frame size and edit count, then
@@ -192,6 +172,69 @@ FrameDelta := {}.{
         Ok(edits) => encode({ size: List.len(old), edits }, max_bytes)
     }
 
+    WindowFailure := [InvalidDelta(Failure), Outside].{}
+
+    ## Validate every edit against the actual caller-supplied base,
+    ## then rebuild only the specified half-open output window.
+    apply_window : List(U8), List(Edit), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    apply_window = |old, edits, offset, length, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+        Ok(_) => {
+            size = List.len(old)
+            if offset > size or length > size - offset { Err(WindowFailure.Outside) }
+            else {
+                slice = List.take_first(List.drop_first(old, offset), length)
+                relevant = List.keep_if(edits, |edit| edit.index >= offset and edit.index < offset + length)
+                Ok(build_slice(slice, relevant, offset))
+            }
+        }
+    }
+
+    ## Read a v1 envelope and return only the requested reconstructed bytes.
+    ## A matching declared base length still does not identify the base.
+    decode_and_apply_window : List(U8), List(U8), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    decode_and_apply_window = |old, encoded_delta, offset, length, max_bytes| {
+        if List.len(old) > budget(max_bytes) { Err(WindowFailure.InvalidDelta(Failure.OverBudget)) }
+        else { match decode(encoded_delta, max_bytes) {
+            Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+            Ok(envelope) => if List.len(old) != envelope.size { Err(WindowFailure.InvalidDelta(Failure.LengthMismatch)) }
+                else { apply_window(old, envelope.edits, offset, length, max_bytes) }
+        } }
+    }
+
+}
+
+check_edits : List(U8), List(FrameDelta.Edit), U64 -> Try(U64, FrameDelta.Failure)
+check_edits = |old, edits, max_bytes| {
+    limit = budget(max_bytes)
+    size = List.len(old)
+    count = List.len(edits)
+    if size > limit or count > limit { Err(FrameDelta.Failure.OverBudget) }
+    else if count > size { Err(FrameDelta.Failure.Malformed) }
+    else {
+        List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
+            Err(reason) => Break(Err(reason))
+            Ok(next_index) => if edit.index < next_index or edit.index >= size { Break(Err(FrameDelta.Failure.Malformed)) }
+                else { match List.get(old, edit.index) {
+                    Err(_) => Break(Err(FrameDelta.Failure.Malformed))
+                    Ok(previous) => if previous == edit.byte { Break(Err(FrameDelta.Failure.Malformed)) }
+                        else { Continue(Ok(edit.index + 1)) }
+                } }
+        })
+    }
+}
+
+build_slice : List(U8), List(FrameDelta.Edit), U64 -> List(U8)
+build_slice = |source, edits, offset| {
+    built = List.fold_with_index(source, { cursor: 0.U64, bytes: List.with_capacity(List.len(source)) }, |acc, byte, i| {
+        match List.get(edits, acc.cursor) {
+            Ok(edit) => if edit.index == i + offset {
+                { cursor: acc.cursor + 1, bytes: List.append(acc.bytes, edit.byte) }
+            } else { { ..acc, bytes: List.append(acc.bytes, byte) } }
+            Err(_) => { ..acc, bytes: List.append(acc.bytes, byte) }
+        }
+    })
+    built.bytes
 }
 
 budget : U64 -> U64

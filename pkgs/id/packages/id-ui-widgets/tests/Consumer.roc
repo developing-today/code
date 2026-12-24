@@ -95,3 +95,38 @@ expect List.all([1.U64, 4, 128], |segments|
         }
     )
 )
+
+expect {
+    transition_limits = { critical_bps: 2000, warning_bps: 5000 }
+    match (Meter.project(30, 100, transition_limits, 5), Meter.project(110, 100, transition_limits, 5),
+        Meter.project(110, 200, transition_limits, 4)) {
+        (Ok(low_meter), Ok(over_meter), Ok(scaled_meter)) => {
+            filling = Meter.transition(low_meter, over_meter)
+            rescaled = Meter.transition(over_meter, scaled_meter)
+            unchanged = Meter.transition(low_meter, low_meter)
+            filling.change_bps == 7000 and filling.band_changed and filling.overflow_changed and !filling.scale_changed
+            and rescaled.change_bps == -4500 and rescaled.band_changed and rescaled.overflow_changed and rescaled.scale_changed
+            and unchanged.change_bps == 0 and !unchanged.band_changed and !unchanged.overflow_changed and !unchanged.scale_changed
+        }
+        _ => Bool.False
+    }
+}
+
+# A visual no-op can still require an accessibility update or a new scale.
+expect match (
+    Meter.project(101, 100, thresholds, 5),
+    Meter.project(102, 100, thresholds, 5),
+    Meter.project(102, 100, thresholds, 8),
+    Meter.project(1, 1_000_000_000_000, thresholds, 8),
+    Meter.project(0, 1_000_000_000_000, thresholds, 8),
+) {
+    (Ok(over_one), Ok(over_two), Ok(new_segments), Ok(tiny), Ok(empty_meter)) => {
+        overflow_only = Meter.transition(over_one, over_two)
+        scale_only = Meter.transition(over_two, new_segments)
+        band_only = Meter.transition(tiny, empty_meter)
+        overflow_only.change_bps == 0 and overflow_only.overflow_changed and !overflow_only.band_changed and !overflow_only.scale_changed
+            and scale_only.change_bps == 0 and scale_only.scale_changed and !scale_only.band_changed and !scale_only.overflow_changed
+            and band_only.change_bps == 0 and band_only.band_changed and !band_only.scale_changed and !band_only.overflow_changed
+    }
+    _ => Bool.False
+}

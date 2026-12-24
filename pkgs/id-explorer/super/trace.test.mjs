@@ -164,9 +164,35 @@ for(const [kind,a,b] of [['account change',actor('a'),actor('b')],['anonymous fa
   })
 }
 
-test('Capacity oracle • no partial acceptance after the 257th movement or an oversized cached array',async t=>{
+test('Journal boundary oracle • all 1024 samples survive reload and eight exact receipts gate writes',async t=>{
   const d=device(t)
-  await d.walk('guest',257)
+  await d.walk('guest',1024)
+  const {motion}=d.cache()
+  assert.equal(motion.hold,false)
+  assert.equal(motion.points.length,1024)
+  const {sync,player}=await d.start()
+  assert.equal(player.x,home.x+1024)
+  const ws=await d.join()
+  for(let i=0;i<8;i++){
+    assert.equal(ws.sent.length,i+2)
+    const batch=ws.sent.at(-1)
+    assert.equal(batch.catchUp,true)
+    assert.equal(batch.more,i<7)
+    assert.deepEqual(batch.points,motion.points.slice(i*128,(i+1)*128))
+    assert.ok(Buffer.byteLength(JSON.stringify(batch))<=24576)
+    assert.equal(sync.validating(),true)
+    assert.equal(sync.writable('fridge'),false)
+    ws.receive({type:'ack',...batch.points.at(-1)})
+  }
+  assert.equal(sync.online(),true)
+  assert.equal(sync.validating(),false)
+  assert.equal(d.cache().anchor.n,1024)
+  assert.deepEqual(d.cache().motion.points,[])
+})
+
+test('Capacity oracle • no partial acceptance after movement 1025 or an oversized cached array',async t=>{
+  const d=device(t)
+  await d.walk('guest',1025)
   assert.deepEqual(d.cache().motion.points,[])
   assert.equal(d.cache().motion.hold,true)
   const held=await d.start()
@@ -176,11 +202,14 @@ test('Capacity oracle • no partial acceptance after the 257th movement or an o
   d.offline()
   held.sync.stop()
   const snapshot=d.cache()
-  snapshot.motion.points=Array.from({length:257},(_,i)=>({...home,n:i+1,ms:150}))
+  // Exercise the length check independently of the rejected route's hold.
+  snapshot.motion.hold=false
+  snapshot.motion.points=Array.from({length:1025},(_,i)=>({...snapshot.anchor,n:snapshot.anchor.n+i+1,ms:150}))
   d.save('room.v1',snapshot)
   const malformed=await d.start()
   assert.equal((await d.join()).sent.length,1)
   assert.equal(malformed.sync.online(),false)
+  assert.ok(malformed.confirm())
 })
 
 test('Cache boundary oracle • reject broken sequences, impossible positions and timings, and strip non-motion data',async t=>{

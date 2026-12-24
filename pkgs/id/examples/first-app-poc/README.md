@@ -18,17 +18,25 @@ privacy decisions recorded in the design
 Nothing here is a new protocol or an app-local event shape. The PoC is a
 composition of library slices that landed independently:
 
-- **Notes** are `document.put` events in the shared group; a logical
-  note is the `note.id` tag on each revision, and an edit is a new
-  document linked by a `note.supersedes` tag, so concurrent heads stay
-  visible instead of collapsing last-writer-wins.
-- **The did-it feed** is `didit.*` events (schema + pure evaluator,
-  #3788) in the same timeline, their canonical CBOR bodies persisted and
-  retrievable through the generic body store (#4837).
-- **The counted view** is the writer-set projection (#3789): only
-  records whose author is in the viewer's writer set reach the
-  evaluator. An uncounted record stays stored, is listed with its
-  author and a not-counted mark, and its body is retrievable on demand.
+- **Notes** are `document.put` (`DOCUMENT_KIND`) events paired with `tag.set`
+  (`SET_KIND`) events in the shared group; a logical note is the `note.id` tag
+  on each revision, and an edit is a new document linked by a `note.supersedes`
+  tag, so concurrent heads stay visible instead of collapsing last-writer-wins
+  (the PoC scenario itself uses a sequential revision from `A` to `B`). Document
+  contents (`DocumentRef::for_bytes("text/markdown", ...)`) are verified via
+  `verify_content` against an in-memory `BTreeMap<iroh_blobs::Hash, Vec<u8>>`
+  standing in for the blob store.
+- **The did-it feed** uses `didit.*` events (`ENTITY_KIND`, `EXPECTATION_KIND`,
+  `RECORD_KIND` — schema + pure evaluator, #3788) in the same timeline, with
+  their canonical CBOR bodies (`encode_entity_body`, `encode_expectation_body`,
+  `encode_record_body`) persisted and retrievable through the generic event-body
+  store (`EventStore::ingest_with_body` / `EventStore::event_body`, #4837).
+- **The counted view** is the writer-set projection (`WriterSet` with
+  `scope: Some("first-app-poc")` expanded via `id::idset::view::expand_set`,
+  #3789): only records whose author is in the viewer's writer set (`A` and `B`)
+  reach `id::didit::evaluate`. An uncounted record (`C`'s) stays stored, is
+  listed with its author and `counted: false`, and its body is retrievable on
+  demand.
 
 ## Where the executable artifact lives
 
@@ -42,11 +50,22 @@ cd pkgs/id
 cargo test --test first_app_poc
 ```
 
-The test (`pkgs/id/tests/first_app_poc.rs`) exchanges every event
-between two replicas until they converge, then checks: the notes view
-(two logical notes, B's revision is note-1's head, C's note present),
-the did-it view (three records listed, exactly C's uncounted), the
-evaluator verdict over counted records only (2 of 3 walks — still due),
-a control verdict over all records (3 of 3 — satisfied, proving the
-exclusion is what held the view at two), and C's record body retrieved
-byte-exact from A's store after a restart.
+The test (`pkgs/id/tests/first_app_poc.rs`,
+`test_first_app_poc_two_identities_exchange_and_a_third_partys_claims_are_excluded_but_retrievable`)
+delivers all 12 signed events across 3 writers (`A`, `B`, `C`) to two
+`EventStore` replicas (`store_a`, `store_b`) until their documents and tag
+claims converge, then checks:
+
+- **Notes view**: two logical notes (`note-1` titled `# Shopping list` headed by
+  `B`'s superseding revision, and `note-2` titled `# C's private list` authored
+  by `C`, showing that the writer set filters only the did-it view).
+- **Did-it view**: three walk records listed (`A`, `B`, `C`), with `C`'s record
+  uniquely marked uncounted.
+- **Counted vs. control verdict**: evaluating a `CountPerPeriod { count: 3, period: Period::Day }`
+  expectation (`America/Chicago`, `07:00`–`22:00`, checked at `2026-11-22 12:00`)
+  over counted records yields `count == 2` (`VerdictState::Due`), whereas the
+  control evaluation over all three records yields `count == 3`
+  (`VerdictState::Satisfied`), proving exclusion held the view at two.
+- **Restart durability**: after dropping and reopening `store_a` via
+  `EventStore::open`, `store_a.event_body(&c_record_event.id)` returns `C`'s
+  CBOR body byte-exact and `decode_record_body` recovers `C`'s `Record`.
