@@ -261,7 +261,7 @@ async fn bundle_handler(
         HeaderValue::from_static("application/octet-stream"),
     );
     let content_disposition = match HeaderValue::from_str(&format!(
-        "attachment; filename=\"id-gallery-bundle-{content_hash}.bundle\""
+        "attachment; filename=\"id-bundle-{content_hash}.idbundle\""
     )) {
         Ok(value) => value,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
