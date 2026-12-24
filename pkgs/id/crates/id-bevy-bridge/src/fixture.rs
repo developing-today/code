@@ -344,7 +344,7 @@ mod tests {
         let denied = vec!["secret".to_owned()];
 
         let fresh_frame = crate::intent::Intent {
-            id: 1,
+            intent_id: 1,
             based_on: Some(1),
             proposal: crate::intent::Proposal::Upsert {
                 id: "entity-ada".to_owned(),
@@ -357,7 +357,7 @@ mod tests {
         assert!(admitted.is_upsert());
 
         let stale_frame = crate::intent::Intent {
-            id: 2,
+            intent_id: 2,
             based_on: Some(0),
             proposal: crate::intent::Proposal::Retract {
                 id: "entity-ada".to_owned(),
@@ -368,7 +368,7 @@ mod tests {
         assert!(stale_err.contains("stale"));
 
         let denied_frame = crate::intent::Intent {
-            id: 3,
+            intent_id: 3,
             based_on: Some(1),
             proposal: crate::intent::Proposal::Upsert {
                 id: "entity-babbage".to_owned(),

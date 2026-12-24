@@ -1083,7 +1083,7 @@ mod tests {
             handoff_id: "h-1".to_string(),
             work: WorkRef {
                 work_id: "fleet:9465".to_string(),
-                source: "github".to_string(),
+                authority_id: "github".to_string(),
             },
             checkpoint_id: "ckpt-1".to_string(),
             from_owner: Some("   ".to_string()),

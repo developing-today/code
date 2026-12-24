@@ -623,36 +623,36 @@ mod tests {
 
         // Door-internal and migration SQL are known to the primary, but never
         // client-callable.
-        assert_eq!(
+        assert!(matches!(
             validate_client_statement(DOOR_NAMESPACE_SCOPE, 2),
             Err(CatalogValidationError::InternalOnlyStatement)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             validate_client_statement(DOOR_NAMESPACE_PLACEMENT, 2),
             Err(CatalogValidationError::InternalOnlyStatement)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             validate_client_statement(DOOR_GROUP_GRANT, 3),
             Err(CatalogValidationError::InternalOnlyStatement)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             validate_client_statement(central::MIGRATIONS_TABLE, 0),
             Err(CatalogValidationError::InternalOnlyStatement)
-        );
+        ));
 
         // Unknown SQL, trailing whitespace mutations, and NUL bytes fail closed.
-        assert_eq!(
+        assert!(matches!(
             validate_client_statement("SELECT 1", 0),
             Err(CatalogValidationError::UnknownStatement)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             validate_client_statement(&format!("{} ", central::HEAD_READ), 4),
             Err(CatalogValidationError::UnknownStatement)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             validate_client_statement("SELECT 1\0", 0),
             Err(CatalogValidationError::UnknownStatement)
-        );
+        ));
 
         // Exact argument count parity is enforced on valid client statements.
         let head = find(central::HEAD_READ).unwrap();
@@ -661,13 +661,13 @@ mod tests {
             validate_client_statement(central::HEAD_READ, expected).map(|e| e.name),
             Ok(head.name)
         );
-        assert_eq!(
+        assert!(matches!(
             validate_client_statement(central::HEAD_READ, expected + 1),
             Err(CatalogValidationError::ArgCountMismatch {
-                name: head.name,
-                expected,
-                actual: expected + 1,
-            })
-        );
+                name,
+                expected: exp,
+                actual,
+            }) if name == head.name && exp == expected && actual == expected + 1
+        ));
     }
 }

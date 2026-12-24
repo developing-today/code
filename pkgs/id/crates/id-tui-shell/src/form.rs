@@ -177,7 +177,7 @@ mod tests {
         assert!(!is_cancel("hello"));
 
         assert!(is_answer("  /cancel "));
-        assert!(is_answer(" {"action":"submit","values":{}}"));
+        assert!(is_answer(" {\"action\":\"submit\",\"values\":{}}"));
         assert!(!is_answer("plain chat line"));
     }
 

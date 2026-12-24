@@ -387,14 +387,6 @@ mod tests {
     }
 }
 
-impl Method {
-    /// Whether this HTTP method is the sole translatable read method (`GET`).
-    #[must_use]
-    pub const fn is_read_only(self) -> bool {
-        matches!(self, Self::Get)
-    }
-}
-
 impl Target {
     /// The collection name when targeting a relation, or `None` for refused targets.
     #[must_use]
@@ -409,22 +401,6 @@ impl Target {
     #[must_use]
     pub const fn is_collection(&self) -> bool {
         matches!(self, Self::Collection(_))
-    }
-}
-
-impl Pagination {
-    /// Whether this query uses keyset cursor pagination.
-    #[must_use]
-    pub const fn is_keyset(&self) -> bool {
-        matches!(self, Self::Keyset { .. })
-    }
-}
-
-impl CountPref {
-    /// Whether any count preference was requested (all non-`None` modes are refused).
-    #[must_use]
-    pub const fn is_requested(self) -> bool {
-        !matches!(self, Self::None)
     }
 }
 
@@ -455,7 +431,7 @@ impl Query {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+mod tests_builders {
     use super::*;
 
     #[test]
