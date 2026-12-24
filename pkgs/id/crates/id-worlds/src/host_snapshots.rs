@@ -129,6 +129,23 @@ pub struct SnapshotUsage {
     pub bytes: u64,
 }
 
+impl SnapshotUsage {
+    /// True when no snapshot sets are recorded on disk.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.sets == 0
+    }
+
+    /// Combine two usage counters, saturating on overflow.
+    #[must_use]
+    pub const fn saturating_add(self, other: Self) -> Self {
+        Self {
+            sets: self.sets.saturating_add(other.sets),
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+}
+
 /// The file name of a set taken at `at_secs` holding `entries` journal
 /// entries. Zero-padded, so names sort in time order.
 #[must_use]
@@ -140,7 +157,7 @@ pub fn set_file_name(at_secs: u64, entries: u64) -> String {
 /// other file (an export still being written, an operator's own file).
 #[must_use]
 pub fn parse_set_name(name: &str) -> Option<(u64, u64)> {
-    let stem = name.strip_suffix(&format!(".{SNAPSHOT_EXTENSION}"))?;
+    let stem = name.strip_suffix(SNAPSHOT_EXTENSION)?.strip_suffix('.')?;
     let (at, entries) = stem.split_once('-')?;
     if at.len() != 20 || entries.len() != 20 {
         return None;
@@ -324,6 +341,28 @@ impl SnapshotRun {
     pub fn is_empty(&self) -> bool {
         self.taken.is_empty() && self.removed.is_empty() && self.failed.is_empty()
     }
+
+    /// Whether any world failed during this snapshot pass.
+    #[must_use]
+    pub fn has_failures(&self) -> bool {
+        !self.failed.is_empty()
+    }
+
+    /// Total bytes written across all sets taken in this pass, saturating on overflow.
+    #[must_use]
+    pub fn bytes_taken(&self) -> u64 {
+        self.taken
+            .iter()
+            .fold(0u64, |total, set| total.saturating_add(set.bytes))
+    }
+
+    /// Total bytes reclaimed across all sets removed in this pass, saturating on overflow.
+    #[must_use]
+    pub fn bytes_removed(&self) -> u64 {
+        self.removed
+            .iter()
+            .fold(0u64, |total, set| total.saturating_add(set.bytes))
+    }
 }
 
 /// Parse a duration such as `90`, `90s`, `15m`, `6h` or `7d` into seconds.
@@ -478,5 +517,47 @@ mod tests {
         for bad in ["", "h", "6w", "-1", "1.5h"] {
             assert!(parse_duration_secs(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn snapshot_usage_and_run_byte_accounting() {
+        let empty = SnapshotUsage::default();
+        assert!(empty.is_empty());
+
+        let a = SnapshotUsage { sets: 2, bytes: 1024 };
+        let b = SnapshotUsage {
+            sets: 1,
+            bytes: u64::MAX,
+        };
+        let sum = a.saturating_add(b);
+        assert!(!sum.is_empty());
+        assert_eq!(sum.sets, 3);
+        assert_eq!(sum.bytes, u64::MAX);
+
+        let name = set_file_name(1_700_000_000, 42);
+        assert_eq!(parse_set_name(&name), Some((1_700_000_000, 42)));
+        assert_eq!(parse_set_name("00000000000000000001-00000000000000000002idexport"), None);
+
+        let run = SnapshotRun {
+            taken: vec![SnapshotSet {
+                world: "w1".to_owned(),
+                path: PathBuf::from("a.idexport"),
+                at_secs: 100,
+                entries: 5,
+                bytes: 512,
+            }],
+            removed: vec![SnapshotSet {
+                world: "w1".to_owned(),
+                path: PathBuf::from("old.idexport"),
+                at_secs: 50,
+                entries: 2,
+                bytes: 256,
+            }],
+            failed: vec![("w2".to_owned(), "disk full".to_owned())],
+        };
+        assert!(!run.is_empty());
+        assert!(run.has_failures());
+        assert_eq!(run.bytes_taken(), 512);
+        assert_eq!(run.bytes_removed(), 256);
     }
 }
