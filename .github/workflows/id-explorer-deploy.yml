@@ -66,6 +66,19 @@ on:
       - "pkgs/id/examples/*-counter/**"
       - "pkgs/id/scripts/graph/**"
       - ".github/workflows/id-explorer-deploy.yml"
+      # A push containing only these files must not replace a waiting release.
+      # Keep source (including inline Roc tests), staged asset directories,
+      # browser fixtures and build-time imports such as test/playthroughs.mjs.
+      - "!pkgs/id/apps/*/README.md"
+      - "!pkgs/id/packages/*/README.md"
+      - "!pkgs/id-explorer/*.md"
+      - "!pkgs/id-explorer/docs/**/*.md"
+      - "!pkgs/id-explorer/player/**/*.md"
+      - "!pkgs/id-explorer/super/**/*.md"
+      - "!pkgs/id-explorer/test/**/*.md"
+      - "!pkgs/id-explorer/player/**/*.test.mjs"
+      - "!pkgs/id-explorer/super/**/*.test.mjs"
+      - "!pkgs/id-explorer/test/**/*.test.mjs"
 
 # Keep the active build and only the latest pending main push. Each build
 # compiles the full catalog, so a newer main already includes earlier fixes.
