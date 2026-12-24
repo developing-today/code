@@ -665,7 +665,7 @@ function flushRunToServer({ keepalive = false } = {}) {
         let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
         let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
         let verifyFailed = false;
-        let verificationStatus = typeof inlineVerify?.verificationStatus === "string" ? inlineVerify.verificationStatus : null;
+        let verificationStatus = null;
         let rankLabel = "Synced to Cloudflare";
         if (!pool && inlineVerify?.verified === true) {
           verifyBackoff.delete(runId);
@@ -675,11 +675,25 @@ function flushRunToServer({ keepalive = false } = {}) {
           verifyDoneRunIds.add(runId);
           verificationStatus = typeof inlineVerify.verificationStatus === "string"
             ? inlineVerify.verificationStatus
-            : (typeof inlineVerify.status === "string" ? inlineVerify.status : verificationStatus);
+            : "verified";
           if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
             rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
           }
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+          verificationStatus = "rate_limited";
+          verifyFailed = true;
+          verifyBackoff.set(runId, {
+            attempts: verifyAttempts,
+            nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+          });
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = false;
+          verifyDoneFlag = true;
+          verifyDoneRunIds.add(runId);
+          verificationStatus = inlineVerify.verificationStatus;
         } else if (needsVerify) {
+          if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
           const vr = await runSync.verifyRun(runId).catch(() => null);
           if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
             verifyBackoff.delete(runId);
@@ -688,12 +702,15 @@ function flushRunToServer({ keepalive = false } = {}) {
               verifyDoneFlag = true;
               verifiedRunIds.add(runId);
               verifyDoneRunIds.add(runId);
+              verificationStatus = typeof vr.data.verificationStatus === "string"
+                ? vr.data.verificationStatus
+                : "verified";
             } else {
               verifyDoneFlag = true;
               verifyDoneRunIds.add(runId);
+              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
             }
-            if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
-            else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
             if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
               rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
             }
@@ -705,6 +722,8 @@ function flushRunToServer({ keepalive = false } = {}) {
               verifyDoneRunIds.add(runId);
             }
           }
+        } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+          verificationStatus = inlineVerify.verificationStatus;
         }
         if (runStore) {
           await awaitLocalWrite(runId);
@@ -713,7 +732,7 @@ function flushRunToServer({ keepalive = false } = {}) {
           record.synced = true;
           if (verifiedFlag) record.verified = true;
           if (verifyDoneFlag) record.verifyDone = true;
-          if (verificationStatus) record.verificationStatus = verificationStatus;
+          if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
           record.verifyAttempts = verifyAttempts;
           await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
@@ -764,6 +783,7 @@ function flushQueuedRuns() {
       if (!pendingRuns.length) return;
       emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
       let verifyPending = 0;
+      let rankLabel = "Synced to Cloudflare";
       for (const row of pendingRuns) {
         if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
         await awaitLocalWrite(row.runId);
@@ -797,11 +817,30 @@ function flushQueuedRuns() {
             verifyBackoff.delete(runId);
             full.verified = true;
             full.verifyDone = true;
-            if (typeof inlineVerify.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
-            else if (typeof inlineVerify.status === "string") full.verificationStatus = inlineVerify.status;
+            full.verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
             verifiedRunIds.add(runId);
             verifyDoneRunIds.add(runId);
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            const curAttempts = full.verifyAttempts ?? 0;
+            full.verificationStatus = "rate_limited";
+            verifyPending++;
+            verifyBackoff.set(runId, {
+              attempts: curAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(curAttempts - 1, 0), 4)),
+            });
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            full.verified = false;
+            full.verifyDone = true;
+            full.verificationStatus = inlineVerify.verificationStatus;
+            verifyDoneRunIds.add(runId);
           } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+            if (typeof inlineVerify?.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
             const vr = await runSync.verifyRun(runId).catch(() => null);
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
@@ -810,9 +849,17 @@ function flushQueuedRuns() {
                 full.verifyDone = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
+                full.verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
               } else {
                 full.verifyDone = true;
                 verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") full.verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") full.verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
               }
             } else {
               verifyPending++;
@@ -822,6 +869,8 @@ function flushQueuedRuns() {
                 verifyDoneRunIds.add(runId);
               }
             }
+          } else if (full.summary?.lifecycle === "ended" && !pool && typeof inlineVerify?.verificationStatus === "string") {
+            full.verificationStatus = inlineVerify.verificationStatus;
           }
           await runStore.putRun(full).catch(() => null);
         } finally {
@@ -837,7 +886,7 @@ function flushQueuedRuns() {
       } else if (verifyPending > 0) {
         emitSyncState("queued", { pending: verifyPending, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
       } else {
-        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: "Synced to Cloudflare" });
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: rankLabel });
       }
     } finally {
       queueFlushing = false;
@@ -977,7 +1026,7 @@ function archiveDetachedSession(prevSession, reason) {
             verifyBackoff.get(runId)?.attempts ?? 0,
           );
           let verifyFailed = false;
-          let verificationStatus = typeof inlineVerify?.verificationStatus === "string" ? inlineVerify.verificationStatus : null;
+          let verificationStatus = null;
           let rankLabel = "Synced to Cloudflare";
           if (!pool && inlineVerify?.verified === true) {
             verifyBackoff.delete(runId);
@@ -987,11 +1036,25 @@ function archiveDetachedSession(prevSession, reason) {
             verifyDoneRunIds.add(runId);
             verificationStatus = typeof inlineVerify.verificationStatus === "string"
               ? inlineVerify.verificationStatus
-              : (typeof inlineVerify.status === "string" ? inlineVerify.status : verificationStatus);
+              : "verified";
             if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
               rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
             }
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            verificationStatus = "rate_limited";
+            verifyFailed = true;
+            verifyBackoff.set(runId, {
+              attempts: verifyAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+            });
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = false;
+            verifyDoneFlag = true;
+            verifyDoneRunIds.add(runId);
+            verificationStatus = inlineVerify.verificationStatus;
           } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+            if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
             const vr = await runSync.verifyRun(runId).catch(() => null);
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
@@ -1000,12 +1063,15 @@ function archiveDetachedSession(prevSession, reason) {
                 verifyDoneFlag = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
+                verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
               } else {
                 verifyDoneFlag = true;
                 verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
               }
-              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
-              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
               if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
                 rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
               }
@@ -1017,6 +1083,8 @@ function archiveDetachedSession(prevSession, reason) {
                 verifyDoneRunIds.add(runId);
               }
             }
+          } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+            verificationStatus = inlineVerify.verificationStatus;
           }
           if (runStore) {
             await awaitLocalWrite(runId);
@@ -1036,7 +1104,7 @@ function archiveDetachedSession(prevSession, reason) {
               );
               if (finalVerified) record.verified = true;
               if (finalVerifyDone) record.verifyDone = true;
-              if (verificationStatus) record.verificationStatus = verificationStatus;
+              if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
               if (finalAttempts > 0 || stored?.verifyAttempts !== undefined || !pool) record.verifyAttempts = finalAttempts;
               await runStore.putRun(record).catch(() => null);
               void replayPanel?.refreshRunList?.();

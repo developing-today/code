@@ -537,25 +537,27 @@ function normalizeParticipants(list, strict = false) {
 
 function normalizeHeader(opts, { strict = false } = {}) {
   checkRun(isPlainObj(opts), "Run header must be an object");
-  if (opts.consent?.replicate !== undefined) {
-    checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+  if (opts.consent !== undefined) {
+    checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
+    if (opts.consent.privateArchive !== undefined) {
+      checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
+    }
+    if (opts.consent.publicGraph !== undefined) {
+      checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
+    }
+    if (opts.consent.replicate !== undefined) {
+      checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+    }
   }
   if (strict) {
     checkRun(opts.runId != null && opts.startedAt != null, "Missing run identity or start time");
     checkRun(opts.format === RUN_FORMAT, "Expected id.run/v1 header");
     checkRun(Object.getOwnPropertyNames(opts).every((k) => HEADER_ALLOWED_KEYS.has(k)), "Unexpected run header field");
     if (opts.consent !== undefined) {
-      checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
       checkRun(
         Object.getOwnPropertyNames(opts.consent).every((k) => CONSENT_ALLOWED_KEYS.has(k)),
         "Unexpected header consent field",
       );
-      if (opts.consent.privateArchive !== undefined) {
-        checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
-      }
-      if (opts.consent.publicGraph !== undefined) {
-        checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
-      }
     }
     if (opts.offline !== undefined) checkRun(typeof opts.offline === "boolean", "Invalid header offline flag");
   }

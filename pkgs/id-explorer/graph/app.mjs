@@ -185,8 +185,6 @@ function inspect(obj, links, properties) {
   if (publicEnabled() && published.has(selected)) {
     const discuss = el("a","Discuss this object ↗");
     discuss.href = discussionURL(selected);
-    discuss.target = "_blank";
-    discuss.rel = "noopener noreferrer";
     ids.append(discuss);
   }
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));

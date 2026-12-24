@@ -908,9 +908,16 @@ function mount(room,embed) {
     }
     section.append(element("p",text,{dir:"auto"}));
     startingDeal(text,location.origin).then(link=>{
-      if (link) section.append(element("a","Play " + link.name + " · same deal",{
-        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
-      }));
+      if (link) {
+        const attrs = { href: link.href, class: "challenge" };
+        try {
+          if (new URL(link.href, location.href).origin !== location.origin) {
+            attrs.target = "_blank";
+            attrs.rel = "noopener noreferrer";
+          }
+        } catch {}
+        section.append(element("a","Play " + link.name + " · same deal",attrs));
+      }
     }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
@@ -1025,7 +1032,7 @@ function mount(room,embed) {
       if (!inCurrentThread && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target)}));
       row.append(actions);
     }
     if (forum && thread === null && item.hasReplies) {
