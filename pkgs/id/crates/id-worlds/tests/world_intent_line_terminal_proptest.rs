@@ -255,8 +255,9 @@ proptest! {
             parse_line(&format!("/anchor confirm {proposal}")),
             Some(WorldLine::AnchorConfirm { proposal })
         );
+        let help_line = format!("/help\t{}", tab_suffix);
         prop_assert!(matches!(
-            parse_line(&format!("/help\t{}", tab_suffix)),
+            parse_line(&help_line),
             Some(WorldLine::Message(_))
         ));
     }
