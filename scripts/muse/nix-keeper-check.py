@@ -148,7 +148,13 @@ def check_store(db, watermark):
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
-        if not raw or not all("0" <= ch <= "9" for ch in raw):
+        if (
+            not raw
+            or not all("0" <= ch <= "9" for ch in raw)
+            or (len(raw) > 1 and raw.startswith("0"))
+        ):
+            # The keeper only ever writes canonical decimal; a leading
+            # zero means another writer touched the watermark.
             raise ValueError("invalid watermark")
         high = int(raw)
     else:
