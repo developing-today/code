@@ -5158,6 +5158,10 @@ function quarantineRecheckVerdict(env: QueueEnv, row: TaskRow): QuarantineVerdic
   if (row.status !== "blocked") return { kind: "not_applicable" };
   if (depBlockActive(row)) return { kind: "not_applicable" };
   if (laneBlocked(row)) return { kind: "not_applicable" };
+  // Revalidation cannot certify an external event (e.g. the #22556 drain report).
+  if (isObj(row.ready_condition) && row.ready_condition["kind"] === "external") {
+    return { kind: "not_applicable" };
+  }
   const recorded = row.last_error ?? "";
   if (!recorded.startsWith("quarantined by claim path")) return { kind: "not_applicable" };
   const reason = claimGuardReason(env, row);
@@ -5205,6 +5209,7 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
         {
           status: "blocked",
           last_error: row.last_error,
+          ready_condition: row.ready_condition,
           updated_at: row.updated_at,
           worker_id: null,
           lease_until: null,
@@ -5231,6 +5236,7 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
         {
           status: "blocked",
           last_error: row.last_error,
+          ready_condition: row.ready_condition,
           updated_at: row.updated_at,
           worker_id: null,
           lease_until: null,
