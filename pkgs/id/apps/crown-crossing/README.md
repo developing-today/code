@@ -16,7 +16,7 @@ At seed 0 play `xwwdddxaaasxdddxwaaaf` one letter at a time. **A** advances alon
 
 Declared in `app.toml`:
 
-- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
 - **Web Interface:** `route = "/crown-crossing"`, `wasm_bundle = "web/crown-crossing-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` in `game/Game.roc`)

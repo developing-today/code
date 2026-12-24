@@ -1,6 +1,7 @@
 import lib.RocCap
 import rng.Rng
-import lib.RocText
+import lib.RocList
+import kit.Tape
 
 # Horde Survival: last 480 beats in an arena that fills with monsters.
 #
@@ -81,9 +82,6 @@ kind_pace = |kind| kind + 1
 kind_glyph : U64 -> Str
 kind_glyph = |kind| if kind == 2 { "B" } else if kind == 1 { "z" } else { "b" }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 clamp : I64, I64, I64 -> I64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
@@ -157,7 +155,7 @@ spawn_one = |m, beat| {
 }
 
 spawn : Model, U64 -> Model
-spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
+spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(RocList.indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
 
 Stride : { foes : List(Foe), hp : U64 }
 
@@ -271,7 +269,7 @@ draw_offer = |m| {
     avail = List.keep_if(upgrades, |u| open_upgrade(m, u))
     n = List.len(avail)
     picks = if n < 3 { n } else { 3 }
-    drawn = List.fold(indices(picks), { rng: m.rng, items: avail }, |acc, i| {
+    drawn = List.fold(RocList.indices(picks), { rng: m.rng, items: avail }, |acc, i| {
         rng = Rng.step(acc.rng)
         j = i + (rng / 256) % (n - i)
         { rng, items: swap(acc.items, i, j) }
@@ -353,7 +351,7 @@ square = |m, row, col|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(12), |r| Str.join_with(List.map(indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(12), |r| Str.join_with(List.map(RocList.indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 offer_line : Model -> Str
 offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1).to_str()} ${name}"), "  ")
@@ -399,28 +397,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
 snapshot : Model -> Str
-snapshot = |m| "HS1${(m.seed + 10).to_str()}${m.path}"
+snapshot = |m| Tape.write_seed("HS1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("HS1") {
-        init(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count {
-            init(0)
-        } else {
-            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay_seed(text, "HS1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 //! Small JNI surface for the Kotlin Android shell.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, LazyLock, Mutex,
@@ -13,12 +13,15 @@ use jni::JNIEnv;
 use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
+use serde_json::Value;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::styled::{StyledRun, styled_rows};
+use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
     RESUME_BACKOFF, RemoteSessionUpdate, RemoteView, RemoteWorldSession,
     android_input::AndroidInputQueue, bind_public_client_endpoint, is_session_drop,
@@ -38,6 +41,10 @@ struct SessionSnapshot {
     /// example a second finger), so the shell can say why nothing
     /// happened instead of leaving the user to guess.
     notice: Option<String>,
+    /// The view's `screen` surface as rows of styled runs (#29663), or
+    /// `None` when the view has no well-formed screen; the shell then
+    /// shows the view's text projection.
+    styled: Option<Vec<Vec<StyledRun>>>,
 }
 
 struct SessionControl {
@@ -47,6 +54,10 @@ struct SessionControl {
     /// drained in order by the session worker thread, which owns the
     /// gesture translator and the live session.
     touches: Mutex<AndroidInputQueue>,
+    /// Contract-checked text, key and grid frames queued by the UI
+    /// thread (`nativeText`, `nativeKey`, `nativeResize`, #29615), sent
+    /// in order by the session worker.
+    outgoing: Mutex<VecDeque<Value>>,
     /// The session's monotonic clock origin: `Down` and `Up` samples
     /// and the long-press timer are stamped against it.
     started: Instant,
@@ -106,6 +117,7 @@ fn update(control: &SessionControl, status: &str, view: Option<RemoteView>, erro
     if let Ok(mut snapshot) = control.snapshot.lock() {
         snapshot.status = status.to_owned();
         if let Some(view) = view {
+            snapshot.styled = view.surface.as_ref().and_then(styled_rows);
             snapshot.view = Some(view);
         }
         snapshot.error = error;
@@ -129,9 +141,11 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             view: None,
             error: None,
             notice: None,
+            styled: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
+        outgoing: Mutex::new(VecDeque::new()),
         started: Instant::now(),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
@@ -300,6 +314,14 @@ async fn drive_session(
                 outputs.extend(gestures.advance_time(control.now_ms()));
                 let refusals = session.send_gesture_outputs(outputs).await?;
                 note_refusals(control, refusals);
+                let typed: Vec<Value> = control
+                    .outgoing
+                    .lock()
+                    .map(|mut frames| frames.drain(..).collect())
+                    .unwrap_or_default();
+                for frame in &typed {
+                    session.send_text_input_frame(frame).await?;
+                }
             }
             next = session.next_update() => match next? {
                 RemoteSessionUpdate::View(view) => {
@@ -367,6 +389,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 view: None,
                 error: None,
                 notice: None,
+                styled: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -496,6 +519,104 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFling(
             );
         }
         u8::from(accepted)
+    }))
+    .unwrap_or(0)
+}
+
+/// Most text, key and grid frames waiting for the worker; the UI is told
+/// when the queue is full rather than the frame being dropped.
+const MAX_OUTGOING: usize = 64;
+
+/// Queue one contract-checked frame for session `id`. Returns false, and
+/// shows why, when the frame was refused or the session is gone.
+fn queue_outgoing(id: jlong, frame: anyhow::Result<Value>) -> jboolean {
+    let Some(control) = SESSIONS
+        .lock()
+        .ok()
+        .and_then(|sessions| sessions.get(&id).cloned())
+    else {
+        return 0;
+    };
+    let frame = match frame {
+        Ok(frame) => frame,
+        Err(error) => {
+            if let Ok(mut snapshot) = control.snapshot.lock() {
+                snapshot.notice = Some(format!("not sent: {error:#}"));
+            }
+            return 0;
+        }
+    };
+    let Ok(mut outgoing) = control.outgoing.lock() else {
+        return 0;
+    };
+    if outgoing.len() >= MAX_OUTGOING {
+        drop(outgoing);
+        if let Ok(mut snapshot) = control.snapshot.lock() {
+            snapshot.notice = Some("not sent: too much input is waiting".to_owned());
+        }
+        return 0;
+    }
+    outgoing.push_back(frame);
+    1
+}
+
+/// Send typed text to the live app as one `paste` frame (#29615).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeText<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    text: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(text) = java_string(&mut env, &text) else {
+            return 0;
+        };
+        queue_outgoing(id, text_frame(&text))
+    }))
+    .unwrap_or(0)
+}
+
+/// Send one key (a `KEY_*` code in `NativeBridge.kt`) as an `input` frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeKey<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    code: jint,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let frame = RemoteKey::from_code(code)
+            .ok_or_else(|| anyhow::anyhow!("unknown key code {code}"))
+            .and_then(key_frame);
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
+}
+
+/// Tell the host the surface's measured cell grid as a `resize` frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeResize<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    width_px: jdouble,
+    height_px: jdouble,
+    cell_width_px: jdouble,
+    cell_height_px: jdouble,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        #[allow(clippy::cast_possible_truncation)]
+        let grid = grid_for_surface(
+            width_px as f32,
+            height_px as f32,
+            cell_width_px as f32,
+            cell_height_px as f32,
+        );
+        let Some((columns, rows)) = grid else {
+            return 0;
+        };
+        queue_outgoing(id, resize_frame(columns, rows))
     }))
     .unwrap_or(0)
 }

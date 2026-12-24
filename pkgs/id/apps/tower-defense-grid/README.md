@@ -4,11 +4,11 @@ Hold an 11 by 7 grid against six waves of walkers. Walkers enter at the left gat
 
 WASD moves the cursor (`+`). X builds a tower for 10 gold on open ground, or raises the tower under the cursor: level 2 costs 10 more and level 3 costs 20 more. F sends the next wave. Rocks (`^`) and towers block squares, so every build recomputes the walkers' route. A build that would wall off the exit or trap a walker is refused.
 
-| Level | Damage | Fires | Range |
-| ----- | ------ | ----- | ----- |
-| 1 | 1 | every other beat | 1 square |
-| 2 | 1 | every beat | 1 square |
-| 3 | 2 | every beat | 2 squares |
+| Level | Damage | Fires            | Range     |
+| ----- | ------ | ---------------- | --------- |
+| 1     | 1      | every other beat | 1 square  |
+| 2     | 1      | every beat       | 1 square  |
+| 3     | 2      | every beat       | 2 squares |
 
 Each tower aims at the walker in reach that is closest to the exit. Wave N has 3 + N walkers, one every two beats, and walkers step every two beats. A kill pays 3 gold and clearing a wave pays 5 + N. You start with 30 gold and 10 lives. V before play picks Easy (walkers have fewer hit points and step every three beats), Normal or Hard (5 lives).
 

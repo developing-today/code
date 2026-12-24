@@ -33,13 +33,13 @@
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Bandwidth vs. RTTs** | Transfers only $O(d \log n)$ bytes; dramatically beats full-ID-list exchange on large sets | Requires 2–4+ interactive round-trips per sync; high-RTT links (satellite/mesh) feel the extra RTTs unless frame limits are tuned |
-| **1D Sort Key (`timestamp, id`)** | Trivial to index with a single B-tree or SQLite composite index; fast prefix-sum caching | Cannot natively slice across orthogonal dimensions (e.g., `namespace × path × time`) like **Willow 3D RBSR** without running separate filtered queries |
-| **Unindexed Query Cost** | Instant on pre-indexed full sets or pre-aggregated B-trees | Running ad-hoc filtered `NEG-OPEN` queries over millions of rows without matching covering indexes causes CPU/I/O spikes on relays |
-| **Malicious Split / Memory DoS** | Protocol supports explicit `frameSizeLimit` | Unbounded concurrent `NEG-OPEN` sessions holding live snapshots can exhaust relay RAM; requires strict request lifetimes and frame caps |
-| **Sync Scope** | Identifies missing IDs with zero false positives | Does not itself transfer payloads, enforce authorization, or resolve CRDT conflicts—must be paired with a blob/event fetch + auth layer |
+| Dimension                         | Strength                                                                                   | Trade-Off / Failure Mode                                                                                                                               |
+| :-------------------------------- | :----------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bandwidth vs. RTTs**            | Transfers only $O(d \log n)$ bytes; dramatically beats full-ID-list exchange on large sets | Requires 2–4+ interactive round-trips per sync; high-RTT links (satellite/mesh) feel the extra RTTs unless frame limits are tuned                      |
+| **1D Sort Key (`timestamp, id`)** | Trivial to index with a single B-tree or SQLite composite index; fast prefix-sum caching   | Cannot natively slice across orthogonal dimensions (e.g., `namespace × path × time`) like **Willow 3D RBSR** without running separate filtered queries |
+| **Unindexed Query Cost**          | Instant on pre-indexed full sets or pre-aggregated B-trees                                 | Running ad-hoc filtered `NEG-OPEN` queries over millions of rows without matching covering indexes causes CPU/I/O spikes on relays                     |
+| **Malicious Split / Memory DoS**  | Protocol supports explicit `frameSizeLimit`                                                | Unbounded concurrent `NEG-OPEN` sessions holding live snapshots can exhaust relay RAM; requires strict request lifetimes and frame caps                |
+| **Sync Scope**                    | Identifies missing IDs with zero false positives                                           | Does not itself transfer payloads, enforce authorization, or resolve CRDT conflicts—must be paired with a blob/event fetch + auth layer                |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

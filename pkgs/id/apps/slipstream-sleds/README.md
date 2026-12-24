@@ -41,7 +41,7 @@ reset/rematch, replay, and snapshot bounds.
 Declared in `app.toml`:
 
 - Route: `/slipstream-sleds` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/slipstream-sleds-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)

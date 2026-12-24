@@ -9,6 +9,12 @@ pub mod android_input;
 /// Bounded resume after a relay drop (#26044).
 pub mod resume;
 
+/// Typed text, keys and the cell grid from the Android shell (#29615).
+pub mod text_input;
+
+/// Screen surface colors and bold for the Android shell (#29663).
+pub mod styled;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -243,6 +249,27 @@ impl RemoteWorldSession {
         let kind = check_client_frame(frame)?;
         if kind != "pointer" {
             bail!("only pointer frames are relayed here, got a {kind} frame");
+        }
+        self.client
+            .send_json(frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", frame);
+        Ok(())
+    }
+
+    /// Send one typed-text, key or grid frame (#29615): a `paste`,
+    /// `input` or `resize` frame built by [`text_input`], checked
+    /// against the embedded shell contract again here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error for any other or unaccepted frame, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_text_input_frame(&mut self, frame: &Value) -> Result<()> {
+        let kind = check_client_frame(frame)?;
+        if !matches!(kind.as_str(), "paste" | "input" | "resize") {
+            bail!("only paste, input and resize frames are relayed here, got a {kind} frame");
         }
         self.client
             .send_json(frame)
@@ -532,7 +559,9 @@ pub fn parse_endpoint_addr(text: &str) -> Result<EndpointAddr> {
     Ok(EndpointAddr::from(endpoint_id))
 }
 
-#[cfg(target_os = "android")]
+// `host-jni-check` compiles the JNI surface on the host for CI; the
+// library only loads it on Android.
+#[cfg(any(target_os = "android", feature = "host-jni-check"))]
 mod android_jni;
 
 #[cfg(test)]

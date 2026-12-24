@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Particle Playground: steer a seeded particle stream into the cup.
 #
@@ -82,17 +83,11 @@ bumper = 2
 well : U64
 well = 3
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
@@ -209,7 +204,7 @@ Flight : { motes : List(Mote), caught : U64 }
 
 fly : Model -> Model
 fly = |m| {
-    wells = List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == well)
+    wells = List.keep_if(RocList.indices(List.len(m.field)), |c| field_at(m, c) == well)
     flown = List.fold(m.motes, { motes: [], caught: 0 }, |acc, p| {
         pulled = pull(wells, p)
         vx0 = clamp(pulled.vx - cut(pulled.vx * m.drag, 16))
@@ -290,7 +285,7 @@ points = |m| 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } el
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 mote_cell : I64, I64 -> U64
 mote_cell = |x, y| (y / unit).to_u64_wrap() * columns + (x / unit).to_u64_wrap()
@@ -314,7 +309,7 @@ glyph = |m, c| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |y| "${Str.join_with(List.map(indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |y| "${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
 
 heading : U64 -> Str
 heading = |aim|

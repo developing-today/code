@@ -1,6 +1,8 @@
 # Eight rounds for each of four seats. Five dice, the first roll and up
 # to two re-rolls holding any dice, then the hand stands as a poker hand.
 import lib.RocText
+import rng.Rng
+import kit.Tape
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -55,11 +57,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 faces : List(U64)
@@ -289,7 +288,7 @@ records = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # The tape keeps only rolls and stands. Restore replays it from the seed,
 # so every die and score is recomputed, then demands an exact round trip.

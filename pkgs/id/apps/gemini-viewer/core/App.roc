@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Gemini Protocol Viewer with Gemtext Parser, TLS SHA-256 TOFU Pinning & Full Status Handling.
 ##
@@ -226,8 +227,8 @@ upsert_tofu_pin = |pins, host_port, fp| {
 cmd_pin : Model, Str -> Model
 cmd_pin = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
-    hp = bytes_to_str(List.get(tokens, 0) ?? [])
-    fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    hp = RocText.text_of(List.get(tokens, 0) ?? [])
+    fp = RocText.text_of(List.get(tokens, 1) ?? [])
     if hp == "" or fp == "" {
         with_msg(model, "ERR pin requires <host:port> <fp>")
     } else {
@@ -258,8 +259,8 @@ cmd_pin = |model, rest| {
 cmd_verify_tofu : Model, Str -> Model
 cmd_verify_tofu = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
-    hp = bytes_to_str(List.get(tokens, 0) ?? [])
-    fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    hp = RocText.text_of(List.get(tokens, 0) ?? [])
+    fp = RocText.text_of(List.get(tokens, 1) ?? [])
     if hp == "" or fp == "" {
         with_msg(model, "ERR verify_tofu requires <host:port> <fp>")
     } else {
@@ -315,8 +316,8 @@ cmd_verify_tofu = |model, rest| {
 cmd_open : Model, Str -> Model
 cmd_open = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
-    raw_url = bytes_to_str(List.get(tokens, 0) ?? [])
-    opt_fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    raw_url = RocText.text_of(List.get(tokens, 0) ?? [])
+    opt_fp = RocText.text_of(List.get(tokens, 1) ?? [])
     url = if raw_url == "" { default_capsule_url } else { normalize_gemini_url(raw_url) }
     hp = extract_host_port(url)
     eff_fp = if opt_fp != "" {
@@ -481,7 +482,7 @@ cmd_redirect = |model, raw_target| {
 cmd_status : Model, Str -> Model
 cmd_status = |model, rest| {
     sub = split_command_and_rest(rest)
-    code = parse_u64_or(sub.cmd, 0)
+    code = RocText.digits_u64_or(sub.cmd, 19, 0)
     meta = trim_str(Line.sanitize(sub.rest))
     eff_meta = if meta != "" { meta } else { default_meta_for_status(code) }
     if code == 30 or code == 31 {
@@ -628,7 +629,7 @@ cmd_parse = |model, raw_gemtext| {
 
 cmd_follow : Model, Str -> Model
 cmd_follow = |model, raw_idx| {
-    idx = parse_u64_or(trim_str(Line.sanitize(raw_idx)), 0)
+    idx = RocText.digits_u64_or(trim_str(Line.sanitize(raw_idx)), 19, 0)
     if idx < 1 or idx > List.len(model.links) {
         with_msg(model, "ERR invalid_link_index=${U64.to_str(idx)}")
     } else {
@@ -783,7 +784,7 @@ parse_gem_lines = |lines, idx, len, acc| {
                 })
             } else {
                 alt_b = List.sublist(lb, { start: 3, len: List.len(lb) - 3 })
-                alt_s = trim_str(Line.sanitize(bytes_to_str(alt_b)))
+                alt_s = trim_str(Line.sanitize(RocText.text_of(alt_b)))
                 parse_gem_lines(lines, idx + 1, len, {
                     blocks: acc.blocks,
                     links: acc.links,
@@ -793,7 +794,7 @@ parse_gem_lines = |lines, idx, len, acc| {
                 })
             }
         } else if acc.in_pre {
-            clean_pre = Line.sanitize(bytes_to_str(lb))
+            clean_pre = Line.sanitize(RocText.text_of(lb))
             parse_gem_lines(lines, idx + 1, len, {
                 blocks: acc.blocks,
                 links: acc.links,
@@ -802,13 +803,13 @@ parse_gem_lines = |lines, idx, len, acc| {
                 pre_lines: List.append(acc.pre_lines, clean_pre),
             })
         } else if bytes_starts_with(lb, [35, 35, 35]) {
-            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 3, len: List.len(lb) - 3 }))))
+            txt = trim_str(Line.sanitize(RocText.text_of(List.sublist(lb, { start: 3, len: List.len(lb) - 3 }))))
             parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 3, text: txt, url: "", alt: "" }))
         } else if bytes_starts_with(lb, [35, 35]) {
-            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
+            txt = trim_str(Line.sanitize(RocText.text_of(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
             parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 2, text: txt, url: "", alt: "" }))
         } else if bytes_starts_with(lb, [35]) {
-            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
+            txt = trim_str(Line.sanitize(RocText.text_of(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
             parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 1, text: txt, url: "", alt: "" }))
         } else if bytes_starts_with(lb, [61, 62]) {
             # Link line: => url [label]
@@ -818,10 +819,10 @@ parse_gem_lines = |lines, idx, len, acc| {
                 parse_gem_lines(lines, idx + 1, len, acc)
             } else {
                 sp = find_space_or_tab(rest_b, 0, rlen)
-                url_s = Line.sanitize(bytes_to_str(List.sublist(rest_b, { start: 0, len: sp })))
+                url_s = Line.sanitize(RocText.text_of(List.sublist(rest_b, { start: 0, len: sp })))
                 lbl_start = skip_space_or_tab(rest_b, sp, rlen)
                 lbl_raw = if lbl_start < rlen {
-                    trim_str(Line.sanitize(bytes_to_str(List.sublist(rest_b, { start: lbl_start, len: rlen - lbl_start }))))
+                    trim_str(Line.sanitize(RocText.text_of(List.sublist(rest_b, { start: lbl_start, len: rlen - lbl_start }))))
                 } else {
                     ""
                 }
@@ -840,13 +841,13 @@ parse_gem_lines = |lines, idx, len, acc| {
                 })
             }
         } else if bytes_starts_with(lb, [42, 32]) {
-            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
+            txt = trim_str(Line.sanitize(RocText.text_of(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
             parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "list_item", level: 0, text: txt, url: "", alt: "" }))
         } else if bytes_starts_with(lb, [62]) {
-            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
+            txt = trim_str(Line.sanitize(RocText.text_of(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
             parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "quote", level: 0, text: txt, url: "", alt: "" }))
         } else {
-            txt = Line.sanitize(bytes_to_str(lb))
+            txt = Line.sanitize(RocText.text_of(lb))
             if trim_str(txt) == "" {
                 parse_gem_lines(lines, idx + 1, len, acc)
             } else {
@@ -891,9 +892,9 @@ extract_host_port = |url| {
     } else {
         colon = find_byte_from(auth, 58, 0, List.len(auth))
         if colon < List.len(auth) {
-            bytes_to_str(auth)
+            RocText.text_of(auth)
         } else {
-            "${bytes_to_str(auth)}:1965"
+            "${RocText.text_of(auth)}:1965"
         }
     }
 }
@@ -907,7 +908,7 @@ extract_url_path = |url| {
     if slash >= len {
         "/"
     } else {
-        bytes_to_str(List.sublist(bytes, { start: slash, len: len - slash }))
+        RocText.text_of(List.sublist(bytes, { start: slash, len: len - slash }))
     }
 }
 
@@ -988,7 +989,7 @@ stdio_view = |model| {
             "list_item" => List.append(acc, "* ${blk.text}")
             "quote" => List.append(acc, "> ${blk.text}")
             "preformatted" => {
-                pre_lns = List.map(Line.split_newlines_bytes(Str.to_utf8(blk.text)), bytes_to_str)
+                pre_lns = List.map(Line.split_newlines_bytes(Str.to_utf8(blk.text)), RocText.text_of)
                 List.concat(List.append(acc, "```${blk.alt}"), List.append(pre_lns, "```"))
             }
             _ => List.append(acc, blk.text)
@@ -1145,8 +1146,8 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: bytes_to_str(lowercase_bytes(cmd_clean)),
-            rest: bytes_to_str(rest_bytes),
+            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            rest: RocText.text_of(rest_bytes),
         }
     }
 }
@@ -1209,7 +1210,7 @@ split_spaces_loop = |bytes, idx, len, acc| {
 unescape_newlines : Str -> Str
 unescape_newlines = |raw| {
     bytes = Str.to_utf8(raw)
-    bytes_to_str(unescape_nl_loop(bytes, 0, List.len(bytes), []))
+    RocText.text_of(unescape_nl_loop(bytes, 0, List.len(bytes), []))
 }
 
 unescape_nl_loop : List(U8), U64, U64, List(U8) -> List(U8)
@@ -1255,7 +1256,7 @@ bytes_match_at = |hay, prefix, idx, plen| {
 }
 
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_ascii_bytes(Str.to_utf8(s)))
+trim_str = |s| RocText.text_of(trim_ascii_bytes(Str.to_utf8(s)))
 
 trim_ascii_bytes : List(U8) -> List(U8)
 trim_ascii_bytes = |bytes| {
@@ -1285,13 +1286,7 @@ bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1305,35 +1300,8 @@ json_str_list_or = |obj, key| match RocJson.get(obj, key) {
     Err(_) => []
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Inline expect tests ---
 

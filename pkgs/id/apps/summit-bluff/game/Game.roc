@@ -1,6 +1,8 @@
 # Liar's dice. Every challenge costs exactly one die. Ones are ordinary.
 # Bids 1..72 are ordered by count first and then by face. Zero challenges.
 import lib.RocText
+import rng.Rng
+import kit.Tape
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -54,11 +56,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 roll : Model -> Model
@@ -266,7 +265,7 @@ records = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Image Viewer.
 ##
@@ -99,7 +100,7 @@ update = |model, _pid, raw_ev| {
     match List.first(tokens) {
         Err(_) => model
         Ok(head_bytes) => {
-            cmd = bytes_to_str(lowercase_bytes(strip_leading_slash(head_bytes)))
+            cmd = RocText.text_of(lowercase_bytes(strip_leading_slash(head_bytes)))
             arg0 = token_str_at(tokens, 1)
             arg0_low = lowercase_ascii(arg0)
             if cmd == "" {
@@ -116,7 +117,7 @@ update = |model, _pid, raw_ev| {
                 } else if arg0_low == "reset" or arg0_low == "100" {
                     100
                 } else {
-                    parsed_z = parse_u64_or(arg0, model.zoom_pct)
+                    parsed_z = RocText.digits_u64_or(arg0, 19, model.zoom_pct)
                     if parsed_z < 25 { 25 } else if parsed_z > 800 { 800 } else { parsed_z }
                 }
                 {
@@ -311,8 +312,8 @@ apply_inspect = |model, tokens| {
             set_inspect_err(model, "mime_magic_mismatch")
         } else {
             # 2. Pixel ceiling guard BEFORE decode (w * h > 100_000_000)
-            w = parse_u64_or(w_str, 0)
-            h = parse_u64_or(h_str, 0)
+            w = RocText.digits_u64_or(w_str, 19, 0)
+            h = RocText.digits_u64_or(h_str, 19, 0)
             if w == 0 or h == 0 or exceeds_pixel_ceiling(w, h) {
                 set_inspect_err(model, "pixel_ceiling_exceeded")
             } else {
@@ -420,7 +421,7 @@ compute_blake3_summary = |header_bytes, w, h| {
         (acc * 131 + b.to_u64() + (idx % 251) + 17) % prime
     })
     hex_bytes = gen_hex64(h0, 0, [])
-    bytes_to_str(hex_bytes)
+    RocText.text_of(hex_bytes)
 }
 
 gen_hex64 : U64, U64, List(U8) -> List(U8)
@@ -696,7 +697,7 @@ strip_leading_slash = |bytes| {
 }
 
 token_str_at : List(List(U8)), U64 -> Str
-token_str_at = |tokens, idx| bytes_to_str(List.get(tokens, idx) ?? [])
+token_str_at = |tokens, idx| RocText.text_of(List.get(tokens, idx) ?? [])
 
 join_byte_tokens : List(List(U8)), U8 -> List(U8)
 join_byte_tokens = |tokens, sep| {
@@ -738,39 +739,10 @@ bytes_match_at = |hay, needle, pos, i, nlen| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| {
@@ -804,13 +776,7 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -823,12 +789,6 @@ json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

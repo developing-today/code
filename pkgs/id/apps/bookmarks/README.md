@@ -39,7 +39,6 @@ eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
 - Page archive bodies are omitted from graph records to keep exports concise and bounded.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
 
-
 ## URL rules
 
 - Only `http`, `https`, `gemini` and `gopher` URLs are kept. A
