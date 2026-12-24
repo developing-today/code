@@ -1103,7 +1103,11 @@ export function warehouse(api) {
       try { await navigator.clipboard.writeText(key(p)); status.textContent='COPIED' }
       catch { status.textContent=key(p) }
     }
-    form.oninput=()=>{ask.hidden=true;remember(readStop(X.value,Y.value))}
+    form.oninput=()=>{
+      ask.hidden=true
+      const p=readStop(X.value,Y.value)
+      if(p){remember(p);status.textContent=back&&confirmed[key(p)]?key(p):dot(p)}
+    }
     form.onsubmit=e=>{
       e.preventDefault()
       let regFailed=false
@@ -1144,7 +1148,7 @@ export function warehouse(api) {
     const distance=p=>Math.abs(s.x-p.x)*W+Math.abs(s.y-p.y)*H
     const nearest=back?Object.values(confirmed).sort((a,b)=>distance(a)-distance(b))[0]:null
     const initial=back?nearest:quick&&preset?.walkIn===k?validPt(preset):null
-    choose(initial||s,message,'',false)
+    choose(initial||s,initial&&!back?dot(initial):message,'',false)
     if(full||init) {
       let hasFreight=false
       try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
@@ -1286,7 +1290,7 @@ export function warehouse(api) {
         c.beginPath()
         c.rect(-64,-126,128,129)
         c.clip()
-        c.translate(0,(1-smooth((clock-4.1)/1))*78)
+        c.translate(0,(1-smooth((clock-4.1)/.9))*78)
       }
       c.translate(0,-24)
       drawTrack(c,returning?to:from,returning?from:to,subject,clock)
