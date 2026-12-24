@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cose-typ/k8s-limited-swap/cose-countersign/pkcs12-pbmac1 tests (#27062 #27057 #27002 #26993 lane-IJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cose_typ_rfc9596.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_limited_swap_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cose_countersign_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkcs12_pbmac1_rfc9879.py' -v
+          python3 scripts/cose_typ_rfc9596.py --self-check
+          python3 scripts/k8s_limited_swap_preflight.py --self-check
+          python3 scripts/cose_countersign_v2.py --self-check
+          python3 scripts/pkcs12_pbmac1_rfc9879.py --self-check
       - name: Run guest-burn/waiting-pool/server-pin/restore-drill tests (#22152 #22173 #22208 #22236 lane-IO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_guest_burn_quota.py' -v
