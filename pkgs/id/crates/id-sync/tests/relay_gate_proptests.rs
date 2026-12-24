@@ -67,7 +67,7 @@ proptest! {
         let GateDecision::Forward(out) = first else {
             return Err(TestCaseError::fail("expected Forward for authorized valid message"));
         };
-        prop_assert_eq!(out.envelope, inbound.envelope);
+        prop_assert_eq!(out.envelope, inbound.envelope.clone());
         prop_assert_eq!(out.message_id().ok(), Some(expected_id));
         prop_assert_eq!(out.hops.len(), 1);
         prop_assert_eq!(&out.hops[0].relay, &gate.relay_id());

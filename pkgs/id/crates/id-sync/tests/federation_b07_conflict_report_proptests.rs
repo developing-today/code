@@ -75,7 +75,7 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(decoded.body.clone(), body);
 
         // Re-encoding decoded bytes is idempotent.
         prop_assert_eq!(decoded.encode(), encoded.clone());

@@ -186,7 +186,7 @@ proptest! {
             }
         }
         let done = completed.expect("stream reassembled");
-        prop_assert_eq!(done.data, data);
+        prop_assert_eq!(done.data.clone(), data);
         prop_assert_eq!(done.blake3_digest, *blake3::hash(&done.data).as_bytes());
         prop_assert_eq!(reassembler.active_streams(), 0);
 

@@ -117,7 +117,7 @@ proptest! {
             (Layer::Registry(list_b.list.registry_key), registry_offer(&list_b, &world_id)),
         ];
         let resolution = arbitrate(&world_id, offers, BASE_NOW + 30).unwrap();
-        prop_assert_eq!(resolution.announcement, newer);
+        prop_assert_eq!(resolution.announcement.clone(), newer);
         prop_assert_eq!(resolution.layer, Layer::Registry(list_b.list.registry_key));
         prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Chosen)));
         prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Superseded { seq } if *seq == seq_low)), "expected Superseded");

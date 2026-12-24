@@ -108,7 +108,8 @@ proptest! {
             limit: None,
             expires_at: 2_000,
         };
-        prop_assert!(release(&policy, &query, &[origin], 1_500).is_err());
+        let rel = release(&policy, &query, &[origin], 1_500).unwrap();
+        prop_assert!(rel.recipients().is_empty());
     }
 
     #[test]

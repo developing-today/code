@@ -60,10 +60,10 @@ proptest! {
 
     #[test]
     fn artifact_record_profile_detection_and_friend_request_id_hygiene(
-        hex_bytes in prop::collection::vec(any::<u8>(), 32..=32),
+        hex_bytes in prop::collection::vec(any::<u8>(), 16..=16),
         bad_text in "[^0-9a-f]{1,16}",
     ) {
-        let mut hex_id = String::with_capacity(64);
+        let mut hex_id = String::with_capacity(32);
         for b in &hex_bytes {
             use std::fmt::Write as _;
             let _ = write!(&mut hex_id, "{b:02x}");

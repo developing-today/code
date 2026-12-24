@@ -149,9 +149,9 @@ proptest! {
         let sig_fwd = SignalLists::verified(&fwd_lists).unwrap().signals(&wid, NOW + 3);
         let sig_rev = SignalLists::verified(&rev_lists).unwrap().signals(&wid, NOW + 3);
 
-        prop_assert_eq!(sig_fwd.curators, sig_rev.curators);
-        prop_assert_eq!(sig_fwd.history, sig_rev.history);
-        prop_assert_eq!(sig_fwd.continuity, sig_rev.continuity);
+        prop_assert_eq!(sig_fwd.curators.clone(), sig_rev.curators);
+        prop_assert_eq!(sig_fwd.history.clone(), sig_rev.history);
+        prop_assert_eq!(sig_fwd.continuity.clone(), sig_rev.continuity);
         prop_assert!(sig_fwd.contested);
         prop_assert_eq!(sig_fwd.curators.len(), 1);
 

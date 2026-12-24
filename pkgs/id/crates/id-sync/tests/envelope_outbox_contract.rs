@@ -41,13 +41,13 @@ fn outbox_enqueue_retry_deliver_and_withdraw_persists() {
     )
     .unwrap();
 
-    let id1 = Payload::Envelope(env1.clone()).key("target-1");
-    let id2 = Payload::Envelope(env2.clone()).key("target-2");
+    let id1 = Payload::Envelope(env1.clone()).key(&sender);
+    let id2 = Payload::Envelope(env2.clone()).key(&sender);
     assert_eq!(id1, env1.id);
 
     let mut outbox = Outbox::open(&path).unwrap();
-    outbox.enqueue("target-1", env1).unwrap();
-    outbox.enqueue("target-2", env2).unwrap();
+    outbox.enqueue(&sender, env1).unwrap();
+    outbox.enqueue(&sender, env2).unwrap();
     assert_eq!(outbox.due(10_000).len(), 2);
 
     outbox

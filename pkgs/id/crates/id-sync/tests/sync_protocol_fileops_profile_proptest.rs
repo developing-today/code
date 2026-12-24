@@ -80,7 +80,7 @@ proptest! {
         }
         let done = completed.expect("all chunks ingested must complete stream");
         prop_assert_eq!(done.stream_id, stream_id);
-        prop_assert_eq!(done.data, payload);
+        prop_assert_eq!(done.data.clone(), payload);
         prop_assert_eq!(reassembler.active_streams(), 0);
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
 

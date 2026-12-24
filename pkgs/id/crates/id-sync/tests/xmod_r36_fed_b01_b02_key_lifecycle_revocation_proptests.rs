@@ -99,7 +99,7 @@ proptest! {
         prop_assert!(attr1.is_ok());
         if let Ok(a) = attr1 {
             prop_assert_eq!(a.generation, 1);
-            prop_assert_eq!(a.fingerprint, gens[0].fingerprint());
+            prop_assert_eq!(a.fingerprint.clone(), gens[0].fingerprint());
             prop_assert_eq!(a.fingerprint.len(), 64);
         }
 

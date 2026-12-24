@@ -64,7 +64,7 @@ proptest! {
 
         let bytes = published.to_bytes().expect("serialize signed list");
         let decoded = SignedRegistryList::from_bytes(&bytes).expect("deserialize signed list");
-        prop_assert_eq!(decoded.list.policy, policy);
+        prop_assert_eq!(decoded.list.policy.clone(), policy);
         prop_assert_eq!(decoded.list.seq, published.list.seq);
         prop_assert!(decoded.list.entry(&wid).is_some());
         prop_assert!(decoded.list.tombstone(&wid).is_none());

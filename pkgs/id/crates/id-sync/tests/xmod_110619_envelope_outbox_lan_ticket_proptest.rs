@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(ticket.is_expired(expires));
 
         let parsed_ep = ticket.verify(Some(issued_at_ms))?;
-        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket);
+        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket.clone());
         prop_assert!(matches!(
             ticket.verify(Some(expires)),
             Err(LanTicketError::Expired { .. })

@@ -199,7 +199,7 @@ proptest! {
         // Because peer-a is marked down in RoutingAdvice, up peer-b always precedes peer-a.
         prop_assert_eq!(p.order.as_slice(), &["peer-b".to_owned(), "peer-a".to_owned()]);
         prop_assert_eq!(
-            p.skipped,
+            p.skipped.clone(),
             vec![
                 ("peer-a".to_owned(), SkipReason::DuplicateEntry),
                 ("peer-missing".to_owned(), SkipReason::NoPolicy),

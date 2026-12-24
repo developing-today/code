@@ -233,7 +233,7 @@ proptest! {
         );
         let app_ok = verify_listing(&app_unbound, None, ListingSource::Registry, now).unwrap();
         prop_assert_eq!(app_ok.subject, ListingSubject::App { content_hash: app_hash });
-        prop_assert_eq!(app_ok.facts, ListingFacts::Unbound);
+        prop_assert_eq!(app_ok.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(app_ok.operator(), None);
     }
 

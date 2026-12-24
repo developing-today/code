@@ -221,7 +221,7 @@ proptest! {
         );
         let direct_listing =
             verify_listing(&signed_unlisted, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct_listing.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct_listing.operator().is_none());
 
         // App announcement binding world facts is refused with FactsOnApp.

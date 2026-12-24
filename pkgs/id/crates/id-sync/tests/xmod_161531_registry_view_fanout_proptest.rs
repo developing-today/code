@@ -261,7 +261,7 @@ proptest! {
             prop_assert!(answer.completeness.is_none());
             prop_assert!(answer.provenance.is_empty());
             prop_assert!(answer.unanswered_peers.is_empty());
-            prop_assert_eq!(answer.results, local_results);
+            prop_assert_eq!(answer.results.clone(), local_results);
             let json = serde_json::to_string(&answer).expect("serialize local answer");
             prop_assert!(!json.contains("completeness"));
             prop_assert!(!json.contains("provenance"));

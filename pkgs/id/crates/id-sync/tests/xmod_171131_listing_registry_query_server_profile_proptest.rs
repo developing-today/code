@@ -176,7 +176,7 @@ proptest! {
         prop_assert_eq!(unlisted_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(unlisted_err.code(), "listing.unlisted_in_registry");
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
 
         // App announcement cannot bind world facts.
@@ -300,7 +300,7 @@ proptest! {
         }
         let done = completed.unwrap();
         prop_assert_eq!(done.stream_id, stream_id);
-        prop_assert_eq!(done.data, payload);
+        prop_assert_eq!(done.data.clone(), payload);
         prop_assert_eq!(done.blake3_digest, *blake3::hash(&done.data).as_bytes());
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
         prop_assert_eq!(reassembler.active_streams(), 0);

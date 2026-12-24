@@ -184,7 +184,7 @@ proptest! {
 
         // Detail resolves exact world_id and returns NotFound for an unknown prefix.
         let found = detail(&[published.clone()], &row.world_id, now + 10).unwrap();
-        prop_assert_eq!(found.rows[0].world_id, row.world_id);
+        prop_assert_eq!(found.rows[0].world_id.clone(), row.world_id);
         let missing = detail(&[published], "0000000000000000", now + 10);
         prop_assert!(matches!(missing, Err(DetailError::NotFound(_))), "expected NotFound");
 

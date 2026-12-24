@@ -128,7 +128,7 @@ proptest! {
         };
         prop_assert!(art2.verify().is_ok());
         prop_assert_eq!(art2.seq, 2);
-        prop_assert_eq!(art2.prev, art1.hash);
+        prop_assert_eq!(art2.prev.clone(), art1.hash);
 
         let stored2 = match log.insert(art2.clone()) {
             Ok(s) => s,

@@ -206,7 +206,7 @@ proptest! {
         ), "expected AdmittedBeforeRevocation");
 
         let r_late = rev.find_record("rec-late").unwrap();
-        prop_assert_eq!(r_late.signed_bytes.clone(), bytes_late);
+        prop_assert_eq!(r_late.signed_bytes.clone(), bytes_late.clone());
         prop_assert_eq!(r_late.admission_evidence.policy_version, policy_ver);
         prop_assert_eq!(r_late.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert!(!r_late.status.is_releasable());

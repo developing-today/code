@@ -131,7 +131,7 @@ proptest! {
         let resolved = resolve(&world_key, &payload1, now_secs).unwrap();
         prop_assert_eq!(resolved.announcement.world_id, world_key);
         prop_assert_eq!(resolved.announcement.seq, item1.timestamp_us);
-        prop_assert_eq!(resolved.announcement.name, template.name);
+        prop_assert_eq!(resolved.announcement.name, template.name.clone());
 
         // Expired at expires_at must fail closed.
         prop_assert!(resolve(&world_key, &payload1, resolved.announcement.expires_at).is_err());

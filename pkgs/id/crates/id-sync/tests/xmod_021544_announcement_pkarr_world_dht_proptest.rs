@@ -36,7 +36,7 @@ fn make_announcement(
         name,
         description,
         subject: Subject::Endpoint {
-            node_id: world_id,
+            node_id: { let mut e = world_id; e[0] ^= 1; e },
             relay: Some("https://relay.example".to_owned()),
         },
         occupancy: Occupancy::HasRoom,

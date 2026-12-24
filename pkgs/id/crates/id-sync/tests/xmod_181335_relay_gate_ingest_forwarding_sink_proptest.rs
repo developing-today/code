@@ -86,7 +86,7 @@ proptest! {
             }
         };
         prop_assert_eq!(forwarded1.message_id().unwrap(), orig_msg_id);
-        prop_assert_eq!(forwarded1.envelope, inbound.envelope);
+        prop_assert_eq!(forwarded1.envelope.clone(), inbound.envelope);
         prop_assert_eq!(forwarded1.hops.len(), 1);
         prop_assert_eq!(forwarded1.hops[0].relay.as_str(), gate1.relay_id().as_str());
         prop_assert_eq!(gate1.forwarded(), 1);

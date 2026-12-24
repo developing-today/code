@@ -121,7 +121,7 @@ proptest! {
         let g2 = RelayGrant::issue(&relay2_sk, &query, Some(&g1), responder_pk, expires_at - 2);
 
         let path = verify_chain(&query, &[g1.clone(), g2.clone()], issued_at).expect("valid 2-hop chain");
-        prop_assert_eq!(path.relays, vec![relay1_pk, relay2_pk]);
+        prop_assert_eq!(path.relays.clone(), vec![relay1_pk, relay2_pk]);
         prop_assert_eq!(path.holder, Some(responder_pk));
         prop_assert_eq!(path.remaining_hops, 1);
         prop_assert!(path.visits(&relay1_pk));

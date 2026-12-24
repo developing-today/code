@@ -212,7 +212,7 @@ proptest! {
             other => panic!("expected Forward, got {other:?}"),
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), msg_id);
-        prop_assert_eq!(forwarded.envelope, env);
+        prop_assert_eq!(forwarded.envelope.clone(), env);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(gate1.forwarded(), 1);
 

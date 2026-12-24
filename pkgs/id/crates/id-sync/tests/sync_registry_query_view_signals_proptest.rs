@@ -255,7 +255,7 @@ proptest! {
         prop_assert_eq!(sig.continuity.links.len(), 2);
         prop_assert_eq!(sig.continuity.links[0].seq, 1);
         prop_assert_eq!(sig.continuity.links[1].seq, 2);
-        prop_assert_eq!(sig.continuity.regressions, vec![2]);
+        prop_assert_eq!(sig.continuity.regressions.clone(), vec![2]);
         prop_assert_eq!(sig.continuity.span_seconds(), 5);
     }
 
