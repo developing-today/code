@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OF effort/m tranche 21 guards (#9515 #9510 #9499 #9495)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_outbox_relay_lease_fence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bounded_reconcile_cli_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_public_mirror_allowlist_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_offline_simulator_seed_guard.py' -v
+          python3 scripts/outbox_relay_lease_fence_guard.py
+          python3 scripts/bounded_reconcile_cli_guard.py
+          python3 scripts/public_mirror_allowlist_guard.py
+          python3 scripts/offline_simulator_seed_guard.py
+          echo LANE-OF-VERIFY-PASS
       - name: lane-OI kind/feature tranche 47 guards (#23196 #21857 #22017 #21481)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_grant_cost_audience_guard.py' -v
