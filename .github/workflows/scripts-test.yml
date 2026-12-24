@@ -38,6 +38,16 @@ jobs:
           python3 scripts/quic_cid_routing.py
           python3 scripts/bigtable_lease_fencing.py
           python3 scripts/spanner_commit_wait.py
+      - name: Run DNS-NOTIFY/MIME-encoded-word/multipart/SHA2-HKDF tests (#27416 #27414 #27405 #27413 lane-EC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_notify_topology.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mime_encoded_word.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_multipart_boundary.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sha2_hkdf_vectors.py' -v
+          python3 scripts/dns_notify_topology.py
+          python3 scripts/mime_encoded_word.py
+          python3 scripts/multipart_boundary.py
+          python3 scripts/sha2_hkdf_vectors.py
       - name: Run noRevAvail/DDR/PSK-importer/metric-identity tests (#26948 #26944 #26412 #27011 lane-EM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_x509_norevavail_policy.py' -v
@@ -770,6 +780,10 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_statements_eviction_check.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
+
+      - name: Run RFC 9520 failure-cache audit tests (#27082 lane-DK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9520_failure_cache.py' -v
 
       - name: Run KeyKOS discreet-factory tests (#21477 lane-DG)
         run: |
