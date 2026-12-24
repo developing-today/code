@@ -53,6 +53,10 @@ pub fn is_retryable(err_text: &str) -> bool {
 /// Occurrences of the digits in message/detail/hint prose are not a
 /// code field and never match; a malformed candidate (no colon, no
 /// quoted value) is skipped in favour of a later well-formed one.
+/// The fallback scan only accepts a candidate in field position —
+/// at the start of the text or right after a `{` or `,` — so a
+/// `"code":"..."` fragment quoted inside prose (where it follows a
+/// word character or a quote) can never spoof a real code field.
 fn postgrest_code(err_text: &str) -> Option<String> {
     // Prefer structured JSON parsing of the embedded PostgREST error object so
     // escaped `"code":"57014"` fragments inside `message`/`detail`/`hint` prose
@@ -70,8 +74,10 @@ fn postgrest_code(err_text: &str) -> Option<String> {
     let mut rest = err_text;
     while let Some(pos) = rest.find("\"code\"") {
         let escaped = pos > 0 && rest.as_bytes().get(pos - 1) == Some(&b'\\');
+        let before = rest[..pos].trim_end().as_bytes().last().copied();
+        let in_field_position = pos == 0 || matches!(before, Some(b'{') | Some(b','));
         let after_key = &rest[pos + "\"code\"".len()..];
-        if !escaped {
+        if !escaped && in_field_position {
             let value = after_key
                 .trim_start()
                 .strip_prefix(':')

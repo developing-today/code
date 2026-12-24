@@ -1333,8 +1333,8 @@ mod substrate_tests {
 
         // Inject a duplicate nested key inside transports[0].
         let dup_nested = base.replacen(
-            ""priority":30",
-            ""priority":30,"priority":1",
+            "\"priority\":30",
+            "\"priority\":30,\"priority\":1",
             1,
         );
         let rv_dup = RendezvousSubstrate::new("https://rendezvous.example", move |_url: &str| {
@@ -1344,8 +1344,8 @@ mod substrate_tests {
 
         // Inject an unknown field inside transports[0].
         let unk_entry = base.replacen(
-            ""priority":30",
-            ""priority":30,"rogue_hint":true",
+            "\"priority\":30",
+            "\"priority\":30,\"rogue_hint\":true",
             1,
         );
         let wk_unk = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
