@@ -120,12 +120,14 @@ mod tests {
             ) {
                 let top_json = format!(r#"{{"{key}":{v1},"{key}":{v2}}}"#);
                 let top_err = from_slice_unique::<serde_json::Value>(top_json.as_bytes()).unwrap_err();
-                prop_assert!(format!("{top_err:#}").contains(&key));
+                let top_rendered = format!("{top_err:#}");
+                prop_assert!(top_rendered.contains(&key), "top-level duplicate key was not named in the error");
 
                 let nested_json = format!(r#"{{"{outer}":{{"{key}":{v1},"{key}":{v2}}}}}"#);
                 let nested_err =
                     from_slice_unique::<serde_json::Value>(nested_json.as_bytes()).unwrap_err();
-                prop_assert!(format!("{nested_err:#}").contains(&key));
+                let nested_rendered = format!("{nested_err:#}");
+                prop_assert!(nested_rendered.contains(&key), "nested duplicate key was not named in the error");
             }
 
             /// Invalid UTF-8 sequences inside JSON byte slices are always refused.

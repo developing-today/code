@@ -13,8 +13,14 @@ use id_sync::chained_message::{
     relay_refusal,
 };
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::hex::hex_encode;
 use proptest::prelude::*;
+
+/// Lowercase hex encoding, matching `id_sync::hex::hex_encode` (that
+/// module is crate-private; other integration tests in this crate
+/// define the same local helper, e.g. `tests/forwarding_sink.rs`).
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn arb_short_ascii() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9][a-zA-Z0-9._-]{0,23}"
@@ -85,17 +91,12 @@ proptest! {
         // Loop refusal when relay1 appears again.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &relay1_id, 4),
-            Some(RelayRefusal::Loop {
-                relay: relay1_id.clone(),
-            })
+            Some(RelayRefusal::AlreadyInChain)
         );
-        // MaxHops refusal when ceiling == current hop len.
+        // Cap refusal when ceiling == current hop len.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &relay2_id, 1),
-            Some(RelayRefusal::MaxHops {
-                hops: 1,
-                max_hops: 1,
-            })
+            Some(RelayRefusal::CapReached)
         );
 
         let _ = relayed.append_hop(&relay2_sk, hop2_at).unwrap();

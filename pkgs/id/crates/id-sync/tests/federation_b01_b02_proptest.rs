@@ -245,13 +245,13 @@ proptest! {
         // Swept records are non-releasable: before -> Flagged, during -> Quarantined.
         let r_before = reg.find_record("rec-before").unwrap();
         let r_during = reg.find_record("rec-during").unwrap();
-        prop_assert!(matches!(r_before.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(r_before.status, RecordStatus::Flagged { .. }), "expected Flagged");
         prop_assert!(!r_before.status.is_releasable());
         prop_assert_eq!(
             r_before.status.historical_validity(),
-            HistoricalValidity::Unknown
+            HistoricalValidity::Indeterminate
         );
-        prop_assert!(matches!(r_during.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(r_during.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
         prop_assert!(!r_during.status.is_releasable());
 
         // Insufficient witness fails closed; sufficient witness revalidates and restores releasability.
@@ -264,7 +264,7 @@ proptest! {
                 rev_until,
             ),
             Err(RevocationError::InsufficientWitness { .. })
-        ));
+        ), "expected InsufficientWitness");
         let method = reg
             .revalidate(
                 "rec-before",
@@ -272,7 +272,7 @@ proptest! {
                 rev_until,
             )
             .unwrap();
-        prop_assert_eq!(method, RevalidationMethod::Witness);
+        prop_assert_eq!(method, RevalidationMethod::IndependentWitness);
         prop_assert!(reg.find_record("rec-before").unwrap().status.is_releasable());
     }
 }

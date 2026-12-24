@@ -503,8 +503,14 @@ mod tests {
         let body = [2u8; 32];
         let p1 = [10u8; 32];
         let p2 = [11u8; 32];
-        results.register(r1, body, p1, vec![1, 2]).expect("first registration");
-        results.register(r1, body, p2, vec![3, 4]).expect("second responder");
+        assert_eq!(
+            results.register(r1, body, p1, vec![1, 2]),
+            Registration::New
+        );
+        assert_eq!(
+            results.register(r1, body, p2, vec![3, 4]),
+            Registration::Merged
+        );
         let entry = results.get(&r1).expect("entry present");
         assert_eq!(entry.provenance_count(), 2);
         assert!(entry.has_responder(&p1));
@@ -525,7 +531,7 @@ mod tests {
         assert!(!second.requires_execution());
         assert!(second.is_short_circuited());
 
-        assert!(coord.complete(&req, results, 20));
+        assert_eq!(coord.complete(req, resv, results), Ok(()));
         assert_eq!(coord.in_flight_count(), 0);
         assert_eq!(coord.completed_count(), 1);
         assert_eq!(coord.evicted_count(), 0);

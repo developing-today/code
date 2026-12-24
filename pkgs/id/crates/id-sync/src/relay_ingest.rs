@@ -1070,7 +1070,7 @@ mod proptests {
                 &body,
                 Some(&counters),
             );
-            prop_assert!(matches!(reply, Reply::Refused { .. }));
+            prop_assert!(matches!(reply, Reply::Refused { .. }), "expected Reply::Refused");
             prop_assert_eq!(sink.len(), 0);
             prop_assert_eq!(gate.lock().unwrap().forwarded(), 0);
 
@@ -1159,7 +1159,7 @@ mod proptests {
                 &body,
                 Some(&counters),
             );
-            prop_assert_eq!(first, Reply::Applied);
+            prop_assert!(matches!(first, Reply::Applied), "expected Reply::Applied");
             prop_assert_eq!(sink.len(), 1);
 
             for _ in 0..repeats {
@@ -1170,7 +1170,7 @@ mod proptests {
                     &body,
                     Some(&counters),
                 );
-                prop_assert_eq!(dup, Reply::Duplicate);
+                prop_assert!(matches!(dup, Reply::Duplicate), "expected Reply::Duplicate");
             }
 
             prop_assert_eq!(sink.len(), 1);

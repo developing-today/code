@@ -582,7 +582,7 @@ mod tests {
         vec.insert(Dimension::Hops, 2);
         vec.insert(Dimension::PeerSlots, 1);
         let grant = Grant {
-            request_id: [1u8; 32],
+            request_id: RequestId([1u8; 32]),
             vector: vec,
             deadline: 50,
         };
