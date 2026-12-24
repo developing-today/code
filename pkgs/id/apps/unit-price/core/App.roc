@@ -57,9 +57,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "To compare prices per ounce, use each package’s weight in ounces. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -103,11 +100,11 @@ example = |model| apply(model, ["compare", "3.75", "12", "6.50", "24"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    price_a = Portions.amount(arg(words, 1), 2)
-    size_a = Portions.amount(arg(words, 2), 3)
-    price_b = Portions.amount(arg(words, 3), 2)
-    size_b = Portions.amount(arg(words, 4), 3)
-    if arg(words, 0) != "compare" or List.len(words) != 5 {
+    price_a = Portions.amount(Commands.arg(words, 1), 2)
+    size_a = Portions.amount(Commands.arg(words, 2), 3)
+    price_b = Portions.amount(Commands.arg(words, 3), 2)
+    size_b = Portions.amount(Commands.arg(words, 4), 3)
+    if Commands.arg(words, 0) != "compare" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if price_a == Portions.invalid or price_b == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter prices from 0 to 999999.99." }
@@ -187,11 +184,11 @@ apply_domain_only = |model, text| {
         Ok({ price_a: 0, price_b: 0, size_a: 0, size_b: 0, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        price_a = Portions.amount(arg(words, 1), 2)
-        size_a = Portions.amount(arg(words, 2), 3)
-        price_b = Portions.amount(arg(words, 3), 2)
-        size_b = Portions.amount(arg(words, 4), 3)
-        if arg(words, 0) != "compare" or List.len(words) != 5 or price_a == Portions.invalid or price_b == Portions.invalid or size_a == 0 or size_b == 0 or size_a == Portions.invalid or size_b == Portions.invalid {
+        price_a = Portions.amount(Commands.arg(words, 1), 2)
+        size_a = Portions.amount(Commands.arg(words, 2), 3)
+        price_b = Portions.amount(Commands.arg(words, 3), 2)
+        size_b = Portions.amount(Commands.arg(words, 4), 3)
+        if Commands.arg(words, 0) != "compare" or List.len(words) != 5 or price_a == Portions.invalid or price_b == Portions.invalid or size_a == 0 or size_b == 0 or size_a == Portions.invalid or size_b == Portions.invalid {
             Err(BadState)
         } else {
             Ok({

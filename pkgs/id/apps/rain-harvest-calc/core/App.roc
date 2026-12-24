@@ -49,9 +49,6 @@ stdio_view = |model| ascii_view(model)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
 
@@ -98,7 +95,7 @@ example : Model -> Model
 example = |model| apply(model, ["yield", "50", "20", "90"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "samples" => handle_samples(model, words)
     "sample" => handle_sample(model, words)
     "preset" => handle_preset(model, words)
@@ -114,10 +111,10 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 parse_rain_words : List(Str) -> Try({ canon : List(Str), msg : Str }, Str)
 parse_rain_words = |words| {
-    if arg(words, 0) == "yield" {
-        area = Portions.amount(arg(words, 1), 1)
-        rain = Portions.amount(arg(words, 2), 1)
-        efficiency = Portions.amount(arg(words, 3), 0)
+    if Commands.arg(words, 0) == "yield" {
+        area = Portions.amount(Commands.arg(words, 1), 1)
+        rain = Portions.amount(Commands.arg(words, 2), 1)
+        efficiency = Portions.amount(Commands.arg(words, 3), 0)
         if List.len(words) != 4 {
             Err("Enter yield, then roof area in m2, rainfall in mm and efficiency percent.")
         } else if area == Portions.invalid or area < 1 {
@@ -129,9 +126,9 @@ parse_rain_words = |words| {
         } else {
             Ok({ canon: ["yield", decimal1(area), decimal1(rain), efficiency.to_str()], msg: "Catchment yield computed." })
         }
-    } else if arg(words, 0) == "size" {
-        daily = Portions.amount(arg(words, 1), 0)
-        days = Portions.amount(arg(words, 2), 0)
+    } else if Commands.arg(words, 0) == "size" {
+        daily = Portions.amount(Commands.arg(words, 1), 0)
+        days = Portions.amount(Commands.arg(words, 2), 0)
         if List.len(words) != 3 {
             Err("Enter size, then daily use in litres and dry days to cover.")
         } else if daily == Portions.invalid or daily < 1 or daily > 100000 {
@@ -141,8 +138,8 @@ parse_rain_words = |words| {
         } else {
             Ok({ canon: ["size", daily.to_str(), days.to_str()], msg: "Storage sized." })
         }
-    } else if arg(words, 0) == "flush" {
-        area = Portions.amount(arg(words, 1), 1)
+    } else if Commands.arg(words, 0) == "flush" {
+        area = Portions.amount(Commands.arg(words, 1), 1)
         if List.len(words) != 2 {
             Err("Enter flush, then roof area in m2.")
         } else if area == Portions.invalid or area < 1 {
@@ -199,7 +196,7 @@ handle_samples = |model, words| {
 
 handle_sample : Model, List(Str) -> Model
 handle_sample = |model, words| {
-    target = arg(words, 1)
+    target = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use sample shed|house|dry-spell|diverter." }
     } else {
@@ -231,12 +228,12 @@ active_entry = |model, current, summary| Workspace.current_entry(model.workspace
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == 0 or seq == Portions.invalid {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
         } else {
@@ -291,9 +288,9 @@ handle_compare = |model, words| {
 
 yield_tenths : List(Str) -> U64
 yield_tenths = |words| {
-    area = Portions.amount(arg(words, 1), 1)
-    rain = Portions.amount(arg(words, 2), 1)
-    efficiency = Portions.amount(arg(words, 3), 0)
+    area = Portions.amount(Commands.arg(words, 1), 1)
+    rain = Portions.amount(Commands.arg(words, 2), 1)
+    efficiency = Portions.amount(Commands.arg(words, 3), 0)
     (area * rain * efficiency + 500) / 1000
 }
 
@@ -304,21 +301,21 @@ compare_delta_lines = |input_a, input_b| {
     } else {
         wa = Str.split_on(input_a, " ")
         wb = Str.split_on(input_b, " ")
-        va = arg(wa, 0)
-        vb = arg(wb, 0)
+        va = Commands.arg(wa, 0)
+        vb = Commands.arg(wb, 0)
         if va != vb {
             ["Delta: Different modes (${va} vs ${vb})"]
         } else if va == "yield" {
             ["Delta (B - A): Yield ${signed1(yield_tenths(wb), yield_tenths(wa))} litres"]
         } else if va == "size" {
-            need_a = Portions.amount(arg(wa, 1), 0) * Portions.amount(arg(wa, 2), 0)
-            need_b = Portions.amount(arg(wb, 1), 0) * Portions.amount(arg(wb, 2), 0)
+            need_a = Portions.amount(Commands.arg(wa, 1), 0) * Portions.amount(Commands.arg(wa, 2), 0)
+            need_b = Portions.amount(Commands.arg(wb, 1), 0) * Portions.amount(Commands.arg(wb, 2), 0)
             bar_a = (need_a + 199) / 200
             bar_b = (need_b + 199) / 200
             ["Delta (B - A): Storage ${signed_u64(need_b, need_a)} litres, Barrels ${signed_u64(bar_b, bar_a)}"]
         } else if va == "flush" {
-            fa = Portions.amount(arg(wa, 1), 1) / 2
-            fb = Portions.amount(arg(wb, 1), 1) / 2
+            fa = Portions.amount(Commands.arg(wa, 1), 1) / 2
+            fb = Portions.amount(Commands.arg(wb, 1), 1) / 2
             ["Delta (B - A): First-flush ${signed1(fb, fa)} litres"]
         } else {
             ["Delta: Different inputs"]
@@ -339,16 +336,16 @@ calc_lines : Model -> List(Str)
 calc_lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "yield" {
+    } else if Commands.arg(model.words, 0) == "yield" {
         ["Catchment yield: ${decimal1(yield_tenths(model.words))} litres"]
-    } else if arg(model.words, 0) == "size" {
-        daily = Portions.amount(arg(model.words, 1), 0)
-        days = Portions.amount(arg(model.words, 2), 0)
+    } else if Commands.arg(model.words, 0) == "size" {
+        daily = Portions.amount(Commands.arg(model.words, 1), 0)
+        days = Portions.amount(Commands.arg(model.words, 2), 0)
         needed = daily * days
         barrels = (needed + 199) / 200
         ["Storage needed: ${needed.to_str()} litres", "200-litre barrels: ${barrels.to_str()}"]
     } else {
-        area = Portions.amount(arg(model.words, 1), 1)
+        area = Portions.amount(Commands.arg(model.words, 1), 1)
         ["First-flush diversion: ${decimal1(area / 2)} litres"]
     }
 }
@@ -549,8 +546,8 @@ expect {
     pin_gone = update(cleared, 1, "pin a 1")
     unpinned = update(cleared, 1, "pin clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 yield 100.0 20.0 90")
-        and Str.contains(arg(lines(h), 1), "#1 yield 50.0 20.0 90")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 yield 100.0 20.0 90")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 yield 50.0 20.0 90")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta (B - A): Yield +900.0 litres"))
         and List.any(lines(cmp_mixed), |l| Str.contains(l, "Different modes (yield vs size)"))
