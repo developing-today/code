@@ -20,9 +20,11 @@ use id_store::session_checkpoint::{
     SessionCheckpoint, SessionHeader, check_session_checkpoint,
 };
 use id_store::session_replay::{CheckpointEvent, replay_session};
+use id_store::chat::{ChatLink, ChatLinkKind};
+use id_store::chat_anchor::ObjectRef;
 use id_store::thread_resolution::{
-    CHAT_PROPOSAL_KIND, CHAT_RESOLUTION_KIND, ChatProposal, ChatResolution, ThreadEvent,
-    check_thread_event,
+    CHAT_PROPOSAL_KIND, CHAT_RESOLUTION_KIND, ChatProposal, ChatResolution, ResolutionKind,
+    ThreadEvent, check_thread_event,
 };
 use p2panda_core::{Hash, VerifyingKey};
 use proptest::prelude::*;
@@ -86,18 +88,18 @@ proptest! {
                     audit_blob: None,
                 },
             };
-            prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp).is_ok());
+            prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp).is_ok(), "assertion failed");
             events.push(CheckpointEvent {
-                id: ev_id,
+                event_id: ev_id,
                 author: owner,
                 checkpoint: cp,
             });
             prev = Some(ev_id);
         }
 
-        let summary = replay_session(&events).unwrap();
+        let summary = replay_session(events.clone()).unwrap();
         prop_assert_eq!(summary.segments, u64::try_from(len).unwrap());
-        prop_assert_eq!(summary.total_events, expected_events);
+        prop_assert_eq!(summary.frames, expected_events);
 
         // Oversized purpose must be rejected.
         let mut bad_cp = events[0].checkpoint.clone();
@@ -105,7 +107,7 @@ proptest! {
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &bad_cp),
             Err(CheckpointError::Field(_))
-        ));
+        ), "assertion failed");
     }
 
     /// `ChainState::FrozenAtFork` must apply events at or before `fork_seq`
@@ -125,7 +127,7 @@ proptest! {
             second_head: "head-b".to_owned(),
         };
         let frozen = ChainState::FrozenAtFork { proof };
-        prop_assert!(frozen.is_frozen());
+        prop_assert!(frozen.is_frozen(), "assertion failed");
         if probe_seq <= fork_seq {
             prop_assert_eq!(frozen.event_decision(probe_seq), ApplyDecision::Applied);
         } else {
@@ -136,19 +138,33 @@ proptest! {
         }
 
         let proposal = ThreadEvent::Proposal(ChatProposal {
+            object: ObjectRef::new(Hash::digest(b"obj-1"), [7u8; 32]),
+            base: Hash::digest(b"base-1"),
+            content: ChatLink {
+                kind: ChatLinkKind::Blob,
+                hash: Hash::digest(b"prop-1"),
+                author: [7u8; 32],
+                hint: Some(summary_text.clone()),
+            },
             thread: Hash::digest(b"thread-1"),
-            summary: summary_text.clone(),
-            target: None,
+            supersedes: None,
         });
-        prop_assert!(check_thread_event(CHAT_PROPOSAL_KIND, &proposal).is_ok());
-        prop_assert!(check_thread_event(CHAT_RESOLUTION_KIND, &proposal).is_err());
+        prop_assert!(check_thread_event(CHAT_PROPOSAL_KIND, &proposal).is_ok(), "assertion failed");
+        prop_assert!(check_thread_event(CHAT_RESOLUTION_KIND, &proposal).is_err(), "assertion failed");
 
         let resolution = ThreadEvent::Resolution(ChatResolution {
             thread: Hash::digest(b"thread-1"),
-            proposal: Hash::digest(b"prop-1"),
-            summary: summary_text,
+            kind: ResolutionKind::Decision,
+            object: None,
+            edit: None,
+            summary: Some(ChatLink {
+                kind: ChatLinkKind::Blob,
+                hash: Hash::digest(b"prop-1"),
+                author: [7u8; 32],
+                hint: Some(summary_text),
+            }),
         });
-        prop_assert!(check_thread_event(CHAT_RESOLUTION_KIND, &resolution).is_ok());
-        prop_assert!(check_thread_event(CHAT_PROPOSAL_KIND, &resolution).is_err());
+        prop_assert!(check_thread_event(CHAT_RESOLUTION_KIND, &resolution).is_ok(), "assertion failed");
+        prop_assert!(check_thread_event(CHAT_PROPOSAL_KIND, &resolution).is_err(), "assertion failed");
     }
 }

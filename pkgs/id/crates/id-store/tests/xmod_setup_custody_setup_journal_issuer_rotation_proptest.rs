@@ -20,6 +20,12 @@ fn arb_hash() -> impl Strategy<Value = Hash> {
     any::<[u8; 32]>().prop_map(|bytes| Hash::digest(&bytes))
 }
 
+/// Current production rotation API takes `p2panda_core::SigningKey`; the custody/genesis
+/// APIs in these tests take the ed25519-dalek key. Same secret bytes, converted here.
+fn panda(key: &SigningKey) -> p2panda_core::SigningKey {
+    p2panda_core::SigningKey::from_bytes(&key.to_bytes())
+}
+
 proptest! {
     #[test]
     fn genesis_publisher_record_paths_are_unique_and_hex_encoded(
@@ -36,9 +42,10 @@ proptest! {
             path_a.extension().and_then(|e| e.to_str()),
             Some(GENESIS_RECORD_EXTENSION)
         );
+        let id_a_hex = hex::encode(id_a);
         prop_assert_eq!(
             path_a.file_stem().and_then(|s| s.to_str()),
-            Some(hex::encode(id_a).as_str())
+            Some(id_a_hex.as_str())
         );
 
         let path_b = pub_dir.record_path(&id_b);
@@ -56,11 +63,11 @@ proptest! {
 
         #[cfg(unix)]
         {
-            prop_assert!(custody.load().unwrap().is_none());
+            prop_assert!(custody.load().unwrap().is_none(), "assertion failed");
             let key = SigningKey::from_bytes(&secret);
             custody.create(&key).unwrap();
             // Second create must fail rather than overwrite an existing key.
-            prop_assert!(custody.create(&key).is_err());
+            prop_assert!(custody.create(&key).is_err(), "assertion failed");
 
             let loaded = custody.load().unwrap().unwrap();
             prop_assert_eq!(loaded.to_bytes(), secret);
@@ -68,7 +75,7 @@ proptest! {
             // Destroy is idempotent.
             custody.destroy().unwrap();
             custody.destroy().unwrap();
-            prop_assert!(custody.load().unwrap().is_none());
+            prop_assert!(custody.load().unwrap().is_none(), "assertion failed");
         }
     }
 
@@ -91,24 +98,24 @@ proptest! {
 
         let mut rot = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer),
+            issuer_id(&panda(&issuer)),
             currency_id,
             from_generation,
             previous_rotation,
-            issuer_id(&successor),
+            issuer_id(&panda(&successor)),
             None,
         );
         prop_assert_eq!(rot.to_generation, from_generation + 1);
-        prop_assert!(!rot.verify_successor_proof());
+        prop_assert!(!rot.verify_successor_proof(), "assertion failed");
 
-        rot.prove_successor(&successor).unwrap();
-        prop_assert!(rot.verify_successor_proof());
-        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok());
-        prop_assert!(check_rotation("not.a.rotation", &rot).is_err());
+        rot.prove_successor(&panda(&successor)).unwrap();
+        prop_assert!(rot.verify_successor_proof(), "assertion failed");
+        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok(), "assertion failed");
+        prop_assert!(check_rotation("not.a.rotation", &rot).is_err(), "assertion failed");
 
         let mut tampered = rot.clone();
         tampered.successor_proof[flip_idx] ^= 0x80;
-        prop_assert!(!tampered.verify_successor_proof());
+        prop_assert!(!tampered.verify_successor_proof(), "assertion failed");
     }
 
     #[test]
@@ -122,16 +129,16 @@ proptest! {
         let successor = SigningKey::from_bytes(&successor_seed);
         let mut rot = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer),
+            issuer_id(&panda(&issuer)),
             currency_id,
             u64::MAX,
             Some(prev_hash),
-            issuer_id(&successor),
+            issuer_id(&panda(&successor)),
             None,
         );
         prop_assert_eq!(rot.to_generation, u64::MAX);
-        rot.prove_successor(&successor).unwrap();
-        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_err());
+        rot.prove_successor(&panda(&successor)).unwrap();
+        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_err(), "assertion failed");
     }
 
     #[test]

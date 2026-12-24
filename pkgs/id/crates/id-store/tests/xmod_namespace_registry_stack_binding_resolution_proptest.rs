@@ -7,17 +7,16 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
-use id_core::namespace_registry::RegistryId;
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::{
     BindingUpstream, resolve_priority_bindings, resolve_quorum_bindings,
 };
 use id_store::namespace_registry::{
-    LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind, RegistryState,
+    LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind, RegistryId, RegistryState,
 };
 use id_store::namespace_stack::{
-    NamespaceStack, NamespaceStackError, PinPolicy, PinnedBuildManifest, StackSource,
+    NamespaceStack, NamespaceStackError, PinPolicy, PinnedBuildManifest, StackSource, StackTier,
 };
 use id_store::resolution_chain::QuorumPolicy;
 use proptest::prelude::*;
@@ -42,7 +41,7 @@ fn sign_binding(
         components.to_vec(),
         comparison,
         target,
-        BindingMode::Channel,
+        BindingMode::FollowCurrent,
         None,
         expires_at,
         None,
@@ -224,7 +223,7 @@ proptest! {
         let Ok(too_high) = QuorumPolicy::new(4) else {
             return Err(TestCaseError::fail("QuorumPolicy::new(4) failed"));
         };
-        prop_assert!(resolve_quorum_bindings(&ns, &query, now, &upstreams, too_high).is_err());
+        prop_assert!(resolve_quorum_bindings(&ns, &query, now, &upstreams, too_high).is_err(), "assertion failed");
 
         let Ok(two_of_three) = QuorumPolicy::new(2) else {
             return Err(TestCaseError::fail("QuorumPolicy::new(2) failed"));
@@ -314,14 +313,14 @@ proptest! {
         let Ok(Some(local_res)) = stack.resolve(&ns, &query, now, Some(&manifest), PinPolicy::LocalOverrideWins) else {
             return Err(TestCaseError::fail("LocalOverrideWins resolve failed"));
         };
-        prop_assert_eq!(local_res.source, StackSource::LocalOverride);
+        prop_assert_eq!(local_res.source, StackSource::Tier(StackTier::LocalOverride));
         prop_assert_eq!(local_res.target, LogicalObjectId::new(t_loc));
 
         // IgnorePins: mutable 3-tier stack selects local override.
         let Ok(Some(ign_res)) = stack.resolve(&ns, &query, now, Some(&manifest), PinPolicy::IgnorePins) else {
             return Err(TestCaseError::fail("IgnorePins resolve failed"));
         };
-        prop_assert_eq!(ign_res.source, StackSource::LocalOverride);
+        prop_assert_eq!(ign_res.source, StackSource::Tier(StackTier::LocalOverride));
         prop_assert_eq!(ign_res.target, LogicalObjectId::new(t_loc));
 
         // Mismatched manifest namespace must fail closed with NamespaceMismatch.
@@ -330,7 +329,7 @@ proptest! {
         prop_assert!(matches!(
             mismatch,
             Err(NamespaceStackError::NamespaceMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     /// Cross-module oracle: an official-only `NamespaceStack` under `IgnorePins`
@@ -374,7 +373,7 @@ proptest! {
         let Ok(Some(stacked)) = stack.resolve(&ns, &query, now, None, PinPolicy::IgnorePins) else {
             return Err(TestCaseError::fail("official_only stack.resolve failed"));
         };
-        prop_assert_eq!(stacked.source, StackSource::OfficialChannel);
+        prop_assert_eq!(stacked.source, StackSource::Tier(StackTier::OfficialChannel));
         prop_assert_eq!(stacked.candidates.len(), prio.candidates.len());
         prop_assert_eq!(stacked.target, LogicalObjectId::new(target_bytes));
     }
@@ -392,19 +391,19 @@ proptest! {
         // LeaseRecord boundary invariants.
         let lease = LeaseRecord { expires_at };
         if now < expires_at {
-            prop_assert!(lease.is_live(now));
+            prop_assert!(lease.is_live(now), "assertion failed");
             prop_assert_eq!(lease.remaining_ttl_ms(now), Some(expires_at - now));
         } else {
-            prop_assert!(!lease.is_live(now));
+            prop_assert!(!lease.is_live(now), "assertion failed");
             prop_assert_eq!(lease.remaining_ttl_ms(now), None);
         }
 
         // MutationContext bounds.
-        prop_assert!(MutationContext::new("", "tenant", "admin").is_err());
-        prop_assert!(MutationContext::new("user", "bad\x00tenant", "admin").is_err());
+        prop_assert!(MutationContext::new("", "tenant", "admin").is_err(), "assertion failed");
+        prop_assert!(MutationContext::new("user", "bad\x00tenant", "admin").is_err(), "assertion failed");
         let too_long = "a".repeat(MAX_CONTEXT_LEN + extra_len);
-        prop_assert!(MutationContext::new(too_long, "tenant", "admin").is_err());
-        prop_assert!(MutationContext::new("principal-1", "tenant-1", "admin").is_ok());
+        prop_assert!(MutationContext::new(too_long, "tenant", "admin").is_err(), "assertion failed");
+        prop_assert!(MutationContext::new("principal-1", "tenant-1", "admin").is_ok(), "assertion failed");
 
         // MutationKind token round-trip.
         for kind in [

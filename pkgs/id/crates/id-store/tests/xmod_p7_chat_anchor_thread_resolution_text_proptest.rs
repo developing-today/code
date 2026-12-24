@@ -41,7 +41,7 @@ proptest! {
         author in any::<[u8; 32]>(),
         hint in safe_ident(1, 32),
     ) {
-        prop_assert!(is_chat_message_kind(CHAT_MESSAGE_KIND));
+        prop_assert!(is_chat_message_kind(CHAT_MESSAGE_KIND), "assertion failed");
         let trimmed = text.trim();
         prop_assume!(!trimmed.is_empty());
 
@@ -52,8 +52,8 @@ proptest! {
             author,
             hint: Some(hint),
         };
-        prop_assert!(link.check().is_ok());
-        prop_assert!(link.verify_blob(&blob_bytes).is_ok());
+        prop_assert!(link.check().is_ok(), "assertion failed");
+        prop_assert!(link.verify_blob(&blob_bytes).is_ok(), "assertion failed");
         prop_assert_eq!(link.holders(), vec![author]);
 
         let mut tampered = blob_bytes.clone();
@@ -61,8 +61,8 @@ proptest! {
         prop_assert_eq!(link.verify_blob(&tampered), Err(ChatError::Hash));
 
         let msg = ChatMessage::new(&text, vec![link]).unwrap();
-        prop_assert!(msg.check().is_ok());
-        prop_assert!(msg.text.len() <= MAX_TEXT_BYTES);
+        prop_assert!(msg.check().is_ok(), "assertion failed");
+        prop_assert!(msg.text.len() <= MAX_TEXT_BYTES, "assertion failed");
     }
 
     #[test]
@@ -71,7 +71,7 @@ proptest! {
         extra in 1usize..=32,
     ) {
         let too_long_text = "x".repeat(MAX_TEXT_BYTES + extra);
-        prop_assert!(ChatMessage::new(&too_long_text, vec![]).is_err());
+        prop_assert!(ChatMessage::new(&too_long_text, vec![]).is_err(), "assertion failed");
 
         let too_long_hint = ChatLink {
             kind: ChatLinkKind::Blob,
@@ -79,7 +79,7 @@ proptest! {
             author,
             hint: Some("h".repeat(MAX_HINT_BYTES + extra)),
         };
-        prop_assert!(too_long_hint.check().is_err());
+        prop_assert!(too_long_hint.check().is_err(), "assertion failed");
 
         let too_many_links: Vec<ChatLink> = (0..=(MAX_LINKS))
             .map(|i| {
@@ -93,7 +93,7 @@ proptest! {
                 }
             })
             .collect();
-        prop_assert!(ChatMessage::new("ok", too_many_links).is_err());
+        prop_assert!(ChatMessage::new("ok", too_many_links).is_err(), "assertion failed");
     }
 
     #[test]
@@ -104,11 +104,11 @@ proptest! {
     ) {
         let mut limiter = SendRate::new(ChatRateConfig { max, window_ms });
         for _ in 0..max {
-            prop_assert!(limiter.admit(start_ms));
+            prop_assert!(limiter.admit(start_ms), "assertion failed");
         }
-        prop_assert!(!limiter.admit(start_ms));
-        prop_assert!(!limiter.admit(start_ms + window_ms - 1));
-        prop_assert!(limiter.admit(start_ms + window_ms));
+        prop_assert!(!limiter.admit(start_ms), "assertion failed");
+        prop_assert!(!limiter.admit(start_ms + window_ms - 1), "assertion failed");
+        prop_assert!(limiter.admit(start_ms + window_ms), "assertion failed");
     }
 
     #[test]
@@ -153,8 +153,8 @@ proptest! {
         start in 0u64..=10_000,
         span in 1u64..=10_000,
     ) {
-        prop_assert!(AnchorRelation::AnchoredToPart.needs_part());
-        prop_assert!(!AnchorRelation::About.needs_part());
+        prop_assert!(AnchorRelation::AnchoredToPart.needs_part(), "assertion failed");
+        prop_assert!(!AnchorRelation::About.needs_part(), "assertion failed");
 
         let text_anchor = PartAnchor {
             origin_revision_id: origin,
@@ -164,7 +164,7 @@ proptest! {
                 end: start + span,
             },
         };
-        prop_assert!(text_anchor.check().is_ok());
+        prop_assert!(text_anchor.check().is_ok(), "assertion failed");
         let enc_text = text_anchor.encode_v1();
         prop_assert_eq!(PartAnchor::parse_v1(&enc_text).unwrap(), text_anchor);
 
@@ -175,7 +175,7 @@ proptest! {
                 block_id,
             },
         };
-        prop_assert!(block_anchor.check().is_ok());
+        prop_assert!(block_anchor.check().is_ok(), "assertion failed");
         let enc_block = block_anchor.encode_v1();
         prop_assert_eq!(PartAnchor::parse_v1(&enc_block).unwrap(), block_anchor);
 
@@ -187,7 +187,7 @@ proptest! {
                 value: region_val,
             },
         };
-        prop_assert!(region_anchor.check().is_ok());
+        prop_assert!(region_anchor.check().is_ok(), "assertion failed");
         let enc_region = region_anchor.encode_v1();
         prop_assert_eq!(PartAnchor::parse_v1(&enc_region).unwrap(), region_anchor);
 
@@ -197,13 +197,13 @@ proptest! {
             start,
             end: start,
         };
-        prop_assert!(bad_range.check().is_err());
+        prop_assert!(bad_range.check().is_err(), "assertion failed");
 
         let too_long_part = PartSelector::Block {
             part_id: "p".repeat(MAX_IDENTIFIER_BYTES + 1),
             block_id: "b1".to_owned(),
         };
-        prop_assert!(too_long_part.check().is_err());
+        prop_assert!(too_long_part.check().is_err(), "assertion failed");
     }
 
     #[test]
@@ -216,19 +216,19 @@ proptest! {
     ) {
         let obj = ObjectRef::new(object_id, author);
         let edit_event = ThreadEvent::Resolution(ChatResolution::edit(thread, obj, edit));
-        prop_assert!(check_thread_event(edit_event.kind(), &edit_event).is_ok());
+        prop_assert!(check_thread_event(edit_event.kind(), &edit_event).is_ok(), "assertion failed");
         let cmd_edit = ThreadCommand::event(edit_event);
         let line_edit = format_command(&cmd_edit).unwrap();
         prop_assert_eq!(parse_command(&line_edit).unwrap(), cmd_edit);
 
         let no_action_event = ThreadEvent::Resolution(ChatResolution::no_action(thread));
-        prop_assert!(check_thread_event(no_action_event.kind(), &no_action_event).is_ok());
+        prop_assert!(check_thread_event(no_action_event.kind(), &no_action_event).is_ok(), "assertion failed");
         let cmd_no_action = ThreadCommand::event(no_action_event);
         let line_no_action = format_command(&cmd_no_action).unwrap();
         prop_assert_eq!(parse_command(&line_no_action).unwrap(), cmd_no_action);
 
-        let withdraw_event = ThreadEvent::ProposalWithdrawal(ChatProposalWithdrawal { proposal });
-        prop_assert!(check_thread_event(withdraw_event.kind(), &withdraw_event).is_ok());
+        let withdraw_event = ThreadEvent::Withdrawal(ChatProposalWithdrawal { proposal });
+        prop_assert!(check_thread_event(withdraw_event.kind(), &withdraw_event).is_ok(), "assertion failed");
         let cmd_withdraw = ThreadCommand::event(withdraw_event);
         let line_withdraw = format_command(&cmd_withdraw).unwrap();
         prop_assert_eq!(parse_command(&line_withdraw).unwrap(), cmd_withdraw);

@@ -33,35 +33,35 @@ proptest! {
         prop_assert_eq!(auth.unverified_visible(), unverified_vis);
 
         let view = auth.view(&index);
-        prop_assert!(view.is_visibly_empty());
+        prop_assert!(view.is_visibly_empty(), "assertion failed");
         prop_assert_eq!(view.visible_len(), 0);
-        prop_assert!(view.projection().is_empty());
+        prop_assert!(view.projection().is_empty(), "assertion failed");
 
         let cid = ContentId::of_bytes(HashProfile::RawBlake3_256, &seed).unwrap();
         let locator = TypedLocator::from(
             R2Locator::new("acct-1", "bucket-1", "objects/missing").unwrap(),
         );
         prop_assert_eq!(view.candidate_count(&cid), 0);
-        prop_assert!(view.candidates(&cid).is_empty());
-        prop_assert_eq!(view.acknowledge(&cid, &locator), AckResult::NotFound);
+        prop_assert!(view.candidates(&cid).is_empty(), "assertion failed");
+        prop_assert_eq!(view.acknowledge(&cid, &locator), AckResult::NotPresent);
         prop_assert_eq!(
             view.acknowledge_external(&cid, &locator),
-            ExternalAck::NotAvailable
+            ExternalAck::NotVerifiedPresent
         );
 
         let anon = ScopeAuthorization::anonymous();
-        prop_assert!(!anon.public_visible());
-        prop_assert!(!anon.unverified_visible());
-        prop_assert!(anon.view(&index).is_visibly_empty());
+        prop_assert!(!anon.public_visible(), "assertion failed");
+        prop_assert!(!anon.unverified_visible(), "assertion failed");
+        prop_assert!(anon.view(&index).is_visibly_empty(), "assertion failed");
     }
 
     #[test]
     fn prop_scope_authorization_rejects_empty_scope_labels(
         valid in "[a-z][a-z0-9_-]{1,12}",
     ) {
-        prop_assert!(ScopeAuthorization::for_scope("", &valid).is_err());
-        prop_assert!(ScopeAuthorization::for_scope(&valid, "").is_err());
-        prop_assert!(ScopeAuthorization::for_scope("", "").is_err());
+        prop_assert!(ScopeAuthorization::for_scope("", &valid).is_err(), "assertion failed");
+        prop_assert!(ScopeAuthorization::for_scope(&valid, "").is_err(), "assertion failed");
+        prop_assert!(ScopeAuthorization::for_scope("", "").is_err(), "assertion failed");
     }
 
     #[test]
@@ -87,7 +87,7 @@ proptest! {
 
         let kept = RemovalVisibility::kept(&content_id, kind, membership);
         prop_assert_eq!(kept.visibility(), Visibility::Visible);
-        prop_assert!(kept.is_visible());
+        prop_assert!(kept.is_visible(), "assertion failed");
 
         let record = RemovalVisibility {
             content_id,
@@ -125,8 +125,8 @@ proptest! {
             LocationState::Unverified,
         ];
         let classes = [
-            AccessClass::Private,
-            AccessClass::Shared,
+            AccessClass::Scope,
+            AccessClass::StoredUnverified,
             AccessClass::Public,
         ];
 

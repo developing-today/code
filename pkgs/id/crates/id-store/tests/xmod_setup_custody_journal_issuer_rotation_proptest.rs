@@ -41,7 +41,7 @@ use id_store::setup_custody::FileKeyCustody;
 const BASE_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
 
 fn hash_from_seed(seed: u64) -> Hash {
-    Hash::new(seed.to_le_bytes())
+    Hash::digest(seed.to_le_bytes())
 }
 
 fn key_from_u64(seed: u64) -> SigningKey {
@@ -71,6 +71,12 @@ fn apply_permutation<T: Clone>(items: &[T], keys: &[u64]) -> Vec<T> {
     indexed.into_iter().map(|(_, _, item)| item).collect()
 }
 
+/// Current production rotation API takes `p2panda_core::SigningKey`; the custody/genesis
+/// APIs in these tests take the ed25519-dalek key. Same secret bytes, converted here.
+fn panda(key: &SigningKey) -> p2panda_core::SigningKey {
+    p2panda_core::SigningKey::from_bytes(&key.to_bytes())
+}
+
 #[cfg(unix)]
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
@@ -89,7 +95,7 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let mut custody = FileKeyCustody::new(dir.path().join("native.key"));
 
-        prop_assert!(custody.load().unwrap().is_none());
+        prop_assert!(custody.load().unwrap().is_none(), "assertion failed");
 
         let key_a = SigningKey::from_bytes(&seed_a);
         let key_b = SigningKey::from_bytes(&seed_b);
@@ -100,17 +106,17 @@ proptest! {
 
         let loaded = custody.load().unwrap().expect("key must exist");
         prop_assert_eq!(loaded.to_bytes(), key_a.to_bytes());
-        prop_assert_eq!(issuer_id(&loaded), issuer_id(&key_a));
+        prop_assert_eq!(issuer_id(&panda(&loaded)), issuer_id(&panda(&key_a)));
 
         // Second create must fail and preserve key_a.
-        prop_assert!(custody.create(&key_b).is_err());
+        prop_assert!(custody.create(&key_b).is_err(), "assertion failed");
         let still_a = custody.load().unwrap().expect("key_a preserved");
         prop_assert_eq!(still_a.to_bytes(), key_a.to_bytes());
 
         // Destroy is idempotent.
         custody.destroy().unwrap();
         custody.destroy().unwrap();
-        prop_assert!(custody.load().unwrap().is_none());
+        prop_assert!(custody.load().unwrap().is_none(), "assertion failed");
     }
 
     /// `FileKeyCustody::load` rejects any file whose length is not 32 bytes
@@ -127,7 +133,7 @@ proptest! {
         let bad_path = dir.path().join("bad.key");
         std::fs::write(&bad_path, &bad_bytes).unwrap();
         let bad_custody = FileKeyCustody::new(&bad_path);
-        prop_assert!(bad_custody.load().is_err());
+        prop_assert!(bad_custody.load().is_err(), "assertion failed");
 
         let perm_modes = [0o644u32, 0o660u32, 0o666u32];
         let valid_path = dir.path().join("permissive.key");
@@ -161,7 +167,7 @@ proptest! {
         publisher.publish(&artefacts).unwrap();
 
         let loaded_key = custody.load().unwrap().expect("gen0 key in custody");
-        let root_id = issuer_id(&loaded_key);
+        let root_id = issuer_id(&panda(&loaded_key));
         prop_assert_eq!(root_id, artefacts.setup.statement.identity);
         let published = publisher.published(&root_id).unwrap().expect("published genesis");
         prop_assert_eq!(published, artefacts);
@@ -179,15 +185,15 @@ proptest! {
                 currency_id,
                 g as u64,
                 prev_event,
-                issuer_id(&next_key),
+                issuer_id(&panda(&next_key)),
                 None,
             );
-            rot.prove_successor(&next_key).unwrap();
-            prop_assert!(rot.verify_successor_proof());
-            prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok());
+            rot.prove_successor(&panda(&next_key)).unwrap();
+            prop_assert!(rot.verify_successor_proof(), "assertion failed");
+            prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok(), "assertion failed");
 
             let ev_id = hash_from_seed(base_seed + 1_000 + g as u64);
-            let author = issuer_id(&gen_keys[g]);
+            let author = issuer_id(&panda(&gen_keys[g]));
             rotations.push((author, ev_id, rot));
             prev_event = Some(ev_id);
             gen_keys.push(next_key);
@@ -223,12 +229,12 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let mut publisher = DirGenesisPublisher::new(dir.path().join("records"));
         let key = key_from_u64(seed);
-        let id = issuer_id(&key);
+        let id = issuer_id(&panda(&key));
 
         let g1 = make_genesis(&key, day_offset, (seed & 0xff) as u8);
         let g2 = make_genesis(&key, day_offset + 1, (seed & 0xff) as u8);
 
-        prop_assert!(publisher.published(&id).unwrap().is_none());
+        prop_assert!(publisher.published(&id).unwrap().is_none(), "assertion failed");
         publisher.publish(&g1).unwrap();
         // Idempotent republish.
         publisher.publish(&g1).unwrap();
@@ -243,14 +249,14 @@ proptest! {
         prop_assert_eq!(std::fs::read_dir(publisher.dir()).unwrap().count(), 1);
 
         // Conflicting genesis for the same identity is refused.
-        prop_assert!(publisher.publish(&g2).is_err());
+        prop_assert!(publisher.publish(&g2).is_err(), "assertion failed");
 
         // Single-byte corruption must fail closed (Err, never Ok(None)).
         let mut raw = std::fs::read(&path).unwrap();
         let idx = flip_idx % raw.len();
         raw[idx] ^= 0x01;
         std::fs::write(&path, raw).unwrap();
-        prop_assert!(publisher.published(&id).is_err());
+        prop_assert!(publisher.published(&id).is_err(), "assertion failed");
     }
 
     /// Competing routine rotations from the same predecessor yield
@@ -267,8 +273,8 @@ proptest! {
         let fork_b_key = key_from_u64(base_seed + 3);
         let rec_succ_key = key_from_u64(base_seed + 4);
 
-        let root_id = issuer_id(&gen0_key);
-        let rec_id = issuer_id(&rec_key);
+        let root_id = issuer_id(&panda(&gen0_key));
+        let rec_id = issuer_id(&panda(&rec_key));
         let rec_commit = recovery_commitment(&rec_id);
         let currency_id = hash_from_seed(base_seed + 50_000);
 
@@ -278,10 +284,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&fork_a_key),
+            issuer_id(&panda(&fork_a_key)),
             None,
         );
-        rot_a.prove_successor(&fork_a_key).unwrap();
+        rot_a.prove_successor(&panda(&fork_a_key)).unwrap();
         let ev_a = hash_from_seed(base_seed + 201);
 
         let mut rot_b = IssuerRotation::unsigned(
@@ -290,10 +296,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&fork_b_key),
+            issuer_id(&panda(&fork_b_key)),
             None,
         );
-        rot_b.prove_successor(&fork_b_key).unwrap();
+        rot_b.prove_successor(&panda(&fork_b_key)).unwrap();
         let ev_b = hash_from_seed(base_seed + 202);
 
         let forked = vec![(root_id, ev_a, rot_a.clone()), (root_id, ev_b, rot_b.clone())];
@@ -306,8 +312,8 @@ proptest! {
             } => {
                 prop_assert_eq!(generation, 1);
                 prop_assert_eq!(candidates.len(), 2);
-                prop_assert!(candidates.contains(&ev_a));
-                prop_assert!(candidates.contains(&ev_b));
+                prop_assert!(candidates.contains(&ev_a), "assertion failed");
+                prop_assert!(candidates.contains(&ev_b), "assertion failed");
             }
             ChainStatus::Settled => prop_assert!(false, "expected Conflicted status"),
         }
@@ -318,10 +324,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&rec_succ_key),
+            issuer_id(&panda(&rec_succ_key)),
             Some(ev_a),
         );
-        rot_rec.prove_successor(&rec_succ_key).unwrap();
+        rot_rec.prove_successor(&panda(&rec_succ_key)).unwrap();
         let ev_rec = hash_from_seed(base_seed + 203);
 
         let mut all = forked;
@@ -331,11 +337,11 @@ proptest! {
         let resolved = fold_rotation_chain(&root_id, &currency_id, Some(&rec_commit), &shuffled);
         prop_assert_eq!(resolved.status, ChainStatus::Settled);
         prop_assert_eq!(resolved.active_generation(), 1);
-        prop_assert_eq!(*resolved.active_key(), issuer_id(&rec_succ_key));
+        prop_assert_eq!(*resolved.active_key(), issuer_id(&panda(&rec_succ_key)));
         prop_assert_eq!(resolved.recoveries.len(), 1);
         prop_assert_eq!(resolved.recoveries[0].event_id, ev_rec);
-        prop_assert!(resolved.voided_transitions.contains(&ev_a));
-        prop_assert!(resolved.voided_transitions.contains(&ev_b));
+        prop_assert!(resolved.voided_transitions.contains(&ev_a), "assertion failed");
+        prop_assert!(resolved.voided_transitions.contains(&ev_b), "assertion failed");
     }
 
     /// `check_rotation` rejects mismatched kinds, and `sign_rotation` refuses
@@ -348,7 +354,7 @@ proptest! {
     ) {
         let gen0_key = key_from_u64(base_seed);
         let succ_key = key_from_u64(base_seed + 1);
-        let root_id = issuer_id(&gen0_key);
+        let root_id = issuer_id(&panda(&gen0_key));
         let currency_id = hash_from_seed(base_seed + 70_000);
 
         let mut self_rot = IssuerRotation::unsigned(
@@ -360,11 +366,11 @@ proptest! {
             root_id,
             None,
         );
-        self_rot.prove_successor(&gen0_key).unwrap();
+        self_rot.prove_successor(&panda(&gen0_key)).unwrap();
         prop_assert!(matches!(
-            sign_rotation(&gen0_key, 0, None, &self_rot, Vec::new()),
+            sign_rotation(&panda(&gen0_key), 0, None, &self_rot, Vec::new()),
             Err(SignError::Rotation(RotationError::RoutineSuccessorIsAuthor))
-        ));
+        ), "assertion failed");
 
         let mut good_rot = IssuerRotation::unsigned(
             RotationMode::Routine,
@@ -372,14 +378,14 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&succ_key),
+            issuer_id(&panda(&succ_key)),
             None,
         );
-        good_rot.prove_successor(&succ_key).unwrap();
-        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &good_rot).is_ok());
-        prop_assert!(check_rotation(&bad_kind, &good_rot).is_err());
+        good_rot.prove_successor(&panda(&succ_key)).unwrap();
+        prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &good_rot).is_ok(), "assertion failed");
+        prop_assert!(check_rotation(&bad_kind, &good_rot).is_err(), "assertion failed");
 
-        let event = sign_rotation(&gen0_key, 0, None, &good_rot, Vec::new()).unwrap();
+        let event = sign_rotation(&panda(&gen0_key), 0, None, &good_rot, Vec::new()).unwrap();
         prop_assert_eq!(author_id(&event), root_id);
     }
 }

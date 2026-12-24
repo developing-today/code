@@ -38,8 +38,8 @@ proptest! {
         let mut index = ReferenceIndex::new();
         let f0 = index.fence();
         index.add_reference(obj, reff, 10, 0);
-        prop_assert!(index.is_referenced(&obj));
-        prop_assert!(index.fence().index_generation > f0.index_generation);
+        prop_assert!(index.is_referenced(&obj), "assertion failed");
+        prop_assert!(index.fence().index_generation > f0.index_generation, "assertion failed");
 
         // Live reference prevents tombstoning.
         prop_assert_eq!(
@@ -48,10 +48,10 @@ proptest! {
         );
 
         // Remove the reference and tombstone.
-        prop_assert!(index.remove_reference(&obj, &reff));
-        prop_assert!(!index.is_referenced(&obj));
+        prop_assert!(index.remove_reference(&obj, &reff), "assertion failed");
+        prop_assert!(!index.is_referenced(&obj), "assertion failed");
         let f_tomb = index.tombstone(&obj, tombstone_tick).unwrap();
-        prop_assert!(f_tomb.deletion_generation > f0.deletion_generation);
+        prop_assert!(f_tomb.deletion_generation > f0.deletion_generation, "assertion failed");
 
         // Before retention_ticks elapse, object must be kept.
         if retention_ticks > 1 {
@@ -61,7 +61,7 @@ proptest! {
                 .iter()
                 .find(|e| e.object == obj)
                 .unwrap();
-            prop_assert!(matches!(entry.action, PlanAction::Keep(_)));
+            prop_assert!(matches!(entry.action, PlanAction::Keep(_)), "assertion failed");
         }
 
         // At or after tombstone_tick + retention_ticks, object becomes collectable.
@@ -69,20 +69,20 @@ proptest! {
             .saturating_add(retention_ticks)
             .saturating_add(extra_ticks);
         let plan = index.plan(&policy, mature_tick);
-        prop_assert!(plan.collectable().contains(&obj));
+        prop_assert!(plan.collectable().contains(&obj), "assertion failed");
 
         // Mutating the index after planning invalidates the plan's fence.
         let other = [obj_byte.wrapping_add(1); 32];
         index.add_reference(other, reff, 1, mature_tick);
-        prop_assert!(matches!(index.execute(&plan), Err(GcError::StaleFence { .. })));
+        prop_assert!(matches!(index.execute(&plan), Err(GcError::StaleFence { .. })), "assertion failed");
 
         // Re-planning with the fresh fence succeeds and collects `obj` while
         // keeping `other` referenced.
         let fresh_plan = index.plan(&policy, mature_tick);
         let collected = index.execute(&fresh_plan).unwrap();
-        prop_assert!(collected.contains(&obj));
-        prop_assert!(!collected.contains(&other));
-        prop_assert!(index.is_referenced(&other));
+        prop_assert!(collected.contains(&obj), "assertion failed");
+        prop_assert!(!collected.contains(&other), "assertion failed");
+        prop_assert!(index.is_referenced(&other), "assertion failed");
     }
 
     /// `PartitionGcBarrier` must retain a blob whenever an explicit pin or live
@@ -96,7 +96,7 @@ proptest! {
     ) {
         let peer = PeerReplicaId::new(peer_name.clone()).unwrap();
         prop_assert_eq!(peer.as_str(), peer_name.as_str());
-        prop_assert!(PeerReplicaId::new("").is_err());
+        prop_assert!(PeerReplicaId::new("").is_err(), "assertion failed");
 
         let blob = BlobObjectId::from_bytes(blob_bytes);
         prop_assert_eq!(blob.as_bytes(), &blob_bytes);
@@ -106,15 +106,15 @@ proptest! {
         prop_assert_eq!(barrier.tombstone_grace_ms(), grace_ms);
 
         barrier.add_explicit_pin(blob, "pin-p10").unwrap();
-        let pins = barrier.evaluate_pins_for_blob(&blob, tomb_ms.saturating_add(grace_ms));
-        prop_assert!(!pins.is_empty());
+        let pins = barrier.evaluate_pins_for_blob(blob, &[], tomb_ms.saturating_add(grace_ms));
+        prop_assert!(!pins.is_empty(), "assertion failed");
 
-        prop_assert!(barrier.remove_explicit_pin(blob, "pin-p10"));
-        barrier.tombstone_blob(blob, tomb_ms).unwrap();
-        prop_assert!(barrier.tombstone_of(&blob).is_some());
+        prop_assert!(barrier.remove_explicit_pin(blob, "pin-p10"), "assertion failed");
+        barrier.tombstone_blob(blob, tomb_ms, 0).unwrap();
+        prop_assert!(barrier.tombstone_of(&blob).is_some(), "assertion failed");
 
         // Inside grace window, tombstone grace pin still holds.
-        let in_grace = barrier.evaluate_pins_for_blob(&blob, tomb_ms);
-        prop_assert!(!in_grace.is_empty());
+        let in_grace = barrier.evaluate_pins_for_blob(blob, &[], tomb_ms);
+        prop_assert!(!in_grace.is_empty(), "assertion failed");
     }
 }

@@ -93,7 +93,7 @@ proptest! {
         }
 
         let tree = BlockTree { blocks };
-        prop_assert!(tree.check().is_ok());
+        prop_assert!(tree.check().is_ok(), "assertion failed");
         let encoded = tree.to_bytes().unwrap();
         let decoded = BlockTree::from_bytes(&encoded).unwrap();
         prop_assert_eq!(&decoded, &tree);
@@ -105,7 +105,7 @@ proptest! {
         let empty_tree = BlockTree::default();
         let tombstones = TombstoneSet::derive(&[tree.clone()], &empty_tree);
         for id in &all_ids {
-            prop_assert!(tombstones.contains(id));
+            prop_assert!(tombstones.contains(id), "assertion failed");
         }
 
         let target_id = if target_present {
@@ -118,7 +118,7 @@ proptest! {
             revision: if pinned { Some(hash_from_u8(2)) } else { None },
             block: target_id.clone(),
         };
-        prop_assert!(anchor.check().is_ok());
+        prop_assert!(anchor.check().is_ok(), "assertion failed");
 
         let res = if pinned {
             resolve_anchor(&anchor, Some(&tree), Some(&empty_tree))
@@ -159,9 +159,21 @@ proptest! {
             let admin_rl = merged_rl.grants_admin_directly(author);
             prop_assert_eq!(admin_lr, admin_rl);
             if admin_lr {
-                let left_ok = matches!(left, NoteAccess::Public) || left.grants_admin_directly(author);
-                let right_ok = matches!(right, NoteAccess::Public) || right.grants_admin_directly(author);
-                prop_assert!(left_ok && right_ok);
+                // Union fold (notes.rs `restrictive_merge`): merged admin
+                // means at least one side grants admin directly, and no
+                // side caps this principal below Admin (a lesser grant for
+                // the same principal would role-min the merge down).
+                let either_admin =
+                    left.grants_admin_directly(author) || right.grants_admin_directly(author);
+                prop_assert!(either_admin, "assertion failed");
+                let capped_below_admin = |access: &NoteAccess| match access {
+                    NoteAccess::Scoped(grants) => grants.iter().any(|grant| {
+                        grant.principal == NotePrincipal::User(author)
+                            && grant.role != NoteRole::Admin
+                    }),
+                    NoteAccess::Public => false,
+                };
+                prop_assert!(!capped_below_admin(&left) && !capped_below_admin(&right), "assertion failed");
             }
         }
     }
@@ -188,8 +200,8 @@ proptest! {
         prop_assert_eq!(date.check().is_ok(), expected_ok);
 
         let val_int = PropertyValue::Integer(n);
-        prop_assert!(PropertyFilter::Present.matches(&val_int));
+        prop_assert!(PropertyFilter::Present.matches(&val_int), "assertion failed");
         prop_assert_eq!(PropertyFilter::GreaterThan(bound).matches(&val_int), n > bound);
-        prop_assert!(!PropertyFilter::Contains("x".to_owned()).matches(&val_int));
+        prop_assert!(!PropertyFilter::Contains("x".to_owned()).matches(&val_int), "assertion failed");
     }
 }

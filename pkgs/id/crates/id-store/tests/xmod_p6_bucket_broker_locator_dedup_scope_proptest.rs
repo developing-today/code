@@ -70,7 +70,7 @@ proptest! {
         prop_assert!(matches!(
             broker.authorize(&no_tenant, BucketOp::Get),
             Err(BrokerError::MissingIsolation("tenant"))
-        ));
+        ), "assertion failed");
 
         let empty_principal = BrokerRequest {
             tenant: Some(tenant),
@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             broker.authorize(&empty_principal, BucketOp::Get),
             Err(BrokerError::MissingIsolation("principal"))
-        ));
+        ), "assertion failed");
 
         let req = BrokerRequest::new(tenant, principal.clone());
         prop_assert_eq!(broker.authorize(&req, BucketOp::Get), Err(BrokerError::Unauthorized));
@@ -103,7 +103,7 @@ proptest! {
 
         let mut last_key = None;
         for step in 1..=admits {
-            let admitted = index.admit(&DedupScope::Local, content, &secrets).unwrap();
+            let admitted = index.admit(&DedupScope::Local, &content, &secrets).unwrap();
             let key = admitted.key();
             if let Some(prev) = last_key {
                 prop_assert_eq!(key, prev);
@@ -115,7 +115,7 @@ proptest! {
 
         let key = last_key.unwrap();
         for remaining in (0..admits).rev() {
-            index.release(&DedupScope::Local, content, &secrets).unwrap();
+            index.release(&DedupScope::Local, &content, &secrets).unwrap();
             prop_assert_eq!(index.references(&key), remaining as u64);
         }
     }

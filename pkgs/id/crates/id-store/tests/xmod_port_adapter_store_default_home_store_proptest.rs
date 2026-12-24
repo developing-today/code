@@ -98,8 +98,8 @@ proptest! {
         let redb = redb_profile().with_enforced_write_policies(declared_policies.clone());
         let turso = turso_profile().with_enforced_write_policies(declared_policies.clone());
 
-        prop_assert!(redb.is_local());
-        prop_assert!(!turso.is_local());
+        prop_assert!(redb.is_local(), "assertion failed");
+        prop_assert!(!turso.is_local(), "assertion failed");
         prop_assert_eq!(redb.descriptor().kind, PortKind::RecordStore);
         prop_assert_eq!(turso.descriptor().kind, PortKind::RecordStore);
 
@@ -117,19 +117,19 @@ proptest! {
         prop_assert_eq!(scope.required_capability(), expected_cap);
 
         // redb unconditionally supports every scope up to WholeDatabase.
-        prop_assert!(redb.declares_scope(scope, condition_met));
-        prop_assert!(redb.check_commit(scope, condition_met).is_ok());
+        prop_assert!(redb.declares_scope(scope, condition_met), "assertion failed");
+        prop_assert!(redb.check_commit(scope, condition_met).is_ok(), "assertion failed");
 
         // turso unconditionally supports SingleRecord & SingleNamespace, and
         // conditionally supports WholeDatabase only when `condition_met` is true.
         let turso_expected_ok = scope <= AtomicScope::SingleNamespace || condition_met;
         prop_assert_eq!(turso.declares_scope(scope, condition_met), turso_expected_ok);
         match turso.check_commit(scope, condition_met) {
-            Ok(()) => prop_assert!(turso_expected_ok),
+            Ok(()) => prop_assert!(turso_expected_ok, "assertion failed"),
             Err(PortError::Conditional { capability, condition }) => {
-                prop_assert!(!turso_expected_ok);
+                prop_assert!(!turso_expected_ok, "assertion failed");
                 prop_assert_eq!(capability, TXN_WHOLE_DATABASE);
-                prop_assert!(!condition.is_empty());
+                prop_assert!(!condition.is_empty(), "assertion failed");
             }
             Err(other) => {
                 return Err(TestCaseError::fail(format!(
@@ -139,13 +139,13 @@ proptest! {
         }
 
         // Write-policy enforcement binds local adapters only; hosted adapters pass through.
-        prop_assert!(turso.check_write_policy(&query_policy).is_ok());
+        prop_assert!(turso.check_write_policy(&query_policy).is_ok(), "assertion failed");
         let is_declared = declared_policies.iter().any(|p| p == &query_policy);
         prop_assert_eq!(redb.enforces_write_policy(&query_policy), is_declared);
         match redb.check_write_policy(&query_policy) {
-            Ok(()) => prop_assert!(is_declared),
+            Ok(()) => prop_assert!(is_declared, "assertion failed"),
             Err(PortError::UnenforceableWritePolicy { policy, port }) => {
-                prop_assert!(!is_declared);
+                prop_assert!(!is_declared, "assertion failed");
                 prop_assert_eq!(policy, query_policy);
                 prop_assert_eq!(port, PortKind::RecordStore);
             }
@@ -205,7 +205,7 @@ proptest! {
                 .add_reader_temp(Cursor::new(payload.clone()))
                 .await
                 .map_err(|err| TestCaseError::fail(format!("add_reader_temp failed: {err}")))?;
-            let hash = *tag.hash();
+            let hash = tag.hash();
             prop_assert_eq!(hash, expected_hash);
 
             let reported_size = store
@@ -249,7 +249,7 @@ proptest! {
             }
 
             if start >= end {
-                prop_assert!(ranged.is_empty());
+                prop_assert!(ranged.is_empty(), "assertion failed");
             } else {
                 prop_assert_eq!(&ranged[..], &payload[start..end]);
             }
@@ -292,12 +292,12 @@ proptest! {
             prop_assert!(matches!(
                 empty_err,
                 Err(DefaultHomeStoreError::CorruptMeta(_))
-            ));
+            ), "assertion failed");
             let del_empty_err = store.delete_route_state("\t ");
             prop_assert!(matches!(
                 del_empty_err,
                 Err(DefaultHomeStoreError::CorruptMeta(_))
-            ));
+            ), "assertion failed");
             let seq_after_reject = store
                 .verify_journal()
                 .map_err(|err| TestCaseError::fail(format!("verify_journal failed: {err}")))?;
@@ -327,7 +327,7 @@ proptest! {
             let deleted_first = store
                 .delete_route_state(&ns_a)
                 .map_err(|err| TestCaseError::fail(format!("delete_route_state 1 failed: {err}")))?;
-            prop_assert!(deleted_first);
+            prop_assert!(deleted_first, "assertion failed");
             let seq_after_del = store
                 .verify_journal()
                 .map_err(|err| TestCaseError::fail(format!("verify_journal failed: {err}")))?;
@@ -336,7 +336,7 @@ proptest! {
             let deleted_second = store
                 .delete_route_state(&ns_a)
                 .map_err(|err| TestCaseError::fail(format!("delete_route_state 2 failed: {err}")))?;
-            prop_assert!(!deleted_second);
+            prop_assert!(!deleted_second, "assertion failed");
             let seq_after_noop = store
                 .verify_journal()
                 .map_err(|err| TestCaseError::fail(format!("verify_journal failed: {err}")))?;
@@ -355,7 +355,7 @@ proptest! {
             .load_or_seed(minimal_seed())
             .map_err(|err| TestCaseError::fail(format!("reopen load_or_seed failed: {err}")))?;
         prop_assert_eq!(snap.journal_seq, 4);
-        prop_assert!(!snap.route_states.contains_key(&ns_a));
+        prop_assert!(!snap.route_states.contains_key(&ns_a), "assertion failed");
         prop_assert_eq!(
             snap.route_states.get(&ns_b).map(Vec::as_slice),
             Some(payload_b.as_slice())
@@ -398,7 +398,7 @@ proptest! {
         let (hash_v2, rec_v2) = store
             .put_scoped_hash(&scope_a, &alias, &content_v2)
             .map_err(|err| TestCaseError::fail(format!("put_scoped_hash v2 failed: {err}")))?;
-        prop_assert_eq!(rec_v2.content, content_v2);
+        prop_assert_eq!(rec_v2.content, content_v2.clone());
         prop_assert_ne!(&hash_v1, &hash_v2);
 
         // Verified blob lookup by BLAKE3 digest matches `content_v2`.
@@ -410,7 +410,7 @@ proptest! {
         let blobs = store
             .blob_count()
             .map_err(|err| TestCaseError::fail(format!("blob_count failed: {err}")))?;
-        prop_assert!(blobs >= 3);
+        prop_assert!(blobs >= 3, "assertion failed");
 
         // Pin TOFU and revoke a capability reference.
         store
@@ -428,7 +428,7 @@ proptest! {
             .scoped_hashes
             .get(&scope_a)
             .ok_or_else(|| TestCaseError::fail("missing scope_a in snapshot"))?;
-        prop_assert!(!a_map.contains_key(&hash_v1));
+        prop_assert!(!a_map.contains_key(&hash_v1), "assertion failed");
         prop_assert_eq!(
             a_map.get(&hash_v2).map(|r| r.content.as_str()),
             Some(content_v2.as_str())
@@ -447,7 +447,7 @@ proptest! {
             snap.tofu_pins.get(&host_port).map(String::as_str),
             Some(fingerprint.as_str())
         );
-        prop_assert!(snap.revoked_caps.contains(&cap_ref));
+        prop_assert!(snap.revoked_caps.contains(&cap_ref), "assertion failed");
         prop_assert_eq!(snap.journal_seq, 6);
     }
 
@@ -479,15 +479,15 @@ proptest! {
             prop_assert!(matches!(
                 refused,
                 Err(PortError::UnenforceableWritePolicy { .. })
-            ));
+            ), "assertion failed");
             let seq_before = home_store
                 .verify_journal()
                 .map_err(|err| TestCaseError::fail(format!("verify_journal failed: {err}")))?;
             prop_assert_eq!(seq_before, 1);
 
             // Declared policy + WholeDatabase atomic scope permits local commit.
-            prop_assert!(profile.check_write_policy(&enforced_policy).is_ok());
-            prop_assert!(profile.check_commit(AtomicScope::WholeDatabase, false).is_ok());
+            prop_assert!(profile.check_write_policy(&enforced_policy).is_ok(), "assertion failed");
+            prop_assert!(profile.check_commit(AtomicScope::WholeDatabase, false).is_ok(), "assertion failed");
             home_store
                 .save_route_state(&namespace, &payload)
                 .map_err(|err| TestCaseError::fail(format!("save_route_state failed: {err}")))?;
@@ -503,7 +503,7 @@ proptest! {
                 .mirror_blob_to_iroh(payload.clone())
                 .await
                 .map_err(|err| TestCaseError::fail(format!("mirror_blob_to_iroh failed: {err}")))?;
-            prop_assert!(mirrored.is_some());
+            prop_assert!(mirrored.is_some(), "assertion failed");
 
             let read_back = home_store
                 .read_mirrored_blob(&digest)

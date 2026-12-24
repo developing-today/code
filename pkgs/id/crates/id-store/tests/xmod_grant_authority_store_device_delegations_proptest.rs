@@ -71,7 +71,7 @@ proptest! {
         set.remove_account();
         prop_assert_eq!(set.device_count(), 0);
         for d in 0u8..5u8 {
-            prop_assert!(!set.is_authorised(&format!("dev-{d}")));
+            prop_assert!(!set.is_authorised(&format!("dev-{d}")), "assertion failed");
         }
     }
 
@@ -97,7 +97,7 @@ proptest! {
         prop_assert_eq!(reopened.load(owner_a).unwrap(), GrantSet::default());
         prop_assert_eq!(reopened.load(owner_b).unwrap(), GrantSet::default());
         let owners = reopened.owners().unwrap();
-        prop_assert!(owners.contains(&identity_key(owner_a)));
-        prop_assert!(owners.contains(&identity_key(owner_b)));
+        prop_assert!(owners.contains(&identity_key(owner_a)), "assertion failed");
+        prop_assert!(owners.contains(&identity_key(owner_b)), "assertion failed");
     }
 }

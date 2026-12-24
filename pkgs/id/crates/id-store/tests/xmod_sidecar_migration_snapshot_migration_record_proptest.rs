@@ -159,7 +159,7 @@ proptest! {
 
         // Wrong key must be rejected by SidecarEnvelopeV1::sign.
         let wrong_sign = SidecarEnvelopeV1::sign(body0.clone(), payload0.clone(), &other_key);
-        prop_assert!(matches!(wrong_sign, Err(SidecarError::KeyMismatch)));
+        prop_assert!(matches!(wrong_sign, Err(SidecarError::KeyMismatch)), "assertion failed");
 
         let env0 = SidecarEnvelopeV1::sign(body0, payload0, &key)
             .map_err(|e| TestCaseError::fail(format!("sign0: {e}")))?;
@@ -175,7 +175,7 @@ proptest! {
         let snap0_id = env0
             .snapshot_id()
             .map_err(|e| TestCaseError::fail(format!("snap0_id: {e}")))?;
-        prop_assert!(snapshot_file_name(&snap0_id).ends_with(".metadata"));
+        prop_assert!(snapshot_file_name(&snap0_id).ends_with(".metadata"), "assertion failed");
 
         let head0 = SidecarHeadV1::genesis(&env0, &key)
             .map_err(|e| TestCaseError::fail(format!("genesis: {e}")))?;
@@ -221,7 +221,7 @@ proptest! {
 
         // Re-using stale env0 against head1 must fail with StaleHead.
         let stale = head1.advance(&env0, &env1, &key);
-        prop_assert!(matches!(stale, Err(SidecarError::StaleHead)));
+        prop_assert!(matches!(stale, Err(SidecarError::StaleHead)), "assertion failed");
     }
 
     #[test]
@@ -254,13 +254,13 @@ proptest! {
         let mut altered = bytes.clone();
         altered.push(b' ');
         let mismatch_double = LegacySourceView::from_double_read(&bytes, &altered);
-        prop_assert!(mismatch_double.is_err());
+        prop_assert!(mismatch_double.is_err(), "assertion failed");
 
         // Wrong expected digest must be rejected.
         let mut wrong_digest = digest;
         wrong_digest[0] ^= 0xff;
         let mismatch_attested = LegacySourceView::attested(&bytes, &wrong_digest);
-        prop_assert!(mismatch_attested.is_err());
+        prop_assert!(mismatch_attested.is_err(), "assertion failed");
 
         // created_at > modified_at must fail validation.
         let invalid_doc = LegacyMetaDoc {
@@ -277,7 +277,7 @@ proptest! {
         let invalid_bytes = serde_json::to_vec(&invalid_doc)
             .map_err(|e| TestCaseError::fail(format!("invalid json: {e}")))?;
         let invalid_res = LegacySourceView::from_double_read(&invalid_bytes, &invalid_bytes);
-        prop_assert!(matches!(invalid_res, Err(MigrationError::InconsistentTag { .. })));
+        prop_assert!(matches!(invalid_res, Err(MigrationError::InconsistentTag { .. })), "assertion failed");
     }
 
     #[test]
@@ -393,7 +393,7 @@ proptest! {
             prop_assert_eq!(reader_view.private_fields.get(&priv_key).map(String::as_str), Some(priv_val.as_str()));
         } else {
             prop_assert_eq!(reader_view.title, None);
-            prop_assert!(reader_view.private_fields.is_empty());
+            prop_assert!(reader_view.private_fields.is_empty(), "assertion failed");
         }
 
         let props = vec![PropertyRecord {
@@ -421,15 +421,15 @@ proptest! {
 
         record.validate()
             .map_err(|e| TestCaseError::fail(format!("validate: {e}")))?;
-        prop_assert!(record.traces_result(&digest_hex(&res_bytes)));
-        prop_assert!(!record.traces_result("0000"));
+        prop_assert!(record.traces_result(&digest_hex(&res_bytes)), "assertion failed");
+        prop_assert!(!record.traces_result("0000"), "assertion failed");
 
         // Tampering with retained bytes must fail validate() with DigestMismatch.
         record.result_bytes.push(0xAA);
         prop_assert!(matches!(
             record.validate(),
             Err(MigrationRecordError::DigestMismatch(_))
-        ));
+        ), "assertion failed");
 
         // Empty required field must fail with EmptyField.
         let empty_err = MigrationRecord::new(
@@ -448,7 +448,7 @@ proptest! {
         prop_assert!(matches!(
             empty_err,
             Err(MigrationRecordError::EmptyField(_))
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -507,10 +507,10 @@ proptest! {
         .map_err(|e| TestCaseError::fail(format!("right_reordered: {e}")))?;
 
         let same_cmp = left.compare_normalized(&right_reordered);
-        prop_assert!(same_cmp.equivalent);
-        prop_assert!(!same_cmp.claims_pixel_identity);
-        prop_assert!(same_cmp.profiles_match);
-        prop_assert!(same_cmp.differences.is_empty());
+        prop_assert!(same_cmp.equivalent, "assertion failed");
+        prop_assert!(!same_cmp.claims_pixel_identity, "assertion failed");
+        prop_assert!(same_cmp.profiles_match, "assertion failed");
+        prop_assert!(same_cmp.differences.is_empty(), "assertion failed");
         prop_assert_eq!(left.normalized_semantics(), right_reordered.normalized_semantics());
 
         let right_diff = MigrationRecord::new(
@@ -529,8 +529,8 @@ proptest! {
         .map_err(|e| TestCaseError::fail(format!("right_diff: {e}")))?;
 
         let diff_cmp = left.compare_normalized(&right_diff);
-        prop_assert!(!diff_cmp.equivalent);
-        prop_assert!(!diff_cmp.claims_pixel_identity);
+        prop_assert!(!diff_cmp.equivalent, "assertion failed");
+        prop_assert!(!diff_cmp.claims_pixel_identity, "assertion failed");
         prop_assert_eq!(diff_cmp.differences.len(), 1);
         prop_assert_eq!(&diff_cmp.differences[0].property, &p2);
         prop_assert_eq!(diff_cmp.differences[0].left, Some(o2));
@@ -622,7 +622,7 @@ proptest! {
             .validate()
             .map_err(|e| TestCaseError::fail(format!("record validate: {e}")))?;
         prop_assert_eq!(&record.original_digest, &hex::encode(source_digest));
-        prop_assert!(record.traces_result(&digest_hex(&result_bytes)));
+        prop_assert!(record.traces_result(&digest_hex(&result_bytes)), "assertion failed");
         prop_assert_eq!(record.source.reader_view().title, None);
     }
 }

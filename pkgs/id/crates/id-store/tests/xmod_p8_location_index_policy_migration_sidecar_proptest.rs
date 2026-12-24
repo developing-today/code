@@ -77,19 +77,19 @@ proptest! {
         prop_assert!(matches!(
             LocationIndex::new("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             LocationIndex::new(&oversized, &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             ScopeAuthorization::for_scope(&ns, ""),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             ScopeAuthorization::for_scope(&ns, &oversized),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
+        ), "assertion failed");
 
         // Valid index round-trips through canonical CBOR encode/decode.
         let index = LocationIndex::new(&ns, &tenant).unwrap();
@@ -97,7 +97,7 @@ proptest! {
         let decoded = LocationIndex::decode(&encoded).unwrap();
         prop_assert_eq!(decoded.namespace_id(), ns.as_str());
         prop_assert_eq!(decoded.tenant_scope(), tenant.as_str());
-        prop_assert!(decoded.is_empty());
+        prop_assert!(decoded.is_empty(), "assertion failed");
         prop_assert_eq!(decoded.len(), 0);
 
         // ScopeAuthorization flags and authorized empty view invariants.
@@ -111,15 +111,15 @@ proptest! {
         prop_assert_eq!(auth.unverified_visible(), unver_vis);
 
         let view = auth.view(&decoded);
-        prop_assert!(view.is_visibly_empty());
+        prop_assert!(view.is_visibly_empty(), "assertion failed");
         prop_assert_eq!(view.visible_len(), 0);
-        prop_assert!(view.projection().is_empty());
+        prop_assert!(view.projection().is_empty(), "assertion failed");
 
         let anon = ScopeAuthorization::anonymous().with_public_visible(pub_vis);
         prop_assert_eq!(anon.namespace_id(), "");
         prop_assert_eq!(anon.tenant_scope(), "");
         prop_assert_eq!(anon.public_visible(), pub_vis);
-        prop_assert!(anon.view(&decoded).is_visibly_empty());
+        prop_assert!(anon.view(&decoded).is_visibly_empty(), "assertion failed");
     }
 
     #[test]
@@ -152,7 +152,7 @@ proptest! {
             prop_assert_eq!(rview.private_fields.get("secret").map(String::as_str), Some("classified"));
         } else {
             prop_assert_eq!(rview.title, None);
-            prop_assert!(rview.private_fields.is_empty());
+            prop_assert!(rview.private_fields.is_empty(), "assertion failed");
         }
 
         // Unsorted properties are deterministically sorted by name in MigrationRecord::new.
@@ -190,12 +190,12 @@ proptest! {
 
         prop_assert_eq!(rec.properties[0].name.as_str(), "a_prop");
         prop_assert_eq!(rec.properties[1].name.as_str(), "z_prop");
-        prop_assert!(rec.traces_result(&rec.result_digest));
+        prop_assert!(rec.traces_result(&rec.result_digest), "assertion failed");
 
         let cmp = rec.compare_normalized(&rec);
-        prop_assert!(cmp.equivalent);
-        prop_assert!(cmp.profiles_match);
-        prop_assert!(cmp.differences.is_empty());
+        prop_assert!(cmp.equivalent, "assertion failed");
+        prop_assert!(cmp.profiles_match, "assertion failed");
+        prop_assert!(cmp.differences.is_empty(), "assertion failed");
 
         let json = serde_json::to_string(&rec).unwrap();
         let rt: MigrationRecord = serde_json::from_str(&json).unwrap();
@@ -245,13 +245,13 @@ proptest! {
         prop_assert_eq!(src_view.source_digest(), digest);
         let mut altered = bytes.clone();
         altered.push(b' ');
-        prop_assert!(LegacySourceView::from_double_read(&bytes, &altered).is_err());
+        prop_assert!(LegacySourceView::from_double_read(&bytes, &altered).is_err(), "assertion failed");
 
         let attested = LegacySourceView::attested(&bytes, &digest).unwrap();
         prop_assert_eq!(attested.doc(), src_view.doc());
         let mut bad_digest = digest;
         bad_digest[0] ^= 0xff;
-        prop_assert!(LegacySourceView::attested(&bytes, &bad_digest).is_err());
+        prop_assert!(LegacySourceView::attested(&bytes, &bad_digest).is_err(), "assertion failed");
 
         // Encode/decode view + signed SidecarEnvelopeV1 + SidecarHeadV1 genesis round-trip.
         let mut view_map = BTreeMap::new();
@@ -283,7 +283,7 @@ proptest! {
         prop_assert_eq!(&env_rt, &env);
 
         let snap_id = env.snapshot_id().unwrap();
-        prop_assert!(!snapshot_file_name(&snap_id).is_empty());
+        prop_assert!(!snapshot_file_name(&snap_id).is_empty(), "assertion failed");
 
         let head = SidecarHeadV1::genesis(&env, &signing_key).unwrap();
         head.verify().unwrap();

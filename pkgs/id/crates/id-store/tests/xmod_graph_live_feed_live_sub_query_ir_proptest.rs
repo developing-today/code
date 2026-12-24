@@ -305,7 +305,7 @@ proptest! {
         let ir_rows = scan_all_query_ir(&index, &policy, &ir, page_size).unwrap();
 
         // Unreadable graph g2 must never appear in IR scan results.
-        prop_assert!(ir_rows.iter().all(|(g, _, _, _)| *g == g1));
+        prop_assert!(ir_rows.iter().all(|(g, _, _, _)| *g == g1), "assertion failed");
 
         // Seed GraphLiveSubBridge and drain its snapshot.
         let query = core_predicate_query(g1, target_pred);
@@ -493,7 +493,7 @@ proptest! {
         let reg_frames = adapter
             .handle_client_bytes(sid, &index, &auth, &reg_bytes)
             .unwrap();
-        prop_assert!(matches!(reg_frames.first(), Some(HostFrame::Registered { .. })));
+        prop_assert!(matches!(reg_frames.first(), Some(HostFrame::Registered { .. })), "assertion failed");
 
         let vis_key = QueryFeed::new(&[42u8; 32], query, 128).vis_key();
         let mut bridge = GraphLiveSubBridge::new(host_config());
@@ -525,7 +525,7 @@ proptest! {
                     )
                 })
         });
-        prop_assert!(saw_gap);
+        prop_assert!(saw_gap, "assertion failed");
 
         // 3) GraphLiveSubBridge::bump_policy_epoch must emit SubEvent::GapReset { PolicyEpoch }.
         bridge.bump_policy_epoch(&vis_key);
@@ -536,7 +536,7 @@ proptest! {
                 reason: GapReason::PolicyEpoch,
                 ..
             }
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -573,18 +573,18 @@ proptest! {
         let bridge_err = bridge_disclose
             .subscribe_pattern(&index, &disclose_policy, vk, &ir, 8, None, 8)
             .unwrap_err();
-        prop_assert!(matches!(bridge_err, BridgeError::UnauthorizedGraph));
+        prop_assert!(matches!(bridge_err, BridgeError::UnauthorizedGraph), "assertion failed");
 
         // LowDisclosure returns empty results in both GraphQueryIR and GraphLiveSubBridge.
         let low_page = ir.scan(&index, &low_policy, None, 8).unwrap();
-        prop_assert!(low_page.rows.is_empty());
+        prop_assert!(low_page.rows.is_empty(), "assertion failed");
         let mut bridge_low = GraphLiveSubBridge::new(host_config());
         let sub_id = bridge_low
             .subscribe_pattern(&index, &low_policy, vk, &ir, 8, None, 8)
             .unwrap();
         let mut low_rows = BTreeSet::new();
         drain_bridge_view(&mut bridge_low, sub_id, &mut low_rows);
-        prop_assert!(low_rows.is_empty());
+        prop_assert!(low_rows.is_empty(), "assertion failed");
 
         // GraphIndexLiveAdapter refuses unauthorized cap_proof and malformed wire bytes.
         let mut adapter = GraphIndexLiveAdapter::new(host_config());
@@ -616,7 +616,7 @@ proptest! {
                 sub_id: None,
                 refusal: Refusal::Unavailable,
             }]
-        ));
+        ), "assertion failed");
 
         if ClientFrame::decode(&garbage_wire).is_err() {
             let malformed = adapter
@@ -628,7 +628,7 @@ proptest! {
                     sub_id: None,
                     refusal: Refusal::Malformed,
                 }]
-            ));
+            ), "assertion failed");
         }
     }
 
@@ -656,7 +656,7 @@ proptest! {
         let mismatch = bridge
             .subscribe_pattern(&index, &policy, shared_vk, &ir2, 8, None, 8)
             .unwrap_err();
-        prop_assert!(matches!(mismatch, BridgeError::VisKeyPatternMismatch));
+        prop_assert!(matches!(mismatch, BridgeError::VisKeyPatternMismatch), "assertion failed");
 
         // Session open -> register -> close -> duplicate close -> unknown session error.
         let mut adapter = GraphIndexLiveAdapter::new(host_config());
@@ -682,14 +682,14 @@ proptest! {
         let frames = adapter
             .handle_client_bytes(sid, &index, &auth, &reg_bytes)
             .unwrap();
-        prop_assert!(matches!(frames.first(), Some(HostFrame::Registered { .. })));
+        prop_assert!(matches!(frames.first(), Some(HostFrame::Registered { .. })), "assertion failed");
 
-        prop_assert!(adapter.close_session(sid));
-        prop_assert!(!adapter.close_session(sid));
+        prop_assert!(adapter.close_session(sid), "assertion failed");
+        prop_assert!(!adapter.close_session(sid), "assertion failed");
         let err = adapter
             .handle_client_bytes(sid, &index, &auth, &reg_bytes)
             .unwrap_err();
-        prop_assert!(matches!(err, LiveFeedError::UnknownSession(id) if id == sid));
+        prop_assert!(matches!(err, LiveFeedError::UnknownSession(id) if id == sid), "assertion failed");
     }
 
     #[test]
@@ -719,11 +719,11 @@ proptest! {
         let scope = VisibilityScope::new([LogicalGraphId::new(g1)]);
 
         let mask = IndexMaskedMatrix::build(&index, &p1, &scope).unwrap();
-        prop_assert!(mask.ensure_fresh(&index, &p1).is_ok());
+        prop_assert!(mask.ensure_fresh(&index, &p1).is_ok(), "assertion failed");
         prop_assert!(matches!(
             mask.ensure_fresh(&index, &p2),
             Err(LiveFeedError::StaleMask)
-        ));
+        ), "assertion failed");
 
         // Revoke vis_key and verify Terminated { EndReason::Revoked } delivery.
         let mut adapter = GraphIndexLiveAdapter::new(host_config());
@@ -766,7 +766,7 @@ proptest! {
                     )
                 })
         });
-        prop_assert!(saw_revoked);
-        prop_assert!(adapter.revoke_vis_key(&vk).is_empty());
+        prop_assert!(saw_revoked, "assertion failed");
+        prop_assert!(adapter.revoke_vis_key(&vk).is_empty(), "assertion failed");
     }
 }

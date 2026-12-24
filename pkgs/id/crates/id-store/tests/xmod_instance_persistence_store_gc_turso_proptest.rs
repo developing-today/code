@@ -11,9 +11,7 @@ use id_store::gc::{
     KeepReason, MANIFEST_SCHEMA, MemoryObjectStore, ObjectStore, StoreFault,
 };
 use id_store::instance_persistence::GamePersistenceStore;
-use id_store::reference_generation::{
-    CanonicalId, GenerationAuthority, PhysicalKey, RetentionPolicy,
-};
+use id_store::reference_generation::{CanonicalId, GenerationAuthority, PhysicalKey};
 use id_store::turso::{HttpTransport, STORE_TABLES, SqlValue, Statement, TENANT_STORE_FORMAT};
 
 proptest! {
@@ -35,11 +33,11 @@ proptest! {
                 inst_id.clone(),
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::default_ephemeral(),
                 0,
                 now_ms,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Blank identifier must be rejected fail-closed.
         prop_assert!(store
@@ -47,11 +45,11 @@ proptest! {
                 "",
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::default_ephemeral(),
                 epoch,
                 now_ms,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Valid creation persists and is retrievable via get_instance and list_instances.
         let rec = store
@@ -59,7 +57,7 @@ proptest! {
                 inst_id.clone(),
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::default_ephemeral(),
                 epoch,
                 now_ms,
             )
@@ -78,16 +76,16 @@ proptest! {
                 inst_id.clone(),
                 app_id,
                 world_id,
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::default_ephemeral(),
                 epoch,
                 now_ms + 1,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Fresh instance with no autosaves can be deleted cleanly.
-        prop_assert!(store.delete_fresh_instance(&inst_id).unwrap());
-        prop_assert!(store.get_instance(&inst_id).unwrap().is_none());
-        prop_assert!(store.list_instances().unwrap().is_empty());
+        prop_assert!(store.delete_fresh_instance(&inst_id).unwrap(), "assertion failed");
+        prop_assert!(store.get_instance(&inst_id).unwrap().is_none(), "assertion failed");
+        prop_assert!(store.list_instances().unwrap().is_empty(), "assertion failed");
     }
 
     #[test]
@@ -99,27 +97,27 @@ proptest! {
     ) {
         prop_assert_eq!(MANIFEST_SCHEMA, "id/gc-manifest/v1");
 
-        let cid = CanonicalId::new(key_bytes);
-        let pkey = PhysicalKey::new(cid, 1);
+        let cid = CanonicalId { content_id: key_bytes, payload_id: key_bytes };
+        let pkey = PhysicalKey { content_id: cid.content_id, generation: 1 };
 
         // MemoryObjectStore fault injection is retryable and preserves stored bytes until delete succeeds.
         let mut mem_store = MemoryObjectStore::new();
         mem_store.put(pkey, obj_size);
-        prop_assert!(mem_store.contains(&pkey));
+        prop_assert!(mem_store.contains(&pkey), "assertion failed");
         prop_assert_eq!(mem_store.stored_bytes(), obj_size);
 
         mem_store.fail_next_deletes(fail_count);
         for _ in 0..fail_count {
             prop_assert_eq!(mem_store.delete(&pkey), Err(StoreFault::Unavailable));
-            prop_assert!(mem_store.contains(&pkey));
+            prop_assert!(mem_store.contains(&pkey), "assertion failed");
         }
-        prop_assert!(mem_store.delete(&pkey).is_ok());
-        prop_assert!(!mem_store.contains(&pkey));
+        prop_assert!(mem_store.delete(&pkey).is_ok(), "assertion failed");
+        prop_assert!(!mem_store.contains(&pkey), "assertion failed");
         prop_assert_eq!(mem_store.stored_bytes(), 0);
         prop_assert_eq!(mem_store.deletes_issued(), &[pkey]);
 
         // Planning against an empty GenerationAuthority marks unknown candidates as Kept(Unknown).
-        let mut authority = GenerationAuthority::new(RetentionPolicy::default());
+        let mut authority = GenerationAuthority::new();
         let candidates = [Candidate {
             content: cid,
             bytes: obj_size,
@@ -128,11 +126,11 @@ proptest! {
         let mut manifest = CollectionManifest::plan(&authority, &candidates, grace_ticks);
         prop_assert_eq!(manifest.entries.len(), 1);
         prop_assert_eq!(manifest.entries[0].state, CandidateState::Kept(KeepReason::Unknown));
-        prop_assert!(manifest.is_complete());
+        prop_assert!(manifest.is_complete(), "assertion failed");
 
-        let report = manifest.step(&mut authority, &mut mem_store, 100, Budget::default());
+        let report = manifest.step(&mut authority, &mut mem_store, 100, Budget { objects: 100, bytes: obj_size });
         if manifest.mode == CollectorMode::NoDelete {
-            prop_assert_eq!(report.reclaimed_bytes, 0);
+            prop_assert!(report.reclaimed_bytes.values().all(|&b| b == 0), "assertion failed");
         }
     }
 
@@ -144,13 +142,13 @@ proptest! {
         int_arg in any::<i64>(),
     ) {
         prop_assert_eq!(TENANT_STORE_FORMAT, "id.tenant.store.v1");
-        prop_assert!(!STORE_TABLES.is_empty());
+        prop_assert!(!STORE_TABLES.is_empty(), "assertion failed");
 
         // HTTPS URL succeeds; non-loopback HTTP or empty URL fails closed.
         let https_url = format!("https://{host}");
-        prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok());
-        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_err());
-        prop_assert!(HttpTransport::new("", token).is_err());
+        prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok(), "assertion failed");
+        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_err(), "assertion failed");
+        prop_assert!(HttpTransport::new("", token).is_err(), "assertion failed");
 
         // Statement construction preserves SQL and typed arguments.
         let stmt = Statement::with_args(

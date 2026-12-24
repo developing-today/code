@@ -65,7 +65,7 @@ proptest! {
             target_bytes,
             max_bytes,
         };
-        prop_assert!(cfg.is_valid());
+        prop_assert!(cfg.is_valid(), "assertion failed");
 
         let plan_fwd = plan_compaction(&events, &cfg);
         let mut reversed = events.clone();
@@ -90,7 +90,7 @@ proptest! {
         }
         let rt = SubjectBloom::decode(&all_subjects.encode()).unwrap();
         for ev in &events {
-            prop_assert!(rt.may_contain(&ev.subject));
+            prop_assert!(rt.may_contain(&ev.subject), "assertion failed");
         }
     }
 
@@ -111,7 +111,7 @@ proptest! {
         let mut auth = GenerationAuthority::new();
         let key_g0 = auth.register(canonical).unwrap();
         prop_assert_eq!(key_g0.generation, 0);
-        prop_assert!(auth.is_retrievable(&canonical));
+        prop_assert!(auth.is_retrievable(&canonical), "assertion failed");
 
         // Open intent blocks fencing until committed or aborted.
         let intent = [intent_byte; 32];
@@ -121,31 +121,31 @@ proptest! {
         prop_assert!(matches!(
             auth.fence_tombstone(&canonical, now_tick),
             Err(GenerationError::IntentsPending(_))
-        ));
+        ), "assertion failed");
 
         auth.commit_intent(&canonical, &intent, reference).unwrap();
         prop_assert!(matches!(
             auth.fence_tombstone(&canonical, now_tick),
             Err(GenerationError::StillReferenced(_))
-        ));
-        prop_assert!(auth.remove_reference(&canonical, &reference).unwrap());
+        ), "assertion failed");
+        prop_assert!(auth.remove_reference(&canonical, &reference).unwrap(), "assertion failed");
 
         // Active lease blocks fencing until expiry or explicit release.
         auth.acquire_lease(&canonical, lease, now_tick.saturating_add(5)).unwrap();
         prop_assert!(matches!(
             auth.fence_tombstone(&canonical, now_tick),
             Err(GenerationError::LeasesActive(_))
-        ));
-        prop_assert!(auth.release_lease(&canonical, &lease).unwrap());
+        ), "assertion failed");
+        prop_assert!(auth.release_lease(&canonical, &lease).unwrap(), "assertion failed");
 
         // Atomic fence transitions g0 -> Tombstoned and blocks ordinary puts.
         let fence_g0 = auth.fence_tombstone(&canonical, now_tick).unwrap();
-        prop_assert_eq!(auth.phase(&canonical, 0), Some(GenerationPhase::Tombstoned));
-        prop_assert!(!auth.is_retrievable(&canonical));
+        prop_assert_eq!(auth.phase(&canonical, 0), Ok(Some(GenerationPhase::Tombstoned)));
+        prop_assert!(!auth.is_retrievable(&canonical), "assertion failed");
         prop_assert!(matches!(
             auth.ordinary_put(&canonical),
             Err(GenerationError::Tombstoned { generation: 0 })
-        ));
+        ), "assertion failed");
 
         // Aborted resurrection burns generation 1; committed resurrection publishes generation 2.
         let key_g1_aborted = auth.begin_resurrection(&canonical).unwrap();
@@ -156,25 +156,25 @@ proptest! {
         let committed_g2 = auth.commit_resurrection(&canonical).unwrap();
         prop_assert_eq!(committed_g2, key_g2);
         prop_assert_ne!(key_g0, key_g2);
-        prop_assert!(auth.is_retrievable(&canonical));
+        prop_assert!(auth.is_retrievable(&canonical), "assertion failed");
 
         // Delayed delete of g0 requires attestations and grace period, and never harms live g2.
         prop_assert!(matches!(
             auth.delete_object(&key_g0, &fence_g0, now_tick.saturating_add(grace_ticks), grace_ticks),
             Err(GenerationError::DeletionDisabled)
-        ));
+        ), "assertion failed");
         auth.attest_fence_proven();
         auth.attest_non_reuse_proven();
         prop_assert!(matches!(
             auth.delete_object(&key_g0, &fence_g0, now_tick.saturating_add(grace_ticks - 1), grace_ticks),
             Err(GenerationError::GraceNotElapsed { generation: 0, .. })
-        ));
+        ), "assertion failed");
         auth.delete_object(&key_g0, &fence_g0, now_tick.saturating_add(grace_ticks), grace_ticks)
             .unwrap();
-        prop_assert_eq!(auth.phase(&canonical, 0), Some(GenerationPhase::Deleted));
-        prop_assert_eq!(auth.phase(&canonical, 2), Some(GenerationPhase::Live));
-        prop_assert!(auth.key_retrievable(&key_g2));
-        prop_assert!(!auth.key_retrievable(&key_g0));
+        prop_assert_eq!(auth.phase(&canonical, 0), Ok(Some(GenerationPhase::Deleted)));
+        prop_assert_eq!(auth.phase(&canonical, 2), Ok(Some(GenerationPhase::Live)));
+        prop_assert!(auth.key_retrievable(&key_g2), "assertion failed");
+        prop_assert!(!auth.key_retrievable(&key_g0), "assertion failed");
     }
 
     #[test]
@@ -195,7 +195,7 @@ proptest! {
         });
 
         let kept = RemovalVisibility::kept(content_id.clone(), kind, membership);
-        prop_assert!(kept.is_visible());
+        prop_assert!(kept.is_visible(), "assertion failed");
         prop_assert_eq!(kept.visibility(), Visibility::Visible);
 
         let record = RemovalVisibility {

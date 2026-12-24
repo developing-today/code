@@ -47,9 +47,10 @@ proptest! {
         let media_type = format!("application/{subtype}");
         let doc = DocumentRef::for_bytes(&media_type, &body).unwrap();
         prop_assert_eq!(doc.size, u64::try_from(body.len()).unwrap());
-        prop_assert!(doc.check().is_ok());
-        prop_assert!(doc.verify_content(&body).is_ok());
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        prop_assert!(doc.check().is_ok(), "assertion failed");
+        prop_assert!(doc.verify_content(&body).is_ok(), "assertion failed");
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
 
         // Single-bit flip must fail with DocumentError::Hash.
         let mut tampered = body.clone();
@@ -70,12 +71,12 @@ proptest! {
         prop_assert!(matches!(
             DocumentRef::for_bytes("", &body),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
         let too_long = "a".repeat(MAX_MEDIA_TYPE_BYTES + 1);
         prop_assert!(matches!(
             DocumentRef::for_bytes(&too_long, &body),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
     }
 
     /// `Chain::encode` and `Chain::decode` must round-trip losslessly for both
@@ -94,7 +95,7 @@ proptest! {
             Some(Hash::digest(&head_seed))
         };
         let chain = Chain {
-            next_seq,
+            next_seq: u32::try_from(next_seq).unwrap(),
             head,
             frozen,
         };
@@ -107,11 +108,11 @@ proptest! {
         prop_assert!(matches!(
             Chain::decode(&corrupted),
             Err(StoreError::Corrupt(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             Chain::decode(&encoded[..encoded.len() - 1]),
             Err(StoreError::Corrupt(_))
-        ));
+        ), "assertion failed");
 
         let digest = Hash::digest(&head_seed);
         prop_assert_eq!(hash_of(digest.as_bytes()).unwrap(), digest);
@@ -139,27 +140,27 @@ proptest! {
         let key = block.key();
         let encoded = block.encode();
         let decoded = Block::decode(&key, &encoded).unwrap();
-        prop_assert_eq!(decoded, block);
+        prop_assert_eq!(decoded, block.clone());
 
         match block.expires_at_ms {
             Some(exp) => {
-                prop_assert!(block.is_active(exp - 1));
-                prop_assert!(!block.is_active(exp));
-                prop_assert!(!block.is_active(exp.saturating_add(1)));
+                prop_assert!(block.is_active(exp - 1), "assertion failed");
+                prop_assert!(!block.is_active(exp), "assertion failed");
+                prop_assert!(!block.is_active(exp.saturating_add(1)), "assertion failed");
             }
             None => {
-                prop_assert!(block.is_active(u64::MAX));
+                prop_assert!(block.is_active(u64::MAX), "assertion failed");
             }
         }
 
         prop_assert!(matches!(
             Block::decode(&[], &encoded),
             Err(StoreError::Corrupt(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             Block::decode(&key, &encoded[..4]),
             Err(StoreError::Corrupt(_))
-        ));
+        ), "assertion failed");
 
         // Wire-size contract for range types.
         prop_assert_eq!(KEY_LEN, 72);
@@ -183,15 +184,15 @@ proptest! {
             author: [3u8; 32],
             hint: Some("clip.bin".to_owned()),
         };
-        prop_assert!(link.check().is_ok());
-        prop_assert!(link.verify_blob(&payload).is_ok());
+        prop_assert!(link.check().is_ok(), "assertion failed");
+        prop_assert!(link.verify_blob(&payload).is_ok(), "assertion failed");
 
-        let msg = ChatMessage::new(text.clone(), vec![link]).unwrap();
+        let msg = ChatMessage::new(&text, vec![link]).unwrap();
         prop_assert_eq!(msg.text, text);
-        prop_assert!(msg.check().is_ok());
+        prop_assert!(msg.check().is_ok(), "assertion failed");
 
         let oversized_text = "x".repeat(MAX_TEXT_BYTES + 1);
-        prop_assert!(ChatMessage::new(oversized_text, Vec::new()).is_err());
+        prop_assert!(ChatMessage::new(&oversized_text, Vec::new()).is_err(), "assertion failed");
 
         let oversized_hint = ChatLink {
             kind: ChatLinkKind::Blob,
@@ -199,18 +200,18 @@ proptest! {
             author: [3u8; 32],
             hint: Some("h".repeat(MAX_HINT_BYTES + 1)),
         };
-        prop_assert!(matches!(oversized_hint.check(), Err(ChatError::Hint(_))));
+        prop_assert!(matches!(oversized_hint.check(), Err(ChatError::Hint(_))), "assertion failed");
 
         let mut rate = SendRate::new(ChatRateConfig {
             max: max_msgs,
             window_ms,
         });
         for i in 0..max_msgs {
-            prop_assert!(rate.admit(base_ts + i as u64));
+            prop_assert!(rate.admit(base_ts + i as u64), "assertion failed");
         }
         // Within the same window, the (max + 1)-th message is rejected.
-        prop_assert!(!rate.admit(base_ts + max_msgs as u64));
+        prop_assert!(!rate.admit(base_ts + max_msgs as u64), "assertion failed");
         // After the window elapses, admission reopens.
-        prop_assert!(rate.admit(base_ts + window_ms + max_msgs as u64 + 1));
+        prop_assert!(rate.admit(base_ts + window_ms + max_msgs as u64 + 1), "assertion failed");
     }
 }

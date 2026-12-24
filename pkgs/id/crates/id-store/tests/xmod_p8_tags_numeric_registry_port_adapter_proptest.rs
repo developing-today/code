@@ -44,17 +44,17 @@ proptest! {
         prop_assert_eq!(TAG_DISPLAY_MAX_BYTES, 256);
 
         let tv_str = TagValue::from_string(text.clone());
-        prop_assert!(tv_str.is_utf8());
+        prop_assert!(tv_str.is_utf8(), "assertion failed");
         prop_assert_eq!(tv_str.as_str(), Some(text.as_str()));
         prop_assert_eq!(tv_str.as_bytes(), text.as_bytes());
-        prop_assert_eq!(tv_str.display_lossy(), text);
-        prop_assert!(tv_str == text.as_str());
+        prop_assert_eq!(tv_str.display_lossy(), text.clone());
+        prop_assert!(tv_str == text.as_str(), "assertion failed");
 
         let trunc_str = tv_str.display_truncated(max_len);
         if text.len() <= max_len {
-            prop_assert_eq!(trunc_str, text);
+            prop_assert_eq!(trunc_str, text.clone());
         } else {
-            prop_assert!(trunc_str.ends_with("..."));
+            prop_assert!(trunc_str.ends_with("..."), "assertion failed");
         }
         prop_assert_eq!(tv_str.into_bytes(), text.into_bytes());
 
@@ -63,7 +63,7 @@ proptest! {
         prop_assert_eq!(tv_bin.as_bytes(), raw.as_slice());
         let _ = tv_bin.display_truncated(max_len);
         let _ = tv_bin.to_string();
-        prop_assert!(serde_json::to_string(&tv_bin).is_ok());
+        prop_assert!(serde_json::to_string(&tv_bin).is_ok(), "assertion failed");
 
         // Search query parser is deterministic on arbitrary inputs.
         let q1 = parse_search_query(&query);
@@ -87,8 +87,10 @@ proptest! {
         let ordered = NumericRegistry::new(NumericNamespacePolicy::ordered());
         let int_val = NumericValue::integer(BigInt::from_i64(n));
         let dec_val = NumericValue::decimal(&BigInt::from_i64(n), &BigInt::from_i64(exp));
-        prop_assert_eq!(ordered.admit(int_val.clone()).unwrap().value(), &int_val);
-        prop_assert_eq!(ordered.admit(dec_val.clone()).unwrap().value(), &dec_val);
+        let admitted_int = ordered.admit(int_val.clone()).unwrap();
+        prop_assert_eq!(admitted_int.value(), &int_val);
+        let admitted_dec = ordered.admit(dec_val.clone()).unwrap();
+        prop_assert_eq!(admitted_dec.value(), &dec_val);
 
         // Kind mask enforcement matches bitmask exactly.
         let custom = NumericRegistry::new(NumericNamespacePolicy::with_limits(
@@ -97,19 +99,19 @@ proptest! {
         ));
         let int_allowed = (mask & (1 << KIND_INTEGER)) != 0;
         match custom.admit(int_val) {
-            Ok(_) => prop_assert!(int_allowed),
+            Ok(_) => prop_assert!(int_allowed, "assertion failed"),
             Err(err) => {
-                prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert!(!int_allowed, "assertion failed");
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
         let dec_allowed = (mask & (1 << KIND_DECIMAL)) != 0;
         match custom.admit(dec_val) {
-            Ok(_) => prop_assert!(dec_allowed),
+            Ok(_) => prop_assert!(dec_allowed, "assertion failed"),
             Err(err) => {
-                prop_assert!(!dec_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+                prop_assert!(!dec_allowed, "assertion failed");
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -124,7 +126,7 @@ proptest! {
         let big_bytes = vec![0xffu8; oversized_len];
         let big_val = NumericValue::integer(BigInt::from_be_magnitude(false, &big_bytes));
         let err = tight.admit(big_val).unwrap_err();
-        prop_assert!(matches!(err, NumericRegistryError::Numeric(_)));
+        prop_assert!(matches!(err, NumericRegistryError::Numeric(_)), "assertion failed");
         prop_assert_eq!(err.code(), "resource_limit");
     }
 
@@ -137,8 +139,8 @@ proptest! {
         policy_tok in "[a-z][a-z0-9_-]{1,16}",
         other_tok in "[a-z][a-z0-9_-]{1,16}",
     ) {
-        prop_assert!(AtomicScope::SingleRecord < AtomicScope::SingleNamespace);
-        prop_assert!(AtomicScope::SingleNamespace < AtomicScope::WholeDatabase);
+        prop_assert!(AtomicScope::SingleRecord < AtomicScope::SingleNamespace, "assertion failed");
+        prop_assert!(AtomicScope::SingleNamespace < AtomicScope::WholeDatabase, "assertion failed");
         prop_assert_eq!(AtomicScope::SingleRecord.required_capability(), None);
         prop_assert_eq!(
             AtomicScope::SingleNamespace.required_capability(),
@@ -151,43 +153,43 @@ proptest! {
 
         // Local redb profile: WholeDatabase atomic, definitive outcomes, enforces write policies.
         let redb = redb_profile().with_enforced_write_policies([policy_tok.clone(), policy_tok.clone()]);
-        prop_assert!(redb.is_local());
+        prop_assert!(redb.is_local(), "assertion failed");
         prop_assert_eq!(redb.descriptor().resource_id, "redb");
         prop_assert_eq!(redb.atomic_scope(), AtomicScope::WholeDatabase);
         prop_assert_eq!(redb.commit_ambiguity(), CommitAmbiguity::Definitive);
         prop_assert_eq!(redb.retry_rule(), RetryRule::RetryAsNewOperation);
         prop_assert_eq!(redb.enforced_write_policies().len(), 1);
-        prop_assert!(redb.check_write_policy(&policy_tok).is_ok());
+        prop_assert!(redb.check_write_policy(&policy_tok).is_ok(), "assertion failed");
         if other_tok != policy_tok {
             prop_assert!(matches!(
                 redb.check_write_policy(&other_tok),
                 Err(PortError::UnenforceableWritePolicy { .. })
-            ));
+            ), "assertion failed");
         }
-        prop_assert!(redb.declares_scope(scope, cond_met));
-        prop_assert!(redb.check_commit(scope, cond_met).is_ok());
+        prop_assert!(redb.declares_scope(scope, cond_met), "assertion failed");
+        prop_assert!(redb.check_commit(scope, cond_met).is_ok(), "assertion failed");
         prop_assert_eq!(redb.resolve_outcome(reported, readback), reported);
 
         // Hosted Turso profile: SingleNamespace default, WholeDatabase conditional, readback resolution.
         let turso = turso_profile();
-        prop_assert!(!turso.is_local());
+        prop_assert!(!turso.is_local(), "assertion failed");
         prop_assert_eq!(turso.descriptor().resource_id, "turso-libsql-http");
         prop_assert_eq!(turso.atomic_scope(), AtomicScope::SingleNamespace);
         prop_assert_eq!(turso.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
         prop_assert_eq!(turso.retry_rule(), RetryRule::ReadbackBeforeRetry);
-        prop_assert!(turso.check_write_policy(&other_tok).is_ok());
+        prop_assert!(turso.check_write_policy(&other_tok).is_ok(), "assertion failed");
 
         match (scope, cond_met) {
             (AtomicScope::WholeDatabase, false) => {
-                prop_assert!(!turso.declares_scope(scope, false));
+                prop_assert!(!turso.declares_scope(scope, false), "assertion failed");
                 prop_assert!(matches!(
                     turso.check_commit(scope, false),
                     Err(PortError::Conditional { .. })
-                ));
+                ), "assertion failed");
             }
             _ => {
-                prop_assert!(turso.declares_scope(scope, cond_met));
-                prop_assert!(turso.check_commit(scope, cond_met).is_ok());
+                prop_assert!(turso.declares_scope(scope, cond_met), "assertion failed");
+                prop_assert!(turso.check_commit(scope, cond_met).is_ok(), "assertion failed");
             }
         }
 

@@ -109,7 +109,7 @@ proptest! {
         let got_a = broker
             .get(&req_a, &obj_a)
             .map_err(|err| TestCaseError::fail(format!("broker.get(a) failed: {err}")))?;
-        prop_assert_eq!(got_a, payload_a);
+        prop_assert_eq!(got_a, payload_a.clone());
 
         let head_a = broker
             .head(&req_a, &obj_a)
@@ -327,10 +327,10 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("admit public failed: {err}")))?;
 
         // All four scopes produce distinct physical objects for the same content.
-        prop_assert!(matches!(k_a_eu, Admitted::Stored(_)));
-        prop_assert!(matches!(k_a_us, Admitted::Stored(_)));
-        prop_assert!(matches!(k_b_eu, Admitted::Stored(_)));
-        prop_assert!(matches!(k_pub, Admitted::Stored(_)));
+        prop_assert!(matches!(k_a_eu, Admitted::Stored(_)), "assertion failed");
+        prop_assert!(matches!(k_a_us, Admitted::Stored(_)), "assertion failed");
+        prop_assert!(matches!(k_b_eu, Admitted::Stored(_)), "assertion failed");
+        prop_assert!(matches!(k_pub, Admitted::Stored(_)), "assertion failed");
         prop_assert_eq!(shared.objects(), 4);
         prop_assert_ne!(k_a_eu.key(), k_a_us.key());
         prop_assert_ne!(k_a_eu.key(), k_b_eu.key());
@@ -371,7 +371,7 @@ proptest! {
         let first = index
             .admit(&scope_a, &content_digest, &secrets)
             .map_err(|err| TestCaseError::fail(format!("first admit failed: {err}")))?;
-        prop_assert!(matches!(first, Admitted::Stored(_)));
+        prop_assert!(matches!(first, Admitted::Stored(_)), "assertion failed");
         let key = first.key();
 
         for expected_refs in 2..=admit_count {
@@ -481,7 +481,7 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("authority.register failed: {err}")))?;
             let eligibility = deletion_eligibility(&index, &key, &partial_auth, &canonical);
             prop_assert_eq!(eligibility, DeletionEligibility::Eligible);
-            prop_assert!(eligibility.is_eligible());
+            prop_assert!(eligibility.is_eligible(), "assertion failed");
         }
     }
 }

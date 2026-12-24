@@ -57,12 +57,12 @@ proptest! {
         prop_assert_eq!(hits_any_fwd, hits_any_rev);
 
         let hits_bare = search(&forward, &tag_name, ValueMatch::Bare);
-        prop_assert!(hits_bare.iter().any(|h| h.subject == Hash::from_bytes(subj_b)));
-        prop_assert!(hits_bare.iter().all(|h| h.claims.iter().all(|c| c.value.is_none())));
+        prop_assert!(hits_bare.iter().any(|h| h.subject == Hash::from_bytes(subj_b)), "assertion failed");
+        prop_assert!(hits_bare.iter().all(|h| h.claims.iter().all(|c| c.value.is_none())), "assertion failed");
 
         let hits_exact = search(&forward, &tag_name, ValueMatch::Exact(&val_a));
-        prop_assert!(hits_exact.iter().any(|h| h.subject == Hash::from_bytes(subj_a)));
-        prop_assert!(hits_exact.iter().all(|h| h.claims.iter().all(|c| c.value.as_deref() == Some(val_a.as_str()))));
+        prop_assert!(hits_exact.iter().any(|h| h.subject == Hash::from_bytes(subj_a)), "assertion failed");
+        prop_assert!(hits_exact.iter().all(|h| h.claims.iter().all(|c| c.value.as_deref() == Some(val_a.as_str()))), "assertion failed");
 
         let kind_hits = search_terms(
             &forward,
@@ -88,7 +88,7 @@ proptest! {
         if raw.len() <= max_len {
             prop_assert_eq!(trunc, tv.display_lossy());
         } else {
-            prop_assert!(trunc.ends_with("..."));
+            prop_assert!(trunc.ends_with("..."), "assertion failed");
         }
         prop_assert_eq!(tv.into_bytes(), raw);
     }
@@ -141,7 +141,7 @@ proptest! {
 
         let oversized = "x".repeat(MAX_LABEL_BYTES + 1);
         let err = NameCandidate::sign(path_upper, vec![1], oversized, "scope", 1, &key_a);
-        prop_assert!(matches!(err, Err(NameCandidateError::Invalid(_))));
+        prop_assert!(matches!(err, Err(NameCandidateError::Invalid(_))), "assertion failed");
     }
 
     #[test]
@@ -163,11 +163,11 @@ proptest! {
             1 << KIND_INTEGER,
             NumericLimits { max_magnitude_bytes: 64 },
         ));
-        prop_assert!(int_only.admit(int_val).is_ok());
+        prop_assert!(int_only.admit(int_val).is_ok(), "assertion failed");
         let err = int_only.admit(dec_val);
         prop_assert!(matches!(
             err,
             Err(NumericRegistryError::KindNotAllowed { kind }) if kind == KIND_DECIMAL
-        ));
+        ), "assertion failed");
     }
 }

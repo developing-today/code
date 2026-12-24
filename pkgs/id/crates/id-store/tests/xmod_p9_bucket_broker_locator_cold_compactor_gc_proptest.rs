@@ -10,6 +10,7 @@ use id_store::bucket_broker::{
 use id_store::bucket_locator::{BucketKey, Fetched, LocatorBook, LocatorError};
 use id_store::cold_compactor::{CompactionConfig, SubjectBloom};
 use id_store::gc::{CandidateState, MANIFEST_SCHEMA, MemoryObjectStore};
+use id_store::reference_generation::PhysicalKey;
 use proptest::prelude::*;
 
 proptest! {
@@ -43,7 +44,7 @@ proptest! {
         prop_assert!(matches!(
             book.fetch(t_other, t_owner, &cid).unwrap(),
             Fetched::CiphertextOnly(_)
-        ));
+        ), "assertion failed");
 
         // Rotating tenant key advances epoch, retires old locator, preserves plaintext.
         let epoch1 = book.rotate_key(t_owner, BucketKey::from_bytes(key_rot)).unwrap();
@@ -78,9 +79,9 @@ proptest! {
             Err(BrokerError::Unauthorized)
         );
         broker.put(&req_alice, obj_key, payload.clone()).unwrap();
-        prop_assert_eq!(broker.get(&req_alice, &obj_key).unwrap(), payload);
+        prop_assert_eq!(broker.get(&req_alice, &obj_key).unwrap(), payload.clone());
         prop_assert_eq!(broker.head(&req_alice, &obj_key).unwrap(), payload.len() as u64);
-        prop_assert!(broker.list(&req_alice).unwrap().contains(&obj_key));
+        prop_assert!(broker.list(&req_alice).unwrap().contains(&obj_key), "assertion failed");
         broker.delete(&req_alice, &obj_key).unwrap();
         prop_assert_eq!(broker.get(&req_alice, &obj_key), Err(BrokerError::NotFound));
 
@@ -92,13 +93,13 @@ proptest! {
     fn prop_subject_bloom_no_false_negatives_and_roundtrip(
         subjects in prop::collection::vec("[a-z][a-z0-9:/_-]{1,24}", 1..=20),
     ) {
-        prop_assert!(CompactionConfig::default().is_valid());
+        prop_assert!(CompactionConfig::default().is_valid(), "assertion failed");
 
         let refs: Vec<&str> = subjects.iter().map(String::as_str).collect();
         let bloom = SubjectBloom::from_subjects(refs.iter().copied());
-        prop_assert!(!bloom.is_empty());
+        prop_assert!(!bloom.is_empty(), "assertion failed");
         for s in &subjects {
-            prop_assert!(bloom.may_contain(s));
+            prop_assert!(bloom.may_contain(s), "assertion failed");
         }
 
         let encoded = bloom.encode();
@@ -107,7 +108,7 @@ proptest! {
         prop_assert_eq!(decoded.bit_len(), bloom.bit_len());
         prop_assert_eq!(decoded.hash_count(), bloom.hash_count());
         for s in &subjects {
-            prop_assert!(decoded.may_contain(s));
+            prop_assert!(decoded.may_contain(s), "assertion failed");
         }
     }
 
@@ -117,14 +118,15 @@ proptest! {
         size_bytes in 1u64..=1_000_000,
     ) {
         prop_assert_eq!(MANIFEST_SCHEMA, "id/gc-manifest/v1");
-        prop_assert!(!CandidateState::Pending.is_terminal());
+        prop_assert!(!CandidateState::Pending.is_terminal(), "assertion failed");
 
+        let key_bytes = PhysicalKey { content_id: key_bytes, generation: 0 };
         let mut store = MemoryObjectStore::new();
         prop_assert_eq!(store.stored_bytes(), 0);
-        prop_assert!(store.deletes_issued().is_empty());
+        prop_assert!(store.deletes_issued().is_empty(), "assertion failed");
 
         store.put(key_bytes, size_bytes);
-        prop_assert!(store.contains(&key_bytes));
+        prop_assert!(store.contains(&key_bytes), "assertion failed");
         prop_assert_eq!(store.stored_bytes(), size_bytes);
     }
 }

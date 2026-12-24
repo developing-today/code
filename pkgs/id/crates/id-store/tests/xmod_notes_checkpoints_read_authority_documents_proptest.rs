@@ -34,7 +34,7 @@ use id_store::read_authority::{
 };
 
 fn hash_from_seed(seed: u64) -> Hash {
-    Hash::new(seed.to_le_bytes())
+    Hash::digest(seed.to_le_bytes())
 }
 
 fn author(b: u8) -> [u8; 32] {
@@ -101,22 +101,22 @@ proptest! {
         prop_assert!(matches!(
             DocumentRef::for_bytes("", &payload),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             DocumentRef::for_bytes(&over_mt, &payload),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
 
         let doc = DocumentRef::for_bytes(&valid_mt, &payload).unwrap();
-        prop_assert!(doc.check().is_ok());
-        prop_assert!(doc.verify_content(&payload).is_ok());
+        prop_assert!(doc.check().is_ok(), "assertion failed");
+        prop_assert!(doc.verify_content(&payload).is_ok(), "assertion failed");
 
         let mut shorter = payload.clone();
         shorter.pop();
         prop_assert!(matches!(
             doc.verify_content(&shorter),
             Err(DocumentError::Size { .. })
-        ));
+        ), "assertion failed");
 
         let mut flipped = payload.clone();
         let idx = flip_idx % flipped.len();
@@ -124,7 +124,7 @@ proptest! {
         prop_assert!(matches!(
             doc.verify_content(&flipped),
             Err(DocumentError::Hash)
-        ));
+        ), "assertion failed");
     }
 
     /// `NoteAccess::restrictive_merge` is commutative, associative, and
@@ -195,11 +195,11 @@ proptest! {
         prop_assert!(matches!(
             cp.checkpoint_checked(note_id, bad_rev_id, reader, doc1.clone(), vec![note_id], &groups),
             Err(CheckpointError::NotAuthorized { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             cp.checkpoint_checked(note_id, bad_rev_id, outsider, doc1.clone(), vec![note_id], &groups),
             Err(CheckpointError::NotAuthorized { .. })
-        ));
+        ), "assertion failed");
         prop_assert_eq!(cp.events().len(), before_len);
 
         // Owner and writer create two concurrent heads.
@@ -213,7 +213,7 @@ proptest! {
         prop_assert!(matches!(
             cp.checkpoint_on_heads_checked(note_id, merge_id, writer, docm.clone(), &groups),
             Err(CheckpointError::ExplicitMergeRequired { .. })
-        ));
+        ), "assertion failed");
 
         // Explicit merge collapses back to 1 head.
         cp.merge_checked(note_id, merge_id, writer, docm, &groups)
@@ -225,7 +225,7 @@ proptest! {
         prop_assert_eq!(rebuilt.heads(note_id).unwrap(), vec![merge_id]);
         let rec = rebuilt.record(note_id).unwrap().expect("rebuilt note");
         let head_rev = rec.revision(merge_id).expect("merged revision");
-        prop_assert!(head_rev.content.verify_content(&vm).is_ok());
+        prop_assert!(head_rev.content.verify_content(&vm).is_ok(), "assertion failed");
     }
 
     /// `#5678` read precedence (`Object > UserDefault > ServerConfig > Public`)
@@ -278,7 +278,7 @@ proptest! {
             resolved,
             resolve_read(has_object_policy.then_some(&obj_access), &defaults)
         );
-        prop_assert!(resolve_for(&cp, unknown_id, &defaults).is_none());
+        prop_assert!(resolve_for(&cp, unknown_id, &defaults).is_none(), "assertion failed");
 
         let mut owner_defaults = BTreeMap::new();
         if has_user_default {
@@ -297,9 +297,9 @@ proptest! {
                 nr.may_read(&note_id),
                 resolve_may_read(&cp, note_id, who, &groups, &defaults)
             );
-            prop_assert!(!nr.may_read(&unknown_id));
+            prop_assert!(!nr.may_read(&unknown_id), "assertion failed");
             if who == owner {
-                prop_assert!(nr.may_read(&note_id));
+                prop_assert!(nr.may_read(&note_id), "assertion failed");
             }
         }
     }
@@ -348,7 +348,7 @@ proptest! {
             prop_assert!(matches!(
                 cp.set_access(note_id, non_admin, tightened.clone(), &groups),
                 Err(CheckpointError::NotAuthorized { .. })
-            ));
+            ), "assertion failed");
         }
 
         // Admin tightens the policy, revoking reader_user immediately.
@@ -360,10 +360,10 @@ proptest! {
         let admin_view = NoteReader::new(&cp, admin_user, &groups, &owner_defaults, None);
         let owner_view = NoteReader::new(&cp, owner, &groups, &owner_defaults, None);
 
-        prop_assert!(!cp.may_read(note_id, reader_user, &groups));
-        prop_assert!(!reader_view.may_read(&note_id));
-        prop_assert!(admin_view.may_read(&note_id));
-        prop_assert!(owner_view.may_read(&note_id));
+        prop_assert!(!cp.may_read(note_id, reader_user, &groups), "assertion failed");
+        prop_assert!(!reader_view.may_read(&note_id), "assertion failed");
+        prop_assert!(admin_view.may_read(&note_id), "assertion failed");
+        prop_assert!(owner_view.may_read(&note_id), "assertion failed");
     }
 
     /// Group-scoped grants resolve identically across `NoteCheckpoints` and
@@ -398,15 +398,15 @@ proptest! {
         let outsider_reader = NoteReader::new(&cp, non_member, &groups, &owner_defaults, None);
 
         prop_assert_eq!(cp.effective_role(note_id, member, &groups), Some(grant_role));
-        prop_assert!(cp.may_read(note_id, member, &groups));
-        prop_assert!(member_reader.may_read(&note_id));
+        prop_assert!(cp.may_read(note_id, member, &groups), "assertion failed");
+        prop_assert!(member_reader.may_read(&note_id), "assertion failed");
         prop_assert_eq!(
             cp.may_append(note_id, member, &groups),
             grant_role >= NoteRole::Write
         );
 
         prop_assert_eq!(cp.effective_role(note_id, non_member, &groups), None);
-        prop_assert!(!cp.may_read(note_id, non_member, &groups));
-        prop_assert!(!outsider_reader.may_read(&note_id));
+        prop_assert!(!cp.may_read(note_id, non_member, &groups), "assertion failed");
+        prop_assert!(!outsider_reader.may_read(&note_id), "assertion failed");
     }
 }

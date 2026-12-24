@@ -5,7 +5,7 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
-use p2panda_core::{Hash, PrivateKey};
+use p2panda_core::Hash;
 use proptest::prelude::*;
 use serde::Serialize;
 use tempfile::tempdir;
@@ -24,7 +24,7 @@ fn make_hash(tag: u8, seq: u64) -> Hash {
     let mut buf = [0u8; 32];
     buf[0] = tag;
     buf[1..9].copy_from_slice(&seq.to_le_bytes());
-    Hash::new(buf)
+    Hash::from_bytes(buf)
 }
 
 fn make_signed_replay_envelope(
@@ -116,8 +116,8 @@ proptest! {
         seg_specs in prop::collection::vec((0u64..500, 0u64..200, 0u64..200, any::<bool>()), 1..6),
         shared_scope in any::<bool>(),
     ) {
-        let owner = PrivateKey::new().public_key();
-        let peer = PrivateKey::new().public_key();
+        let owner = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        let peer = SigningKey::from_bytes(&[8u8; 32]).verifying_key();
         let header = SessionHeader {
             session_id: make_hash(1, started_ms),
             purpose,
@@ -157,11 +157,11 @@ proptest! {
                     audit_blob,
                 },
             };
-            prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp).is_ok());
+            prop_assert!(check_session_checkpoint(CHECKPOINT_KIND, &cp).is_ok(), "assertion failed");
             prop_assert!(matches!(
                 check_session_checkpoint("wrong.kind", &cp),
                 Err(CheckpointError::KindMismatch { .. })
-            ));
+            ), "assertion failed");
             events.push(CheckpointEvent {
                 event_id,
                 author: owner,
@@ -192,7 +192,7 @@ proptest! {
         reason in "[a-z ]{3,20}",
         new_key_suffix in "[a-z0-9]{4,12}",
     ) {
-        let owner = PrivateKey::new().public_key();
+        let owner = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
         let header = SessionHeader {
             session_id: make_hash(10, started_ms),
             purpose: "fork-audit".into(),
@@ -280,7 +280,7 @@ proptest! {
         prop_assert_eq!(recovery.step(), RecoveryStep::AwaitingRemoval);
 
         let state = recovery.chain_state();
-        prop_assert!(state.is_frozen());
+        prop_assert!(state.is_frozen(), "assertion failed");
         if probe_seq <= segment_seq {
             prop_assert_eq!(state.event_decision(probe_seq), ApplyDecision::Applied);
         } else {
@@ -339,7 +339,7 @@ proptest! {
         let graph = ReplayGraph::open(dir.path(), std::slice::from_ref(&issuer_hex)).unwrap();
         let root_ev = graph.put(&root_bytes, None).unwrap();
         prop_assert_eq!(root_ev.trust, Trust::Pinned);
-        prop_assert!(check_id(&root_ev.id).is_ok());
+        prop_assert!(check_id(&root_ev.id).is_ok(), "assertion failed");
 
         let child_bytes = make_signed_replay_envelope(
             &signing_key,
@@ -354,25 +354,25 @@ proptest! {
         prop_assert_eq!(unsigned_ev.trust, Trust::Unsigned);
 
         // Unsigned entry is quarantined from default reads/pages, visible only when opted in.
-        prop_assert!(graph.get(&unsigned_ev.id, false).is_err());
+        prop_assert!(graph.get(&unsigned_ev.id, false).is_err(), "assertion failed");
         let (_, raw_unsigned) = graph.get(&unsigned_ev.id, true).unwrap();
         prop_assert_eq!(raw_unsigned, unsigned_bytes);
 
         let pinned_page = graph.page(None, false).unwrap();
-        prop_assert!(pinned_page.contains(&root_ev.id));
-        prop_assert!(pinned_page.contains(&child_ev.id));
-        prop_assert!(!pinned_page.contains(&unsigned_ev.id));
+        prop_assert!(pinned_page.contains(&root_ev.id), "assertion failed");
+        prop_assert!(pinned_page.contains(&child_ev.id), "assertion failed");
+        prop_assert!(!pinned_page.contains(&unsigned_ev.id), "assertion failed");
 
-        prop_assert!(graph.predecessor(&root_ev.id).unwrap().is_none());
-        prop_assert!(graph.predecessor(&child_ev.id).unwrap().is_some());
+        prop_assert!(graph.predecessor(&root_ev.id).unwrap().is_none(), "assertion failed");
+        prop_assert!(graph.predecessor(&child_ev.id).unwrap().is_some(), "assertion failed");
         drop(graph);
 
         // Reopen rebuilds identical trust projections from canonical persisted bytes.
         let reopened = ReplayGraph::open(dir.path(), &[issuer_hex]).unwrap();
-        prop_assert!(reopened.contains(&root_ev.id).unwrap());
-        prop_assert!(reopened.contains(&child_ev.id).unwrap());
-        prop_assert!(reopened.contains(&unsigned_ev.id).unwrap());
-        prop_assert!(reopened.predecessor(&child_ev.id).unwrap().is_some());
-        prop_assert!(reopened.get(&unsigned_ev.id, false).is_err());
+        prop_assert!(reopened.contains(&root_ev.id).unwrap(), "assertion failed");
+        prop_assert!(reopened.contains(&child_ev.id).unwrap(), "assertion failed");
+        prop_assert!(reopened.contains(&unsigned_ev.id).unwrap(), "assertion failed");
+        prop_assert!(reopened.predecessor(&child_ev.id).unwrap().is_some(), "assertion failed");
+        prop_assert!(reopened.get(&unsigned_ev.id, false).is_err(), "assertion failed");
     }
 }

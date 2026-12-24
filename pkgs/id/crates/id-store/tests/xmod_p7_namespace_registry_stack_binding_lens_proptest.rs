@@ -45,7 +45,7 @@ proptest! {
             prop_assert_eq!(MutationKind::from_token(tok).unwrap(), kind);
             prop_assert_eq!(kind.to_string(), tok);
         }
-        prop_assert!(MutationKind::from_token(&bad).is_err());
+        prop_assert!(MutationKind::from_token(&bad).is_err(), "assertion failed");
     }
 
     #[test]
@@ -61,10 +61,10 @@ proptest! {
         prop_assert_eq!(ctx.authorization_scope(), scope);
 
         // Empty, whitespace, and overlong fields must fail closed.
-        prop_assert!(MutationContext::new("", "t", "s").is_err());
-        prop_assert!(MutationContext::new("has space", "t", "s").is_err());
+        prop_assert!(MutationContext::new("", "t", "s").is_err(), "assertion failed");
+        prop_assert!(MutationContext::new("has space", "t", "s").is_err(), "assertion failed");
         let overlong = "a".repeat(MAX_CONTEXT_LEN + extra);
-        prop_assert!(MutationContext::new(overlong, "t", "s").is_err());
+        prop_assert!(MutationContext::new(overlong, "t", "s").is_err(), "assertion failed");
     }
 
     #[test]
@@ -97,7 +97,7 @@ proptest! {
 
         let ns = LogicalGraphId::new(ns_bytes);
         let mut manifest = PinnedBuildManifest::new(ns);
-        prop_assert!(manifest.is_empty());
+        prop_assert!(manifest.is_empty(), "assertion failed");
 
         let path = NamePath::new(vec![seg1.clone(), seg2.clone()], ComparisonProfile::Exact).unwrap();
         let env_a = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, ver_a));
@@ -116,7 +116,7 @@ proptest! {
             prop_assert!(matches!(
                 manifest.insert(entry_b),
                 Err(NamespaceStackError::ConflictingPin { .. })
-            ));
+            ), "assertion failed");
         }
 
         // Querying with mismatched ComparisonProfile must fail closed.
@@ -124,7 +124,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.get(&folded_path),
             Err(NamespaceStackError::ProfileMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -146,11 +146,11 @@ proptest! {
         ];
         for lens in &lenses {
             prop_assert_eq!(lens.version(), LENS_VERSION);
-            prop_assert!(!lens.name().is_empty());
+            prop_assert!(!lens.name().is_empty(), "assertion failed");
         }
 
         let none = PresenceEvidence::None;
-        prop_assert!(!none.proves_present());
+        prop_assert!(!none.proves_present(), "assertion failed");
         prop_assert_eq!(none.subject_digest(), None);
 
         let unverified = PresenceEvidence::StoredUnverified {
@@ -158,7 +158,7 @@ proptest! {
             observed_at,
             location: "local-cache".to_owned(),
         };
-        prop_assert!(!unverified.proves_present());
+        prop_assert!(!unverified.proves_present(), "assertion failed");
         prop_assert_eq!(unverified.subject_digest(), Some(&digest));
 
         let verified = PresenceEvidence::VerifiedPresent {
@@ -169,7 +169,7 @@ proptest! {
             epoch,
             observed_at,
         };
-        prop_assert!(verified.proves_present());
+        prop_assert!(verified.proves_present(), "assertion failed");
         prop_assert_eq!(verified.subject_digest(), Some(&digest));
 
         let mut evidence_map = LensEvidence::new();

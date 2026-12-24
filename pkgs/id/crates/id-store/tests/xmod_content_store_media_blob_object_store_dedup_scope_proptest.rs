@@ -90,11 +90,11 @@ proptest! {
 
         // Pushing with 0 credit returns Backpressure without buffering bytes.
         prop_assert_eq!(stream.push_frame(&chunks[0]), Err(StreamError::Backpressure));
-        prop_assert!(stream.buffered_bytes().is_empty());
+        prop_assert!(stream.buffered_bytes().is_empty(), "assertion failed");
 
         for chunk in &chunks {
             stream.grant_credit(1);
-            prop_assert!(stream.push_frame(chunk).is_ok());
+            prop_assert!(stream.push_frame(chunk).is_ok(), "assertion failed");
             prop_assert_eq!(stream.credit(), 0);
         }
         prop_assert_eq!(stream.buffered_bytes(), assembled.as_slice());
@@ -105,16 +105,16 @@ proptest! {
         prop_assert!(matches!(
             over_res,
             Err(StreamError::Media(MediaError::Oversize { .. }))
-        ));
+        ), "assertion failed");
         prop_assert_eq!(stream.buffered_bytes(), assembled.as_slice());
         prop_assert_eq!(stream.credit(), 1);
 
         let finished = stream.finish_artifact();
-        prop_assert!(finished.is_ok());
+        prop_assert!(finished.is_ok(), "assertion failed");
         let Ok(media_ref) = finished else {
             return Ok(());
         };
-        prop_assert!(stream.is_terminated());
+        prop_assert!(stream.is_terminated(), "assertion failed");
         prop_assert_eq!(stream.end(), Some(&StreamEnd::Artifact(media_ref.clone())));
 
         // Post-end frames and re-finishing fail with AlreadyEnded; disconnect is a no-op.
@@ -124,7 +124,7 @@ proptest! {
         prop_assert_eq!(stream.end(), Some(&StreamEnd::Artifact(media_ref.clone())));
 
         // Verify content hash parity across MediaRef, iroh-blobs, and raw_content_id.
-        prop_assert!(media_ref.verify_content(&assembled).is_ok());
+        prop_assert!(media_ref.verify_content(&assembled).is_ok(), "assertion failed");
         prop_assert_eq!(media_ref.blob_hash(), iroh_blobs::Hash::new(&assembled));
         let cid = raw_content_id(&assembled);
         prop_assert_eq!(media_ref.content.as_bytes(), cid.digest());
@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             media_ref.verify_content(&longer),
             Err(MediaError::Size { .. })
-        ));
+        ), "assertion failed");
         if !assembled.is_empty() {
             let mut mutated = assembled.clone();
             let idx = flip_idx % mutated.len();
@@ -171,7 +171,7 @@ proptest! {
             duration_ms,
             1000,
         );
-        prop_assert!(media_res.is_ok());
+        prop_assert!(media_res.is_ok(), "assertion failed");
         let Ok(valid_ref) = media_res else {
             return Ok(());
         };
@@ -181,7 +181,7 @@ proptest! {
             size: MAX_MEDIA_BYTES.saturating_add(1),
             ..valid_ref.clone()
         };
-        prop_assert!(matches!(oversize.check(), Err(MediaError::Oversize { .. })));
+        prop_assert!(matches!(oversize.check(), Err(MediaError::Oversize { .. })), "assertion failed");
 
         // Half-given dimensions always fail with BadArgs.
         let half_dim = MediaRef {
@@ -189,7 +189,7 @@ proptest! {
             height: None,
             ..valid_ref.clone()
         };
-        prop_assert!(matches!(half_dim.check(), Err(MediaError::BadArgs(_))));
+        prop_assert!(matches!(half_dim.check(), Err(MediaError::BadArgs(_))), "assertion failed");
 
         // Zero dimension always fails with BadArgs.
         let zero_dim = MediaRef {
@@ -197,7 +197,7 @@ proptest! {
             height: Some(100),
             ..valid_ref.clone()
         };
-        prop_assert!(matches!(zero_dim.check(), Err(MediaError::BadArgs(_))));
+        prop_assert!(matches!(zero_dim.check(), Err(MediaError::BadArgs(_))), "assertion failed");
 
         // Sort-specific constraints: Audio rejects dimensions, Image rejects duration.
         if sort == MediaSort::Audio {
@@ -206,14 +206,14 @@ proptest! {
                 height: Some(10),
                 ..valid_ref.clone()
             };
-            prop_assert!(matches!(audio_with_dims.check(), Err(MediaError::BadArgs(_))));
+            prop_assert!(matches!(audio_with_dims.check(), Err(MediaError::BadArgs(_))), "assertion failed");
         }
         if sort == MediaSort::Image {
             let image_with_dur = MediaRef {
                 duration_ms: Some(100),
                 ..valid_ref.clone()
             };
-            prop_assert!(matches!(image_with_dur.check(), Err(MediaError::BadArgs(_))));
+            prop_assert!(matches!(image_with_dur.check(), Err(MediaError::BadArgs(_))), "assertion failed");
         }
 
         // derived_refcount counts only non-removed records matching content hash.
@@ -240,9 +240,9 @@ proptest! {
 
         // GC grace period boundary uses saturating_add(GC_GRACE_MS).
         let eligible_at = zero_ref_since_ms.saturating_add(GC_GRACE_MS);
-        prop_assert!(gc_eligible(zero_ref_since_ms, eligible_at));
+        prop_assert!(gc_eligible(zero_ref_since_ms, eligible_at), "assertion failed");
         if eligible_at > 0 {
-            prop_assert!(!gc_eligible(zero_ref_since_ms, eligible_at - 1));
+            prop_assert!(!gc_eligible(zero_ref_since_ms, eligible_at - 1), "assertion failed");
         }
     }
 
@@ -258,7 +258,7 @@ proptest! {
         let rt_res = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        prop_assert!(rt_res.is_ok());
+        prop_assert!(rt_res.is_ok(), "assertion failed");
         let Ok(rt) = rt_res else {
             return Ok(());
         };
@@ -280,20 +280,20 @@ proptest! {
             let first = store
                 .ingest(&cid, payload_len, Cursor::new(payload.as_slice()))
                 .await;
-            prop_assert!(first.is_ok());
+            prop_assert!(first.is_ok(), "assertion failed");
             if let Ok(ing) = first {
                 prop_assert_eq!(ing.id, cid);
                 prop_assert_eq!(ing.bytes, payload_len);
-                prop_assert!(ing.newly_stored);
+                prop_assert!(ing.newly_stored, "assertion failed");
             }
 
             // Second ingest deduplicates (newly_stored = false).
             let second = store
                 .ingest(&cid, payload_len, Cursor::new(payload.as_slice()))
                 .await;
-            prop_assert!(second.is_ok());
+            prop_assert!(second.is_ok(), "assertion failed");
             if let Ok(ing) = second {
-                prop_assert!(!ing.newly_stored);
+                prop_assert!(!ing.newly_stored, "assertion failed");
             }
             prop_assert_eq!(store.contains(&cid).await.ok(), Some(true));
             prop_assert_eq!(store.get(&cid).await.ok(), Some(Some(payload.clone())));
@@ -302,11 +302,11 @@ proptest! {
             let start = u64::try_from(range_a).unwrap_or(0);
             let end = u64::try_from(range_b).unwrap_or(0);
             let stream_res = store.read_range(&cid, start, end).await;
-            prop_assert!(stream_res.is_ok());
+            prop_assert!(stream_res.is_ok(), "assertion failed");
             if let Ok(Some(mut stream)) = stream_res {
                 let mut collected = Vec::new();
                 while let Some(chunk_res) = stream.next().await {
-                    prop_assert!(chunk_res.is_ok());
+                    prop_assert!(chunk_res.is_ok(), "assertion failed");
                     if let Ok(chunk) = chunk_res {
                         collected.extend_from_slice(&chunk);
                     }
@@ -326,7 +326,7 @@ proptest! {
             let trunc = store
                 .ingest(&alt_cid, payload_len.saturating_add(2), Cursor::new(alt.as_slice()))
                 .await;
-            prop_assert!(matches!(trunc, Err(ContentStoreError::Truncated { .. })));
+            prop_assert!(matches!(trunc, Err(ContentStoreError::Truncated { .. })), "assertion failed");
             if let Err(err) = trunc {
                 prop_assert_eq!(err.class(), "truncated");
             }
@@ -336,7 +336,7 @@ proptest! {
             let overlong = store
                 .ingest(&alt_cid, payload_len, Cursor::new(alt.as_slice()))
                 .await;
-            prop_assert!(matches!(overlong, Err(ContentStoreError::Overlong { .. })));
+            prop_assert!(matches!(overlong, Err(ContentStoreError::Overlong { .. })), "assertion failed");
             if let Err(err) = overlong {
                 prop_assert_eq!(err.class(), "overlong");
             }
@@ -379,7 +379,7 @@ proptest! {
     ) {
         prop_assert_eq!(BLOB_STORE_SCHEMA_VERSION, 1);
         let dir_res = tempdir();
-        prop_assert!(dir_res.is_ok());
+        prop_assert!(dir_res.is_ok(), "assertion failed");
         let Ok(dir) = dir_res else {
             return Ok(());
         };
@@ -390,7 +390,7 @@ proptest! {
 
         {
             let store_res = BlobObjectStore::open(&db_path);
-            prop_assert!(store_res.is_ok());
+            prop_assert!(store_res.is_ok(), "assertion failed");
             let Ok(store) = store_res else {
                 return Ok(());
             };
@@ -399,47 +399,47 @@ proptest! {
             prop_assert!(matches!(
                 store.pin_content(&cid, "   "),
                 Err(BlobObjectStoreError::InvalidPinReason)
-            ));
+            ), "assertion failed");
             let reserved = format!("migration:{reason}");
             prop_assert!(matches!(
                 store.pin_content(&cid, &reserved),
                 Err(BlobObjectStoreError::InvalidPinReason)
-            ));
+            ), "assertion failed");
             let too_long = "r".repeat(257);
             prop_assert!(matches!(
                 store.pin_content(&cid, &too_long),
                 Err(BlobObjectStoreError::InvalidPinReason)
-            ));
+            ), "assertion failed");
 
             // Valid pin appears in reachable_content_ids.
             let pin_reason = format!("pin-{reason}");
-            prop_assert!(store.pin_content(&cid, &pin_reason).is_ok());
+            prop_assert!(store.pin_content(&cid, &pin_reason).is_ok(), "assertion failed");
             let roots = store.reachable_content_ids();
-            prop_assert!(roots.is_ok());
+            prop_assert!(roots.is_ok(), "assertion failed");
             if let Ok(set) = roots {
-                prop_assert!(set.contains(&expected_digest));
+                prop_assert!(set.contains(&expected_digest), "assertion failed");
             }
         }
 
         // Reopen preserves the pin; unpinning returns true then false and clears reachability.
         let reopened_res = BlobObjectStore::open(&db_path);
-        prop_assert!(reopened_res.is_ok());
+        prop_assert!(reopened_res.is_ok(), "assertion failed");
         let Ok(reopened) = reopened_res else {
             return Ok(());
         };
         let roots = reopened.reachable_content_ids();
-        prop_assert!(roots.is_ok());
+        prop_assert!(roots.is_ok(), "assertion failed");
         if let Ok(set) = roots {
-            prop_assert!(set.contains(&expected_digest));
+            prop_assert!(set.contains(&expected_digest), "assertion failed");
         }
 
         let pin_reason = format!("pin-{reason}");
         prop_assert_eq!(reopened.unpin_content(&cid, &pin_reason).ok(), Some(true));
         prop_assert_eq!(reopened.unpin_content(&cid, &pin_reason).ok(), Some(false));
         let roots_after = reopened.reachable_content_ids();
-        prop_assert!(roots_after.is_ok());
+        prop_assert!(roots_after.is_ok(), "assertion failed");
         if let Ok(set) = roots_after {
-            prop_assert!(!set.contains(&expected_digest));
+            prop_assert!(!set.contains(&expected_digest), "assertion failed");
         }
     }
 
@@ -517,7 +517,7 @@ proptest! {
         let k_a_eu = dedup_key(&scope_a_eu, &digest, &secrets);
         let k_a_us = dedup_key(&scope_a_us, &digest, &secrets);
         let k_b_eu = dedup_key(&scope_b_eu, &digest, &secrets);
-        prop_assert!(k_local.is_ok() && k_public.is_ok() && k_a_eu.is_ok() && k_a_us.is_ok() && k_b_eu.is_ok());
+        prop_assert!(k_local.is_ok() && k_public.is_ok() && k_a_eu.is_ok() && k_a_us.is_ok() && k_b_eu.is_ok(), "assertion failed");
         if let (Ok(kl), Ok(kp), Ok(kae), Ok(kau), Ok(kbe)) = (k_local, k_public, k_a_eu, k_a_us, k_b_eu) {
             let all = [kl, kp, kae, kau, kbe];
             for i in 0..all.len() {
@@ -529,7 +529,7 @@ proptest! {
 
         // Admit k times in scope_a_eu: Stored once, then Deduplicated k-1 times.
         let first = shared.admit(&scope_a_eu, &digest, &secrets);
-        prop_assert!(matches!(first, Ok(Admitted::Stored(_))));
+        prop_assert!(matches!(first, Ok(Admitted::Stored(_))), "assertion failed");
         let Ok(Admitted::Stored(key_a)) = first else {
             return Ok(());
         };
@@ -582,12 +582,12 @@ proptest! {
         let rt_res = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        prop_assert!(rt_res.is_ok());
+        prop_assert!(rt_res.is_ok(), "assertion failed");
         let Ok(rt) = rt_res else {
             return Ok(());
         };
         let dir_res = tempdir();
-        prop_assert!(dir_res.is_ok());
+        prop_assert!(dir_res.is_ok(), "assertion failed");
         let Ok(dir) = dir_res else {
             return Ok(());
         };
@@ -606,9 +606,9 @@ proptest! {
                 42,
                 1,
             );
-            prop_assert!(stream.push_frame(&payload).is_ok());
+            prop_assert!(stream.push_frame(&payload).is_ok(), "assertion failed");
             let media_res = stream.finish_artifact();
-            prop_assert!(media_res.is_ok());
+            prop_assert!(media_res.is_ok(), "assertion failed");
             let Ok(media_ref) = media_res else {
                 return Ok(());
             };
@@ -626,20 +626,20 @@ proptest! {
             let ing = content_store
                 .ingest(&cid, media_ref.size, Cursor::new(payload.as_slice()))
                 .await;
-            prop_assert!(ing.is_ok());
+            prop_assert!(ing.is_ok(), "assertion failed");
             prop_assert_eq!(content_store.get(&cid).await.ok(), Some(Some(payload.clone())));
 
             // 3. BlobObjectStore retention pin records the exact same digest as reachable
             let blob_store_res = BlobObjectStore::open(dir.path().join("pipeline.redb"));
-            prop_assert!(blob_store_res.is_ok());
+            prop_assert!(blob_store_res.is_ok(), "assertion failed");
             let Ok(blob_store) = blob_store_res else {
                 return Ok(());
             };
-            prop_assert!(blob_store.pin_content(&cid, "media-pipeline").is_ok());
+            prop_assert!(blob_store.pin_content(&cid, "media-pipeline").is_ok(), "assertion failed");
             let roots = blob_store.reachable_content_ids();
-            prop_assert!(roots.is_ok());
+            prop_assert!(roots.is_ok(), "assertion failed");
             if let Ok(set) = roots {
-                prop_assert!(set.contains(cid.digest()));
+                prop_assert!(set.contains(cid.digest()), "assertion failed");
             }
 
             // 4. DedupIndex admits in both Tenant and Public scopes independently; releasing Tenant
@@ -655,8 +655,8 @@ proptest! {
             let mut dedup = DedupIndex::new(StoreKind::SharedBucket);
             let t_adm = dedup.admit(&tenant_scope, cid.digest(), &secrets);
             let p_adm = dedup.admit(&DedupScope::Public, cid.digest(), &secrets);
-            prop_assert!(matches!(t_adm, Ok(Admitted::Stored(_))));
-            prop_assert!(matches!(p_adm, Ok(Admitted::Stored(_))));
+            prop_assert!(matches!(t_adm, Ok(Admitted::Stored(_))), "assertion failed");
+            prop_assert!(matches!(p_adm, Ok(Admitted::Stored(_))), "assertion failed");
             if let (Ok(t), Ok(p)) = (t_adm, p_adm) {
                 prop_assert_ne!(t.key(), p.key());
                 prop_assert_eq!(

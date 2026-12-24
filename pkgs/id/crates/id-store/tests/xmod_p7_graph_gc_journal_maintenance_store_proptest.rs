@@ -26,35 +26,35 @@ proptest! {
         tombstone_tick in 0u64..=10_000,
         min_age in 1u64..=5_000,
     ) {
-        prop_assert!(!PHYSICAL_DELETION_ENABLED);
+        prop_assert!(!PHYSICAL_DELETION_ENABLED, "assertion failed");
         let mut idx = ReferenceIndex::new();
         prop_assert_eq!(idx.object_count(), 0);
         prop_assert_eq!(idx.tombstone(&obj, tombstone_tick), Err(GcError::UnknownObject(obj)));
 
-        idx.add_reference(obj, ref_id);
-        prop_assert!(idx.contains(&obj));
-        prop_assert!(idx.is_referenced(&obj));
+        idx.add_reference(obj, ref_id, 0, 0);
+        prop_assert!(idx.contains(&obj), "assertion failed");
+        prop_assert!(idx.is_referenced(&obj), "assertion failed");
         // Live referenced object cannot be tombstoned.
         prop_assert_eq!(idx.tombstone(&obj, tombstone_tick), Err(GcError::StillReferenced(obj)));
 
         // Removing the reference allows tombstoning.
-        prop_assert!(idx.remove_reference(&obj, &ref_id));
-        prop_assert!(!idx.is_referenced(&obj));
+        prop_assert!(idx.remove_reference(&obj, &ref_id), "assertion failed");
+        prop_assert!(!idx.is_referenced(&obj), "assertion failed");
         let _fence = idx.tombstone(&obj, tombstone_tick).unwrap();
 
         let policy = RetentionPolicy::new(0, min_age);
         // Before min_age ticks elapse, object must NOT be collectable.
         let plan_early = idx.plan(&policy, tombstone_tick + min_age - 1);
-        prop_assert!(!plan_early.collectable().contains(&obj));
+        prop_assert!(!plan_early.collectable().contains(&obj), "assertion failed");
 
         // Once min_age ticks elapse (and min_generations=0), object becomes collectable.
         let plan_ready = idx.plan(&policy, tombstone_tick + min_age);
-        prop_assert!(plan_ready.collectable().contains(&obj));
+        prop_assert!(plan_ready.collectable().contains(&obj), "assertion failed");
 
         // Explicit retention hold overrides collectability until until_tick.
-        prop_assert!(idx.retain_until(&obj, tombstone_tick + min_age + 10));
+        prop_assert!(idx.retain_until(&obj, tombstone_tick + min_age + 10), "assertion failed");
         let plan_held = idx.plan(&policy, tombstone_tick + min_age);
-        prop_assert!(!plan_held.collectable().contains(&obj));
+        prop_assert!(!plan_held.collectable().contains(&obj), "assertion failed");
     }
 
     #[test]
@@ -75,9 +75,9 @@ proptest! {
         ] {
             prop_assert_eq!(JournalPinReason::parse(reason.as_str()).unwrap(), reason);
         }
-        prop_assert!(JournalPinReason::parse(&bad_reason).is_err());
+        prop_assert!(JournalPinReason::parse(&bad_reason).is_err(), "assertion failed");
 
-        let journal_id = JournalId::new([0x42u8; 32]);
+        let journal_id = JournalId::from_content_id([0x42u8; 32]);
         let pin = JournalRetentionPin {
             journal_id,
             pin_id: pin_id.clone(),
@@ -86,25 +86,25 @@ proptest! {
             created_mono_ms: created,
             expires_at_mono_ms: Some(created + ttl),
         };
-        prop_assert!(pin.validate().is_ok());
+        prop_assert!(pin.validate().is_ok(), "assertion failed");
         // Clock regression (< created) must fail closed as active.
-        prop_assert!(pin.is_active_at(created - 1));
-        prop_assert!(pin.is_active_at(created));
-        prop_assert!(pin.is_active_at(created + ttl - 1));
-        prop_assert!(!pin.is_active_at(created + ttl));
+        prop_assert!(pin.is_active_at(created - 1), "assertion failed");
+        prop_assert!(pin.is_active_at(created), "assertion failed");
+        prop_assert!(pin.is_active_at(created + ttl - 1), "assertion failed");
+        prop_assert!(!pin.is_active_at(created + ttl), "assertion failed");
 
         // Invalid pins: seq == 0, blank pin_id, oversize pin_id, regressive expiry.
         let mut zero_seq = pin.clone();
         zero_seq.retain_from_seq = 0;
-        prop_assert!(zero_seq.validate().is_err());
+        prop_assert!(zero_seq.validate().is_err(), "assertion failed");
 
         let mut oversize = pin.clone();
         oversize.pin_id = "p".repeat(MAX_RETENTION_PIN_ID_BYTES + extra);
-        prop_assert!(oversize.validate().is_err());
+        prop_assert!(oversize.validate().is_err(), "assertion failed");
 
         let mut regressive = pin;
         regressive.expires_at_mono_ms = Some(created - 1);
-        prop_assert!(regressive.validate().is_err());
+        prop_assert!(regressive.validate().is_err(), "assertion failed");
     }
 }
 
@@ -114,7 +114,7 @@ fn graph_journal_store_opens_verifies_and_reopens_cleanly() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("graph_journal.redb");
     let store = GraphJournalStore::open(&db_path).unwrap();
-    let jid = JournalId::new([0x11u8; 32]);
+    let jid = JournalId::from_content_id([0x11u8; 32]);
     assert!(store.get_genesis(&jid).unwrap().is_none());
     assert!(store.get_high_water(&jid).unwrap().is_none());
     drop(store);

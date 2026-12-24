@@ -41,8 +41,8 @@ proptest! {
         }
 
         // Empty and sentinel exports parse to empty vec.
-        prop_assert!(parse_app_graph_records(app, "").unwrap().is_empty());
-        prop_assert!(parse_app_graph_records(app, "GRAPH_EXPORT empty").unwrap().is_empty());
+        prop_assert!(parse_app_graph_records(app, "").unwrap().is_empty(), "assertion failed");
+        prop_assert!(parse_app_graph_records(app, "GRAPH_EXPORT empty").unwrap().is_empty(), "assertion failed");
 
         // Valid tab-separated triple with matching prefix parses cleanly.
         let subj = format!("{}{}", app.prefix(), item_id);
@@ -59,20 +59,20 @@ proptest! {
         prop_assert!(matches!(
             parse_app_graph_records(app, &bad_line),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        ), "assertion failed");
 
         // Bad field count is rejected with BadFieldCount.
         prop_assert!(matches!(
             parse_app_graph_records(app, &format!("{subj}\t{pred}")),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ), "assertion failed");
 
         // Overlong line is rejected with LineTooLong.
         let too_long = format!("{subj}\t{pred}\t\"{}\"", "a".repeat(MAX_LINE_BYTES));
         prop_assert!(matches!(
             parse_app_graph_records(app, &too_long),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -124,10 +124,10 @@ proptest! {
 
         if val_a != val_b {
             prop_assert_eq!(ab.conflicts.len(), 1);
-            prop_assert!(ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE));
+            prop_assert!(ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE), "assertion failed");
         } else {
-            prop_assert!(ab.conflicts.is_empty());
-            prop_assert!(!ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE));
+            prop_assert!(ab.conflicts.is_empty(), "assertion failed");
+            prop_assert!(!ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE), "assertion failed");
         }
     }
 
@@ -142,20 +142,20 @@ proptest! {
         let mut handles = Vec::with_capacity(session_count);
         for _ in 0..session_count {
             let h = adapter.open_session();
-            prop_assert!(!handles.contains(&h));
+            prop_assert!(!handles.contains(&h), "assertion failed");
             handles.push(h);
         }
         let initial_head = adapter.head(&vis_key);
         prop_assert_eq!(adapter.head(&vis_key), initial_head);
         for h in handles {
-            prop_assert!(adapter.close_session(h));
-            prop_assert!(!adapter.close_session(h));
+            prop_assert!(adapter.close_session(h), "assertion failed");
+            prop_assert!(!adapter.close_session(h), "assertion failed");
         }
 
         let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
         let b_head = bridge.head(&vis_key);
         prop_assert_eq!(bridge.head(&vis_key), b_head);
         bridge.bump_policy_epoch(&vis_key);
-        prop_assert!(!bridge.release(SubId::from(unknown_sub)));
+        prop_assert!(!bridge.release(SubId::from(unknown_sub)), "assertion failed");
     }
 }

@@ -8,6 +8,7 @@
 use std::fs;
 
 use id_store::gc::{Budget, MANIFEST_SCHEMA, MemoryObjectStore, ObjectStore, StoreFault};
+use id_store::reference_generation::PhysicalKey;
 use id_store::node_backup::{
     NodeBackupOptions, NodeRestoreOptions, create_node_backup, restore_node_backup,
     verify_node_backup,
@@ -61,27 +62,29 @@ proptest! {
         fail_count in 0usize..3,
     ) {
         prop_assume!(key_a != key_b);
+        let key_a = PhysicalKey { content_id: key_a, generation: 0 };
+        let key_b = PhysicalKey { content_id: key_b, generation: 0 };
         let mut store = MemoryObjectStore::new();
         store.put(key_a, size_a);
         store.put(key_b, size_b);
-        prop_assert!(store.contains(&key_a));
-        prop_assert!(store.contains(&key_b));
+        prop_assert!(store.contains(&key_a), "assertion failed");
+        prop_assert!(store.contains(&key_b), "assertion failed");
         prop_assert_eq!(store.stored_bytes(), size_a + size_b);
 
         store.fail_next_deletes(fail_count);
         for _ in 0..fail_count {
             let err = store.delete(&key_a);
             prop_assert_eq!(err, Err(StoreFault::Unavailable));
-            prop_assert!(store.contains(&key_a));
+            prop_assert!(store.contains(&key_a), "assertion failed");
         }
 
-        store.delete(&key_a)?;
-        prop_assert!(!store.contains(&key_a));
+        store.delete(&key_a).unwrap();
+        prop_assert!(!store.contains(&key_a), "assertion failed");
         prop_assert_eq!(store.stored_bytes(), size_b);
         prop_assert_eq!(store.deletes_issued(), &[key_a]);
 
         let budget = Budget { objects: 1, bytes: size_b };
         prop_assert_eq!(budget.objects, 1);
-        prop_assert!(!MANIFEST_SCHEMA.is_empty());
+        prop_assert!(!MANIFEST_SCHEMA.is_empty(), "assertion failed");
     }
 }

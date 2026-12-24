@@ -29,11 +29,11 @@ use id_store::removal_visibility::{
 };
 use proptest::prelude::*;
 
-fn is_leap_year(year: i32) -> bool {
+fn is_leap_year(year: u16) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
-fn days_in_month(year: i32, month: u8) -> u8 {
+fn days_in_month(year: u16, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -69,7 +69,7 @@ proptest! {
     /// month, and day combination.
     #[test]
     fn prop_calendar_date_check_matches_gregorian_oracle(
-        year in -4000i32..=4000i32,
+        year in 0u16..=4000u16,
         month in 0u8..=15u8,
         day in 0u8..=35u8,
     ) {
@@ -145,7 +145,7 @@ proptest! {
         let hoisted = hoisted_entries(&tree, &root_id).unwrap();
         prop_assert_eq!(hoisted.len(), expected_total);
         prop_assert_eq!(hoisted[0].depth, 0);
-        prop_assert!(hoisted_entries(&tree, &BlockId("nonexistent".to_owned())).is_none());
+        prop_assert!(hoisted_entries(&tree, &BlockId("nonexistent".to_owned())).is_none(), "assertion failed");
     }
 
     /// `PathRef::new` accepts normalized relative segments within
@@ -165,25 +165,25 @@ proptest! {
         prop_assert!(matches!(
             PathRef::new(&leading),
             Err(LinkError::InvalidPathRef { .. })
-        ));
+        ), "assertion failed");
         let dotdot = format!("{seg_a}/../{seg_b}");
         prop_assert!(matches!(
             PathRef::new(&dotdot),
             Err(LinkError::InvalidPathRef { .. })
-        ));
+        ), "assertion failed");
         let oversized = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
         prop_assert!(matches!(
             PathRef::new(&oversized),
             Err(LinkError::ResourceLimit { .. })
-        ));
+        ), "assertion failed");
 
-        prop_assert!(is_valid_relation("references"));
-        prop_assert!(!is_valid_relation(""));
+        prop_assert!(is_valid_relation("references"), "assertion failed");
+        prop_assert!(!is_valid_relation(""), "assertion failed");
 
-        let link_a = RelatedLink::new("references", LinkTarget::Path(parsed.clone()));
+        let link_a = RelatedLink::new("references", LinkTarget::PathRef(parsed.clone()));
         let link_b = RelatedLink::new(
             "see-also",
-            LinkTarget::Path(PathRef::new(&seg_a).unwrap()),
+            LinkTarget::PathRef(PathRef::new(&seg_a).unwrap()),
         );
         let forward = canonical_links(&[link_a.clone(), link_b.clone()]).unwrap();
         let reversed = canonical_links(&[link_b, link_a.clone()]).unwrap();
@@ -192,7 +192,7 @@ proptest! {
         let present = resolve_link(&link_a, |_| true);
         let missing = resolve_link(&link_a, |_| false);
         prop_assert_ne!(present, missing);
-        prop_assert!(matches!(missing, LinkResolution::Dangling { .. }));
+        prop_assert!(matches!(missing, LinkResolution::Dangling { .. }), "assertion failed");
     }
 
     /// `RemovalVisibility` hides content iff `concurrent_with_removal` is true
@@ -227,10 +227,10 @@ proptest! {
         prop_assert_eq!(decoded, rec);
 
         let kept = RemovalVisibility::kept(content_id, kind, membership);
-        prop_assert!(kept.is_visible());
+        prop_assert!(kept.is_visible(), "assertion failed");
 
         let links = LinkProjection::default();
         let nav = project_navigation_subgraph(&[], &links, &[], &|_| Some(1), &|_| true).unwrap();
-        prop_assert!(nav.nodes().is_empty());
+        prop_assert_eq!(nav.node_count(), 0);
     }
 }

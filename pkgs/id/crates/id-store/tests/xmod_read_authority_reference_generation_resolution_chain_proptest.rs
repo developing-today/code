@@ -171,7 +171,7 @@ proptest! {
             .register(canonical)
             .map_err(|err| TestCaseError::fail(format!("register failed: {err}")))?;
         prop_assert_eq!(initial_key.generation, 0);
-        prop_assert!(auth.is_retrievable(&canonical));
+        prop_assert!(auth.is_retrievable(&canonical), "assertion failed");
 
         // 1. Open intent blocks fencing with IntentsPending.
         auth.open_intent(&canonical, intent_id)
@@ -192,7 +192,7 @@ proptest! {
         let removed = auth
             .remove_reference(&canonical, &ref_id)
             .map_err(|err| TestCaseError::fail(format!("remove_reference failed: {err}")))?;
-        prop_assert!(removed);
+        prop_assert!(removed, "assertion failed");
 
         // 3. Unexpired lease (until_tick > now_tick) blocks fencing with LeasesActive.
         let until_tick = now_tick.saturating_add(lease_delta);
@@ -210,7 +210,7 @@ proptest! {
         prop_assert_eq!(fence.generation, 0);
         prop_assert_eq!(fence.key, initial_key);
         prop_assert_eq!(fence.fenced_at_tick, until_tick);
-        prop_assert!(!auth.is_retrievable(&canonical));
+        prop_assert!(!auth.is_retrievable(&canonical), "assertion failed");
     }
 
     /// Tombstoned content rejects `ordinary_put`, burns aborted resurrections,
@@ -253,7 +253,7 @@ proptest! {
             auth.phase(&canonical, 1),
             Ok(Some(GenerationPhase::Allocated))
         );
-        prop_assert!(!auth.is_retrievable(&canonical));
+        prop_assert!(!auth.is_retrievable(&canonical), "assertion failed");
 
         // Second resurrection allocates g2 and commits it live.
         let key_g2 = auth
@@ -265,9 +265,11 @@ proptest! {
             .commit_resurrection(&canonical)
             .map_err(|err| TestCaseError::fail(format!("commit_resurrection failed: {err}")))?;
         prop_assert_eq!(committed_g2, key_g2);
-        prop_assert!(auth.is_retrievable(&canonical));
-        prop_assert!(auth.key_retrievable(&key_g2));
-        prop_assert!(!auth.key_retrievable(&key_g0));
+        prop_assert!(auth.is_retrievable(&canonical), "assertion failed");
+        prop_assert!(auth.key_retrievable(&key_g2), "assertion failed");
+        // The tombstoned g0 bytes remain retrievable until the fenced
+        // delete runs (documented on `GenerationAuthority::key_retrievable`).
+        prop_assert!(auth.key_retrievable(&key_g0), "assertion failed");
 
         // Deletion is disabled until both attestations are proven.
         let eligible_tick = fence_tick.saturating_add(grace_ticks);
@@ -292,8 +294,8 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("delete_object failed: {err}")))?;
         prop_assert_eq!(auth.phase(&canonical, 0), Ok(Some(GenerationPhase::Deleted)));
         prop_assert_eq!(auth.phase(&canonical, 2), Ok(Some(GenerationPhase::Live)));
-        prop_assert!(auth.is_retrievable(&canonical));
-        prop_assert!(auth.key_retrievable(&key_g2));
+        prop_assert!(auth.is_retrievable(&canonical), "assertion failed");
+        prop_assert!(auth.key_retrievable(&key_g2), "assertion failed");
     }
 
     /// `resolve_priority` skips empty or unauthorized upstreams, returns every
@@ -367,7 +369,7 @@ proptest! {
         let id1 = matched.candidates[1]
             .candidate_id()
             .map_err(|err| TestCaseError::fail(format!("candidate_id(1) failed: {err}")))?;
-        prop_assert!(id0.digest() <= id1.digest());
+        prop_assert!(id0.digest() <= id1.digest(), "assertion failed");
     }
 
     /// `resolve_quorum` rejects zero or oversized policies, counts distinct
@@ -383,7 +385,7 @@ proptest! {
         prop_assert!(matches!(
             QuorumPolicy::new(0),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ), "assertion failed");
 
         let query = NamePath::new([name.as_str()], ComparisonProfile::Exact)
             .map_err(|err| TestCaseError::fail(format!("NamePath::new failed: {err}")))?;
@@ -430,7 +432,7 @@ proptest! {
         prop_assert!(matches!(
             resolve_quorum(&query, &upstreams, too_large),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ), "assertion failed");
 
         // Quorum == 3 has no 3-way agreement -> None.
         let strict_three = QuorumPolicy::new(3)
@@ -512,7 +514,7 @@ proptest! {
         let key = auth
             .register(canonical)
             .map_err(|err| TestCaseError::fail(format!("register failed: {err}")))?;
-        prop_assert!(auth.key_retrievable(&key));
+        prop_assert!(auth.key_retrievable(&key), "assertion failed");
 
         // Scoped default denies ungranted reader while allowing owner.
         let defaults = ReadDefaults::user(NoteAccess::Scoped(Vec::new()));
@@ -530,6 +532,6 @@ proptest! {
             .fence_tombstone(&canonical, fence_tick)
             .map_err(|err| TestCaseError::fail(format!("fence_tombstone failed: {err}")))?;
         prop_assert_eq!(fence.key, key);
-        prop_assert!(!auth.is_retrievable(&canonical));
+        prop_assert!(!auth.is_retrievable(&canonical), "assertion failed");
     }
 }

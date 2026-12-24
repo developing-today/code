@@ -69,11 +69,11 @@ proptest! {
         prop_assert!(matches!(
             NamePath::new(empty, ComparisonProfile::Exact),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             NamePath::new(["ok", "bad\x07ctrl"], ComparisonProfile::NfkcCaseFold),
             Err(NameCandidateError::Invalid(_))
-        ));
+        ), "assertion failed");
 
         let lower = raw.to_ascii_lowercase();
         let upper = raw.to_ascii_uppercase();
@@ -101,7 +101,7 @@ proptest! {
             &key,
         )
         .unwrap();
-        prop_assert!(cand.verify().is_ok());
+        prop_assert!(cand.verify().is_ok(), "assertion failed");
 
         prop_assert!(NameCandidate::sign(
             p_fold_lo.clone(),
@@ -111,7 +111,7 @@ proptest! {
             freshness,
             &key,
         )
-        .is_err());
+        .is_err(), "assertion failed");
         prop_assert!(NameCandidate::sign(
             p_fold_lo,
             vec![1],
@@ -120,7 +120,7 @@ proptest! {
             freshness,
             &key,
         )
-        .is_err());
+        .is_err(), "assertion failed");
     }
 
     /// `NameCandidateStore::query` is invariant to insertion order, preserves
@@ -183,7 +183,7 @@ proptest! {
         }
 
         // Exact profile does not match NfkcCaseFold candidates.
-        prop_assert!(store_a.query(&query_exact, &allowed).unwrap().is_empty());
+        prop_assert!(store_a.query(&query_exact, &allowed).unwrap().is_empty(), "assertion failed");
     }
 
     /// `resolve_priority` returns all authorized candidates from the lowest-
@@ -273,7 +273,7 @@ proptest! {
             prop_assert_eq!(m.authority, "u2");
             prop_assert_eq!(m.candidates.len(), 1);
         } else {
-            prop_assert!(matched.is_none());
+            prop_assert!(matched.is_none(), "assertion failed");
         }
     }
 
@@ -286,7 +286,7 @@ proptest! {
         required in 1usize..=3,
         extra_copies in 0usize..=2,
     ) {
-        prop_assert!(QuorumPolicy::new(0).is_err());
+        prop_assert!(QuorumPolicy::new(0).is_err(), "assertion failed");
 
         let query = NamePath::new(["quorum", "key"], ComparisonProfile::Exact).unwrap();
         let target_agree = b"consensus-target".to_vec();
@@ -347,7 +347,7 @@ proptest! {
 
         // Exceeding upstream count is an error.
         let too_high = QuorumPolicy::new(4).unwrap();
-        prop_assert!(resolve_quorum(&query, &upstreams, too_high).is_err());
+        prop_assert!(resolve_quorum(&query, &upstreams, too_high).is_err(), "assertion failed");
 
         let agree_count = agree_mask.iter().filter(|&&b| b).count();
         let dissent_count = 3 - agree_count;
@@ -355,10 +355,10 @@ proptest! {
         let res = resolve_quorum(&query, &upstreams, policy).unwrap();
 
         if agree_count < required && dissent_count < required {
-            prop_assert!(res.is_none());
+            prop_assert!(res.is_none(), "assertion failed");
         } else {
             let m = res.expect("at least one target meets quorum");
-            prop_assert!(m.agreeing_authorities.len() >= required);
+            prop_assert!(m.agreeing_authorities.len() >= required, "assertion failed");
             if m.target == target_agree {
                 prop_assert_eq!(m.agreeing_authorities.len(), agree_count);
             } else {
@@ -388,12 +388,12 @@ proptest! {
         let int_allowed = (mask & (1 << KIND_INTEGER)) != 0;
         match reg.admit(int_val.clone()) {
             Ok(key) => {
-                prop_assert!(int_allowed);
+                prop_assert!(int_allowed, "assertion failed");
                 prop_assert_eq!(key.value(), &int_val);
             }
             Err(err) => {
-                prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert!(!int_allowed, "assertion failed");
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -402,11 +402,11 @@ proptest! {
         let dec_allowed = (mask & (1 << KIND_DECIMAL)) != 0;
         match reg.admit(dec_val.clone()) {
             Ok(key) => {
-                prop_assert!(dec_allowed);
+                prop_assert!(dec_allowed, "assertion failed");
                 prop_assert_eq!(key.value(), &dec_val);
             }
             Err(err) => {
-                prop_assert!(!dec_allowed);
+                prop_assert!(!dec_allowed, "assertion failed");
                 prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
             }
         }
@@ -490,7 +490,7 @@ proptest! {
         prop_assert_eq!(quorum.target, target_bytes);
         prop_assert_eq!(quorum.agreeing_authorities, vec!["node-0", "node-1", "node-2"]);
         for cand in &quorum.candidates {
-            prop_assert!(cand.verify().is_ok());
+            prop_assert!(cand.verify().is_ok(), "assertion failed");
         }
     }
 }

@@ -8,6 +8,7 @@ use id_store::cold_compactor::{
     MIN_BLOOM_WORDS, SubjectBloom, plan,
 };
 use id_store::graph_journal_maintenance::MAX_RETENTION_PIN_ID_BYTES;
+use id_core::graph::journal::{CheckpointTrustPolicy, JournalId};
 use id_store::graph_journal_store::{GraphJournalStore, JOURNAL_STORE_SCHEMA_VERSION};
 use proptest::prelude::*;
 
@@ -39,7 +40,10 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join(format!("{stem}.journal.redb"));
         let store = GraphJournalStore::open(&db_path).unwrap();
-        prop_assert!(store.verify_integrity().is_ok());
+        // Current contract: verify_integrity(starting_id, trust_policy) replays from a
+        // stored genesis (graph_journal_store.rs verify_integrity -> open_journal);
+        // a fresh store has no genesis, so verification must fail closed.
+        prop_assert!(store.verify_integrity(&JournalId::from_content_id([0u8; 32]), CheckpointTrustPolicy::FullChainOnly).is_err(), "assertion failed");
         let _maint = store.maintenance();
     }
 
@@ -55,12 +59,12 @@ proptest! {
     ) {
         let subjects: Vec<&str> = events.iter().map(|e| e.subject.as_str()).collect();
         let bloom = SubjectBloom::from_subjects(subjects.iter().copied());
-        prop_assert!(bloom.word_len() >= MIN_BLOOM_WORDS);
-        prop_assert!(bloom.word_len() <= MAX_BLOOM_WORDS);
-        prop_assert!(bloom.hash_count() >= MIN_BLOOM_HASHES);
-        prop_assert!(bloom.hash_count() <= MAX_BLOOM_HASHES);
+        prop_assert!(bloom.word_len() >= MIN_BLOOM_WORDS, "assertion failed");
+        prop_assert!(bloom.word_len() <= MAX_BLOOM_WORDS, "assertion failed");
+        prop_assert!(bloom.hash_count() >= MIN_BLOOM_HASHES, "assertion failed");
+        prop_assert!(bloom.hash_count() <= MAX_BLOOM_HASHES, "assertion failed");
         for s in &subjects {
-            prop_assert!(bloom.may_contain(s));
+            prop_assert!(bloom.may_contain(s), "assertion failed");
         }
 
         let cfg = CompactionConfig {
@@ -68,7 +72,7 @@ proptest! {
             target_bytes: 1_024,
             max_bytes: 4_096,
         };
-        prop_assert!(cfg.is_valid());
+        prop_assert!(cfg.is_valid(), "assertion failed");
         let planned = plan(&events, &cfg);
         prop_assert_eq!(planned.total_events(), u64::try_from(events.len()).unwrap());
         let expected_bytes: u64 = events.iter().map(|e| e.encoded_bytes).sum();

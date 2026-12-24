@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             LegacySourceView::from_double_read(&bytes_v1, &mutated),
             Err(MigrationError::InconsistentReads { .. })
-        ));
+        ), "assertion failed");
 
         // Attested digest mismatch must be refused with DigestMismatch.
         let mut bad_digest = digest_v1;
@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(matches!(
             LegacySourceView::attested(&bytes_v1, &bad_digest),
             Err(MigrationError::DigestMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let view_v1 = LegacySourceView::from_double_read(&bytes_v1, &bytes_v1).unwrap();
         prop_assert_eq!(view_v1.source_digest(), digest_v1);
@@ -108,8 +108,8 @@ proptest! {
             }
         };
         prop_assert_eq!(head0.generation, 0);
-        prop_assert!(snap0.verify(&ProfileDispatch::default()).is_ok());
-        prop_assert!(head0.verify().is_ok());
+        prop_assert!(snap0.verify(&ProfileDispatch::default()).is_ok(), "assertion failed");
+        prop_assert!(head0.verify().is_ok(), "assertion failed");
 
         // Re-migrating identical source is idempotent (AlreadyMigrated).
         match migrate(&view_v1, &subject, &params, Some((&head0, &snap0)), &key).unwrap() {
@@ -139,8 +139,8 @@ proptest! {
                 prop_assert_eq!(head.generation, 1);
                 prop_assert_eq!(snapshot.body.generation, 1);
                 prop_assert_eq!(snapshot.body.parent_snapshot_id, Some(snap0.snapshot_id().unwrap()));
-                prop_assert!(snapshot.verify(&ProfileDispatch::default()).is_ok());
-                prop_assert!(head.verify().is_ok());
+                prop_assert!(snapshot.verify(&ProfileDispatch::default()).is_ok(), "assertion failed");
+                prop_assert!(head.verify().is_ok(), "assertion failed");
             }
             MigrationOutcome::AlreadyMigrated { .. } => {
                 prop_assert!(false, "changed view must advance head");
@@ -179,12 +179,12 @@ proptest! {
         let snap_bytes = snap.canonical_bytes().unwrap();
         let snap_rt = SidecarEnvelopeV1::decode(&snap_bytes).unwrap();
         prop_assert_eq!(&snap_rt, &snap);
-        prop_assert!(snap_rt.verify(&ProfileDispatch::default()).is_ok());
+        prop_assert!(snap_rt.verify(&ProfileDispatch::default()).is_ok(), "assertion failed");
 
         let head_bytes = head.canonical_bytes().unwrap();
         let head_rt = SidecarHeadV1::decode(&head_bytes).unwrap();
         prop_assert_eq!(&head_rt, &head);
-        prop_assert!(head_rt.verify().is_ok());
+        prop_assert!(head_rt.verify().is_ok(), "assertion failed");
 
         // View encode/decode round-trip and snapshot file name determinism.
         let view = snap.view().unwrap();
@@ -225,8 +225,8 @@ proptest! {
         );
 
         // Local redb vs remote turso declarations.
-        prop_assert!(redb.is_local());
-        prop_assert!(!turso.is_local());
+        prop_assert!(redb.is_local(), "assertion failed");
+        prop_assert!(!turso.is_local(), "assertion failed");
         prop_assert_eq!(redb.atomic_scope(), AtomicScope::WholeDatabase);
         prop_assert_eq!(redb.commit_ambiguity(), CommitAmbiguity::Definitive);
         prop_assert_eq!(redb.retry_rule(), RetryRule::RetryAsNewOperation);
@@ -234,21 +234,21 @@ proptest! {
         prop_assert_eq!(turso.atomic_scope(), AtomicScope::SingleNamespace);
         prop_assert_eq!(turso.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
         prop_assert_eq!(turso.retry_rule(), RetryRule::ReadbackBeforeRetry);
-        prop_assert!(turso.conditional_atomic_scope().is_some());
+        prop_assert!(turso.conditional_atomic_scope().is_some(), "assertion failed");
 
         // WholeDatabase commit on turso depends on interactive-session condition_met.
-        prop_assert!(redb.check_commit(AtomicScope::WholeDatabase, condition_met).is_ok());
+        prop_assert!(redb.check_commit(AtomicScope::WholeDatabase, condition_met).is_ok(), "assertion failed");
         prop_assert_eq!(
             turso.check_commit(AtomicScope::WholeDatabase, condition_met).is_ok(),
             condition_met
         );
 
         // Write policy enforcement on local adapter is fail-closed unless declared.
-        prop_assert!(redb.check_write_policy(&policy_a).is_err());
+        prop_assert!(redb.check_write_policy(&policy_a).is_err(), "assertion failed");
         let redb_with_policy = redb.with_enforced_write_policies([policy_a.clone(), policy_a.clone()]);
         prop_assert_eq!(redb_with_policy.enforced_write_policies().len(), 1);
-        prop_assert!(redb_with_policy.check_write_policy(&policy_a).is_ok());
-        prop_assert!(redb_with_policy.check_write_policy(&policy_b).is_err());
+        prop_assert!(redb_with_policy.check_write_policy(&policy_a).is_ok(), "assertion failed");
+        prop_assert!(redb_with_policy.check_write_policy(&policy_b).is_err(), "assertion failed");
 
         // Outcome resolution under UnknownUntilReadback vs Definitive.
         prop_assert_eq!(

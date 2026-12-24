@@ -20,6 +20,9 @@ fn valid_relation() -> impl Strategy<Value = String> {
 
 fn valid_path_segment() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9._\\-]{1,16}"
+        .prop_filter("dot segments are rejected by PathRef::new", |s| {
+            s != "." && s != ".."
+        })
 }
 
 proptest! {
@@ -44,7 +47,7 @@ proptest! {
             if day == 0 || day > max_day {
                 prop_assert_eq!(res, Err(DateError::Day(day, year, month)));
             } else {
-                prop_assert!(res.is_ok());
+                prop_assert!(res.is_ok(), "assertion failed");
             }
         }
     }
@@ -58,17 +61,17 @@ proptest! {
         digest in any::<[u8; 32]>(),
     ) {
         prop_assert_eq!(LINKS_VIEW_KEY, "related_links");
-        prop_assert!(is_valid_relation(&rel_a));
-        prop_assert!(!is_valid_relation(""));
-        prop_assert!(!is_valid_relation("UPPER"));
-        prop_assert!(!is_valid_relation("9starts-with-digit"));
+        prop_assert!(is_valid_relation(&rel_a), "assertion failed");
+        prop_assert!(!is_valid_relation(""), "assertion failed");
+        prop_assert!(!is_valid_relation("UPPER"), "assertion failed");
+        prop_assert!(!is_valid_relation("9starts-with-digit"), "assertion failed");
 
         let raw_path = format!("{seg_a}/{seg_b}");
         let path_ref = PathRef::new(&raw_path).unwrap();
-        prop_assert!(path_ref.same_target(&path_ref, PathComparison::Exact));
-        prop_assert!(PathRef::new("").is_err());
+        prop_assert!(path_ref.same_target(&path_ref, PathComparison::Exact), "assertion failed");
+        prop_assert!(PathRef::new("").is_err(), "assertion failed");
         let too_long = "a".repeat(MAX_PATH_REF_BYTES + 1);
-        prop_assert!(PathRef::new(&too_long).is_err());
+        prop_assert!(PathRef::new(&too_long).is_err(), "assertion failed");
 
         let cid = ContentId::new(HashProfile::RawBlake3_256, digest);
         let link_content = RelatedLink::new(rel_a, LinkTarget::ContentRef(cid));

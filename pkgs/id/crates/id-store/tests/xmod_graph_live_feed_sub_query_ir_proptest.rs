@@ -130,7 +130,7 @@ fn drain_snapshot(
                 }
                 break;
             }
-            SubEvent::GapReset { .. } | SubEvent::End { .. } => break,
+            SubEvent::GapReset { .. } | SubEvent::Terminated { .. } => break,
         }
     }
     Ok(rows_out)
@@ -199,7 +199,7 @@ proptest! {
         let live_rows = drain_snapshot(&mut bridge, sub_id).unwrap();
         prop_assert_eq!(&live_rows, &expected_g1);
 
-        bridge.end(sub_id, EndReason::ClientClosed).unwrap();
+        bridge.end(sub_id, EndReason::Cancelled).unwrap();
         drop(index);
         let _ = std::fs::remove_file(path);
     }
@@ -238,7 +238,7 @@ proptest! {
         prop_assert!(matches!(
             secret_ir.scan(&index, &disclose_policy, None, 4),
             Err(QueryError::UnauthorizedGraph)
-        ));
+        ), "assertion failed");
 
         let mut bridge = GraphLiveSubBridge::new(HostConfig {
             store_epoch: 1,
@@ -248,13 +248,13 @@ proptest! {
         prop_assert!(matches!(
             bridge.subscribe_pattern(&index, &disclose_policy, [1u8; 32], &secret_ir, 4, None, 4),
             Err(BridgeError::UnauthorizedGraph)
-        ));
+        ), "assertion failed");
 
         let low_sub = bridge
             .subscribe_pattern(&index, &low_policy, [2u8; 32], &secret_ir, 4, None, 4)
             .unwrap();
         let leaked = drain_snapshot(&mut bridge, low_sub).unwrap();
-        prop_assert!(leaked.is_empty());
+        prop_assert!(leaked.is_empty(), "assertion failed");
 
         let pat_a = GraphQueryIR::new(Pattern {
             graph: g1,
@@ -274,7 +274,7 @@ proptest! {
         prop_assert!(matches!(
             bridge.subscribe_pattern(&index, &low_policy, [3u8; 32], &pat_b, 4, None, 4),
             Err(BridgeError::VisKeyPatternMismatch)
-        ));
+        ), "assertion failed");
 
         drop(index);
         let _ = std::fs::remove_file(path);
@@ -327,7 +327,7 @@ proptest! {
         prop_assert!(matches!(
             adapter.handle_client_bytes(sid.wrapping_add(99), &index, &auth, b"bad"),
             Err(LiveFeedError::UnknownSession(_))
-        ));
+        ), "assertion failed");
 
         // Malformed bytes produce Refusal::Malformed.
         let malformed = adapter
@@ -336,7 +336,7 @@ proptest! {
         prop_assert!(matches!(
             malformed.as_slice(),
             [HostFrame::Refused { refusal: Refusal::Malformed, .. }]
-        ));
+        ), "assertion failed");
 
         // Bad capability proof produces Refusal::Unavailable.
         let bad_cap = ClientFrame::Register(SubRegister {
@@ -352,7 +352,7 @@ proptest! {
         prop_assert!(matches!(
             denied.as_slice(),
             [HostFrame::Refused { refusal: Refusal::Unavailable, .. }]
-        ));
+        ), "assertion failed");
 
         // Valid registration seeds snapshot and reacts only to readable-graph commits.
         let good_reg = ClientFrame::Register(SubRegister {
@@ -365,8 +365,8 @@ proptest! {
         .encode()
         .unwrap();
         let frames = adapter.handle_client_bytes(sid, &index, &auth, &good_reg).unwrap();
-        prop_assert!(frames.len() >= 2);
-        prop_assert!(matches!(frames[0], HostFrame::Registered { .. }));
+        prop_assert!(frames.len() >= 2, "assertion failed");
+        prop_assert!(matches!(frames[0], HostFrame::Registered { .. }), "assertion failed");
 
         let hidden_commit = index
             .commit_batch(
@@ -377,7 +377,7 @@ proptest! {
                 IndexDurability::Immediate,
             )
             .unwrap();
-        prop_assert!(adapter.on_index_commit(&index, &hidden_commit).unwrap().frames.is_empty());
+        prop_assert!(adapter.on_index_commit(&index, &hidden_commit).unwrap().frames.is_empty(), "assertion failed");
 
         let visible_commit = index
             .commit_batch(
@@ -389,11 +389,11 @@ proptest! {
             )
             .unwrap();
         let dispatch = adapter.on_index_commit(&index, &visible_commit).unwrap();
-        prop_assert!(!dispatch.frames.is_empty());
+        prop_assert!(!dispatch.frames.is_empty(), "assertion failed");
 
         let vis_key = QueryFeed::new(&[9u8; 32], query, 64).vis_key();
         let revoked = adapter.revoke_vis_key(&vis_key);
-        prop_assert!(!revoked.is_empty());
+        prop_assert!(!revoked.is_empty(), "assertion failed");
 
         // IndexMaskedMatrix freshness checks policy epoch monotonicity.
         let p_now = SetPolicy {
@@ -412,14 +412,14 @@ proptest! {
             &VisibilityScope::new([LogicalGraphId::new(g1)]),
         )
         .unwrap();
-        prop_assert!(mask.ensure_fresh(&index, &p_now).is_ok());
+        prop_assert!(mask.ensure_fresh(&index, &p_now).is_ok(), "assertion failed");
         prop_assert!(matches!(
             mask.ensure_fresh(&index, &p_next),
             Err(LiveFeedError::StaleMask)
-        ));
+        ), "assertion failed");
 
-        prop_assert!(adapter.close_session(sid));
-        prop_assert!(!adapter.close_session(sid));
+        prop_assert!(adapter.close_session(sid), "assertion failed");
+        prop_assert!(!adapter.close_session(sid), "assertion failed");
         drop(index);
         let _ = std::fs::remove_file(path);
     }

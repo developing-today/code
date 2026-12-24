@@ -37,7 +37,7 @@ proptest! {
                 prop_assert_ne!(ids[i], ids[j]);
             }
         }
-        prop_assert!(DEFAULT_MAX_INTERMEDIATE_ROWS <= HARD_MAX_INTERMEDIATE_ROWS);
+        prop_assert!(DEFAULT_MAX_INTERMEDIATE_ROWS <= HARD_MAX_INTERMEDIATE_ROWS, "assertion failed");
     }
 
     #[test]
@@ -61,15 +61,15 @@ proptest! {
 
         let wrong_ns = format!("id.other/v1:{item_id}\t{pred}\t\"{val}\"");
         let err = parse_app_graph_records(app, &wrong_ns);
-        prop_assert!(matches!(err, Err(AppGraphSyncError::NamespaceMismatch { .. })));
+        prop_assert!(matches!(err, Err(AppGraphSyncError::NamespaceMismatch { .. })), "assertion failed");
 
         let bad_json = format!("{}{}\t{}\t{{not-json", app.prefix(), item_id, pred);
         let err_json = parse_app_graph_records(app, &bad_json);
-        prop_assert!(matches!(err_json, Err(AppGraphSyncError::InvalidJson { .. })));
+        prop_assert!(matches!(err_json, Err(AppGraphSyncError::InvalidJson { .. })), "assertion failed");
 
         let huge = format!("{}{}\t{}\t\"{}\"", app.prefix(), item_id, pred, "a".repeat(MAX_LINE_BYTES));
         let err_len = parse_app_graph_records(app, &huge);
-        prop_assert!(matches!(err_len, Err(AppGraphSyncError::LineTooLong { .. })));
+        prop_assert!(matches!(err_len, Err(AppGraphSyncError::LineTooLong { .. })), "assertion failed");
     }
 
     #[test]
@@ -120,9 +120,9 @@ proptest! {
         let ab = reconcile_app_snapshots(app, &snap_a, &snap_b);
         let ba = reconcile_app_snapshots(app, &snap_b, &snap_a);
         prop_assert_eq!(ab.triples, ba.triples);
-        prop_assert_eq!(ab.conflicts, ba.conflicts);
+        prop_assert_eq!(&ab.conflicts, &ba.conflicts);
         if val_a == val_b {
-            prop_assert!(ab.conflicts.is_empty());
+            prop_assert!(ab.conflicts.is_empty(), "assertion failed");
         } else {
             prop_assert_eq!(ab.conflicts.len(), 1);
         }

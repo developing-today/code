@@ -53,10 +53,10 @@ proptest! {
         // Corrupt frozen flag must be rejected.
         let mut bad_row = encoded;
         bad_row[40] = bad_flag;
-        prop_assert!(matches!(Chain::decode(&bad_row), Err(StoreError::Corrupt(_))));
+        prop_assert!(matches!(Chain::decode(&bad_row), Err(StoreError::Corrupt(_))), "assertion failed");
 
         // Truncated row must be rejected.
-        prop_assert!(matches!(Chain::decode(&encoded[..40]), Err(StoreError::Corrupt(_))));
+        prop_assert!(matches!(Chain::decode(&encoded[..40]), Err(StoreError::Corrupt(_))), "assertion failed");
     }
 
     #[test]
@@ -85,19 +85,19 @@ proptest! {
 
         match expiry {
             None => {
-                prop_assert!(block.is_active(0));
-                prop_assert!(block.is_active(u64::MAX));
+                prop_assert!(block.is_active(0), "assertion failed");
+                prop_assert!(block.is_active(u64::MAX), "assertion failed");
             }
             Some(exp) => {
-                prop_assert!(block.is_active(exp - 1));
-                prop_assert!(!block.is_active(exp));
-                prop_assert!(!block.is_active(exp.saturating_add(1)));
+                prop_assert!(block.is_active(exp - 1), "assertion failed");
+                prop_assert!(!block.is_active(exp), "assertion failed");
+                prop_assert!(!block.is_active(exp.saturating_add(1)), "assertion failed");
             }
         }
 
         // Empty key or truncated value must fail with StoreError::Corrupt.
-        prop_assert!(matches!(Block::decode(&[], &encoded), Err(StoreError::Corrupt(_))));
-        prop_assert!(matches!(Block::decode(&key, &encoded[..10]), Err(StoreError::Corrupt(_))));
+        prop_assert!(matches!(Block::decode(&[], &encoded), Err(StoreError::Corrupt(_))), "assertion failed");
+        prop_assert!(matches!(Block::decode(&key, &encoded[..10]), Err(StoreError::Corrupt(_))), "assertion failed");
     }
 
     #[test]
@@ -135,13 +135,13 @@ proptest! {
         author_keys in proptest::collection::vec(any::<[u8; 32]>(), 0..=12),
         ann_val in proptest::collection::vec(any::<u8>(), 0..=64),
     ) {
-        prop_assert!(MAX_ANNOTATIONS_PER_HOOK > 0);
-        prop_assert!(MAX_ANNOTATION_BYTES_PER_HOOK > 0);
-        prop_assert!(MAX_ANNOTATIONS_TOTAL >= MAX_ANNOTATIONS_PER_HOOK);
+        prop_assert!(MAX_ANNOTATIONS_PER_HOOK > 0, "assertion failed");
+        prop_assert!(MAX_ANNOTATION_BYTES_PER_HOOK > 0, "assertion failed");
+        prop_assert!(MAX_ANNOTATIONS_TOTAL >= MAX_ANNOTATIONS_PER_HOOK, "assertion failed");
 
         let op_id = OperationId::new(op_raw.clone()).unwrap();
         prop_assert_eq!(op_id.as_str(), op_raw.as_str());
-        prop_assert!(matches!(OperationId::new(""), Err(LifecycleRejection::InvalidLabel { .. })));
+        prop_assert!(matches!(OperationId::new(""), Err(LifecycleRejection::InvalidLabel { .. })), "assertion failed");
 
         let hook_id = HookId::new(hook_raw.clone()).unwrap();
         prop_assert_eq!(hook_id.as_str(), hook_raw.as_str());
@@ -170,9 +170,9 @@ proptest! {
         prop_assert_eq!(claims.author_keys(), expected_keys.as_slice());
 
         let ledger = MemoryOperationLedger::new();
-        prop_assert!(ledger.entry(&op_id).is_none());
+        prop_assert!(ledger.entry(&op_id).is_none(), "assertion failed");
 
         let outbox = MemoryOutboxJournal::new();
-        prop_assert!(outbox.pending().unwrap().is_empty());
+        prop_assert!(outbox.pending().unwrap().is_empty(), "assertion failed");
     }
 }

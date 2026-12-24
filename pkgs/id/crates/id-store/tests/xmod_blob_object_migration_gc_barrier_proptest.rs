@@ -35,28 +35,28 @@ proptest! {
         prop_assume!(ref_a != ref_b);
         let mut idx = ReferenceIndex::new();
         idx.add_reference(obj, ref_a, 1024, 1);
-        prop_assert!(idx.is_referenced(&obj));
+        prop_assert!(idx.is_referenced(&obj), "assertion failed");
 
         // Tombstoning a live referenced object must fail with StillReferenced.
         prop_assert_eq!(idx.tombstone(&obj, tomb_tick), Err(GcError::StillReferenced(obj)));
 
         // Pin retention until tomb_tick + pin_extra.
         let pin_until = tomb_tick.saturating_add(pin_extra);
-        prop_assert!(idx.retain_until(&obj, pin_until));
+        prop_assert!(idx.retain_until(&obj, pin_until), "assertion failed");
 
         // Remove the last reference and tombstone.
-        prop_assert!(idx.remove_reference(&obj, &ref_a));
-        prop_assert!(!idx.is_referenced(&obj));
+        prop_assert!(idx.remove_reference(&obj, &ref_a), "assertion failed");
+        prop_assert!(!idx.is_referenced(&obj), "assertion failed");
         let _fence = idx.tombstone(&obj, tomb_tick).unwrap();
 
         let policy = RetentionPolicy::new(0, min_age);
         if pin_extra > 0 {
             let plan_pinned = idx.plan(&policy, tomb_tick);
-            prop_assert!(plan_pinned.collectable().is_empty());
+            prop_assert!(plan_pinned.collectable().is_empty(), "assertion failed");
             prop_assert!(plan_pinned
                 .entries
                 .iter()
-                .any(|e| e.object == obj && e.action == PlanAction::Keep(KeepReason::RetainedByPolicy)));
+                .any(|e| e.object == obj && e.action == PlanAction::Keep(KeepReason::RetainedByPolicy)), "assertion failed");
         }
 
         let ready_tick = tomb_tick.saturating_add(min_age).max(pin_until);
@@ -65,9 +65,9 @@ proptest! {
 
         // A racing reference added after planning must invalidate the fence.
         idx.add_reference(obj, ref_b, 1024, ready_tick);
-        prop_assert!(idx.execute(&plan_ready).is_err());
-        prop_assert!(idx.contains(&obj));
-        prop_assert!(idx.is_referenced(&obj));
+        prop_assert!(idx.execute(&plan_ready).is_err(), "assertion failed");
+        prop_assert!(idx.contains(&obj), "assertion failed");
+        prop_assert!(idx.is_referenced(&obj), "assertion failed");
     }
 
     /// `BlobObjectId` must round-trip cleanly through `EnvelopeId`, and
@@ -83,10 +83,11 @@ proptest! {
         prop_assert_eq!(roundtripped, bid);
         prop_assert_eq!(roundtripped.as_bytes(), &bytes);
 
-        prop_assert!(PeerReplicaId::new("").is_err());
+        prop_assert!(PeerReplicaId::new("").is_err(), "assertion failed");
         let ok_id = "r".repeat(MAX_PEER_REPLICA_ID_BYTES);
-        prop_assert_eq!(PeerReplicaId::new(ok_id.clone()).unwrap().as_str(), ok_id);
+        let peer = PeerReplicaId::new(ok_id.clone()).unwrap();
+        prop_assert_eq!(peer.as_str(), ok_id);
         let too_long = "r".repeat(MAX_PEER_REPLICA_ID_BYTES + extra);
-        prop_assert!(PeerReplicaId::new(too_long).is_err());
+        prop_assert!(PeerReplicaId::new(too_long).is_err(), "assertion failed");
     }
 }

@@ -10,7 +10,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_store::chain::{ChainError, ChainExt, decode, sign};
 use id_store::replay_graph::check_id;
 use p2panda_core::Hash;
@@ -66,27 +66,27 @@ proptest! {
         prop_assert!(matches!(
             sign(&key, 0, Some(genesis.id), Some(&body), ext.clone()),
             Err(ChainError::UnexpectedBacklink)
-        ));
+        ), "assertion failed");
 
         // Non-zero seq without backlink must be rejected.
         prop_assert!(matches!(
-            sign(&key, seq_after, None, Some(&body), ext.clone()),
-            Err(ChainError::MissingBacklink(s)) if s == seq_after
-        ));
+            sign(&key, u32::try_from(seq_after).unwrap(), None, Some(&body), ext.clone()),
+            Err(ChainError::MissingBacklink(s)) if u64::from(s) == seq_after
+        ), "assertion failed");
 
         // Non-zero seq with valid backlink must sign and decode cleanly.
-        let next = sign(&key, seq_after, Some(genesis.id), Some(&body), ext).unwrap();
+        let next = sign(&key, u32::try_from(seq_after).unwrap(), Some(genesis.id), Some(&body), ext).unwrap();
         let decoded_next = decode(&next.bytes).unwrap();
         prop_assert_eq!(decoded_next.id, next.id);
 
         // Empty kind must fail validation.
         let bad_kind = empty_ext(String::new(), None, Vec::new());
-        prop_assert!(bad_kind.validate().is_err());
+        prop_assert!(bad_kind.validate().is_err(), "assertion failed");
 
         // Duplicate `after` hash must fail validation.
         let dup = Hash::digest(b"dup");
         let dup_ext = empty_ext(kind, None, vec![dup, dup]);
-        prop_assert!(dup_ext.validate().is_err());
+        prop_assert!(dup_ext.validate().is_err(), "assertion failed");
     }
 
     /// `replay_graph::check_id` must accept any 32-byte lowercase hex encoding
@@ -97,14 +97,14 @@ proptest! {
         bad_suffix in "[g-z/ ?#]{1,8}",
     ) {
         let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-        prop_assert!(check_id(&hex).is_ok());
+        prop_assert!(check_id(&hex).is_ok(), "assertion failed");
 
         // Truncated hex must fail.
-        prop_assert!(check_id(&hex[..62]).is_err());
+        prop_assert!(check_id(&hex[..62]).is_err(), "assertion failed");
         // Appended non-hex characters must fail.
         let aliased = format!("{hex}{bad_suffix}");
-        prop_assert!(check_id(&aliased).is_err());
+        prop_assert!(check_id(&aliased).is_err(), "assertion failed");
         // Empty string must fail.
-        prop_assert!(check_id("").is_err());
+        prop_assert!(check_id("").is_err(), "assertion failed");
     }
 }

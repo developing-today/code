@@ -13,6 +13,7 @@ use tempfile::tempdir;
 use id_store::graph_journal_maintenance::{
     GraphJournalMaintenanceStore, JournalPinReason, JournalRetentionPin, MAX_RETENTION_PIN_ID_BYTES,
 };
+use id_core::graph::journal::JournalId;
 use id_store::graph_journal_store::GraphJournalStore;
 use id_store::replay_graph::{MAX_BYTES, PAGE, ReplayGraph, Trust, check_id};
 
@@ -74,8 +75,8 @@ proptest! {
         kind in "[a-z]{3,10}",
         bad_id in "[g-z!@#]{4,16}",
     ) {
-        prop_assert!(MAX_BYTES >= 1024 * 1024);
-        prop_assert!(PAGE > 0);
+        prop_assert!(MAX_BYTES >= 1024 * 1024, "assertion failed");
+        prop_assert!(PAGE > 0, "assertion failed");
 
         let key = SigningKey::from_bytes(&[key_seed; 32]);
         let issuer_hex = hex::encode(key.verifying_key().to_bytes());
@@ -83,20 +84,20 @@ proptest! {
         let expected_id = hex::encode(blake3::hash(&env_bytes).as_bytes());
 
         // Valid 64-hex ID passes check_id; non-hex fails.
-        prop_assert!(check_id(&expected_id).is_ok());
-        prop_assert!(check_id(&bad_id).is_err());
-        prop_assert!(check_id("").is_err());
+        prop_assert!(check_id(&expected_id).is_ok(), "assertion failed");
+        prop_assert!(check_id(&bad_id).is_err(), "assertion failed");
+        prop_assert!(check_id("").is_err(), "assertion failed");
 
-        // Open with issuer pinned -> Trust::Trusted.
+        // Open with issuer pinned -> Trust::Pinned.
         let dir_trusted = tempdir().unwrap();
         let graph_trusted = ReplayGraph::open(dir_trusted.path(), std::slice::from_ref(&issuer_hex)).unwrap();
         let ev = graph_trusted.put(&env_bytes, Some(&expected_id)).unwrap();
         prop_assert_eq!(ev.id, expected_id.clone());
-        prop_assert_eq!(ev.trust, Trust::Trusted);
-        prop_assert!(graph_trusted.contains(&expected_id).unwrap());
+        prop_assert_eq!(ev.trust, Trust::Pinned);
+        prop_assert!(graph_trusted.contains(&expected_id).unwrap(), "assertion failed");
 
         let (got_ev, got_bytes) = graph_trusted.get(&expected_id, false).unwrap();
-        prop_assert_eq!(got_ev.trust, Trust::Trusted);
+        prop_assert_eq!(got_ev.trust, Trust::Pinned);
         prop_assert_eq!(got_bytes, env_bytes.clone());
         prop_assert_eq!(graph_trusted.page(None, false).unwrap(), vec![expected_id.clone()]);
 
@@ -106,9 +107,9 @@ proptest! {
         let ev_u = graph_untrusted.put(&env_bytes, None).unwrap();
         prop_assert_eq!(ev_u.id, expected_id.clone());
         prop_assert_ne!(ev_u.trust, Trust::Trusted);
-        prop_assert!(graph_untrusted.get(&expected_id, false).is_err());
-        prop_assert!(graph_untrusted.get(&expected_id, true).is_ok());
-        prop_assert!(graph_untrusted.page(None, false).unwrap().is_empty());
+        prop_assert!(graph_untrusted.get(&expected_id, false).is_err(), "assertion failed");
+        prop_assert!(graph_untrusted.get(&expected_id, true).is_ok(), "assertion failed");
+        prop_assert!(graph_untrusted.page(None, false).unwrap().is_empty(), "assertion failed");
         prop_assert_eq!(graph_untrusted.page(None, true).unwrap(), vec![expected_id]);
     }
 
@@ -118,20 +119,22 @@ proptest! {
         min_seq in 0u64..10_000,
         created_at in 1_700_000_000u64..1_800_000_000u64,
     ) {
-        prop_assert!(MAX_RETENTION_PIN_ID_BYTES >= 32);
+        prop_assert!(MAX_RETENTION_PIN_ID_BYTES >= 32, "assertion failed");
 
         let dir = tempdir().unwrap();
         let store = GraphJournalStore::open(dir.path().join("journal.redb")).unwrap();
         let maint = GraphJournalMaintenanceStore::new(&store);
 
         let pin = JournalRetentionPin {
+            journal_id: JournalId::from_content_id([0u8; 32]),
             pin_id: pin_id.clone(),
-            min_retained_seq: min_seq,
+            retain_from_seq: min_seq,
             reason: JournalPinReason::AuditHold,
-            created_at_ms: created_at,
+            created_mono_ms: created_at,
+            expires_at_mono_ms: None,
         };
         prop_assert_eq!(pin.pin_id, pin_id);
-        prop_assert_eq!(pin.min_retained_seq, min_seq);
+        prop_assert_eq!(pin.retain_from_seq, min_seq);
         let _ = format!("{maint:?}");
     }
 }

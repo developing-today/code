@@ -82,29 +82,29 @@ proptest! {
         let local = redb_profile().with_enforced_write_policies([policy_name.clone()]);
         let hosted = turso_profile();
 
-        prop_assert!(local.is_local());
-        prop_assert!(!hosted.is_local());
+        prop_assert!(local.is_local(), "assertion failed");
+        prop_assert!(!hosted.is_local(), "assertion failed");
         prop_assert_eq!(local.commit_ambiguity(), CommitAmbiguity::Definitive);
         prop_assert_eq!(hosted.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
         prop_assert_eq!(local.retry_rule(), RetryRule::RetryAsNewOperation);
         prop_assert_eq!(hosted.retry_rule(), RetryRule::ReadbackBeforeRetry);
 
-        prop_assert!(local.check_write_policy(&policy_name).is_ok());
+        prop_assert!(local.check_write_policy(&policy_name).is_ok(), "assertion failed");
         if other_policy != policy_name {
             prop_assert!(matches!(
                 local.check_write_policy(&other_policy),
                 Err(PortError::UnenforceableWritePolicy { .. })
-            ));
+            ), "assertion failed");
         }
-        prop_assert!(hosted.check_write_policy(&other_policy).is_ok());
+        prop_assert!(hosted.check_write_policy(&other_policy).is_ok(), "assertion failed");
 
-        prop_assert!(local.check_commit(AtomicScope::WholeDatabase, condition_met).is_ok());
-        prop_assert!(hosted.check_commit(AtomicScope::SingleNamespace, condition_met).is_ok());
+        prop_assert!(local.check_commit(AtomicScope::WholeDatabase, condition_met).is_ok(), "assertion failed");
+        prop_assert!(hosted.check_commit(AtomicScope::SingleNamespace, condition_met).is_ok(), "assertion failed");
         let hosted_whole = hosted.check_commit(AtomicScope::WholeDatabase, condition_met);
         if condition_met {
-            prop_assert!(hosted_whole.is_ok());
+            prop_assert!(hosted_whole.is_ok(), "assertion failed");
         } else {
-            prop_assert!(matches!(hosted_whole, Err(PortError::Conditional { .. })));
+            prop_assert!(matches!(hosted_whole, Err(PortError::Conditional { .. })), "assertion failed");
         }
 
         let resolved_hosted = hosted.resolve_outcome(CommitOutcome::Unknown, readback);
@@ -158,7 +158,8 @@ proptest! {
                 assert!(matches!(err, Err(ContentStoreError::Rejected(_))));
             }
             Ok::<(), anyhow::Error>(())
-        })?;
+        })
+        .map_err(|err: anyhow::Error| TestCaseError::fail(format!("{err}")))?;
     }
 
     #[test]

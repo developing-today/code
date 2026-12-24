@@ -52,7 +52,7 @@ proptest! {
         );
         let cotenant_ct = match book.fetch(tenant_b, tenant_a, &content).unwrap() {
             Fetched::CiphertextOnly(ct) => ct,
-            Fetched::Plaintext(_) => prop_assert!(false, "co-tenant must never receive plaintext"),
+            Fetched::Plaintext(_) => { prop_assert!(false, "co-tenant must never receive plaintext"); Vec::new() },
         };
 
         // Store ciphertext in BucketBroker under the opaque locator key.
@@ -146,10 +146,10 @@ proptest! {
         let adm_b1 = idx.admit(&scope_b, &content, &secrets).unwrap();
         let adm_pub = idx.admit(&DedupScope::Public, &content, &secrets).unwrap();
 
-        prop_assert!(matches!(adm_a1, Admitted::Stored(_)));
+        prop_assert!(matches!(adm_a1, Admitted::Stored(_)), "assertion failed");
         prop_assert_eq!(adm_a2, Admitted::Deduplicated(adm_a1.key()));
-        prop_assert!(matches!(adm_b1, Admitted::Stored(_)));
-        prop_assert!(matches!(adm_pub, Admitted::Stored(_)));
+        prop_assert!(matches!(adm_b1, Admitted::Stored(_)), "assertion failed");
+        prop_assert!(matches!(adm_pub, Admitted::Stored(_)), "assertion failed");
         prop_assert_ne!(adm_a1.key(), adm_b1.key());
         prop_assert_ne!(adm_a1.key(), adm_pub.key());
         prop_assert_ne!(adm_b1.key(), adm_pub.key());
@@ -213,7 +213,7 @@ proptest! {
             deletion_eligibility(&dedup, &key, &auth, &canonical),
             DeletionEligibility::Eligible
         );
-        prop_assert!(deletion_eligibility(&dedup, &key, &auth, &canonical).is_eligible());
+        prop_assert!(deletion_eligibility(&dedup, &key, &auth, &canonical).is_eligible(), "assertion failed");
 
         let _ = auth.fence_tombstone(&canonical, fence_tick).unwrap();
         prop_assert_eq!(

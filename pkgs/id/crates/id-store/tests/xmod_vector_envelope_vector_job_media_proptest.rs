@@ -118,8 +118,8 @@ proptest! {
         let (sort, mime) = sort_and_mime(sort_idx);
         let concat: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
         let media_ref = stream_chunks_to_media_ref(sort, mime, &chunks, credit_window);
-        prop_assert!(media_ref.check().is_ok());
-        prop_assert!(media_ref.verify_content(&concat).is_ok());
+        prop_assert!(media_ref.check().is_ok(), "assertion failed");
+        prop_assert!(media_ref.verify_content(&concat).is_ok(), "assertion failed");
 
         let content_id: [u8; 32] = *media_ref.blob_hash().as_bytes();
         let pipeline = default_pipeline();
@@ -154,9 +154,9 @@ proptest! {
         prop_assert_eq!(enq, EnqueueOutcome::Queued(job_key.clone()));
         consumer.queue_mut().claim(&job_key).unwrap();
 
-        prop_assert!(consumer.register_envelope(envelope));
+        prop_assert!(consumer.register_envelope(envelope), "assertion failed");
         let outcome = consumer.complete(&job_key, &artifact).unwrap();
-        prop_assert!(matches!(outcome, IndexOutcome::Indexed(_)));
+        prop_assert!(matches!(outcome, IndexOutcome::Indexed(_)), "assertion failed");
         prop_assert_eq!(consumer.queue().phase(&job_key), Some(JobPhase::Indexed));
         prop_assert_eq!(consumer.queue().vector_count(), 1);
 
@@ -166,7 +166,7 @@ proptest! {
 
         // Re-completing an already indexed job returns AlreadyIndexed without duplicating.
         let replay = consumer.complete(&job_key, &artifact).unwrap();
-        prop_assert!(matches!(replay, IndexOutcome::AlreadyIndexed(_)));
+        prop_assert!(matches!(replay, IndexOutcome::AlreadyIndexed(_)), "assertion failed");
         prop_assert_eq!(consumer.queue().vector_count(), 1);
     }
 
@@ -213,7 +213,7 @@ proptest! {
 
         // 1. Unregistered envelope fails closed with InvalidSignature.
         let unregistered = consumer.complete(&job_key, &artifact);
-        prop_assert!(matches!(unregistered, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(unregistered, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
         prop_assert_eq!(consumer.queue().vector_count(), 0);
 
         // 2. Register envelope signed for a different content_id -> InvalidSignature.
@@ -228,17 +228,17 @@ proptest! {
             &payload,
         );
         let wrong_subj_art = derived_artifact(&wrong_subj_env, content_id, source_version, pipeline.clone()).unwrap();
-        prop_assert!(consumer.register_envelope(wrong_subj_env));
+        prop_assert!(consumer.register_envelope(wrong_subj_env), "assertion failed");
         let bad_subj = consumer.complete(&job_key, &wrong_subj_art);
-        prop_assert!(matches!(bad_subj, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(bad_subj, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
         prop_assert_eq!(consumer.queue().vector_count(), 0);
 
         // 3. Register genuine envelope, then tamper with vector_digest -> InvalidSignature.
-        prop_assert!(consumer.register_envelope(envelope));
+        prop_assert!(consumer.register_envelope(envelope), "assertion failed");
         let mut tampered_digest = artifact.clone();
         tampered_digest.vector_digest[0] ^= 0x01;
         let bad_digest = consumer.complete(&job_key, &tampered_digest);
-        prop_assert!(matches!(bad_digest, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(bad_digest, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
 
         // 4. Tamper with source_version -> LineageMismatch.
         let mut tampered_ver = artifact;
@@ -318,7 +318,7 @@ proptest! {
             .any(|f| f.is_empty() || f.contains('|'));
         let ctx = pipeline_context(&pipeline, source_version);
         if invalid {
-            prop_assert!(ctx.is_none());
+            prop_assert!(ctx.is_none(), "assertion failed");
         } else {
             let expected = format!("v1|{provider}|{model}|{model_rev}|{prep_rev}|{source_version}");
             prop_assert_eq!(ctx, Some(expected));
@@ -348,7 +348,7 @@ proptest! {
 
         // 1. Zero credit causes Backpressure without buffering.
         prop_assert_eq!(stream.push_frame(&first_frame), Err(StreamError::Backpressure));
-        prop_assert!(stream.buffered_bytes().is_empty());
+        prop_assert!(stream.buffered_bytes().is_empty(), "assertion failed");
 
         // 2. Grant 2 credits, admit first_frame cleanly.
         stream.grant_credit(2);
@@ -358,14 +358,14 @@ proptest! {
 
         // 3. Pushing extra_frame breaches ceiling without mutating buffer or credit.
         let oversize = stream.push_frame(&extra_frame);
-        prop_assert!(matches!(oversize, Err(StreamError::Media(MediaError::Oversize { .. }))));
+        prop_assert!(matches!(oversize, Err(StreamError::Media(MediaError::Oversize { .. }))), "assertion failed");
         prop_assert_eq!(stream.buffered_bytes().len(), first_len);
         prop_assert_eq!(stream.credit(), 1);
 
         // 4. Discarding terminates stream, clears buffer, and rejects subsequent pushes.
         stream.finish_discarded("aborted").unwrap();
-        prop_assert!(stream.is_terminated());
-        prop_assert!(stream.buffered_bytes().is_empty());
+        prop_assert!(stream.is_terminated(), "assertion failed");
+        prop_assert!(stream.buffered_bytes().is_empty(), "assertion failed");
         prop_assert_eq!(stream.push_frame(&[1u8]), Err(StreamError::AlreadyEnded));
     }
 
@@ -409,6 +409,6 @@ proptest! {
         prop_assert_eq!(gc_eligible(zero_ref_since_ms, now_ms), delta_ms >= GC_GRACE_MS);
 
         // Earlier clock never panics and is never GC-eligible.
-        prop_assert!(!gc_eligible(zero_ref_since_ms, zero_ref_since_ms.saturating_sub(1)));
+        prop_assert!(!gc_eligible(zero_ref_since_ms, zero_ref_since_ms.saturating_sub(1)), "assertion failed");
     }
 }

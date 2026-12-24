@@ -8,8 +8,8 @@ use std::fs;
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::Value;
 use id_core::graph::blob_migration::MigrationPlanId;
-use id_core::hash_profile::{HashProfile, ProfileDispatch};
-use id_core::id_shape::ContentId;
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::blob_migration::{
     BlobMigrationStore, BlobMigrationStoreError, MAX_ABORT_REASON_BYTES,
 };
@@ -53,7 +53,8 @@ fn build_signed_sidecar_pair(
     view: &BTreeMap<String, Value>,
 ) -> Result<(SidecarEnvelopeV1, SidecarHeadV1), String> {
     let key = SigningKey::from_bytes(&seed);
-    let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, subject_bytes);
+    let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, subject_bytes)
+        .map_err(|e| format!("ContentId::of_bytes failed: {e:?}"))?;
     let payload = encode_view(view).map_err(|e| format!("encode_view failed: {e:?}"))?;
     let body = SidecarBodyV1::for_payload(
         subject_id,
@@ -107,8 +108,8 @@ proptest! {
         };
 
         let dispatch = ProfileDispatch::default();
-        prop_assert!(env0.verify(&dispatch).is_ok());
-        prop_assert!(head0.verify().is_ok());
+        prop_assert!(env0.verify(&dispatch).is_ok(), "assertion failed");
+        prop_assert!(head0.verify().is_ok(), "assertion failed");
 
         let Ok(env0_bytes) = env0.canonical_bytes() else {
             return Err(TestCaseError::fail("env0.canonical_bytes failed"));
@@ -154,7 +155,7 @@ proptest! {
             return Err(TestCaseError::fail("SidecarHeadV1::advance failed"));
         };
         prop_assert_eq!(head1.generation, 1);
-        prop_assert!(head1.verify().is_ok());
+        prop_assert!(head1.verify().is_ok(), "assertion failed");
 
         let Ok(head1_bytes) = head1.canonical_bytes() else {
             return Err(TestCaseError::fail("head1.canonical_bytes failed"));
@@ -192,7 +193,7 @@ proptest! {
         // Oversize label must fail canonical serialization.
         let mut bad_body = env.body.clone();
         bad_body.namespace_id = "n".repeat(MAX_LABEL_BYTES + extra_label);
-        prop_assert!(bad_body.canonical_bytes().is_err());
+        prop_assert!(bad_body.canonical_bytes().is_err(), "assertion failed");
 
         // Single-byte tamper on envelope bytes must fail decode or verify.
         let Ok(mut env_bytes) = env.canonical_bytes() else {
@@ -204,7 +205,7 @@ proptest! {
             let tampered_ok = SidecarEnvelopeV1::decode(&env_bytes)
                 .and_then(|dec| dec.verify(&ProfileDispatch::default()))
                 .is_ok();
-            prop_assert!(!tampered_ok);
+            prop_assert!(!tampered_ok, "assertion failed");
         }
 
         // Single-byte tamper on head bytes must fail decode or verify.
@@ -217,7 +218,7 @@ proptest! {
             let tampered_ok = SidecarHeadV1::decode(&head_bytes)
                 .and_then(|dec| dec.verify())
                 .is_ok();
-            prop_assert!(!tampered_ok);
+            prop_assert!(!tampered_ok, "assertion failed");
         }
     }
 }
@@ -256,7 +257,7 @@ proptest! {
             let Ok(migs) = mig_store.list_migrations() else {
                 return Err(TestCaseError::fail("list_migrations failed"));
             };
-            prop_assert!(migs.is_empty());
+            prop_assert!(migs.is_empty(), "assertion failed");
         }
 
         // 2. Persist signed sidecar snapshot envelope + head in data_root.
@@ -295,7 +296,7 @@ proptest! {
             return Err(TestCaseError::fail("create_node_backup failed"));
         };
         prop_assert_eq!(summary.node_id, node_id);
-        prop_assert!(summary.entry_count >= 3);
+        prop_assert!(summary.entry_count >= 3, "assertion failed");
 
         let Ok(verif) = verify_node_backup(&archive_path) else {
             return Err(TestCaseError::fail("verify_node_backup failed"));
@@ -318,7 +319,7 @@ proptest! {
         let Ok(restored_pins) = restored_mig.active_migration_pins() else {
             return Err(TestCaseError::fail("restored active_migration_pins failed"));
         };
-        prop_assert!(restored_pins.is_empty());
+        prop_assert!(restored_pins.is_empty(), "assertion failed");
 
         let Ok(restored_env_raw) = fs::read(restore_root.join(&snap_filename)) else {
             return Err(TestCaseError::fail("missing restored sidecar envelope file"));
@@ -332,8 +333,8 @@ proptest! {
         let Ok(restored_head) = SidecarHeadV1::decode(&restored_head_raw) else {
             return Err(TestCaseError::fail("restored SidecarHeadV1 decode failed"));
         };
-        prop_assert!(restored_env.verify(&ProfileDispatch::default()).is_ok());
-        prop_assert!(restored_head.verify().is_ok());
+        prop_assert!(restored_env.verify(&ProfileDispatch::default()).is_ok(), "assertion failed");
+        prop_assert!(restored_head.verify().is_ok(), "assertion failed");
         prop_assert_eq!(restored_env, env);
         prop_assert_eq!(restored_head, head);
     }
@@ -371,14 +372,14 @@ proptest! {
             if fs::write(&archive_path, &raw).is_err() {
                 return Err(TestCaseError::fail("failed writing tampered archive"));
             }
-            prop_assert!(verify_node_backup(&archive_path).is_err());
+            prop_assert!(verify_node_backup(&archive_path).is_err(), "assertion failed");
 
             let target_root = tmp.path().join("should-not-exist");
             prop_assert!(
                 restore_node_backup(&archive_path, &target_root, &NodeRestoreOptions::default())
                     .is_err()
-            );
-            prop_assert!(!target_root.exists());
+            , "assertion failed");
+            prop_assert!(!target_root.exists(), "assertion failed");
         }
     }
 
@@ -408,28 +409,28 @@ proptest! {
             prop_assert!(matches!(
                 empty_err,
                 Err(BlobMigrationStoreError::InvalidAbortReason)
-            ));
+            ), "assertion failed");
 
             let ctrl_reason = format!("bad{}reason", char::from(ctrl_byte));
             let ctrl_err = mig_store.abort_migration(&plan_id, &ctrl_reason, 100);
             prop_assert!(matches!(
                 ctrl_err,
                 Err(BlobMigrationStoreError::InvalidAbortReason)
-            ));
+            ), "assertion failed");
 
             let long_reason = "r".repeat(MAX_ABORT_REASON_BYTES + extra_len);
             let long_err = mig_store.abort_migration(&plan_id, &long_reason, 100);
             prop_assert!(matches!(
                 long_err,
                 Err(BlobMigrationStoreError::InvalidAbortReason)
-            ));
+            ), "assertion failed");
 
             // Valid reason on an unknown plan_id must return MigrationNotFound.
             let valid_err = mig_store.abort_migration(&plan_id, "operator-cancelled", 100);
             prop_assert!(matches!(
                 valid_err,
                 Err(BlobMigrationStoreError::MigrationNotFound(id)) if id == plan_id
-            ));
+            ), "assertion failed");
         }
 
         // Compact the redb store and verify reclaimed-bytes accounting invariants.

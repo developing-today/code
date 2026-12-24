@@ -3,10 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use p2panda_core::{Hash, PrivateKey};
+use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 
-use id_store::chain::{ChainError, ChainExt, DOMAIN_TAG, Event, MAX_AFTER, MAX_KIND_BYTES};
+use id_store::chain::{ChainError, ChainExt, DOMAIN_TAG, MAX_AFTER, MAX_KIND_BYTES, decode, sign};
 use id_store::event_types::{Block, BlockKind, Chain, be_u64, hash_of, seq_num};
 use id_store::range::{Id, KEY_LEN, Key};
 
@@ -14,7 +14,7 @@ fn make_hash(tag: u8, n: u64) -> Hash {
     let mut buf = [0u8; 32];
     buf[0] = tag;
     buf[1..9].copy_from_slice(&n.to_le_bytes());
-    Hash::new(buf)
+    Hash::from_bytes(buf)
 }
 
 proptest! {
@@ -52,24 +52,24 @@ proptest! {
         prop_assert_eq!(Chain::decode(&encoded).unwrap(), chain);
 
         // Wrong length and invalid frozen flag must be rejected.
-        prop_assert!(Chain::decode(&encoded[..encoded.len() - 1]).is_err());
+        prop_assert!(Chain::decode(&encoded[..encoded.len() - 1]).is_err(), "assertion failed");
         let mut bad_flag = encoded;
         bad_flag[40] = 2;
-        prop_assert!(Chain::decode(&bad_flag).is_err());
+        prop_assert!(Chain::decode(&bad_flag).is_err(), "assertion failed");
 
         // Helper functions round-trip cleanly.
         let be = next_seq_raw.to_be_bytes();
         prop_assert_eq!(be_u64(&be).unwrap(), next_seq_raw);
-        prop_assert!(be_u64(&be[..7]).is_err());
+        prop_assert!(be_u64(&be[..7]).is_err(), "assertion failed");
         let raw_hash = [head_tag; 32];
-        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::new(raw_hash));
-        prop_assert!(hash_of(&raw_hash[..31]).is_err());
+        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::from_bytes(raw_hash));
+        prop_assert!(hash_of(&raw_hash[..31]).is_err(), "assertion failed");
 
         // Block encode/decode round-trip and exclusive expiry semantics.
         let kind = match kind_idx {
-            0 => BlockKind::Endpoint,
+            0 => BlockKind::PeerKey,
             1 => BlockKind::Ip,
-            _ => BlockKind::Topic,
+            _ => BlockKind::TopicTag,
         };
         let expiry = added_at + ttl;
         let block = Block {
@@ -84,18 +84,18 @@ proptest! {
         prop_assert_eq!(Block::decode(&b_key, &b_val).unwrap(), block);
 
         // Active strictly before expiry, inactive at or after expiry.
-        prop_assert!(block.is_active(expiry - 1));
-        prop_assert!(!block.is_active(expiry));
-        prop_assert!(!block.is_active(expiry + 1));
+        prop_assert!(block.is_active(expiry - 1), "assertion failed");
+        prop_assert!(!block.is_active(expiry), "assertion failed");
+        prop_assert!(!block.is_active(expiry + 1), "assertion failed");
 
         // Permanent block (expires_at_ms = None) is always active.
         let perm = Block {
             expires_at_ms: None,
             ..block
         };
-        prop_assert!(perm.is_active(u64::MAX));
-        prop_assert!(Block::decode(&[], &b_val).is_err());
-        prop_assert!(Block::decode(&b_key, &b_val[..4]).is_err());
+        prop_assert!(perm.is_active(u64::MAX), "assertion failed");
+        prop_assert!(Block::decode(&[], &b_val).is_err(), "assertion failed");
+        prop_assert!(Block::decode(&b_key, &b_val[..4]).is_err(), "assertion failed");
     }
 
     #[test]
@@ -106,11 +106,10 @@ proptest! {
     ) {
         prop_assert_eq!(DOMAIN_TAG, "id.events.v1");
 
-        let priv_key = PrivateKey::from_bytes(&key_seed);
+        let priv_key = SigningKey::from_bytes(&key_seed);
         let after: Vec<Hash> = (0..after_count).map(|i| make_hash(7, i as u64)).collect();
 
         let ext = ChainExt {
-            domain: DOMAIN_TAG.to_owned(),
             kind: kind.clone(),
             after,
             group: None,
@@ -125,42 +124,42 @@ proptest! {
             anchor: None,
             thread: None,
         };
-        prop_assert!(ext.validate().is_ok());
+        prop_assert!(ext.validate().is_ok(), "assertion failed");
 
         // Sign seq 0 (no backlink) -> decode round-trip preserves event ID and header.
-        let ev0 = Event::sign(&priv_key, 0, None, None, ext.clone()).unwrap();
-        let decoded0 = Event::decode(&ev0.bytes).unwrap();
+        let ev0 = sign(&priv_key, 0, None, None, ext.clone()).unwrap();
+        let decoded0 = decode(&ev0.bytes).unwrap();
         prop_assert_eq!(decoded0.id, ev0.id);
         prop_assert_eq!(decoded0.bytes, ev0.bytes);
 
         // Seq 0 with unexpected backlink or seq 1 without backlink must fail.
         prop_assert!(matches!(
-            Event::sign(&priv_key, 0, Some(ev0.id), None, ext.clone()),
+            sign(&priv_key, 0, Some(ev0.id), None, ext.clone()),
             Err(ChainError::UnexpectedBacklink)
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
-            Event::sign(&priv_key, 1, None, None, ext.clone()),
+            sign(&priv_key, 1, None, None, ext.clone()),
             Err(ChainError::MissingBacklink(1))
-        ));
+        ), "assertion failed");
 
         // Seq 1 with backlink to ev0 round-trips cleanly.
-        let ev1 = Event::sign(&priv_key, 1, Some(ev0.id), None, ext.clone()).unwrap();
-        let decoded1 = Event::decode(&ev1.bytes).unwrap();
+        let ev1 = sign(&priv_key, 1, Some(ev0.id), None, ext.clone()).unwrap();
+        let decoded1 = decode(&ev1.bytes).unwrap();
         prop_assert_eq!(decoded1.id, ev1.id);
 
         // Tampering with encoded event bytes causes decode failure.
         let mut tampered = ev1.bytes.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
-        prop_assert!(Event::decode(&tampered).is_err());
+        prop_assert!(decode(&tampered).is_err(), "assertion failed");
 
         // Oversized kind or too many `after` hashes fail ChainExt::validate.
         let mut bad_kind = ext.clone();
         bad_kind.kind = "k".repeat(MAX_KIND_BYTES + 1);
-        prop_assert!(bad_kind.validate().is_err());
+        prop_assert!(bad_kind.validate().is_err(), "assertion failed");
 
         let mut too_many_after = ext;
         too_many_after.after = (0..=MAX_AFTER).map(|i| make_hash(9, i as u64)).collect();
-        prop_assert!(too_many_after.validate().is_err());
+        prop_assert!(too_many_after.validate().is_err(), "assertion failed");
     }
 }

@@ -34,17 +34,17 @@ fn append_chunk(
 ) {
     let seq = lifecycle.chain().len() as u64;
     let prev = lifecycle.chain().last().copied();
-    let payload_id = PayloadId::of_bytes(HashProfile::RawBlake3_256, payload).unwrap();
-    let record = ChunkRecord::sign(
-        lifecycle.stream_id(),
+    let payload_id = PayloadId::of(HashProfile::RawBlake3_256, payload).unwrap();
+    let record = ChunkRecord::unsigned(
+        lifecycle.descriptor().stream_id,
+        scope.to_vec(),
         seq,
         prev,
-        payload_id.content_id().clone(),
+        &payload_id,
         "application/octet-stream",
-        scope.to_vec(),
-        ts,
-        key,
     )
+    .unwrap()
+    .sign(key)
     .unwrap();
     let _ = lifecycle.append_chunk(&record).unwrap();
     records.push(record);
@@ -75,13 +75,13 @@ proptest! {
 
         // Non-loopback HTTP, query strings, and fragments are rejected.
         let insecure_http = format!("http://{host}/{path}");
-        prop_assert!(LoginHttpClient::new(&insecure_http).is_err());
+        prop_assert!(LoginHttpClient::new(&insecure_http).is_err(), "assertion failed");
 
         let with_query = format!("https://{host}/{path}?k=v");
-        prop_assert!(LoginHttpClient::new(&with_query).is_err());
+        prop_assert!(LoginHttpClient::new(&with_query).is_err(), "assertion failed");
 
         let with_frag = format!("https://{host}/{path}#frag");
-        prop_assert!(LoginHttpClient::new(&with_frag).is_err());
+        prop_assert!(LoginHttpClient::new(&with_frag).is_err(), "assertion failed");
     }
 
     #[test]
@@ -112,7 +112,7 @@ proptest! {
         prop_assert_eq!(parsed.jwks_uri, format!("https://{host}/jwks"));
 
         // Issuer mismatch must be rejected.
-        prop_assert!(ProviderEndpoints::parse(&valid_doc, "https://other.example.org").is_err());
+        prop_assert!(ProviderEndpoints::parse(&valid_doc, "https://other.example.org").is_err(), "assertion failed");
 
         // Non-loopback insecure token_endpoint or jwks_uri must be rejected.
         let bad_token = json!({
@@ -122,7 +122,7 @@ proptest! {
             "jwks_uri": format!("https://{host}/jwks"),
         })
         .to_string();
-        prop_assert!(ProviderEndpoints::parse(&bad_token, &format!("https://{host}/realms/{realm}")).is_err());
+        prop_assert!(ProviderEndpoints::parse(&bad_token, &format!("https://{host}/realms/{realm}")).is_err(), "assertion failed");
 
         let bad_jwks = json!({
             "issuer": format!("https://{host}/realms/{realm}"),
@@ -131,11 +131,11 @@ proptest! {
             "jwks_uri": format!("http://{host}/jwks"),
         })
         .to_string();
-        prop_assert!(ProviderEndpoints::parse(&bad_jwks, &format!("https://{host}/realms/{realm}")).is_err());
+        prop_assert!(ProviderEndpoints::parse(&bad_jwks, &format!("https://{host}/realms/{realm}")).is_err(), "assertion failed");
 
         // Non-JSON or missing fields must be rejected.
-        prop_assert!(ProviderEndpoints::parse("not-json", &format!("https://{host}/realms/{realm}")).is_err());
-        prop_assert!(ProviderEndpoints::parse("{}", &format!("https://{host}/realms/{realm}")).is_err());
+        prop_assert!(ProviderEndpoints::parse("not-json", &format!("https://{host}/realms/{realm}")).is_err(), "assertion failed");
+        prop_assert!(ProviderEndpoints::parse("{}", &format!("https://{host}/realms/{realm}")).is_err(), "assertion failed");
     }
 
     #[test]
@@ -153,9 +153,9 @@ proptest! {
         prop_assert_eq!(StreamCursor::decode(&gen_bytes).unwrap(), genesis);
 
         // Non-zero sequence requires a record ID; zero sequence forbids one.
-        let rec_id = ChunkRecordId::from_bytes(id_bytes);
-        prop_assert!(StreamCursor::new(0, Some(rec_id)).is_err());
-        prop_assert!(StreamCursor::new(seq, None).is_err());
+        let rec_id = ChunkRecordId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, id_bytes));
+        prop_assert!(StreamCursor::new(0, Some(rec_id)).is_err(), "assertion failed");
+        prop_assert!(StreamCursor::new(seq, None).is_err(), "assertion failed");
 
         let cursor = StreamCursor::new(seq, Some(rec_id)).unwrap();
         let encoded = cursor.canonical_bytes().unwrap();
@@ -164,7 +164,7 @@ proptest! {
 
         // Empty tenant scope is rejected; non-empty scope is preserved.
         let ns = NamespaceId::new(ns_bytes);
-        prop_assert!(SubscriberContext::new(Vec::new(), ns).is_err());
+        prop_assert!(SubscriberContext::new(Vec::new(), ns).is_err(), "assertion failed");
         let ctx = SubscriberContext::new(scope.clone(), ns).unwrap();
         prop_assert_eq!(ctx.tenant_scope(), scope.as_slice());
         prop_assert_eq!(ctx.namespace_id(), ns);
@@ -187,7 +187,7 @@ proptest! {
             1_700_000_000,
         )
         .unwrap();
-        let mut lifecycle = StreamLifecycle::new(desc);
+        let mut lifecycle = StreamLifecycle::new(desc, scope.clone(), None).unwrap();
         let mut records = Vec::new();
         for i in 0..chunk_count {
             append_chunk(
@@ -257,17 +257,16 @@ proptest! {
 
         // Finalize stream and verify completed-target resolution requires current authorization.
         let final_id = ContentId::of_bytes(HashProfile::RawBlake3_256, b"final-manifest").unwrap();
-        let term = TerminalRecord::sign(
-            lifecycle.stream_id(),
-            lifecycle.chain().last().copied(),
-            TerminalKind::Completed {
-                final_ref: final_id.clone(),
-            },
-            1_700_000_999,
-            &key,
+        let term = TerminalRecord::unsigned(
+            TerminalKind::Completed,
+            lifecycle.descriptor().stream_id,
+            Some(final_id),
         )
+        .unwrap()
+        .sign(&key)
         .unwrap();
-        lifecycle.terminate(&term).unwrap();
+        lifecycle.begin_finalize().unwrap();
+        lifecycle.complete(term).unwrap();
 
         let done_sub = StreamSubscription::subscribe(&lifecycle, &records, 0, ctx, true).unwrap();
         prop_assert_eq!(
@@ -277,6 +276,6 @@ proptest! {
         prop_assert!(matches!(
             done_sub.resolve_target(false),
             Err(SubscribeError::Unauthorized)
-        ));
+        ), "assertion failed");
     }
 }

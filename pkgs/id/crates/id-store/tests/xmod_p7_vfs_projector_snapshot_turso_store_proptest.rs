@@ -27,8 +27,8 @@ proptest! {
         is_assert in any::<bool>(),
     ) {
         prop_assert_eq!(REFERENCE_FORMAT, "atlas.vfs-reference/v1");
-        prop_assert!(MAX_CHUNK > 0);
-        prop_assert!(MAX_RETRIES > 0);
+        prop_assert!(MAX_CHUNK > 0, "assertion failed");
+        prop_assert!(MAX_RETRIES > 0, "assertion failed");
 
         let kind = if is_assert { SignalKind::Assert } else { SignalKind::Release };
         let expected_token = if is_assert { "assert" } else { "release" };
@@ -36,6 +36,7 @@ proptest! {
 
         let epoch = EpochKey {
             generation: gen_num,
+            rank: 0,
             sequence: seq_num,
         };
         let sig = ReferenceSignal {
@@ -73,11 +74,11 @@ proptest! {
         let d1 = snapshot_digest(&payload);
         let d2 = snapshot_digest(&payload);
         prop_assert_eq!(&d1, &d2);
-        prop_assert!(!d1.is_empty());
+        prop_assert!(!d1.is_empty(), "assertion failed");
 
         // Arbitrary non-Parquet byte slices must fail closed without panicking.
         if payload.len() < 4 || &payload[..4] != b"PAR1" {
-            prop_assert!(read_snapshot(&payload).is_err());
+            prop_assert!(read_snapshot(&payload).is_err(), "assertion failed");
         }
     }
 }

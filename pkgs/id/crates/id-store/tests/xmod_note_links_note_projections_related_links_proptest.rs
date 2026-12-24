@@ -35,13 +35,13 @@ proptest! {
             surface,
             pin: None,
         };
-        prop_assert!(is_note_link_kind(LINK_KIND));
-        prop_assert!(!is_note_link_kind(&bad_kind));
-        prop_assert!(check_note_link_op(LINK_KIND, &op).is_ok());
+        prop_assert!(is_note_link_kind(LINK_KIND), "assertion failed");
+        prop_assert!(!is_note_link_kind(&bad_kind), "assertion failed");
+        prop_assert!(check_note_link_op(LINK_KIND, &op).is_ok(), "assertion failed");
         prop_assert!(matches!(
             check_note_link_op(&bad_kind, &op),
             Err(NoteLinkError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let too_long = NoteLinkOp::Assert {
             source: Hash::digest(b"src-note"),
@@ -53,12 +53,12 @@ proptest! {
         prop_assert!(matches!(
             check_note_link_op(LINK_KIND, &too_long),
             Err(NoteLinkError::Field(_))
-        ));
+        ), "assertion failed");
 
         let proj = LinkProjection::default();
-        prop_assert!(proj.edges().is_empty());
-        prop_assert!(proj.links_from(Hash::digest(b"src-note")).is_empty());
-        prop_assert!(proj.backlinks_to(Hash::digest(b"dst-note")).is_empty());
+        prop_assert!(proj.edges().is_empty(), "assertion failed");
+        prop_assert!(proj.links_from(Hash::digest(b"src-note")).is_empty(), "assertion failed");
+        prop_assert!(proj.backlinks_to(Hash::digest(b"dst-note")).is_empty(), "assertion failed");
     }
 
     #[test]
@@ -70,7 +70,7 @@ proptest! {
         allow_all in any::<bool>(),
     ) {
         let date = CalendarDate { year, month, day };
-        prop_assert!(date.check().is_ok());
+        prop_assert!(date.check().is_ok(), "assertion failed");
 
         let notes: Vec<ProjectedNote> = scores
             .iter()
@@ -89,7 +89,7 @@ proptest! {
                 dates: vec![date],
                 properties: vec![NoteProperty {
                     name: "score".to_owned(),
-                    value: PropertyValue::Number(score),
+                    value: PropertyValue::Integer(score),
                 }],
             })
             .collect();
@@ -104,7 +104,7 @@ proptest! {
         if allow_all {
             prop_assert_eq!(journal.len(), notes.len());
         } else {
-            prop_assert!(journal.is_empty());
+            prop_assert!(journal.is_empty(), "assertion failed");
         }
 
         let def = DatabaseDefinition {
@@ -113,12 +113,12 @@ proptest! {
             columns: vec!["score".to_owned()],
             sort: Some(("score".to_owned(), SortDirection::Ascending)),
         };
-        let rows = database_view(&notes, &def, &|_| allow_all);
+        let rows = database_view(&def, &notes, &|_| allow_all);
         if allow_all {
             prop_assert_eq!(rows.len(), notes.len());
             let mut extracted = Vec::with_capacity(rows.len());
             for row in &rows {
-                if let Some(PropertyValue::Number(v)) = row.cells[0] {
+                if let Some(PropertyValue::Integer(v)) = row.cells[0] {
                     extracted.push(*v);
                 }
             }
@@ -126,7 +126,7 @@ proptest! {
             expected.sort();
             prop_assert_eq!(extracted, expected);
         } else {
-            prop_assert!(rows.is_empty());
+            prop_assert!(rows.is_empty(), "assertion failed");
         }
     }
 
@@ -135,7 +135,7 @@ proptest! {
         seeds in prop::collection::vec(1u8..=200, 1..=6),
         rel in "[a-z][a-z0-9-]{1,10}",
     ) {
-        prop_assert!(is_valid_relation(&rel));
+        prop_assert!(is_valid_relation(&rel), "assertion failed");
         let mut links: Vec<RelatedLink> = seeds
             .iter()
             .map(|&s| {

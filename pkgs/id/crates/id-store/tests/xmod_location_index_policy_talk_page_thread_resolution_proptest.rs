@@ -120,7 +120,7 @@ proptest! {
         prop_assert!(matches!(
             AccessClass::from_token("unknown-class"),
             Err(LocationIndexError::Field { field: "access_class", .. })
-        ));
+        ), "assertion failed");
 
         for state in [
             LocationState::Fresh,
@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             LocationState::from_token("unknown-state"),
             Err(LocationIndexError::Field { field: "state", .. })
-        ));
+        ), "assertion failed");
 
         for kind in [TombstoneKind::Stale, TombstoneKind::Delete] {
             let parsed = TombstoneKind::from_token(kind.token())
@@ -145,16 +145,16 @@ proptest! {
         prop_assert!(matches!(
             TombstoneKind::from_token("unknown-kind"),
             Err(LocationIndexError::Field { field: "kind", .. })
-        ));
+        ), "assertion failed");
 
         prop_assert!(matches!(
             LocationIndex::new("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             LocationIndex::new(&ns, ""),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
+        ), "assertion failed");
 
         let signing_key = SigningKey::from_bytes(&[signer_seed; 32]);
         let content_id = ContentId::new(HashProfile::RawBlake3_256, digest);
@@ -226,7 +226,7 @@ proptest! {
         prop_assert!(matches!(
             LocationIndex::from_entries(&ns, &tenant, bad_cursor, None, Vec::new()),
             Err(LocationIndexError::Field { field: "head_snapshot_id", .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -242,7 +242,7 @@ proptest! {
         prop_assert!(matches!(
             ScopeAuthorization::for_scope("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
 
         let class = access_class_from_idx(class_idx);
         let state = location_state_from_idx(state_idx);
@@ -260,7 +260,7 @@ proptest! {
 
         let anon = ScopeAuthorization::anonymous();
         let anon_view = anon.view(&index);
-        prop_assert!(anon_view.is_visibly_empty());
+        prop_assert!(anon_view.is_visibly_empty(), "assertion failed");
         prop_assert_eq!(anon_view.acknowledge(&content_id, &locator), AckResult::NotPresent);
         prop_assert_eq!(
             anon_view.acknowledge_external(&content_id, &locator),
@@ -296,7 +296,7 @@ proptest! {
 
         let other_scope = ScopeAuthorization::for_scope(format!("{ns}-other"), &tenant)
             .map_err(|err| TestCaseError::fail(format!("other_scope failed: {err}")))?;
-        prop_assert!(other_scope.view(&index).is_visibly_empty());
+        prop_assert!(other_scope.view(&index).is_visibly_empty(), "assertion failed");
     }
 
     #[test]
@@ -393,7 +393,7 @@ proptest! {
             &other_key,
         )
         .map_err(|err| TestCaseError::fail(format!("cross-author sign failed: {err}")))?;
-        prop_assert!(cross_author_post.check_supersedes(&post1).is_err());
+        prop_assert!(cross_author_post.check_supersedes(&post1).is_err(), "assertion failed");
     }
 
     #[test]
@@ -448,7 +448,7 @@ proptest! {
             .checkpoint()
             .map_err(|err| TestCaseError::fail(format!("checkpoint failed: {err}")))?;
         prop_assert_eq!(head, Some(expected_head));
-        verify_chain_to_head(&object_id, None, &entries, expected_head)
+        verify_chain_to_head(&object_id, None, &entries, Some(expected_head))
             .map_err(|err| TestCaseError::fail(format!("verify_chain_to_head failed: {err}")))?;
 
         let mut foreign_obj = object_id;
@@ -456,21 +456,22 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&foreign_obj, None, &entries),
             Err(ChainError::ForeignEntry { seq: 0 })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             verify_chain(e1.signed().object_id(), None, &entries[1..]),
             Err(ChainError::Gap { expected: 0, found: 1 })
-        ));
+        ), "assertion failed");
 
         let tombstone = post
             .redacted(&e1)
             .map_err(|err| TestCaseError::fail(format!("post.redacted failed: {err}")))?;
-        prop_assert_eq!(tombstone.removed_hash, post.body_commitment());
+        prop_assert_eq!(tombstone.body_commitment(), post.body_commitment());
+        prop_assert!(tombstone.body().is_none(), "assertion failed");
         let received = post.receive(authored_at + 5);
         prop_assert!(matches!(
-            render_post(&received, Some(&e1)),
-            Ok(Rendered::Redacted(_))
-        ));
+            render_post(received.post(), &entries),
+            Ok(Rendered::Removed(_))
+        ), "assertion failed");
     }
 
     #[test]
@@ -483,11 +484,11 @@ proptest! {
         blob_bytes in prop::array::uniform32(any::<u8>()),
         author_bytes in prop::array::uniform32(any::<u8>()),
     ) {
-        prop_assert!(is_thread_event_kind(CHAT_RESOLUTION_KIND));
-        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_KIND));
-        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_REJECTION_KIND));
-        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_WITHDRAWAL_KIND));
-        prop_assert!(!is_thread_event_kind("chat.unknown.v1"));
+        prop_assert!(is_thread_event_kind(CHAT_RESOLUTION_KIND), "assertion failed");
+        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_KIND), "assertion failed");
+        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_REJECTION_KIND), "assertion failed");
+        prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_WITHDRAWAL_KIND), "assertion failed");
+        prop_assert!(!is_thread_event_kind("chat.unknown.v1"), "assertion failed");
 
         let thread = Hash::from_bytes(thread_bytes);
         let obj_hash = Hash::from_bytes(obj_bytes);
@@ -498,7 +499,7 @@ proptest! {
             res_bytes[0] = res_bytes[0].wrapping_add(1);
         }
         let res_id = Hash::from_bytes(res_bytes);
-        let author = AuthorKey::from_bytes(author_bytes);
+        let author = author_bytes;
         let object = ObjectRef::new(obj_hash, author);
 
         let blob_link = ChatLink {
@@ -527,10 +528,10 @@ proptest! {
         prop_assert!(matches!(
             check_thread_event(CHAT_RESOLUTION_KIND, &prop_event),
             Err(ThreadEventError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let bad_decision = ChatResolution::decision(thread, bad_link);
-        prop_assert!(matches!(bad_decision, Err(ThreadEventError::Field(_))));
+        prop_assert!(matches!(bad_decision, Err(ThreadEventError::Field(_))), "assertion failed");
 
         let resolution = ChatResolution::edit(thread, object.clone(), edit_hash);
         let res_event = ThreadEvent::Resolution(resolution);
@@ -581,10 +582,10 @@ proptest! {
             &auth,
         );
         prop_assert_eq!(&forward, &reversed_duped);
-        prop_assert!(forward.resolution_of(&thread).is_some());
+        prop_assert!(forward.resolution_of(&thread).is_some(), "assertion failed");
         let proposals = forward.proposals_for(&object);
         prop_assert_eq!(proposals.len(), 1);
-        prop_assert!(matches!(proposals[0].state, ProposalState::Accepted { .. }));
+        prop_assert!(matches!(proposals[0].state, ProposalState::Accepted { .. }), "assertion failed");
     }
 
     #[test]
@@ -635,7 +636,7 @@ proptest! {
             ExternalAck::VerifiedPresent
         );
 
-        let author = AuthorKey::from_bytes(signing_key.verifying_key().to_bytes());
+        let author = signing_key.verifying_key().to_bytes();
         let obj_ref = ObjectRef::new(Hash::from_bytes(obj_hash_bytes), author);
         let thread_hash = Hash::from_bytes(*blake3::hash(b"bridge-thread").as_bytes());
         let edit_hash = Hash::from_bytes(*blake3::hash(b"bridge-edit").as_bytes());

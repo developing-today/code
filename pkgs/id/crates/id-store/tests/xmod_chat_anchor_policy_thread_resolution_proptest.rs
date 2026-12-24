@@ -23,7 +23,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use p2panda_core::Hash;
 use proptest::prelude::*;
@@ -43,7 +43,7 @@ use id_store::thread_resolution::{
 };
 
 fn hash_from_seed(seed: u64) -> Hash {
-    Hash::new(seed.to_le_bytes())
+    Hash::digest(seed.to_le_bytes())
 }
 
 fn author_from_byte(b: u8) -> [u8; 32] {
@@ -62,7 +62,7 @@ fn blob_link(seed: u64, author_byte: u8) -> ChatLink {
 #[derive(Debug, Clone)]
 struct MapAuthority {
     resolvers: HashSet<(Hash, [u8; 32])>,
-    writers: HashSet<(ObjectRef, [u8; 32])>,
+    writers: BTreeSet<(ObjectRef, [u8; 32])>,
 }
 
 impl ThreadAuthority for MapAuthority {
@@ -171,12 +171,12 @@ proptest! {
         prop_assert_eq!(&from_join, &causal);
         prop_assert_eq!(from_join.len(), n_after);
         for rec in &from_join {
-            prop_assert!(causally_follows(rec, &join_id, &parents));
+            prop_assert!(causally_follows(rec, &join_id, &parents), "assertion failed");
             prop_assert_ne!(rec.id, join_id);
         }
 
         let none_visible = visible_history(canonical, &History::FromJoin, None, &parents);
-        prop_assert!(none_visible.is_empty());
+        prop_assert!(none_visible.is_empty(), "assertion failed");
     }
 
     /// `PartAnchor` v1 fragment encoding roundtrips losslessly, `project_anchors`
@@ -351,7 +351,7 @@ proptest! {
         if allow_resolver {
             resolvers.insert((thread, resolver));
         }
-        let mut writers = HashSet::new();
+        let mut writers = BTreeSet::new();
         if allow_writer {
             writers.insert((obj, writer));
         }
@@ -364,21 +364,21 @@ proptest! {
         prop_assert_eq!(&proj_a, &proj_b);
 
         if allow_resolver {
-            prop_assert!(proj_a.resolution_of(&thread).is_some());
-            prop_assert!(!proj_a.refused.contains(&res_id));
+            prop_assert!(proj_a.resolution_of(&thread).is_some(), "assertion failed");
+            prop_assert!(!proj_a.refused.contains(&res_id), "assertion failed");
         } else {
-            prop_assert!(proj_a.resolution_of(&thread).is_none());
-            prop_assert!(proj_a.refused.contains(&res_id));
+            prop_assert!(proj_a.resolution_of(&thread).is_none(), "assertion failed");
+            prop_assert!(proj_a.refused.contains(&res_id), "assertion failed");
         }
 
         let props = proj_a.proposals_for(&obj);
         prop_assert_eq!(props.len(), 1);
         if allow_writer {
             prop_assert_eq!(props[0].state, ProposalState::Rejected);
-            prop_assert!(!proj_a.refused.contains(&rej_id));
+            prop_assert!(!proj_a.refused.contains(&rej_id), "assertion failed");
         } else {
             prop_assert_eq!(props[0].state, ProposalState::Proposed);
-            prop_assert!(proj_a.refused.contains(&rej_id));
+            prop_assert!(proj_a.refused.contains(&rej_id), "assertion failed");
         }
     }
 
@@ -437,30 +437,30 @@ proptest! {
 
         let auth = MapAuthority {
             resolvers: HashSet::new(),
-            writers: HashSet::new(),
+            writers: BTreeSet::new(),
         };
         let full = project_threads(events, Vec::new(), &auth);
-        prop_assert!(full.refused.contains(&bad_res_id));
+        prop_assert!(full.refused.contains(&bad_res_id), "assertion failed");
 
         let view = full.visible_to(
             &|t| *t == t1 || (can_see_t2 && *t == t2),
             &|o| can_see_obj && *o == obj,
         );
-        prop_assert!(view.refused.is_empty());
+        prop_assert!(view.refused.is_empty(), "assertion failed");
 
         if !can_see_obj {
-            prop_assert!(view.proposals.is_empty());
+            prop_assert!(view.proposals.is_empty(), "assertion failed");
         } else if can_see_t2 {
             prop_assert_eq!(view.proposals.len(), 2);
             let p1 = view.proposals.iter().find(|p| p.id == p1_id).unwrap();
             prop_assert_eq!(p1.state, ProposalState::Superseded);
-            prop_assert_eq!(p1.superseded_by, vec![p2_id]);
+            prop_assert_eq!(&p1.superseded_by, &vec![p2_id]);
         } else {
             prop_assert_eq!(view.proposals.len(), 1);
             let p1 = &view.proposals[0];
             prop_assert_eq!(p1.id, p1_id);
             prop_assert_eq!(p1.state, ProposalState::Proposed);
-            prop_assert!(p1.superseded_by.is_empty());
+            prop_assert!(p1.superseded_by.is_empty(), "assertion failed");
         }
     }
 
@@ -517,7 +517,7 @@ proptest! {
             },
         };
         let anchor = ChatAnchor::bind(obj, AnchorRelation::AnchoredToPart, Some(part)).unwrap();
-        prop_assert!(check_chat_anchor(CHAT_ANCHOR_KIND, &anchor).is_ok());
+        prop_assert!(check_chat_anchor(CHAT_ANCHOR_KIND, &anchor).is_ok(), "assertion failed");
         let anchor_proj = project_anchors(vec![AnchorRecord {
             id: anchor_id,
             author,
@@ -531,7 +531,7 @@ proptest! {
         // 3. Proposal -> AcceptingEdit -> Edit resolution
         let mut resolvers = HashSet::new();
         resolvers.insert((thread_root, editor));
-        let mut writers = HashSet::new();
+        let mut writers = BTreeSet::new();
         writers.insert((obj, editor));
         let auth = MapAuthority { resolvers, writers };
 
@@ -566,7 +566,7 @@ proptest! {
 
         let t_proj = project_threads(t_events, edits, &auth);
         let settled = t_proj.resolution_of(&thread_root).expect("settled resolution");
-        prop_assert!(!settled.is_concurrent());
+        prop_assert!(!settled.is_concurrent(), "assertion failed");
         prop_assert_eq!(t_proj.resolutions_producing(&obj, &edit_id).len(), 1);
         let props = t_proj.proposals_for(&obj);
         prop_assert_eq!(props.len(), 1);
@@ -583,8 +583,8 @@ proptest! {
     ) {
         let target = ObjectRef::new(hash_from_seed(seed), author_from_byte(15));
         let anchor = ChatAnchor::bind(target, AnchorRelation::About, None).unwrap();
-        prop_assert!(check_chat_anchor(CHAT_ANCHOR_KIND, &anchor).is_ok());
-        prop_assert!(check_chat_anchor(&bad_kind, &anchor).is_err());
+        prop_assert!(check_chat_anchor(CHAT_ANCHOR_KIND, &anchor).is_ok(), "assertion failed");
+        prop_assert!(check_chat_anchor(&bad_kind, &anchor).is_err(), "assertion failed");
         let anchor_json = serde_json::to_string(&anchor).unwrap();
         let anchor_rt: ChatAnchor = serde_json::from_str(&anchor_json).unwrap();
         prop_assert_eq!(anchor_rt, anchor);
@@ -592,8 +592,8 @@ proptest! {
         let withdrawal = ThreadEvent::Withdrawal(ChatProposalWithdrawal {
             proposal: hash_from_seed(seed + 1),
         });
-        prop_assert!(check_thread_event(withdrawal.kind(), &withdrawal).is_ok());
-        prop_assert!(check_thread_event(&bad_kind, &withdrawal).is_err());
+        prop_assert!(check_thread_event(withdrawal.kind(), &withdrawal).is_ok(), "assertion failed");
+        prop_assert!(check_thread_event(&bad_kind, &withdrawal).is_err(), "assertion failed");
         let ev_json = serde_json::to_string(&withdrawal).unwrap();
         let ev_rt: ThreadEvent = serde_json::from_str(&ev_json).unwrap();
         prop_assert_eq!(ev_rt, withdrawal);

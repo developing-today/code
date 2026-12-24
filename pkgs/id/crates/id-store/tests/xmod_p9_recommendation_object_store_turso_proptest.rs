@@ -30,7 +30,7 @@ fn signing_key(seed: u8) -> SigningKey {
 fn arb_retention_class() -> impl Strategy<Value = RetentionClass> {
     prop_oneof![
         Just(RetentionClass::HotIntermediate),
-        Just(RetentionClass::DurableSnapshot),
+        Just(RetentionClass::Comparison),
     ]
 }
 
@@ -102,7 +102,7 @@ proptest! {
         let key = format!("rec/{key_suffix}");
 
         let g1 = backend.put(&key, None, v1.clone()).unwrap();
-        prop_assert!(g1 >= 1);
+        prop_assert!(g1 >= 1, "assertion failed");
         let fetched = backend.get(&key).unwrap().unwrap();
         prop_assert_eq!(fetched.generation, g1);
         prop_assert_eq!(fetched.bytes, v1);
@@ -111,32 +111,32 @@ proptest! {
         prop_assert!(matches!(
             backend.put(&key, None, v2.clone()),
             Err(StoreError::Conflict)
-        ));
+        ), "assertion failed");
 
         // Second distinct key exceeds quota of 1.
         let other_key = format!("other/{key_suffix}");
         prop_assert!(matches!(
             backend.put(&other_key, None, vec![1, 2, 3]),
             Err(StoreError::QuotaExceeded)
-        ));
+        ), "assertion failed");
 
         // Matching generation CAS update advances generation monotonically.
         let g2 = backend.put(&key, Some(g1), v2.clone()).unwrap();
-        prop_assert!(g2 > g1);
+        prop_assert!(g2 > g1, "assertion failed");
         prop_assert_eq!(backend.get(&key).unwrap().unwrap().bytes, v2);
 
         // Unavailable mode fails closed on read and write.
         backend.set_unavailable(true);
-        prop_assert!(matches!(backend.get(&key), Err(StoreError::Unavailable)));
+        prop_assert!(matches!(backend.get(&key), Err(StoreError::Unavailable)), "assertion failed");
         prop_assert!(matches!(
             backend.delete(&key, g2),
             Err(StoreError::Unavailable)
-        ));
+        ), "assertion failed");
         backend.set_unavailable(false);
 
         // Matching delete removes the key cleanly.
         backend.delete(&key, g2).unwrap();
-        prop_assert!(backend.get(&key).unwrap().is_none());
+        prop_assert!(backend.get(&key).unwrap().is_none(), "assertion failed");
     }
 
     /// Legal hold must protect an expired snapshot from `sweep`, while an
@@ -149,13 +149,13 @@ proptest! {
         apply_hold in any::<bool>(),
     ) {
         let policy = RetentionPolicy {
-            hot_ttl: ttl,
-            durable_ttl: ttl,
+            hot_intermediate_ttl: ttl,
+            comparison_ttl: ttl,
             history_ttl: ttl,
         };
-        let mut store = RecommendationStore::new(MemoryBackend::new(), policy);
-        let tenant = Principal::new("tenant-hold");
-        let other_tenant = Principal::new("tenant-other");
+        let mut store = RecommendationStore::open(MemoryBackend::new(), policy);
+        let tenant = Principal { tenant: "tenant-hold".to_owned(), id: "tenant-hold".to_owned(), admin: true };
+        let other_tenant = Principal { tenant: "tenant-other".to_owned(), id: "tenant-other".to_owned(), admin: true };
 
         let spec = ParentSpec {
             tenant: "tenant-hold".to_owned(),
@@ -176,12 +176,12 @@ proptest! {
         };
         let key = signing_key(19);
         let snap = RecommendationSnapshot::sign(spec, "signer-1", &key).unwrap();
-        let snap_id = snap.id().clone();
+        let snap_id = snap.id.clone();
 
         store
             .admit_parent(
                 &tenant,
-                &IdempotencyKey::new("idem-hold-1").unwrap(),
+                &IdempotencyKey("idem-hold-1".to_owned()),
                 &snap,
                 &key.verifying_key(),
             )
@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             store.get_parent(&other_tenant, &snap_id),
             Err(StoreError::Unauthorized)
-        ));
+        ), "assertion failed");
 
         if apply_hold {
             store.set_legal_hold(&tenant, &snap_id, true).unwrap();
@@ -202,9 +202,9 @@ proptest! {
 
         let after = store.get_parent(&tenant, &snap_id).unwrap();
         if apply_hold {
-            prop_assert!(after.is_some());
+            prop_assert!(after.is_some(), "assertion failed");
         } else {
-            prop_assert!(after.is_none());
+            prop_assert!(after.is_none(), "assertion failed");
         }
     }
 }

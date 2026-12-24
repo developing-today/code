@@ -126,42 +126,42 @@ proptest! {
 
         let empty_parsed = parse_app_graph_records(app, "  GRAPH_EXPORT empty  ")
             .map_err(|err| TestCaseError::fail(format!("empty export parse failed: {err}")))?;
-        prop_assert!(empty_parsed.is_empty());
+        prop_assert!(empty_parsed.is_empty(), "assertion failed");
 
         let wrong_prefix = format!("{}{subject_suffix}\t{predicate}\t{json_obj}", other_app.prefix());
         let mismatch = parse_app_graph_records(app, &wrong_prefix);
-        prop_assert!(matches!(mismatch, Err(AppGraphSyncError::NamespaceMismatch { .. })));
+        prop_assert!(matches!(mismatch, Err(AppGraphSyncError::NamespaceMismatch { .. })), "assertion failed");
 
         let bad_fields = format!("{subject}\t{predicate}");
         prop_assert!(matches!(
             parse_app_graph_records(app, &bad_fields),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ), "assertion failed");
 
         let empty_field = format!("{subject}\t\t{json_obj}");
         prop_assert!(matches!(
             parse_app_graph_records(app, &empty_field),
             Err(AppGraphSyncError::EmptyField { line: 1 })
-        ));
+        ), "assertion failed");
 
         let ctrl_line = format!("{subject}\t{predicate}\t\"bad\x07ctrl\"");
         prop_assert!(matches!(
             parse_app_graph_records(app, &ctrl_line),
             Err(AppGraphSyncError::ControlChar { line: 1 })
-        ));
+        ), "assertion failed");
 
         let bad_json = format!("{subject}\t{predicate}\t{{not-json");
         prop_assert!(matches!(
             parse_app_graph_records(app, &bad_json),
             Err(AppGraphSyncError::InvalidJson { line: 1, .. })
-        ));
+        ), "assertion failed");
 
         let oversized_val = "x".repeat(MAX_LINE_BYTES);
         let oversized_line = format!("{subject}\t{predicate}\t\"{oversized_val}\"");
         prop_assert!(matches!(
             parse_app_graph_records(app, &oversized_line),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -226,7 +226,7 @@ proptest! {
         prop_assert_eq!(&ab, &ba);
 
         let self_reconciled = reconcile_app_snapshots(app, &snap_a, &snap_a);
-        prop_assert!(self_reconciled.conflicts.is_empty());
+        prop_assert!(self_reconciled.conflicts.is_empty(), "assertion failed");
         prop_assert_eq!(self_reconciled.triples.len(), 2);
 
         let has_tag_a = ab
@@ -237,11 +237,11 @@ proptest! {
             .triples
             .iter()
             .any(|t| t.predicate == "tagged" && t.object_json == tag_json_b);
-        prop_assert!(has_tag_a && has_tag_b);
+        prop_assert!(has_tag_a && has_tag_b, "assertion failed");
 
         if json_a == json_b {
-            prop_assert!(ab.conflicts.is_empty());
-            prop_assert!(!ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE));
+            prop_assert!(ab.conflicts.is_empty(), "assertion failed");
+            prop_assert!(!ab.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE), "assertion failed");
         } else {
             prop_assert_eq!(ab.conflicts.len(), 1);
             let conflict_markers = ab
@@ -298,13 +298,13 @@ proptest! {
         prop_assert_eq!(decoded, cursor);
 
         let bad_genesis = StreamCursor::new(0, Some(rid));
-        prop_assert!(matches!(bad_genesis, Err(SubscribeError::Malformed(_))));
+        prop_assert!(matches!(bad_genesis, Err(SubscribeError::Malformed(_))), "assertion failed");
         if let Err(err) = bad_genesis {
             prop_assert_eq!(err.class(), "malformed");
         }
 
         let bad_nonzero = StreamCursor::new(sequence, None);
-        prop_assert!(matches!(bad_nonzero, Err(SubscribeError::Malformed(_))));
+        prop_assert!(matches!(bad_nonzero, Err(SubscribeError::Malformed(_))), "assertion failed");
         if let Err(err) = bad_nonzero {
             prop_assert_eq!(err.class(), "malformed");
         }
@@ -320,7 +320,7 @@ proptest! {
         resume_offset in 0usize..=6,
     ) {
         let empty_ctx = SubscriberContext::new(Vec::new(), NamespaceId::new(namespace));
-        prop_assert!(matches!(empty_ctx, Err(SubscribeError::Malformed(_))));
+        prop_assert!(matches!(empty_ctx, Err(SubscribeError::Malformed(_))), "assertion failed");
 
         let ctx = SubscriberContext::new(scope.clone(), NamespaceId::new(namespace))
             .map_err(|err| TestCaseError::fail(format!("context init failed: {err}")))?;
@@ -338,7 +338,7 @@ proptest! {
         prop_assert_eq!(sub.poll(0, true).err(), Some(SubscribeError::InvalidMaxItems));
         prop_assert_eq!(sub.poll(max_items, false).err(), Some(SubscribeError::Unauthorized));
         prop_assert_eq!(sub.resolve_target(false).err(), Some(SubscribeError::Unauthorized));
-        prop_assert!(matches!(sub.resolve_target(true), Ok(ResolutionView::Live { .. })));
+        prop_assert!(matches!(sub.resolve_target(true), Ok(ResolutionView::Live { .. })), "assertion failed");
 
         let mut delivered_seqs = Vec::new();
         let mut checkpoints = vec![StreamCursor::genesis()];
@@ -375,7 +375,7 @@ proptest! {
 
         let expected_seqs: Vec<u64> = (0..chunk_count as u64).collect();
         prop_assert_eq!(delivered_seqs, expected_seqs);
-        prop_assert!(saw_heartbeat);
+        prop_assert!(saw_heartbeat, "assertion failed");
 
         let resume_idx = resume_offset.min(chunk_count);
         let resume_cursor = checkpoints[resume_idx];
@@ -456,9 +456,9 @@ proptest! {
         prop_assert_eq!(&key_a[40..72], &id_a);
 
         if seq_a < seq_b {
-            prop_assert!(key_a < key_b);
+            prop_assert!(key_a < key_b, "assertion failed");
         } else if seq_a > seq_b {
-            prop_assert!(key_a > key_b);
+            prop_assert!(key_a > key_b, "assertion failed");
         } else {
             prop_assert_eq!(key_a.cmp(&key_b), id_a.cmp(&id_b));
         }
@@ -500,7 +500,7 @@ proptest! {
                 triples: remote_triples,
             },
         );
-        prop_assert!(!reconciled.triples.is_empty());
+        prop_assert!(!reconciled.triples.is_empty(), "assertion failed");
 
         let payloads: Vec<Vec<u8>> = reconciled
             .triples
@@ -546,7 +546,7 @@ proptest! {
 
         prop_assert_eq!(range_keys.len(), reconciled.triples.len());
         for pair in range_keys.windows(2) {
-            prop_assert!(pair[0] < pair[1]);
+            prop_assert!(pair[0] < pair[1], "assertion failed");
         }
 
         let encoded_final = final_cursor
@@ -562,8 +562,8 @@ proptest! {
         let head_page = at_head
             .poll(4, true)
             .map_err(|err| TestCaseError::fail(format!("head poll failed: {err}")))?;
-        prop_assert!(!head_page.truncated());
+        prop_assert!(!head_page.truncated(), "assertion failed");
         prop_assert_eq!(head_page.events().len(), 1);
-        prop_assert!(matches!(head_page.events()[0], Delivery::Heartbeat { .. }));
+        prop_assert!(matches!(head_page.events()[0], Delivery::Heartbeat { .. }), "assertion failed");
     }
 }

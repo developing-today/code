@@ -34,27 +34,27 @@ proptest! {
         prop_assert_eq!(PARENT_PAYLOAD_TYPE, "recommendation-parent-v1");
         prop_assert_eq!(PAGE_PAYLOAD_TYPE, "recommendation-page-v1");
         prop_assert_eq!(RECORD_SCHEMA, "id/recommendation-store-record/v1");
-        prop_assert!(MAX_CANDIDATES >= MAX_PAGE_SIZE as usize);
+        prop_assert!(MAX_CANDIDATES >= MAX_PAGE_SIZE as usize, "assertion failed");
         prop_assert_eq!(RetentionClass::HotIntermediate.as_str(), "hot-intermediate");
         prop_assert_eq!(RetentionClass::Comparison.as_str(), "comparison");
 
         let expected = ranked(&candidates, cutoff);
         // Verify cutoff filter and (score DESC, id ASC) ordering.
         for item in &expected {
-            prop_assert!(item.arrival_sequence <= cutoff);
+            prop_assert!(item.arrival_sequence <= cutoff, "assertion failed");
         }
         for pair in expected.windows(2) {
             prop_assert!(
                 pair[0].score_micros > pair[1].score_micros
                     || (pair[0].score_micros == pair[1].score_micros && pair[0].id <= pair[1].id)
-            );
+            , "assertion failed");
         }
 
         // Zero page size is always Malformed.
         prop_assert!(matches!(
             page_at(&candidates, cutoff, 0, 0),
             Err(RecommendationError::Malformed(_))
-        ));
+        ), "assertion failed");
 
         // Walk every page from position 0 and reconstruct `expected` identically.
         let mut reconstructed = Vec::new();
@@ -76,7 +76,7 @@ proptest! {
             prop_assert!(matches!(
                 page_at(&candidates, cutoff, page_size, 1),
                 Err(RecommendationError::InvalidPagePosition { .. })
-            ));
+            ), "assertion failed");
         }
     }
 
@@ -85,7 +85,7 @@ proptest! {
         entries in proptest::collection::vec(("[a-z0-9/_\\-]{1,16}", proptest::collection::vec(any::<u8>(), 0..=32)), 0..=12),
     ) {
         let mut backend = MemoryBackend::new();
-        prop_assert!(backend.is_empty());
+        prop_assert!(backend.is_empty(), "assertion failed");
 
         for (k, v) in &entries {
             backend.overwrite(k, v.clone());

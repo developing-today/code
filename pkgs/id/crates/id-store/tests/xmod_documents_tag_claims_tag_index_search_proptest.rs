@@ -95,19 +95,19 @@ proptest! {
         extra_byte in any::<u8>(),
     ) {
         let doc_res = DocumentRef::for_bytes(&media_type, &bytes);
-        prop_assert!(doc_res.is_ok());
+        prop_assert!(doc_res.is_ok(), "assertion failed");
         let Ok(doc) = doc_res else {
             return Ok(());
         };
 
-        prop_assert!(doc.check().is_ok());
-        prop_assert!(doc.verify_content(&bytes).is_ok());
+        prop_assert!(doc.check().is_ok(), "assertion failed");
+        prop_assert!(doc.verify_content(&bytes).is_ok(), "assertion failed");
         prop_assert_eq!(doc.size, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::new(&bytes));
 
         // JSON serde round-trip preserves every field identically.
         let encoded = serde_json::to_string(&doc);
-        prop_assert!(encoded.is_ok());
+        prop_assert!(encoded.is_ok(), "assertion failed");
         if let Ok(json) = encoded {
             let decoded: Result<DocumentRef, _> = serde_json::from_str(&json);
             prop_assert_eq!(decoded.ok(), Some(doc.clone()));
@@ -133,18 +133,18 @@ proptest! {
         }
 
         // Document and removal kinds are mutually exclusive and disjoint from tag kinds.
-        prop_assert!(is_document_kind(DOCUMENT_KIND));
-        prop_assert!(!is_removal_kind(DOCUMENT_KIND));
-        prop_assert!(!is_tag_kind(DOCUMENT_KIND));
+        prop_assert!(is_document_kind(DOCUMENT_KIND), "assertion failed");
+        prop_assert!(!is_removal_kind(DOCUMENT_KIND), "assertion failed");
+        prop_assert!(!is_tag_kind(DOCUMENT_KIND), "assertion failed");
 
-        prop_assert!(is_removal_kind(REMOVAL_KIND));
-        prop_assert!(!is_document_kind(REMOVAL_KIND));
-        prop_assert!(!is_tag_kind(REMOVAL_KIND));
+        prop_assert!(is_removal_kind(REMOVAL_KIND), "assertion failed");
+        prop_assert!(!is_document_kind(REMOVAL_KIND), "assertion failed");
+        prop_assert!(!is_tag_kind(REMOVAL_KIND), "assertion failed");
 
-        prop_assert!(is_tag_kind(SET_KIND));
-        prop_assert!(is_tag_kind(CLEAR_KIND));
-        prop_assert!(!is_document_kind(SET_KIND));
-        prop_assert!(!is_removal_kind(CLEAR_KIND));
+        prop_assert!(is_tag_kind(SET_KIND), "assertion failed");
+        prop_assert!(is_tag_kind(CLEAR_KIND), "assertion failed");
+        prop_assert!(!is_document_kind(SET_KIND), "assertion failed");
+        prop_assert!(!is_removal_kind(CLEAR_KIND), "assertion failed");
     }
 
     /// Boundary lengths, NFC normalization, duplicate clear claims, and kind mismatches are
@@ -163,18 +163,18 @@ proptest! {
         prop_assert!(matches!(
             DocumentRef::for_bytes("", b"body"),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
         let ok_media = "m".repeat(valid_media_len);
-        prop_assert!(DocumentRef::for_bytes(&ok_media, b"body").is_ok());
+        prop_assert!(DocumentRef::for_bytes(&ok_media, b"body").is_ok(), "assertion failed");
         let over_media = "m".repeat(MAX_MEDIA_TYPE_BYTES + 1);
         prop_assert!(matches!(
             DocumentRef::for_bytes(&over_media, b"body"),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             DocumentRef::for_bytes("text/e\u{0301}", b"body"),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
 
         // TagOp::Set boundaries: name 1..=MAX_NAME_BYTES, value 0..=MAX_VALUE_BYTES, NFC only.
         let ok_set = TagOp::Set {
@@ -182,41 +182,41 @@ proptest! {
             name: "n".repeat(valid_name_len),
             value: Some("v".repeat(valid_value_len)),
         };
-        prop_assert!(check_op(SET_KIND, &ok_set).is_ok());
+        prop_assert!(check_op(SET_KIND, &ok_set).is_ok(), "assertion failed");
 
         let empty_name = TagOp::Set {
             subject,
             name: String::new(),
             value: None,
         };
-        prop_assert!(matches!(check_op(SET_KIND, &empty_name), Err(TagError::Field(_))));
+        prop_assert!(matches!(check_op(SET_KIND, &empty_name), Err(TagError::Field(_))), "assertion failed");
 
         let over_name = TagOp::Set {
             subject,
             name: "n".repeat(MAX_NAME_BYTES + 1),
             value: None,
         };
-        prop_assert!(matches!(check_op(SET_KIND, &over_name), Err(TagError::Field(_))));
+        prop_assert!(matches!(check_op(SET_KIND, &over_name), Err(TagError::Field(_))), "assertion failed");
 
         let over_value = TagOp::Set {
             subject,
             name: "ok".to_owned(),
             value: Some("v".repeat(MAX_VALUE_BYTES + 1)),
         };
-        prop_assert!(matches!(check_op(SET_KIND, &over_value), Err(TagError::Field(_))));
+        prop_assert!(matches!(check_op(SET_KIND, &over_value), Err(TagError::Field(_))), "assertion failed");
 
         let nfd_value = TagOp::Set {
             subject,
             name: "ok".to_owned(),
             value: Some("cafe\u{0301}".to_owned()),
         };
-        prop_assert!(matches!(check_op(SET_KIND, &nfd_value), Err(TagError::Field(_))));
+        prop_assert!(matches!(check_op(SET_KIND, &nfd_value), Err(TagError::Field(_))), "assertion failed");
 
         // TagOp::Clear boundaries: 0 fails, duplicates fail, >MAX_CLEAR_CLAIMS fails.
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: Vec::new() }),
             Err(TagError::Field(_))
-        ));
+        ), "assertion failed");
         let distinct_claims: Vec<Hash> = (0..clear_count)
             .map(|i| {
                 let mut bytes = [0u8; 32];
@@ -227,12 +227,12 @@ proptest! {
                 Hash::from_bytes(bytes)
             })
             .collect();
-        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: distinct_claims.clone() }).is_ok());
+        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: distinct_claims.clone() }).is_ok(), "assertion failed");
 
         let dup_clear = TagOp::Clear {
             claims: vec![subject, subject],
         };
-        prop_assert!(matches!(check_op(CLEAR_KIND, &dup_clear), Err(TagError::Field(_))));
+        prop_assert!(matches!(check_op(CLEAR_KIND, &dup_clear), Err(TagError::Field(_))), "assertion failed");
 
         let over_clear: Vec<Hash> = (0..=MAX_CLEAR_CLAIMS)
             .map(|i| {
@@ -245,25 +245,25 @@ proptest! {
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: over_clear }),
             Err(TagError::Field(_))
-        ));
+        ), "assertion failed");
 
         // Kind mismatches between document/removal kinds and tag operations.
         prop_assert!(matches!(
             check_op(DOCUMENT_KIND, &ok_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(REMOVAL_KIND, &TagOp::Clear { claims: distinct_claims.clone() }),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &ok_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(SET_KIND, &TagOp::Clear { claims: distinct_claims }),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     /// `live_claims` and `compacted_claims` produce identical, ID-sorted results over document
@@ -289,7 +289,7 @@ proptest! {
         let mut docs: Vec<DocumentRecord> = Vec::with_capacity(doc_payloads.len());
         for (idx, payload) in doc_payloads.iter().enumerate() {
             let doc_ref_res = DocumentRef::for_bytes("text/plain", payload);
-            prop_assert!(doc_ref_res.is_ok());
+            prop_assert!(doc_ref_res.is_ok(), "assertion failed");
             let Ok(doc_ref) = doc_ref_res else {
                 return Ok(());
             };
@@ -333,7 +333,7 @@ proptest! {
 
         // Output is strictly sorted by claim ID bytes and has Shared scope.
         for pair in compacted.windows(2) {
-            prop_assert!(pair[0].id.as_bytes() < pair[1].id.as_bytes());
+            prop_assert!(pair[0].id.as_bytes() < pair[1].id.as_bytes(), "assertion failed");
         }
         for claim in &compacted {
             prop_assert_eq!(claim.scope, TagScope::Shared);
@@ -356,7 +356,7 @@ proptest! {
                 .get(&unseen_clear_id)
                 .map(|p| causal_past(p, &parents))
                 .unwrap_or_default();
-            prop_assert!(seen.is_empty());
+            prop_assert!(seen.is_empty(), "assertion failed");
             prop_assert_eq!(live_claims(&extended, &parents), reference.clone());
             prop_assert_eq!(compacted_claims(&extended, &parents), reference);
         }
@@ -504,8 +504,8 @@ proptest! {
             },
         ];
         let sentinel_idx = TagIndex::new(&sentinel_claims);
-        prop_assert!(sentinel_idx.named("a").is_empty());
-        prop_assert!(sentinel_idx.value(Some("a")).is_empty());
+        prop_assert!(sentinel_idx.named("a").is_empty(), "assertion failed");
+        prop_assert!(sentinel_idx.value(Some("a")).is_empty(), "assertion failed");
         prop_assert_eq!(
             sorted_claim_ids(&sentinel_idx.subject_name_value(&hash_from_u8(1), "k", None)),
             vec![[203; 32]]
@@ -595,17 +595,17 @@ proptest! {
             kind_of(s)
         });
         for count in calls.borrow().values() {
-            prop_assert!(*count <= 1);
+            prop_assert!(*count <= 1, "assertion failed");
         }
 
         // Strict ordering by subject ID bytes, and each hit's claims sorted by claim ID bytes.
         for pair in hits.windows(2) {
-            prop_assert!(pair[0].subject.as_bytes() < pair[1].subject.as_bytes());
+            prop_assert!(pair[0].subject.as_bytes() < pair[1].subject.as_bytes(), "assertion failed");
         }
         for hit in &hits {
             prop_assert_eq!(kind_of(&hit.subject).as_deref(), Some(DOCUMENT_KIND));
             for pair in hit.claims.windows(2) {
-                prop_assert!(pair[0].id.as_bytes() < pair[1].id.as_bytes());
+                prop_assert!(pair[0].id.as_bytes() < pair[1].id.as_bytes(), "assertion failed");
             }
         }
 
@@ -688,7 +688,7 @@ proptest! {
         prop_assert_eq!(TagScope::parse(TagScope::Local.as_str()), Ok(TagScope::Local));
         prop_assert_eq!(TagScope::parse("LoCaL"), Ok(TagScope::Local));
         if !matches!(bad_scope.to_ascii_lowercase().as_str(), "shared" | "local") {
-            prop_assert!(matches!(TagScope::parse(&bad_scope), Err(TagError::Field(_))));
+            prop_assert!(matches!(TagScope::parse(&bad_scope), Err(TagError::Field(_))), "assertion failed");
         }
     }
 }

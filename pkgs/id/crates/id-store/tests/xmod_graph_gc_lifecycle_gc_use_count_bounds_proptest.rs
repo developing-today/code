@@ -30,7 +30,7 @@ proptest! {
         min_age in 1u64..500,
         t0 in 1_000u64..10_000,
     ) {
-        prop_assert!(!PHYSICAL_DELETION_ENABLED);
+        prop_assert!(!PHYSICAL_DELETION_ENABLED, "assertion failed");
 
         let mut index = ReferenceIndex::new();
         let target = obj_id(1, obj_seq);
@@ -40,16 +40,16 @@ proptest! {
 
         let gen1 = index.add_reference(target, ref_a, size_bytes, t0);
         prop_assert_eq!(gen1, 1);
-        prop_assert!(index.contains(&target));
-        prop_assert!(index.is_referenced(&target));
+        prop_assert!(index.contains(&target), "assertion failed");
+        prop_assert!(index.is_referenced(&target), "assertion failed");
         prop_assert_eq!(index.tombstone(&target, t0), Err(GcError::StillReferenced(target)));
 
         // Unknown object cannot be tombstoned.
         prop_assert_eq!(index.tombstone(&other, t0), Err(GcError::UnknownObject(other)));
 
         // Remove last reference and tombstone.
-        prop_assert!(index.remove_reference(&target, &ref_a));
-        prop_assert!(!index.is_referenced(&target));
+        prop_assert!(index.remove_reference(&target, &ref_a), "assertion failed");
+        prop_assert!(!index.is_referenced(&target), "assertion failed");
         let fence_after_tombstone = index.tombstone(&target, t0).unwrap();
         prop_assert_eq!(fence_after_tombstone, index.fence());
 
@@ -62,7 +62,7 @@ proptest! {
 
         // Before `min_age` elapses, target stays TombstonePending.
         let early_plan = index.plan(&policy, t0 + min_age - 1);
-        prop_assert!(early_plan.collectable().is_empty());
+        prop_assert!(early_plan.collectable().is_empty(), "assertion failed");
         let early_entry = early_plan
             .entries
             .iter()
@@ -80,9 +80,9 @@ proptest! {
         prop_assert_eq!(index.execute(&ready_plan), Err(GcError::PhysicalDeletionDisabled));
 
         // A retention pin overrides collection until the pin expires.
-        prop_assert!(index.retain_until(&target, t0 + min_age + 10));
+        prop_assert!(index.retain_until(&target, t0 + min_age + 10), "assertion failed");
         let pinned_plan = index.plan(&policy, t0 + min_age);
-        prop_assert!(pinned_plan.collectable().is_empty());
+        prop_assert!(pinned_plan.collectable().is_empty(), "assertion failed");
         let pinned_entry = pinned_plan
             .entries
             .iter()
@@ -95,11 +95,11 @@ proptest! {
 
         // A racing fresh reference clears the tombstone and invalidates the old plan's fence.
         let _ = index.add_reference(target, ref_b, size_bytes, t0 + min_age + 1);
-        prop_assert!(index.is_referenced(&target));
+        prop_assert!(index.is_referenced(&target), "assertion failed");
         prop_assert!(matches!(
             index.execute(&ready_plan),
             Err(GcError::StaleFence { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -123,7 +123,7 @@ proptest! {
         let mut host_b = HostUseEnforcer::new(&grant, LocalUsePolicy::limited(limit_b));
 
         for step in 0..limit_a {
-            prop_assert!(host_a.would_admit());
+            prop_assert!(host_a.would_admit(), "assertion failed");
             prop_assert_eq!(
                 host_a.record_use(),
                 UseDecision::Admitted {
@@ -132,7 +132,7 @@ proptest! {
                 }
             );
         }
-        prop_assert!(!host_a.would_admit());
+        prop_assert!(!host_a.would_admit(), "assertion failed");
         // Denied attempts never consume budget or advance `used`.
         for _ in 0..extra_attempts {
             prop_assert_eq!(
@@ -158,7 +158,7 @@ proptest! {
         // Unlimited policy saturates cleanly at u64::MAX without wrapping or panicking.
         let mut unlimited = HostUseEnforcer::new(&grant, LocalUsePolicy::unlimited());
         unlimited.used = u64::MAX;
-        prop_assert!(unlimited.would_admit());
+        prop_assert!(unlimited.would_admit(), "assertion failed");
         prop_assert_eq!(
             unlimited.record_use(),
             UseDecision::Admitted {
