@@ -1316,4 +1316,46 @@ mod substrate_tests {
         assert!(!sel.degraded);
         assert_eq!(sel.advertisement.sequence, 6);
     }
+
+    #[test]
+    fn transport_entry_rejects_unknown_fields() {
+        let err = serde_json::from_str::<TransportEntry>(
+            r#"{"kind":"tcp","endpoint":"203.0.113.7:443","priority":10,"unexpected":true}"#,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn hostile_substrate_duplicate_keys_and_unknown_transport_fields_fail_closed() {
+        let base = String::from_utf8(served(&signed(5, NOW, 3600))).unwrap();
+        // Inject a duplicate top-level key before the closing brace.
+        let dup_top = format!("{},"sequence":99}}", &base[..base.len() - 1]);
+        let wk_dup = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
+            Some(dup_top.as_bytes().to_vec())
+        });
+        assert!(wk_dup.fetch(&subject()).is_none());
+
+        // Inject a duplicate nested key inside transports[0].
+        let dup_nested = base.replacen(
+            ""priority":30",
+            ""priority":30,"priority":1",
+            1,
+        );
+        let rv_dup = RendezvousSubstrate::new("https://rendezvous.example", move |_url: &str| {
+            Some(dup_nested.as_bytes().to_vec())
+        });
+        assert!(rv_dup.fetch(&subject()).is_none());
+
+        // Inject an unknown field inside transports[0].
+        let unk_entry = base.replacen(
+            ""priority":30",
+            ""priority":30,"rogue_hint":true",
+            1,
+        );
+        let wk_unk = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
+            Some(unk_entry.as_bytes().to_vec())
+        });
+        assert!(wk_unk.fetch(&subject()).is_none());
+    }
 }
