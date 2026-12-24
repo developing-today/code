@@ -1,5 +1,6 @@
 import kit.Tape
 import kit.Record
+import kit.Inspect
 
 Consumer := {}.{}
 
@@ -48,3 +49,18 @@ won = {
 expect Record.completion(won) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":700,\"p1\":700,\"marks\":8,\"shutters\":8,\"tenants\":5,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":700,\"outcome\":\"won\",\"summary\":\"Window Tax won on Normal, 700 points\"}}"
 expect Record.completion({ ..won, fields: [], score: 0, phase: "in_progress" }) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":0,\"p1\":0,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":0,\"outcome\":\"in_progress\",\"summary\":\"Window Tax in_progress on Normal, 0 points\"}}"
 expect Str.contains(Record.completion({ ..won, title: "Say \"hi\"" }), "\"summary\":\"Say \\\"hi\\\" won on Normal, 700 points\"")
+
+## The stdio adapter passes lines as player 1's keys and shows records once.
+expect {
+    toy = {
+        init: |seed| { seed, keys: "" },
+        update: |st, seat, key| { ..st, keys: "${st.keys}${seat.to_str()}${key}" },
+        view: |st| "board ${st.keys}",
+        records: |st| "records ${st.seed.to_str()}",
+    }
+    io = Inspect.stdio(toy)
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "records")
+    c = (io.update)(b, "y")
+    (io.view)(a) == "board 1x" and (io.view)(b) == "records 7" and (io.view)(c) == "board 1x1y"
+}
