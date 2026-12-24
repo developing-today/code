@@ -299,9 +299,10 @@ records = |model| encode_or_crash(
 )
 
 ## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the last outcome, so the snapshot keeps it.
+## records, and the records carry the last judgement and the outcome, so
+## the snapshot keeps both.
 snapshot : Model -> Str
-snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
+snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, Str.concat(snap_model.outcome, Str.concat(last_marker, snap_model.last))))
 
 restore : Str -> Model
 restore = |snap_text| {
@@ -309,7 +310,10 @@ restore = |snap_text| {
     snap_body = List.first(snap_parts) ?? ""
     if List.len(snap_parts) == 2 {
         snap_restored = restore_body(snap_body)
-        if snapshot_body(snap_restored) == snap_body {
+        snap_tail = Str.split_on(List.last(snap_parts) ?? "", last_marker)
+        if snapshot_body(snap_restored) == snap_body and List.len(snap_tail) == 2 {
+            { ..snap_restored, outcome: List.first(snap_tail) ?? "", last: List.last(snap_tail) ?? "" }
+        } else if snapshot_body(snap_restored) == snap_body {
             { ..snap_restored, outcome: List.last(snap_parts) ?? "" }
         } else {
             snap_restored
@@ -321,6 +325,9 @@ restore = |snap_text| {
 
 outcome_marker : Str
 outcome_marker = "\n#outcome "
+
+last_marker : Str
+last_marker = "\n#last "
 
 ## The chart comes from the seed, so a snapshot holds the seed, the
 ## clock, the scores and one digit per note.
