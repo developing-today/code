@@ -3,6 +3,7 @@ import kit.Panel
 import shared.Portions
 import circuits.Runtime
 import util.Workspace
+import util.WorkspaceModes
 
 App := {}.{
     State : Model
@@ -444,32 +445,10 @@ handle_preset = |model, words| {
 }
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        { ..model, mode: History, ok: Bool.True, message: history_message(model.workspace) }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-        { ..model, workspace: Workspace.clear_history(model.workspace), mode: History, ok: Bool.True, message: "History cleared. Saved presets and pinned slots are kept." }
-    } else {
-        { ..model, ok: Bool.False, message: "Usage: history | history clear" }
-    }
-}
+handle_history = |model, words| WorkspaceModes.history(model, words)
 
 active_entry_for_pin : Workspace.State -> Try(Workspace.Entry, [NoActive])
-active_entry_for_pin = |ws| {
-    if Str.is_empty(ws.active.input) {
-        Err(NoActive)
-    } else {
-        match List.get(Workspace.recent_entries(ws), 0) {
-            Ok(latest) =>
-                if latest.input == ws.active.input {
-                    Ok(latest)
-                } else {
-                    Ok({ seq: ws.next_seq, label: "active", input: ws.active.input, summary: ws.active.summary })
-                }
-            Err(_) => Ok({ seq: ws.next_seq, label: "active", input: ws.active.input, summary: ws.active.summary })
-        }
-    }
-}
+active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
@@ -502,19 +481,7 @@ handle_pin = |model, words| {
 }
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Usage: export csv | export md | export json | export graph" }
-    } else {
-        match arg(words, 1) {
-            "csv" => { ..model, mode: Export(Csv), ok: Bool.True, message: "CSV export ready." }
-            "md" => { ..model, mode: Export(Md), ok: Bool.True, message: "Markdown export ready." }
-            "json" => { ..model, mode: Export(Json), ok: Bool.True, message: "JSON export ready (id.utility-workspace/v1)." }
-            "graph" => { ..model, mode: Export(Graph), ok: Bool.True, message: "ID-graph triple export ready." }
-            _ => { ..model, ok: Bool.False, message: "Usage: export csv | export md | export json | export graph" }
-        }
-    }
-}
+handle_export = |model, words| WorkspaceModes.export(model, words)
 
 presets_message : Workspace.State -> Str
 presets_message = |ws| {
@@ -522,20 +489,8 @@ presets_message = |ws| {
     if count == 0 { "No presets saved. Try preset defaults or preset save <name>." } else { "Showing ${count.to_str()} saved preset(s)." }
 }
 
-history_message : Workspace.State -> Str
-history_message = |ws| {
-    count = List.len(Workspace.recent_entries(ws))
-    if count == 0 { "No history entries yet." } else { "Showing ${count.to_str()} recent history entry(s), newest first." }
-}
-
 compare_message : Workspace.State -> Str
-compare_message = |ws| {
-    if Workspace.has_comparison(ws) {
-        "Comparing pinned slots A and B."
-    } else {
-        "Pin both slots with pin a and pin b to compare."
-    }
-}
+compare_message = |ws| WorkspaceModes.compare_message(ws)
 
 ## The stored energy the load can use, scaled: watt-hours times 10^7.
 usable_raw : U64, U64, U64 -> U64

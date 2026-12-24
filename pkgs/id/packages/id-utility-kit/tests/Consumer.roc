@@ -1,6 +1,7 @@
 import util.Workspace
 import util.WorkspaceCommands
 import util.WorkspaceLine
+import util.WorkspaceModes
 
 Consumer := {}.{}
 
@@ -625,4 +626,37 @@ expect {
         and compared.message == "compared"
         and other.message == "not workspace"
         and !no_pin.ok
+}
+
+ModesModel : { workspace : Workspace.State, mode : [Main, Presets, History, Compare, Export([Csv, Md, Json, Graph])], ok : Bool, message : Str }
+
+modes_preset : ModesModel, List(Str) -> ModesModel
+modes_preset = |m, _words| { ..m, ok: Bool.True, message: "preset hook" }
+
+modes_restore : ModesModel, Workspace.State, Str -> ModesModel
+modes_restore = |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg }
+
+modes_presets_message : Workspace.State -> Str
+modes_presets_message = |_ws| "presets hook"
+
+modes_run : ModesModel, List(Str) -> ModesModel
+modes_run = |m, words| WorkspaceModes.apply(m, words, { preset: modes_preset, pin: modes_preset, restore: modes_restore, presets_message: modes_presets_message }) ?? { ..m, message: "not workspace" }
+
+## WorkspaceModes sets the view mode and hands app-specific steps to hooks.
+expect {
+    base = { workspace: Workspace.commit(Workspace.initial(Workspace.default_history_cap), { input: "3 kWh", summary: "$1" }), mode: Main, ok: Bool.False, message: "" }
+    hist = modes_run(base, ["history"])
+    csv = modes_run(base, ["export", "csv"])
+    bad = modes_run(base, ["export", "pdf"])
+    undone = modes_run(base, ["undo"])
+    listed = modes_run(base, ["presets"])
+    cmp = modes_run(base, ["compare"])
+    other = modes_run(base, ["plan"])
+    hist.mode == History and hist.ok
+        and csv.mode == Export(Csv) and csv.message == "CSV export ready."
+        and !bad.ok and undone.message == "Undid to empty state."
+        and listed.mode == Presets and listed.message == "presets hook"
+        and cmp.mode == Compare and cmp.message == "Pin both slots with pin a and pin b to compare."
+        and other.message == "not workspace"
+        and WorkspaceModes.active_entry(Workspace.initial(10)) == Err(NoActive)
 }
