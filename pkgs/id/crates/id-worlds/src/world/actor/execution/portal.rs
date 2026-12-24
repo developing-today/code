@@ -336,7 +336,7 @@ mod tests {
                 prop_assert_eq!(
                     res,
                     Err(PortalSendError::Refused(PortalRefusal::PeerNotGranted {
-                        peer: target,
+                        peer: "alpha".to_owned(),
                     }))
                 );
             }

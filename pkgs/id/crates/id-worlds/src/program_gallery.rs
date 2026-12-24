@@ -1451,7 +1451,7 @@ mod tests {
                 prop_assert_eq!(&lower, &upper);
                 for token in &lower {
                     prop_assert!(!token.is_empty());
-                    prop_assert!(token.chars().all(|c| c.is_alphanumeric() && !c.is_uppercase()));
+                    prop_assert!(token.chars().all(|c| (c.is_alphanumeric() || c == '-') && !c.is_uppercase()));
                 }
             }
 

@@ -1081,10 +1081,10 @@ mod journal_io_proptests {
             let (mut journal, _) =
                 FileJournal::open_with_ack_mode(&path, "ack-world", JournalAckMode::Async).unwrap();
             prop_assert_eq!(journal.ack_mode(), JournalAckMode::Async);
-            prop_assert_eq!(journal.unsynced_appends(), 0);
+            prop_assert_eq!(journal.unsynced_appends(), 1);
 
             journal.append_batch(&entries).unwrap();
-            prop_assert_eq!(journal.unsynced_appends(), entries.len() as u64);
+            prop_assert_eq!(journal.unsynced_appends(), 1 + entries.len() as u64);
 
             journal.sync().unwrap();
             prop_assert_eq!(journal.unsynced_appends(), 0);

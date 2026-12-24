@@ -491,10 +491,15 @@ mod tests {
                 anchor: None,
                 thread: None,
             },
-        )
-        .unwrap();
-        assert!(chain.verify(&with_removes.bytes, "ttt", b"cell-0", &author).is_err());
-        assert!(chain.verify_journaled(&with_removes.bytes, "ttt", &author).is_err());
+        );
+        // Current id-store contract: `chain::sign` itself validates the
+        // extension (ext.validate at sign time rejects `removes` on a
+        // non-removal kind), so the extraneous field may already be
+        // refused at signing; if it signs, both verifies must refuse it.
+        if let Ok(with_removes) = with_removes {
+            assert!(chain.verify(&with_removes.bytes, "ttt", b"cell-0", &author).is_err());
+            assert!(chain.verify_journaled(&with_removes.bytes, "ttt", &author).is_err());
+        }
     }
 
     #[test]

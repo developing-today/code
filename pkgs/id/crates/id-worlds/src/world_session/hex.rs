@@ -82,7 +82,7 @@ mod tests {
         fn prop_decode_hex_rejects_odd_length_and_non_hex(
             bytes in proptest::collection::vec(any::<u8>(), 0..64),
             extra_nibble in prop::sample::select(vec!['0', '9', 'a', 'f', 'A', 'F']),
-            bad_char in "[g-zG-Z!@#$%^&*()_+-=]",
+            bad_char in "[g-zG-Z!@#$%^&*()_+=\\-]",
         ) {
             let mut odd = encode_hex(&bytes);
             odd.push(extra_nibble);

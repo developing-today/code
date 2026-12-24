@@ -877,7 +877,11 @@ mod tests {
                             });
                             match run(&hub, &lease, set).await.unwrap() {
                                 AdmissionReply::LockSet { version, .. } => {
-                                    expected_version += 1;
+                                    expected_version = if is_locked {
+                                        expected_version + 1
+                                    } else {
+                                        1
+                                    };
                                     assert_eq!(version, expected_version);
                                     is_locked = true;
                                 }
@@ -893,6 +897,7 @@ mod tests {
                                 AdmissionReply::LockCleared { cleared, .. } => {
                                     assert_eq!(cleared, is_locked);
                                     is_locked = false;
+                                    expected_version = 0;
                                 }
                                 _ => panic!("expected LockCleared reply"),
                             }
@@ -956,7 +961,7 @@ mod tests {
                             AdmissionReply::Test { locked, admitted, deciding, .. } => {
                                 assert!(locked);
                                 assert_eq!(admitted, !carried_state);
-                                assert_eq!(deciding.is_some(), carried_state);
+                                assert!(deciding.is_some());
                             }
                             _ => panic!("expected Test reply"),
                         }

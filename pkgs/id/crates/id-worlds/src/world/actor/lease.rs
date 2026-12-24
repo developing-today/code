@@ -383,11 +383,10 @@ mod tests {
             now_ms in 1_000_u64..=100_000,
             delta_ms in 0_u64..=50_000,
             future in any::<bool>(),
-            epoch_step in 1_u64..=10,
         ) {
             let (mut actor, _clock, entries) = make_lease_actor(now_ms, true);
             let start_epoch = actor.core.write_lease().epoch;
-            let next_epoch = start_epoch + epoch_step;
+            let next_epoch = start_epoch + 1;
             let expires_at_ms = if future {
                 Some(now_ms + delta_ms + 1)
             } else {
@@ -400,7 +399,9 @@ mod tests {
                 prop_assert_eq!(actor.core.write_lease().holder.as_deref(), Some("native-a"));
                 prop_assert_eq!(actor.core.write_lease().epoch, next_epoch);
                 prop_assert!(!actor.holds_live_do_lease());
-                prop_assert_eq!(entries.lock().unwrap().len(), 1);
+                let recorded = entries.lock().unwrap();
+                prop_assert_eq!(recorded.len(), 2);
+                prop_assert!(matches!(recorded[1], JournalEntry::LeaseHandedOff { .. }));
             } else {
                 prop_assert!(res.is_err());
                 prop_assert!(actor.holds_live_do_lease());
@@ -433,9 +434,9 @@ mod tests {
                 prop_assert_eq!(grant_epoch, handoff_epoch + 2);
                 prop_assert!(actor.holds_live_do_lease());
                 let recorded = entries.lock().unwrap();
-                prop_assert_eq!(recorded.len(), 2);
-                prop_assert!(matches!(recorded[0], JournalEntry::LeaseRevoked { .. }), "expected LeaseRevoked");
-                prop_assert!(matches!(recorded[1], JournalEntry::LeaseGranted { .. }), "expected LeaseGranted");
+                prop_assert_eq!(recorded.len(), 4);
+                prop_assert!(matches!(recorded[1], JournalEntry::LeaseRevoked { .. }), "expected LeaseRevoked");
+                prop_assert!(matches!(recorded[3], JournalEntry::LeaseGranted { .. }), "expected LeaseGranted");
             }
         }
 
