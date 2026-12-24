@@ -224,7 +224,7 @@ pub enum BudgetedError {
     /// The query itself was refused for a reason other than its budget.
     Query(QueryError),
     /// A declared limit ran out; the record was journaled.
-    Exhausted(BudgetExhaustion),
+    Exhausted(Box<BudgetExhaustion>),
 }
 
 /// One query's budget account across its cursor chain.
@@ -275,9 +275,16 @@ impl BudgetedSession {
         used: u64,
         at_ms: u64,
     ) -> BudgetedError {
-        let record = journal.append(self.capability, query.digest(), dimension, limit, used, at_ms);
+        let record = journal.append(
+            self.capability,
+            query.digest(),
+            dimension,
+            limit,
+            used,
+            at_ms,
+        );
         self.exhausted = Some(record);
-        BudgetedError::Exhausted(record)
+        BudgetedError::Exhausted(Box::new(record))
     }
 
     /// Run the next page of `query` under the narrower of `profile` and the
@@ -301,7 +308,7 @@ impl BudgetedSession {
             return Err(BudgetedError::InvalidBudget);
         }
         if let Some(record) = self.exhausted {
-            return Err(BudgetedError::Exhausted(record));
+            return Err(BudgetedError::Exhausted(Box::new(record)));
         }
         let start = clock();
         let budget = self.budget;
@@ -399,7 +406,6 @@ mod tests {
         DisclosureProfile, Snapshot, StoredAssertion, TermPattern, TriplePattern,
     };
     use crate::graph::term::{Term, Triple};
-    use crate::hash_profile::ProfileDispatch;
     use crate::id_shape::{ContentId, HashProfile};
     use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
 
@@ -473,7 +479,14 @@ mod tests {
         let mut journal = ExhaustionJournal::new();
         let mut session = BudgetedSession::new([1; 32], ROOMY);
         let page = session
-            .run_page(&query(None), &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal)
+            .run_page(
+                &query(None),
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal,
+            )
             .unwrap();
         assert_eq!(page.rows.len(), 32);
         let (scanned, rows, pages, _) = session.used();
@@ -493,18 +506,37 @@ mod tests {
         let mut session = BudgetedSession::new([1; 32], budget);
         let mut next = query(Some(6));
         let first = session
-            .run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal)
+            .run_page(
+                &next,
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal,
+            )
             .unwrap();
         assert_eq!(first.rows.len(), 6);
-        next.cursor = first.next_cursor.clone();
+        next.cursor = first.next_cursor;
         let second = session
-            .run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal)
+            .run_page(
+                &next,
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal,
+            )
             .unwrap();
         assert_eq!(second.rows.len(), 4, "only 4 of the 10 rows were left");
-        next.cursor = second.next_cursor.clone();
-        let Err(BudgetedError::Exhausted(record)) =
-            session.run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal)
-        else {
+        next.cursor = second.next_cursor;
+        let Err(BudgetedError::Exhausted(record)) = session.run_page(
+            &next,
+            &source,
+            &ReadAll,
+            &Profile::INITIAL,
+            &mut still(),
+            &mut journal,
+        ) else {
             panic!("the row budget is spent");
         };
         assert_eq!(record.dimension, BudgetDimension::Rows);
@@ -514,7 +546,14 @@ mod tests {
 
         // Retrying returns the same record and journals nothing new.
         assert_eq!(
-            session.run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal),
+            session.run_page(
+                &next,
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal
+            ),
             Err(BudgetedError::Exhausted(record))
         );
         assert_eq!(journal.appended(), 1);
@@ -555,15 +594,26 @@ mod tests {
         let mut session = BudgetedSession::new([3; 32], one_page);
         let mut next = query(Some(4));
         let page = session
-            .run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal)
+            .run_page(
+                &next,
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal,
+            )
             .unwrap();
         next.cursor = page.next_cursor;
         assert!(matches!(
-            session.run_page(&next, &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal),
-            Err(BudgetedError::Exhausted(BudgetExhaustion {
-                dimension: BudgetDimension::Pages,
-                ..
-            }))
+            session.run_page(
+                &next,
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal
+            ),
+            Err(BudgetedError::Exhausted(record)) if record.dimension == BudgetDimension::Pages
         ));
 
         let quick = QueryBudget {
@@ -600,7 +650,10 @@ mod tests {
             journal.append([0; 32], [1; 32], BudgetDimension::Rows, 1, 1, at);
         }
         assert_eq!(journal.records().count(), MAX_JOURNAL_RECORDS);
-        assert_eq!(journal.appended(), u64::try_from(MAX_JOURNAL_RECORDS + 3).unwrap());
+        assert_eq!(
+            journal.appended(),
+            u64::try_from(MAX_JOURNAL_RECORDS + 3).unwrap()
+        );
         assert!(journal.verify_chain());
 
         let mut tampered = journal.clone();
@@ -623,7 +676,14 @@ mod tests {
             },
         );
         assert_eq!(
-            session.run_page(&query(None), &source, &ReadAll, &Profile::INITIAL, &mut still(), &mut journal),
+            session.run_page(
+                &query(None),
+                &source,
+                &ReadAll,
+                &Profile::INITIAL,
+                &mut still(),
+                &mut journal
+            ),
             Err(BudgetedError::InvalidBudget)
         );
         assert_eq!(journal.appended(), 0);
