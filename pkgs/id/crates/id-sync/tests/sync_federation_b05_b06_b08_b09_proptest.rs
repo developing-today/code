@@ -48,7 +48,7 @@ use b05_signer_binding::{
 };
 use b06_rejection_events::{ObservedGate, REASON_CLASSES, policy_digest, verify_chain};
 use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy, VersionHeader};
-use b08_sync_scope::{Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
+use b08_sync_scope::{DivergenceKind, Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
 use b09_anti_entropy::{Replica, reconcile};
 use b31_peer_classes::{GateEvidence, Operation, PeerClass, PeerPolicy};
 use b32_ingest_gate::{
@@ -259,7 +259,13 @@ proptest! {
             foreign_scope_count + foreign_tenant_count + shared_count
         );
         for div in &plan.divergence {
-            prop_assert!(div.kind.is_tolerated());
+            if div.record_id.starts_with("shared-") {
+                // Pushed records diverge as MissingRemote, which production
+                // does NOT classify as tolerated (b08 is_tolerated:443).
+                prop_assert_eq!(div.kind, DivergenceKind::MissingRemote);
+            } else {
+                prop_assert!(div.kind.is_tolerated());
+            }
         }
 
         // Once the shared records are also present on remote, no transfer remains and plan converges.
