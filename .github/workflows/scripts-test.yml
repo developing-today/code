@@ -74,6 +74,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
+      - name: Run ABNF/link/EKU/Lease conformance helper tests (#27189 #27149 #27087 #27151)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_abnf_case.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_link_attr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_eku_document.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_lease.py' -v
       - name: Run key-wrap/DNS/parameter conformance helper tests (#27451 #27466 #27445 #27430)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc3394_aes_key_wrap.py' -v
