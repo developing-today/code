@@ -38,6 +38,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run typed-cap-migration/server-switch-wiring/card-deck-variant/three-pane-focus tests (#26114 #26243 #26157 #26048 lane-KA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_migration_ratchet.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_wiring_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_card_deck_variant_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_three_pane_focus_guard.py' -v
+          python3 scripts/typed_cap_migration_ratchet.py
+          python3 scripts/server_switch_wiring_guard.py
+          python3 scripts/card_deck_variant_guard.py
+          python3 scripts/three_pane_focus_guard.py
       - name: Run remote-proof-v2/two-plane-ecs/pool-support-line/agent-sampling tests (#21543 #21542 #18689 #18542 lane-JT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_remote_proof_v2_binding.py' -v
