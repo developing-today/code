@@ -30,6 +30,11 @@ fn arb_visible_component() -> impl Strategy<Value = String> {
             Just('É'),
             Just('Ｄ'),
             Just('ﬁ'),
+            Just('ß'),
+            Just('ẞ'),
+            Just('ς'),
+            Just('Σ'),
+            Just('ſ'),
         ],
         1..12,
     )
@@ -52,8 +57,11 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// `NamePath::new` preserves original component spelling verbatim under both
-    /// profiles, and `comparison_key()` matches NFKC + Unicode lowercase under
-    /// `NfkcCaseFold` while remaining exact under `Exact`.
+    /// profiles, and `comparison_key()` matches NFKC + full Unicode case
+    /// folding under `NfkcCaseFold` while remaining exact under `Exact`. The
+    /// oracle below spells the fold out for the generated alphabet only
+    /// (ß/ẞ -> ss, final sigma -> sigma, long s -> s, lowercase otherwise),
+    /// so it stays independent of the implementation's fold table (#30372).
     #[test]
     fn name_path_preserves_spelling_and_computes_expected_comparison_key(
         components in proptest::collection::vec(arb_visible_component(), 1..6),
@@ -67,7 +75,15 @@ proptest! {
             .iter()
             .map(|c| match profile {
                 ComparisonProfile::Exact => c.clone(),
-                ComparisonProfile::NfkcCaseFold => c.nfkc().flat_map(char::to_lowercase).collect(),
+                ComparisonProfile::NfkcCaseFold => c
+                    .nfkc()
+                    .flat_map(|ch| match ch {
+                        'ß' | 'ẞ' => "ss".chars().collect::<Vec<_>>(),
+                        'ς' => vec!['σ'],
+                        'ſ' => vec!['s'],
+                        other => other.to_lowercase().collect(),
+                    })
+                    .collect(),
             })
             .collect();
         prop_assert_eq!(path.comparison_key(), expected_key);
