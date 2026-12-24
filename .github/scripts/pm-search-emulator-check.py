@@ -53,7 +53,10 @@ def main() -> int:
 
     xml = dump("ui-step2.xml")
     button = center(
-        xml, lambda node: 'text="Search"' in node and "android.widget.Button" in node
+        xml,
+        lambda node: (
+            'text="search"' in node.lower() and "android.widget.Button" in node
+        ),
     )
     if not button:
         print("Search button not found")
