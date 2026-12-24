@@ -32,6 +32,7 @@ use crate::tail::PositionBatch;
 /// A [`WorldPosition`] in comparison form: the bit patterns of both
 /// coordinates, so equality is exact, with no float tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalPosition {
     /// Bit pattern of the x coordinate.
     pub x_bits: u64,
@@ -64,6 +65,7 @@ impl From<WorldPosition> for CanonicalPosition {
 
 /// The world state of one mapped ID entity, in comparison form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalEntity {
     /// Journal position at which the mapping was created.
     pub mapped_at: u64,
@@ -83,6 +85,7 @@ impl CanonicalEntity {
 
 /// A world's state in comparison form.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalState {
     /// The applied journal position.
     pub applied: Option<u64>,
