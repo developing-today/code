@@ -334,6 +334,9 @@ mod host_and_tick {
 
             let ordered: BTreeSet<(String, String)> = pairs;
             for (u, n) in &ordered {
+                // resume reports membership even if the binding is already active.
+                prop_assert!(!driver.resume(u, n));
+                prop_assert_eq!(driver.record(u, n), None);
                 driver.bind(u, n);
                 prop_assert_eq!(
                     driver.record(u, n),
@@ -342,7 +345,8 @@ mod host_and_tick {
                         suspended: false,
                     })
                 );
-                prop_assert!(!driver.resume(u, n));
+                prop_assert!(driver.resume(u, n));
+                prop_assert_eq!(driver.record(u, n), Some(BindingRecord::default()));
             }
 
             let log = driver.step(tick, |_u, _n| Vec::new());
@@ -379,6 +383,7 @@ mod host_and_tick {
 
             for (u, n) in &ordered {
                 prop_assert!(driver.unbind(u, n));
+                prop_assert!(!driver.resume(u, n));
                 prop_assert!(!driver.unbind(u, n));
             }
         }
