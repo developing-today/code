@@ -1,6 +1,8 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
 ## Sticky Notes + Did-It Habit & Expectation Tracker.
 ##
@@ -88,22 +90,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -123,7 +110,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "id"),
             str_field(doc, "title"),
             str_field(doc, "cadence"),
-            u64_field(doc, "target_count"),
+            RocJson.get_number_u64_or(doc, "target_count", 0),
         )
     } else if kind == "record" or kind == "didit" {
         add_completion(model, str_field(doc, "id"), str_field(doc, "expectation_id"), str_field(doc, "author"))
@@ -151,7 +138,7 @@ apply_line_cmd = |model, raw_line| {
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "note" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, stdio_reply: "ERR: usage note <id> <body>" }
             } else {
@@ -163,8 +150,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "expect" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             target = match U64.from_str(sp2.first) {
                 Ok(n) => if n == 0 { 1 } else { n }
                 Err(_) => 1
@@ -387,33 +374,33 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "SD1" {
             init(0)
         } else {
-            revs = List.map(arr_field(doc, "revs"), |i| {
+            revs = List.map(RocJson.get_array_or(doc, "revs", []), |i| {
                 note_id: str_field(i, "note_id"),
                 rev_id: str_field(i, "rev_id"),
                 supersedes: str_field(i, "supersedes"),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
             })
-            exps = List.map(arr_field(doc, "exps"), |i| {
+            exps = List.map(RocJson.get_array_or(doc, "exps", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 cadence: str_field(i, "cadence"),
-                target_count: u64_field(i, "target_count"),
-                streak: u64_field(i, "streak"),
+                target_count: RocJson.get_number_u64_or(i, "target_count", 0),
+                streak: RocJson.get_number_u64_or(i, "streak", 0),
             })
-            comps = List.map(arr_field(doc, "comps"), |i| {
+            comps = List.map(RocJson.get_array_or(doc, "comps", []), |i| {
                 id: str_field(i, "id"),
                 expectation_id: str_field(i, "expectation_id"),
                 author: str_field(i, "author"),
             })
-            trusted = List.map(arr_field(doc, "trusted"), as_str_or_empty)
+            trusted = List.map(RocJson.get_array_or(doc, "trusted", []), as_str_or_empty)
             {
                 revs: revs,
                 expectations: exps,
                 completions: comps,
                 trusted_writers: if List.is_empty(trusted) { ["A", "B"] } else { trusted },
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY sticky-didit",
@@ -423,37 +410,13 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -463,19 +426,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -488,12 +439,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

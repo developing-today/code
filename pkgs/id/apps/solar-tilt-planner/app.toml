@@ -3,6 +3,8 @@ id = "solar-tilt-planner"
 name = "Solar Tilt Planner"
 version = "0.1.0"
 description = "Optimal panel tilt from latitude and season, solar-noon estimates and a shading-window planner."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -624,15 +624,19 @@ mod tests {
                 .unwrap()
         };
         let first = validate("first", "one", "empty-state = Premier\n");
-        let second = validate("second", "two", "empty-state = Second\ndone-label = Terminé\n");
+        let second = validate(
+            "second",
+            "two",
+            "empty-state = Second\ndone-label = Terminé\n",
+        );
         let none = MessageArguments::new();
         for (overlays, message, text, id, publisher) in [
             ([&first, &second], "empty-state", "Premier", "first", "one"),
             ([&second, &first], "empty-state", "Second", "second", "two"),
             ([&first, &second], "done-label", "Terminé", "second", "two"),
         ] {
-            let resolved = resolve_with_fallback(&catalog, "fr-CA", &overlays, message, &none)
-                .unwrap();
+            let resolved =
+                resolve_with_fallback(&catalog, "fr-CA", &overlays, message, &none).unwrap();
             assert_eq!(resolved.status, ResolutionStatus::CommunityOverlay);
             assert_eq!(resolved.text, text);
             assert_eq!(resolved.resolved_locale, "fr-CA");

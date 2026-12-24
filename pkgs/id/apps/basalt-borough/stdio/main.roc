@@ -1,26 +1,40 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
+    lib: "../../../examples/roc-world/package.roc",
 }
 
 import game.Game
+import lib.RocText
 
-Model : { state : Game.State, inspect : Bool }
+Model : { game : Game.State, reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |seed| { state: (Game.program.init)(seed), inspect: Bool.False }
+init = |seed| {
+    g = (Game.program.init)(seed)
+    { game: g, reply: (Game.program.view)(g) }
+}
 
 update : Model, Str -> Model
-update = |m, line|
-    if line == "records" or line == "state" {
-        { ..m, inspect: Bool.True }
+update = |model, raw_line| {
+    line = RocText.trim(raw_line)
+    if line == "quit" or line == "exit" {
+        { game: model.game, reply: "BYE basalt-borough stage=${model.game.stage.to_str()} stars=${model.game.stars.to_str()}" }
+    } else if line == "records" or line == "state" {
+        { game: model.game, reply: (Game.program.records)(model.game) }
+    } else if line == "snapshot" {
+        { game: model.game, reply: (Game.program.snapshot)(model.game) }
     } else if line == "reset" {
-        { state: (Game.program.init)(0), inspect: Bool.False }
+        g = (Game.program.init)(0)
+        { game: g, reply: (Game.program.view)(g) }
     } else {
-        { state: (Game.program.update)(m.state, 1, line), inspect: Bool.False }
+        next = (Game.program.update)(model.game, 1, line)
+        { game: next, reply: (Game.program.view)(next) }
     }
+}
 
 view : Model -> Str
-view = |m| if m.inspect { (Game.program.records)(m.state) } else { (Game.program.view)(m.state) }
+view = |model| model.reply
+

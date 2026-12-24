@@ -103,14 +103,14 @@ export interface CustodyReport {
  * ISO timestamps.
  */
 export function custodyReport(evidence: CustodyEvidence, now: string): CustodyReport | null {
-  if (
-    evidence.retainedUntil !== null &&
-    !Number.isNaN(Date.parse(evidence.retainedUntil)) &&
-    evidence.retainedUntil > now
-  ) {
-    return { state: "retained-until", accepted_by: null, retained_until: evidence.retainedUntil };
+  const nowMs = Date.parse(now);
+  if (evidence.retainedUntil !== null && !Number.isNaN(nowMs)) {
+    const retainedMs = Date.parse(evidence.retainedUntil);
+    if (!Number.isNaN(retainedMs) && retainedMs > nowMs) {
+      return { state: "retained-until", accepted_by: null, retained_until: evidence.retainedUntil };
+    }
   }
-  if (evidence.acceptedBy !== null) {
+  if (evidence.acceptedBy !== null && evidence.acceptedBy.trim().length > 0) {
     return { state: "accepted", accepted_by: evidence.acceptedBy, retained_until: null };
   }
   if (evidence.pendingDelivery) {

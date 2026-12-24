@@ -95,9 +95,7 @@ impl Sim {
             req.version_file_units.insert(REPO_UNIT.to_string());
         }
         let dedup: BTreeMap<usize, ChangeClass> = match op {
-            Op::Main { units, .. } | Op::Feature { units, .. } => {
-                units.iter().cloned().collect()
-            }
+            Op::Main { units, .. } | Op::Feature { units, .. } => units.iter().cloned().collect(),
         };
         req.units = dedup
             .iter()
@@ -148,8 +146,7 @@ fn op_strategy() -> impl Strategy<Value = Op> {
     });
     prop_oneof![
         (any::<bool>(), units.clone()).prop_map(|(full, units)| Op::Main { full, units }),
-        (0usize..BRANCHES.len(), units)
-            .prop_map(|(branch, units)| Op::Feature { branch, units }),
+        (0usize..BRANCHES.len(), units).prop_map(|(branch, units)| Op::Feature { branch, units }),
     ]
 }
 
@@ -270,7 +267,14 @@ fn oracle_clean_tag_shape() {
         let parsed = parse_tag_name(&format!("{unit}/v{text}")).expect("grammar forms parse");
         prop_assert_eq!(parsed.version.is_clean(), expect_clean, "tag {}", text);
     });
-    for bad in ["pm/v0.1", "pm/v0.1.0.1", "pm/v00.1.0", "pm/v0.01.0", "pm/v0.1.0-", "pm/v"] {
+    for bad in [
+        "pm/v0.1",
+        "pm/v0.1.0.1",
+        "pm/v00.1.0",
+        "pm/v0.01.0",
+        "pm/v0.1.0-",
+        "pm/v",
+    ] {
         assert_eq!(parse_tag_name(bad), None, "{bad} must not parse");
     }
 }
@@ -796,7 +800,11 @@ fn oracle_metadata_field_order() {
             assert_eq!(parsed.actor, meta.branch);
             assert_ne!(parsed, meta);
         } else {
-            assert_eq!(BuildMeta::parse(&joined), None, "permutation {joined} must reject");
+            assert_eq!(
+                BuildMeta::parse(&joined),
+                None,
+                "permutation {joined} must reject"
+            );
         }
     }
     // The four-field form (no Actions provenance).
@@ -817,7 +825,11 @@ fn oracle_metadata_field_order() {
             assert_eq!(parsed.actor, plain.branch);
             assert_ne!(parsed, plain);
         } else {
-            assert_eq!(BuildMeta::parse(&joined), None, "permutation {joined} must reject");
+            assert_eq!(
+                BuildMeta::parse(&joined),
+                None,
+                "permutation {joined} must reject"
+            );
         }
     }
     // Round-trip: serialize(parse(x)) == x for valid sections.
@@ -894,7 +906,11 @@ fn oracle_dirty_never_deploys() {
     // Local builds mark dirty only in the derived form.
     let dirty = local_build_version(None, 3, "abc1234", true);
     assert!(analyze_version(&dirty).unwrap().dirty);
-    assert!(!analyze_version(&local_build_version(None, 3, "abc1234", false)).unwrap().dirty);
+    assert!(
+        !analyze_version(&local_build_version(None, 3, "abc1234", false))
+            .unwrap()
+            .dirty
+    );
     proptest!(sim_config(), |(ops in prop::collection::vec(op_strategy(), 0..8))| {
         let (record, _) = run_ops(&ops, false);
         for tag in &record.tags {

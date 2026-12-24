@@ -167,10 +167,7 @@ test("seeded event sequences preserve migration invariants across generated hist
 test("beginMigration rejects blank migration IDs and unsupported runtime jurisdictions", () => {
   assert.throws(
     () =>
-      beginMigration(
-        { activeJurisdiction: "us", routingEpoch: 0 },
-        { migrationId: "   ", targetJurisdiction: "eu" },
-      ),
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "   ", targetJurisdiction: "eu" }),
     MigrationTransitionError,
   );
   assert.throws(
@@ -204,8 +201,5 @@ test("transitionMigration fails closed with MigrationTransitionError on corrupte
     () => transitionMigration({ ...valid, sourceJurisdiction: "apac" as never }, { type: "abort" }),
     MigrationTransitionError,
   );
-  assert.throws(
-    () => transitionMigration(valid, { type: "bogus-event" as never }),
-    MigrationTransitionError,
-  );
+  assert.throws(() => transitionMigration(valid, { type: "bogus-event" as never }), MigrationTransitionError);
 });
