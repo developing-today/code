@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OA priority/normal tranche 34 guards (#25176 #23910 #23898 #24568)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_totp_replay_monotonicity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_host_prefix_cookie_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_concurrent_index_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_openmetrics_exposition_guard.py' -v
+          python3 scripts/totp_replay_monotonicity_guard.py
+          python3 scripts/host_prefix_cookie_guard.py
+          python3 scripts/pg_concurrent_index_guard.py
+          python3 scripts/openmetrics_exposition_guard.py
+          echo LANE-OA-VERIFY-PASS
       - name: lane-NJ Astra umbrella tranche 18 guards (#26157 #26099 #26103 #26048)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_card_deck_draw_guard.py' -v
