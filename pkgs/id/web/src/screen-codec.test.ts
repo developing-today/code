@@ -269,8 +269,13 @@ describe("dimension ceilings (#26185)", () => {
   const frame = (width: number, height: number, runs: unknown[] = []) =>
     new Packr({ useRecords: false }).pack({
       version: 1,
-      frame: { sequence: 1, view_revision: 1, base_view_revision: null, resume_token: null,
-        patch: { version: 1, width, height, runs } },
+      frame: {
+        sequence: 1,
+        view_revision: 1,
+        base_view_revision: null,
+        resume_token: null,
+        patch: { version: 1, width, height, runs },
+      },
     });
   it("accepts the ceiling and rejects past it", () => {
     expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH, 1))).not.toBeNull();

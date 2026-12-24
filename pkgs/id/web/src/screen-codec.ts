@@ -141,7 +141,8 @@ function decodePatch(value: unknown): ScreenPatch | null {
   const runs: ScreenPatch["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
     cellCount += runValue.cells.length;
     if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatch["runs"][number]["cells"] = [];
@@ -341,7 +342,8 @@ function decodeTaggedPatch(value: unknown): ScreenPatchV2 | null {
   const runs: ScreenPatchV2["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
     cellCount += runValue.cells.length;
     if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatchV2["runs"][number]["cells"] = [];

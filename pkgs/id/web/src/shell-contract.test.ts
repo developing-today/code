@@ -107,9 +107,7 @@ describe("shell contract command coverage matrix", () => {
   });
 
   it("the matrix covers the whole client surface", () => {
-    const covered = Object.keys(contract.client_frames).filter(
-      (frame) => referenced(frame) || frame in EXCLUSIONS,
-    );
+    const covered = Object.keys(contract.client_frames).filter((frame) => referenced(frame) || frame in EXCLUSIONS);
     expect(covered.length).toBe(Object.keys(contract.client_frames).length);
     expect(covered.length).toBeGreaterThan(0);
   });
