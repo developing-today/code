@@ -290,8 +290,9 @@ manifests + `notes-wall`), **13** web-native/bundled app seeds (`crew-calls`,
 `driftline`, `flight`, `garden`, `graph`, `peers`, `powder-gates`,
 `signal-loom`, `skyline-roll`, `summit-circuit`, `super`, `table-workshop`,
 `windward`), and **16** platform seeds (`web-wasm` + 15 in
-`src/platforms/listings.mjs`). `discoverCatalog()` in `src/store.mjs` adds the
-`super-backroom-pool` fixture when `includeFixtures = true` (**406** total).
+`platforms/listings.mjs`). `discoverCatalog()` in `src/store.mjs` adds the
+`super-backroom-pool` fixture when `includeFixtures = true` (the default;
+**406** total, or **405** with `{ includeFixtures: false }`).
 Earlier snapshots showing `All apps · 377` reflected a smaller pre-expansion
 seed set combined with the same formula.
 
