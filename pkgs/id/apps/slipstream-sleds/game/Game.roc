@@ -160,7 +160,7 @@ view = |m| {
     track_a = Str.concat(Str.repeat("-", m.a.distance), ">")
     track_b = Str.concat(Str.repeat("-", m.b.distance), ">")
     lead = if m.a.distance > m.b.distance { "P1 leads" } else if m.b.distance > m.a.distance { "P2 leads" } else { "Dead heat" }
-    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()}  ${lead}  FINISH ${finish.to_str()}m\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\n${track_a}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\n${track_b}\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
+    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()}  ${lead}  FINISH ${finish.to_str()}m\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\n${track_a}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\n${track_b}\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nSOLO 1/2/3 Coast/Draft/Boost vs CPU   P1 a/s/d   P2 j/k/l\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
