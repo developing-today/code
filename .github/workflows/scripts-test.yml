@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PS kind/bug tranche 44 guards (#28813 #26732 #22028 #16088)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_release_retry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_audit_ledger_continuation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wcag_cell_width_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_laptop_agent_route_fallback_guard.py' -v
+          python3 scripts/voice_worker_release_retry_guard.py
+          python3 scripts/audit_ledger_continuation_guard.py
+          python3 scripts/wcag_cell_width_guard.py
+          python3 scripts/laptop_agent_route_fallback_guard.py
+          echo LANE-PS-VERIFY-PASS
       - name: lane-PL kind/feature tranche 51 guards (#22587 #18693 #12819 #10355)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_archived_app_offline_recovery_guard.py' -v
