@@ -33,6 +33,47 @@ Commands := {}.{
         }
     }
 
+    ## The whole `update` of a one-calculation app: read `raw` as `read`
+    ## does, answer the over-long, multi-line and help cases on the model's
+    ## `ok` and `message`, and hand the rest to the app's own steps:
+    ## `steps.reset(0)`, `steps.example(model)` or `steps.apply(model, words)`.
+    dispatch = |model, raw, limit, help_message, steps| match read(raw, limit) {
+        TooLong => { ..model, ok: Bool.False, message: "Use at most ${limit.to_str()} UTF-8 bytes. Enter help for an example." }
+        Multiline => { ..model, ok: Bool.False, message: multiline_message }
+        Help => { ..model, ok: Bool.True, message: help_message }
+        Reset => (steps.reset)(seed_zero)
+        Example => (steps.example)(model)
+        Submit(words) => (steps.apply)(model, words)
+    }
+
+    ## `dispatch` for apps that also show rows in `extra_lines`: the
+    ## over-long, multi-line and help answers clear them.
+    dispatch_rows = |model, raw, limit, help_message, steps| match read(raw, limit) {
+        TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most ${limit.to_str()} UTF-8 bytes. Enter help for an example." }
+        Multiline => { ..model, ok: Bool.False, extra_lines: [], message: multiline_message }
+        Help => { ..model, ok: Bool.True, extra_lines: [], message: help_message }
+        Reset => (steps.reset)(seed_zero)
+        Example => (steps.example)(model)
+        Submit(words) => (steps.apply)(model, words)
+    }
+
+    ## The `update` of a host-driven app: count the event and remember who
+    ## sent what in `events`, `last_participant` and `last_payload`; ignore
+    ## participant 0, the host itself; hand a JSON event to
+    ## `steps.json(model, doc)` and any other text to
+    ## `steps.line(model, text)`.
+    route_event = |model, pid, ev, steps| {
+        base = { ..model, events: model.events + 1, last_participant: pid, last_payload: ev }
+        if pid == host_participant {
+            base
+        } else {
+            match RocJson.decode(ev) {
+                Ok(doc) => (steps.json)(base, doc)
+                Err(_) => (steps.line)(base, ev)
+            }
+        }
+    }
+
     ## Original API for hosts that already supply a single line. The app
     ## owns help handling. Use read for arbitrary pasted input.
     parse : Str, U64 -> [TooLong, Reset, Example, Submit(List(Str))]
@@ -298,3 +339,9 @@ expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{}}") == 
 expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":123}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":null}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":[]}") == Unknown
+
+seed_zero : U64
+seed_zero = 0
+
+host_participant : U64
+host_participant = 0

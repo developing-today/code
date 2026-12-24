@@ -84,14 +84,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use cents for the rate, so $0.165 per kWh becomes 16.5. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use cents for the rate, so $0.165 per kWh becomes 16.5. ${help} ${workspace_help}", { reset: init, example, apply })
 
 init : U64 -> Model
 init = |_seed| {
@@ -185,60 +178,10 @@ try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
 try_workspace = |model, words| WorkspaceModes.apply(model, words, { preset: handle_preset, pin: handle_pin, restore: load_active_fields, presets_message })
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    match arg(words, 1) {
-        "save" =>
-            if Str.is_empty(model.workspace.active.input) {
-                { ..model, ok: Bool.False, message: "Run a power cost calculation before saving a preset." }
-            } else {
-                match Workspace.save_preset(model.workspace, name, model.workspace.active.input, model.workspace.active.summary) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Usage: preset save <name>" }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Saved preset '${Str.trim(name)}'." }
-                }
-            }
-        "load" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset load <name>" }
-            } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => load_active_fields(model, ws, "Loaded preset '${Str.trim(name)}'.")
-                }
-            }
-        "del" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset del <name>" }
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Deleted preset '${Str.trim(name)}'." }
-                }
-            }
-        _ => { ..model, ok: Bool.False, message: "Usage: preset save <name> | preset load <name> | preset del <name>" }
-    }
-}
-
-active_entry_for_pin : Workspace.State -> Try(Workspace.Entry, [NoActive])
-active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
+handle_preset = |model, words| WorkspaceModes.preset(model, words, "Run a power cost calculation", load_active_fields)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = arg(words, 1)
-    if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, message: "Usage: pin a | pin b" }
-    } else {
-        match active_entry_for_pin(model.workspace) {
-            Err(_) => { ..model, ok: Bool.False, message: "Run a power cost calculation before pinning slot ${slot}." }
-            Ok(entry) =>
-                if slot == "a" {
-                    { ..model, workspace: Workspace.pin_slot_a(model.workspace, entry), ok: Bool.True, message: "Pinned slot A: ${entry.input}" }
-                } else {
-                    { ..model, workspace: Workspace.pin_slot_b(model.workspace, entry), ok: Bool.True, message: "Pinned slot B: ${entry.input}" }
-                }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceModes.pin(model, words, "Run a power cost calculation")
 
 presets_message : Workspace.State -> Str
 presets_message = |ws| {

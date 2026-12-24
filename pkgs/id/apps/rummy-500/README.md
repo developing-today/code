@@ -31,16 +31,16 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                          | Effect                                         |
-| -------------------------------- | ---------------------------------------------- |
-| `as p1\|p2\|spectator`           | Choose the viewer                              |
-| `draw`                           | Take the top card of the stock                 |
-| `take <card>`                    | Take that card and all above it from the pile  |
-| `meld <card> <card> <card>...`   | Put a set or a run on the table                |
-| `lay <card> [meld number]`       | Lay a card off onto a meld (the first it fits, or the one named) |
-| `discard <card>`                 | End the turn                                   |
-| `new <seed>`                     | Start a new match                              |
-| `help`, `quit`                   | Show the commands, or end the session          |
+| Command                        | Effect                                                           |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `as p1\|p2\|spectator`         | Choose the viewer                                                |
+| `draw`                         | Take the top card of the stock                                   |
+| `take <card>`                  | Take that card and all above it from the pile                    |
+| `meld <card> <card> <card>...` | Put a set or a run on the table                                  |
+| `lay <card> [meld number]`     | Lay a card off onto a meld (the first it fits, or the one named) |
+| `discard <card>`               | End the turn                                                     |
+| `new <seed>`                   | Start a new match                                                |
+| `help`, `quit`                 | Show the commands, or end the session                            |
 
 Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`.
 

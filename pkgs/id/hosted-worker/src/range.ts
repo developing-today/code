@@ -46,7 +46,9 @@ export function checkParams(params: RangeParams): RangeParams {
     throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
   }
   if (!Number.isSafeInteger(params.t) || params.t < 1) {
-    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+    throw new Error(
+      `T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`,
+    );
   }
   if (
     !Number.isSafeInteger(params.frameBudget) ||

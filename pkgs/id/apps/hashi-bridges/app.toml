@@ -2,7 +2,7 @@
 id = "hashi-bridges"
 name = "Hashi Bridges"
 version = "0.1.0"
-description = "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, on web, stdio and roc-world."
+description = "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "card"
 genres = ["card", "tabletop"]
 

@@ -63,6 +63,27 @@ Base16 := {}.{
         bytes = Str.to_utf8(text)
         List.len(bytes) % 2 == 0 and List.all(bytes, is_lower_hex_byte)
     }
+
+    ## True when `text` is valid even-length uppercase Base16 (`0-9`, `A-F`).
+    is_uppercase : Str -> Bool
+    is_uppercase = |text| {
+        bytes = Str.to_utf8(text)
+        List.len(bytes) % 2 == 0 and List.all(bytes, is_upper_hex_byte)
+    }
+
+    ## Validate and canonicalize any mixed-case Base16 string to uppercase hex.
+    normalize_upper : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize_upper = |text| match Base16.decode(text) {
+        Ok(bytes) => Ok(Base16.encode_upper(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Decode Base16 hex and verify that the decoded byte length matches `expected_bytes`.
+    decode_len_checked : Str, U64 -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_len_checked = |text, expected_bytes| match Base16.decode(text) {
+        Ok(bytes) => if List.len(bytes) == expected_bytes { Ok(bytes) } else { Err(BadLength) }
+        Err(reason) => Err(reason)
+    }
 }
 
 alphabet : List(U8)
@@ -76,6 +97,9 @@ value = |c| Radix.index_of(alphabet, if c >= 65 and c <= 90 { c + 32 } else { c 
 
 is_lower_hex_byte : U8 -> Bool
 is_lower_hex_byte = |c| (c >= 48 and c <= 57) or (c >= 97 and c <= 102)
+
+is_upper_hex_byte : U8 -> Bool
+is_upper_hex_byte = |c| (c >= 48 and c <= 57) or (c >= 65 and c <= 70)
 
 # RFC 4648 section 10 test vectors.
 expect List.map(["", "f", "fo", "foo", "foob", "fooba", "foobar"], |s| Base16.encode(Str.to_utf8(s))) == ["", "66", "666f", "666f6f", "666f6f62", "666f6f6261", "666f6f626172"]
@@ -109,3 +133,12 @@ expect Base16.is_lowercase("") == Bool.True
 expect Base16.is_lowercase("00ffab10") == Bool.True
 expect Base16.is_lowercase("00Ff") == Bool.False
 expect Base16.is_lowercase("abc") == Bool.False
+expect Base16.is_uppercase("") == Bool.True
+expect Base16.is_uppercase("00FFAB10") == Bool.True
+expect Base16.is_uppercase("00Ff") == Bool.False
+expect Base16.is_uppercase("ABC") == Bool.False
+expect Base16.normalize_upper("00ffAb10") == Ok("00FFAB10")
+expect Base16.normalize_upper("0g") == Err(InvalidChar(1))
+expect Base16.decode_len_checked("00ff", 2) == Ok([0, 255])
+expect Base16.decode_len_checked("00ff", 3) == Err(BadLength)
+expect Base16.decode_len_checked("0g", 1) == Err(InvalidChar(1))

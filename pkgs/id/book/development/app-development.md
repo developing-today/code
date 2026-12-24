@@ -289,7 +289,7 @@ how the app answers:
 | ------------------------ | ------------------- | -------------------------------------------------------------------------- |
 | Rows in `extra_lines`    | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `pin`, `compare`, `undo`, `redo` |
 | One line in `message`    | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                                       |
-| Switching a view `mode`  | `WorkspaceModes`    | `apply(model, words, hooks)`                                               |
+| Switching a view `mode`  | `WorkspaceModes`    | `apply(model, words, hooks)`, or `preset` and `pin` alone                  |
 | A `workspace_view` field | `WorkspaceView`     | `apply(model, words, hooks)`                                               |
 
 Each takes the app's own model and needs only the fields it touches, such as

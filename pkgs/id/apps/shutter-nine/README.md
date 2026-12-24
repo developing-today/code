@@ -28,14 +28,14 @@ Shut numbered wooden tiles to match each dice roll. Every closed tile adds its f
 
 Send one letter per input:
 
-| Keys | Tiles shut | Next target |
-| --- | --- | --- |
-| `aaaxz` | 7 | 8 |
-| `aaxz` | 8 | 7 |
-| `dxdddxz` | 2 and 5 | 10 |
-| `dddxddxz` | 4 and 6 | 3 |
-| `ddxz` | 3 | 9 |
-| `axz` | 9 | 3 |
+| Keys       | Tiles shut | Next target |
+| ---------- | ---------- | ----------- |
+| `aaaxz`    | 7          | 8           |
+| `aaxz`     | 8          | 7           |
+| `dxdddxz`  | 2 and 5    | 10          |
+| `dddxddxz` | 4 and 6    | 3           |
+| `ddxz`     | 3          | 9           |
+| `axz`      | 9          | 3           |
 
 Only tile `1` remains: `blocked` with `44/45` points in six turns. Shutting every tile gives `won` (`45/45` in `9-tile`, `78/78` in `12-tile`, up to `90/90` `DOUBLE SHUT!` in `double-round`).
 

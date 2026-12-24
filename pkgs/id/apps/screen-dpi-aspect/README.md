@@ -17,4 +17,3 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `export csv` / `export md` / `export json` / `export graph`
 
 Plain legacy snapshots (for example `screen 1920 1080 24.00 50`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
-

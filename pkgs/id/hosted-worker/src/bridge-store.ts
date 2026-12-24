@@ -151,6 +151,22 @@ export const RANGE_REBUILD_AUTHORS = `INSERT INTO bridge_range_buckets (author, 
                   UNION SELECT author, seq, id FROM bridge_waiting WHERE author >= ?1 AND author < ?2))
    GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
 
+/** The DO rebuild's statement (#29782): stored and waiting events
+ * only, since the DO's proof header table has no position columns;
+ * `rebuildRangeIndex` adds the headers after it. */
+const DO_RANGE_REBUILD = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+  SELECT author, seq >> ${RANGE_BUCKET_SHIFT}, COUNT(*), ${xorAggregate("fa")}, ${xorAggregate("fb")}, ${xorAggregate("fc")}, ${xorAggregate("fd")}
+    FROM (SELECT author, seq, ${hexWord("id", 1)} AS fa, ${hexWord("id", 9)} AS fb, ${hexWord("id", 17)} AS fc, ${hexWord("id", 25)} AS fd
+            FROM (SELECT author, seq, id FROM bridge_events UNION SELECT author, seq, id FROM bridge_waiting))
+   GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
+
+/** A proof header's part of a rebuild: in the sync set unless it is
+ * also stored or waiting, which the statement above counted. */
+const RANGE_REBUILD_HEADER = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+   SELECT ?, ?, 1, ?, ?, ?, ?
+    WHERE ? NOT IN (SELECT id FROM bridge_events) AND ? NOT IN (SELECT id FROM bridge_waiting)
+   ON CONFLICT (author, bucket) DO UPDATE SET count = count + excluded.count, ${RANGE_XOR_SET}`;
+
 /** The range index for the D1 store (#29782 slice 3): its proof
  * header table has author and seq, so headers move the index by
  * trigger too. */
@@ -215,6 +231,10 @@ export const BRIDGE_SCHEMA: string[] = [
      deps TEXT NOT NULL, parked INTEGER NOT NULL,
      checkpoint_header BLOB, checkpoint_seq TEXT)`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // #29890: the release drain and the expiry read only what they
+  // need, not the whole waiting set (up to 8192 rows) on every append.
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_ready ON bridge_waiting(arrival) WHERE parked = 0 AND deps = '[]'`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_age ON bridge_waiting(arrived_at)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
@@ -455,9 +475,7 @@ export class BridgeStore {
 
   private backfillMeta(): { next: number; end: number } | null {
     const rows = this.sql
-      .exec(
-        "SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')",
-      )
+      .exec("SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')")
       .toArray();
     let next: number | null = null;
     let end: number | null = null;
@@ -647,14 +665,19 @@ export class BridgeStore {
 
   /** Recomputes the range index from the sync set and marks it ready. */
   rebuildRangeIndex(): void {
+    // In SQL, so the rebuild holds no list of the sync set: stored and
+    // waiting events in one statement, then each proof header (few)
+    // from its signed bytes. Synchronous, so no write interleaves.
     this.sql.exec("DELETE FROM bridge_range_buckets");
-    for (const b of computeRangeBuckets(this.syncEntries())) {
+    this.sql.exec(DO_RANGE_REBUILD);
+    for (const h of this.proofHeaders()) {
       this.sql.exec(
-        "INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        b.author,
-        b.bucket,
-        b.count,
-        ...b.fp,
+        RANGE_REBUILD_HEADER,
+        h.author,
+        Math.floor(h.seq / 2 ** RANGE_BUCKET_SHIFT),
+        ...idWords(h.id),
+        h.id,
+        h.id,
       );
     }
     this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
@@ -738,10 +761,7 @@ export class BridgeStore {
    * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
    * something at or past their frontier, by index, instead of the
    * whole sync set. */
-  eventsFrom(
-    positions: ReadonlyMap<string, number>,
-    maxEvents: number,
-  ): { events: HeldEvent[]; more: boolean } {
+  eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
     // Every stored event and fork has a chain row (refreshAuthor), so
     // chains and the waiting pool name every author with an entry.
@@ -863,6 +883,35 @@ export class BridgeStore {
         id: r.id as string,
         bytes: blobBytes(r.bytes),
       }));
+  }
+
+  /** Applied events after `cursor` in `(author, seq)` order, at most
+   * `limit`, for a paged export (#29830), and how many there are. */
+  appliedEventsAfter(cursor: { author: string; seq: number } | null, limit: number): HeldEvent[] {
+    const rows =
+      cursor === null
+        ? this.sql
+            .exec("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq LIMIT ?", limit)
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT author, seq, id, bytes FROM bridge_events WHERE author > ? OR (author = ? AND seq > ?) ORDER BY author, seq LIMIT ?",
+              cursor.author,
+              cursor.author,
+              cursor.seq,
+              limit,
+            )
+            .toArray();
+    return rows.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobBytes(r.bytes),
+    }));
+  }
+
+  appliedCount(): number {
+    return Number(this.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
   }
 
   /** Bytes stored by this store, for the storage ceiling. */
@@ -1266,11 +1315,7 @@ export class BridgeStore {
     // rows per append, not the author's whole chain.
     const prior = this.chainOf(author);
     const rows = this.sql
-      .exec(
-        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
-        author,
-        prior.next_seq,
-      )
+      .exec("SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC", author, prior.next_seq)
       .toArray();
     let run = prior.next_seq;
     const idAt = new Map<number, string>();
@@ -1305,15 +1350,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at <= ? - ? LIMIT 1", nowMs, this.limits.maxAgeMs)
       .toArray();
     if (rows.length === 0) return;
     this.sql.exec(
-      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
-      this.limits.maxAgeMs,
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at <= ? - ?)",
       nowMs,
+      this.limits.maxAgeMs,
     );
-    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at <= ? - ?", nowMs, this.limits.maxAgeMs);
   }
 
   // ----- helpers ---------------------------------------------------
