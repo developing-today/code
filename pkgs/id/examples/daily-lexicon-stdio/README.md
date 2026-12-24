@@ -5,22 +5,35 @@ correct in that position, `~` means it belongs elsewhere, and `.` means no
 remaining copy of that letter. Invalid guesses don't consume a turn.
 
 Launch the existing binary using `python3 run.py` to pick the UTC day
-automatically. Use `python3 run.py --day 1` for a reproducible practice day.
-The bare binary opens practice day zero and accepts `day <index>`,
-`restart`, `help`, and `quit`. A loss reveals the answer; the board does
-not reveal it prematurely. The small public bank repeats every 32 days.
-Use `save` to copy a portable local `DL1` checkpoint and `load <token>`
-to restore the exact day, board and outcome. Invalid loads do not change
-play. The token contains actual guesses, so keep it private to avoid
-spoilers. `share` prints a separate copyable summary with only the day,
-result and feedback symbols; it doesn't send anything or prove a score.
-There is no hosted leaderboard, account, or puzzle download.
+automatically, `python3 run.py --day 1` for a reproducible practice day
+(`0`–`18446744073709551615`), or `--binary <path>` to point at a binary
+outside `./daily-lexicon`. The bare binary opens practice day `0` and
+accepts a bare five-letter `<word>` or `guess <word>`, `day <index>`
+(canonical unsigned 64-bit decimal, no leading zeros), `restart`, `look`
+(or a blank line), `help`, and `quit` (`BYE daily-lexicon`). A win
+replies `SOLVED` and a loss replies `OUT OF GUESSES: <word>`; the board
+does not reveal the answer prematurely. The small public bank repeats
+every 32 days. Use `save` to copy a portable local `DL1:<day>:<words>`
+checkpoint (`-` when no attempts exist, otherwise comma-separated
+guesses) and `load <token>` (`restore` enforces a `60`-byte UTF-8 cap
+and exact canonical round-trip matching, replying `LOADED DL1` or
+`ERROR invalid DL1 checkpoint`). Invalid loads do not change play. The
+token contains actual guesses, so keep it private to avoid spoilers.
+`share` prints `Share: Daily Lexicon day=<day> <playing|won|lost> <n>/6`
+followed by space-separated feedback rows; it doesn't send anything or
+prove a score. There is no hosted leaderboard, account, or puzzle download.
 
 Run the pinned native build and actual command transcript through Fleet:
 `cd ../id/examples/daily-lexicon-stdio && bash build.sh &&
 python3 -B smoke.py ./daily-lexicon` inside `pkgs/id-explorer/starter-tools.nix`.
 
-Use `letters` to read a compact alphabet summary of your submitted guesses:
-exact, misplaced, absent, and untried. A stronger mark wins if a letter had
-different marks in one or several guesses; this is not a count of copies
-or a new clue. Browsing doesn't spend an attempt or alter a checkpoint.
+Use `letters` to read a compact alphabet summary of your submitted guesses
+(`LETTERS exact=<...> misplaced=<...> absent=<...> untried=<...>`, using
+`-` for empty groups). A stronger mark wins if a letter had different marks
+in one or several guesses; this is not a count of copies or a new clue.
+Browsing doesn't spend an attempt or alter a checkpoint.
+
+Implemented in [`main.roc`](main.roc) with [`run.py`](run.py),
+[`build.sh`](build.sh), and [`smoke.py`](smoke.py) (prints
+`ID_DAILY_LEXICON_NATIVE_OK`, `ID_DAILY_LEXICON_CHECKPOINT_OK`, and
+`ID_DAILY_LEXICON_LETTERS_OK`).

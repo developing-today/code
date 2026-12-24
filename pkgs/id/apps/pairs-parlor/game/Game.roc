@@ -1,4 +1,6 @@
 # Pairs Parlor. Every player shares one cursor and one visible table.
+import kit.Tape
+
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     cards : List(U64), turn : U64, rose : U64, teal : U64,
@@ -202,10 +204,7 @@ restore = |text| {
 }
 
 play : Model, Str -> Model
-play = |start, tape| {
-    bytes = Str.to_utf8(tape)
-    List.fold(List.map_with_index(bytes, |_v, i| char_at(bytes, i)), start, |m, key| update(m, 1, key))
-}
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 expect update(init(5), 1, "?") == init(5) and play(init(0), "da") == init(0)
 expect update(init(39), 1, "reset") == init(39) and restore("wrong") == init(0)

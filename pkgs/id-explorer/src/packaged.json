@@ -13,10 +13,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "rpg",
@@ -62,17 +68,23 @@
     "id": "akari-lightup",
     "title": "Akari Light Up",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Akari: place bulbs so every white cell is lit, no bulb shines on another and each numbered wall touches that many bulbs, with unique-solution puzzles, light rays, no-bulb marks and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Akari: place bulbs so every white cell is lit, no bulb shines on another and each numbered wall touches that many bulbs, with unique-solution puzzles, light rays, no-bulb marks and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -106,17 +118,23 @@
     "id": "anagram-arena",
     "title": "Anagram Arena",
     "version": "0.1.0",
-    "description": "A deterministic seeded anagram round from a shared letter rack, playable across web, stdio, and roc-world.",
+    "description": "A deterministic seeded anagram round from a shared letter rack, playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -163,6 +181,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -212,6 +231,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -243,6 +263,123 @@
     "screenshot": "/try/store/screenshots/aquarium-stocking.png"
   },
   {
+    "id": "arc-sling",
+    "title": "Arc Sling",
+    "version": "0.1.0",
+    "description": "Seeded integer slingshot ballistics puzzle across 6 destructible fortress stages with falling collapses, shot types, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "physics",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "physics",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "slingshot-ballistics",
+      "wind",
+      "destructible-blocks",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
+    "screenshot": "/try/store/screenshots/arc-sling.png"
+  },
+  {
+    "id": "archivists-conspiracy",
+    "title": "Archivist's Conspiracy",
+    "version": "0.1.0",
+    "description": "Three-case forensic deduction mystery over rooms, watches, witnesses, and ID Graph evidence triples.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "deduction",
+    "genres": [
+      "deduction",
+      "mystery",
+      "puzzle"
+    ],
+    "tags": [
+      "cli",
+      "deduction",
+      "game",
+      "id-graph",
+      "mystery",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "forensic-notebook",
+      "multi-case",
+      "evidence-graph",
+      "hints",
+      "undo"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/archivists-conspiracy.svg",
+    "screenshot": "/try/store/screenshots/archivists-conspiracy.png"
+  },
+  {
     "id": "artillery-wind",
     "title": "Artillery Duel",
     "version": "0.1.0",
@@ -253,10 +390,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -309,6 +452,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -354,10 +498,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -399,6 +549,7 @@
     ],
     "surface": "html",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -443,25 +594,35 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "adventure"
+    ],
     "tags": [
+      "adventure",
+      "arcade",
       "cli",
+      "game",
+      "live-multiplayer",
       "seeded",
       "semantic-ui",
-      "tool",
-      "utility",
       "wasm",
       "world"
     ],
-    "playStyle": "tool",
-    "era": "utility",
-    "players": "1",
-    "mechanics": [],
+    "playStyle": "live-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "high-score",
+      "rescue",
+      "shared-ocean"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "utility",
+    "qualityTier": "warehouse",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/aurora-reach.svg",
     "screenshot": "/try/store/screenshots/aurora-reach.png"
@@ -477,10 +638,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -534,6 +701,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic",
@@ -581,10 +749,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -627,10 +801,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -674,10 +854,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -729,6 +915,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "tactics",
     "genres": [
       "tactics",
       "roguelike",
@@ -785,6 +972,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -835,6 +1023,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -883,6 +1072,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -932,6 +1122,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -982,6 +1173,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1029,10 +1221,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -1065,6 +1263,66 @@
     "screenshot": "/try/store/screenshots/binairo.png"
   },
   {
+    "id": "bloodline-ascent",
+    "title": "Bloodline Ascent",
+    "version": "0.1.0",
+    "description": "Networked lineage roguelike where successive heirs climb a 6-floor spire, inheriting traits and heirloom relics while blessing or dueling ancestor death-ghost echoes.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "roguelike",
+    "genres": [
+      "roguelike",
+      "rpg",
+      "lineage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "lineage",
+      "progression",
+      "replay-overlay",
+      "roguelike",
+      "rpg",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "lineage-inheritance",
+      "death-ghosts",
+      "boss-fights",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
+    "screenshot": "/try/store/screenshots/bloodline-ascent.png"
+  },
+  {
     "id": "body-metrics-calc",
     "title": "Body Metrics Calculator",
     "version": "0.1.0",
@@ -1084,6 +1342,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1118,17 +1377,25 @@
     "id": "boids-flock",
     "title": "Boids Flock",
     "version": "0.1.0",
-    "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world.",
+    "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -1137,6 +1404,7 @@
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -1175,6 +1443,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -1228,6 +1497,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -1268,10 +1538,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -1304,6 +1580,62 @@
     "screenshot": "/try/store/screenshots/brass-darts.png"
   },
   {
+    "id": "brass-lantern-if",
+    "title": "Brass Lantern IF",
+    "version": "0.1.0",
+    "description": "Classic Zork-inspired 3-episode interactive fiction anthology (Signal Bell, Floodgate, Harbor) built on pure Roc checkpoints and escape-free BBS text output.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "interactive-fiction",
+    "genres": [
+      "interactive-fiction",
+      "bbs-door",
+      "adventure"
+    ],
+    "tags": [
+      "adventure",
+      "bbs-door",
+      "cli",
+      "game",
+      "interactive-fiction",
+      "progression",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-text",
+    "players": "1",
+    "mechanics": [
+      "text-parser",
+      "multi-episode",
+      "checkpoints",
+      "inventory",
+      "undo"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/brass-lantern-if.svg",
+    "screenshot": "/try/store/screenshots/brass-lantern-if.png"
+  },
+  {
     "id": "bricks",
     "title": "Bricks",
     "version": "0.1.0",
@@ -1320,6 +1652,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -1372,6 +1705,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -1419,6 +1753,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -1459,10 +1794,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1504,10 +1845,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -1560,6 +1907,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -1608,6 +1956,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -1641,6 +1990,60 @@
     "screenshot": "/try/store/screenshots/burrow-bell.png"
   },
   {
+    "id": "cage-sudoku",
+    "title": "Cage Sudoku",
+    "version": "0.1.0",
+    "description": "Pure-Roc KenKen / Calcudoku, Killer, and 9x9 Cage Sudoku logic puzzle suite wrapping id-cage-sudoku.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "classic-tabletop",
+    "players": "1",
+    "mechanics": [
+      "arithmetic-cages",
+      "pencil-notes",
+      "hints",
+      "undo",
+      "multiple-sizes"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
+    "screenshot": "/try/store/screenshots/cage-sudoku.png"
+  },
+  {
     "id": "cairn",
     "title": "Cairn",
     "version": "0.1.0",
@@ -1651,10 +2054,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -1710,6 +2119,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -1758,6 +2168,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -1806,6 +2217,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1856,6 +2268,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1906,6 +2319,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -1956,6 +2370,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2006,6 +2421,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2040,17 +2456,23 @@
     "id": "canasta",
     "title": "Canasta",
     "version": "0.1.0",
-    "description": "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, on web, stdio and roc-world.",
+    "description": "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -2100,6 +2522,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2131,6 +2554,57 @@
     "screenshot": "/try/store/screenshots/capacitor-code.png"
   },
   {
+    "id": "cart-runner",
+    "title": "Cart Runner",
+    "version": "0.1.0",
+    "description": "Fantasy-console fixed-tick endless runner with 4-color palette HUD, jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking, and replay hash verification.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "indie"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "high-score",
+      "reflexes",
+      "waves"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
+    "screenshot": "/try/store/screenshots/cart-runner.png"
+  },
+  {
     "id": "case-slug-convert",
     "title": "Text Case & Slug Converter",
     "version": "0.1.0",
@@ -2150,6 +2624,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2199,6 +2674,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -2253,6 +2729,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -2300,6 +2777,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -2331,6 +2809,61 @@
     "screenshot": "/try/store/screenshots/centipede-trail.png"
   },
   {
+    "id": "chain-blobs",
+    "title": "Chain Blobs",
+    "version": "0.1.0",
+    "description": "Classic 6x12 gravity-chain falling-pair blob puzzler with BFS 4+ flood-fill pops, nuisance stones, escalating chain multipliers, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-arcade",
+    "players": "1",
+    "mechanics": [
+      "gravity-chains",
+      "flood-fill-pops",
+      "nuisance-clearing",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
+    "screenshot": "/try/store/screenshots/chain-blobs.png"
+  },
+  {
     "id": "checkers",
     "title": "Checkers",
     "version": "0.1.0",
@@ -2352,6 +2885,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -2407,6 +2941,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -2458,6 +2993,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -2510,6 +3046,7 @@
     ],
     "surface": "screen",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -2558,6 +3095,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -2609,6 +3147,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "maze",
@@ -2649,20 +3188,30 @@
     "id": "chord-scale-finder",
     "title": "Guitar Chord & Scale Finder",
     "version": "0.1.0",
-    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world.",
+    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "music",
+    "genres": [
+      "music",
+      "utility"
+    ],
     "tags": [
       "cli",
+      "music",
       "semantic-ui",
       "tool",
       "utility",
@@ -2672,7 +3221,10 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "presets"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -2692,10 +3244,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -2738,10 +3296,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -2784,10 +3348,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -2829,10 +3399,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2884,6 +3460,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -2940,6 +3517,7 @@
     ],
     "surface": "screen",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -2979,23 +3557,36 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -3023,6 +3614,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -3068,10 +3660,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -3123,6 +3721,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -3164,10 +3763,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -3209,10 +3814,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -3254,10 +3865,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -3309,6 +3926,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -3349,10 +3967,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -3393,10 +4017,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -3442,10 +4072,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "programming",
     "genres": [
       "programming",
       "bot-wars",
@@ -3507,6 +4143,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -3554,6 +4191,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -3597,10 +4235,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -3643,10 +4287,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -3697,6 +4347,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -3738,10 +4389,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -3781,10 +4438,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -3827,10 +4490,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -3871,10 +4540,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -3907,6 +4582,62 @@
     "screenshot": "/try/store/screenshots/cube-drills.png"
   },
   {
+    "id": "daily-lexicon",
+    "title": "Daily Lexicon",
+    "version": "0.1.0",
+    "description": "Daily seeded five-letter word and trivia sprint wrapping id-daily-lexicon duplicate-aware feedback and id-replay-overlay multi-attempt comparison.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "word",
+    "genres": [
+      "word",
+      "daily",
+      "replay-overlay"
+    ],
+    "tags": [
+      "cli",
+      "daily",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "word",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "daily-seed",
+      "duplicate-aware-feedback",
+      "streaks",
+      "clues",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
+    "screenshot": "/try/store/screenshots/daily-lexicon.png"
+  },
+  {
     "id": "data-schema-format",
     "title": "JSON, KDL & TOML Formatter",
     "version": "0.1.0",
@@ -3917,23 +4648,36 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -3953,13 +4697,24 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -3969,7 +4724,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -3992,10 +4751,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "deckbuilder",
     "genres": [
       "deckbuilder",
       "roguelike",
@@ -4053,6 +4818,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -4103,6 +4869,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -4149,6 +4916,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -4190,10 +4958,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -4226,6 +5000,52 @@
     "screenshot": "/try/store/screenshots/delta-works.png"
   },
   {
+    "id": "dice-notation-lab",
+    "title": "Dice Notation & Probability Lab",
+    "version": "0.1.0",
+    "description": "Parse dice notation like 4d6kh3 or 2d20+5, see the exact probability of every total, and make seeded, repeatable rolls.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "primaryGenre": "dice",
+    "genres": [
+      "dice",
+      "calculator"
+    ],
+    "tags": [
+      "calculator",
+      "cli",
+      "dice",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [
+      "dice-notation",
+      "exact-probability",
+      "seeded-rolls"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "screenshot": "/try/store/screenshots/dice-notation-lab.png"
+  },
+  {
     "id": "diff-patch-view",
     "title": "Diff & Patch Hunk Viewer",
     "version": "0.1.0",
@@ -4236,10 +5056,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -4268,6 +5094,65 @@
     "screenshot": "/try/store/screenshots/diff-patch-view.png"
   },
   {
+    "id": "diplomacy-at-dawn",
+    "title": "Diplomacy at Dawn",
+    "version": "0.1.0",
+    "description": "Featured async grand strategy & espionage ledger across a 12-province realm with 5 rival Houses, simultaneous order adjudication, betrayal detection, conserved CRW treasury economy, and diplomatic dispatches.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "strategy",
+    "genres": [
+      "strategy",
+      "diplomacy",
+      "espionage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "diplomacy",
+      "espionage",
+      "game",
+      "id-graph",
+      "progression",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "simultaneous-orders",
+      "treaties-betrayal",
+      "espionage",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
+    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png"
+  },
+  {
     "id": "dipole-antenna",
     "title": "Dipole and Antenna Lengths",
     "version": "0.1.0",
@@ -4287,6 +5172,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -4334,6 +5220,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -4386,6 +5273,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -4425,10 +5313,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -4477,6 +5371,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -4532,6 +5427,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "bbs-door",
     "genres": [
       "bbs-door",
       "rpg",
@@ -4586,6 +5482,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -4638,9 +5535,15 @@
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "export",
       "presets",
       "semantic-ui",
@@ -4655,6 +5558,7 @@
     "players": "1",
     "mechanics": [
       "ab-compare",
+      "exact-math",
       "export",
       "history",
       "presets",
@@ -4682,10 +5586,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "precision-platformer",
     "genres": [
       "precision-platformer",
       "arcade",
@@ -4734,10 +5644,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -4780,10 +5696,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -4825,10 +5747,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -4858,6 +5786,66 @@
     "screenshot": "/try/store/screenshots/elevator-dispatch.png"
   },
   {
+    "id": "ember-engine-idle",
+    "title": "Ember Engine",
+    "version": "0.1.0",
+    "description": "Unfolding pure-Roc text incremental game: stoke the hearth, build the kiln and forge, dispatch seeded expeditions, and ignite the Signal Beacon.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "incremental",
+    "genres": [
+      "incremental",
+      "bbs-door",
+      "strategy"
+    ],
+    "tags": [
+      "bbs-door",
+      "cli",
+      "game",
+      "id-graph",
+      "incremental",
+      "progression",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "unfolding-phases",
+      "resource-conservation",
+      "expeditions",
+      "beacon-victory",
+      "meta-progression"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg",
+    "screenshot": "/try/store/screenshots/ember-engine-idle.png"
+  },
+  {
     "id": "emberhold",
     "title": "Emberhold",
     "version": "0.1.0",
@@ -4868,10 +5856,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -4923,20 +5917,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -4956,10 +5958,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -4999,10 +6007,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5044,10 +6058,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -5098,6 +6118,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5147,6 +6168,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -5188,10 +6210,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -5234,10 +6262,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -5290,6 +6324,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5340,6 +6375,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -5382,10 +6418,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -5437,6 +6479,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -5476,10 +6519,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -5528,6 +6577,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -5568,10 +6618,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -5622,6 +6678,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5678,6 +6735,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5734,6 +6792,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -5784,6 +6843,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -5834,6 +6894,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -5876,10 +6937,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -5928,6 +6995,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -5970,10 +7038,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -6026,6 +7100,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -6055,6 +7130,66 @@
     "screenshot": "/try/store/screenshots/gemini-viewer.png"
   },
   {
+    "id": "ghost-armada",
+    "title": "Ghost Armada",
+    "version": "0.1.0",
+    "description": "Shared-seed tactical space fleet skirmish arena with 100-point anti-cheat budget, spatial LOS/nebula terrain, rival and self ghosts, and simultaneous multi-replay overlay.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "tactics",
+    "genres": [
+      "tactics",
+      "strategy",
+      "id-graph",
+      "replay-overlay"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "fleet-formations",
+      "budget-cap",
+      "rival-ghosts",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
+    "screenshot": "/try/store/screenshots/ghost-armada.png"
+  },
+  {
     "id": "gilded-draw",
     "title": "Gilded Draw",
     "version": "0.1.0",
@@ -6065,10 +7200,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6119,6 +7260,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6166,6 +7308,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -6208,10 +7351,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -6254,10 +7403,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -6312,6 +7467,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -6360,6 +7516,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -6410,6 +7567,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -6455,6 +7613,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -6507,6 +7666,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "mmorpg",
     "genres": [
       "mmorpg",
       "sandbox",
@@ -6572,6 +7732,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6613,10 +7774,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -6658,10 +7825,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -6704,10 +7877,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -6740,17 +7919,23 @@
     "id": "hashi-bridges",
     "title": "Hashi Bridges",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6800,6 +7985,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6831,6 +8017,67 @@
     "screenshot": "/try/store/screenshots/hearts.png"
   },
   {
+    "id": "heirloom-bazaar",
+    "title": "Heirloom Bazaar",
+    "version": "0.1.0",
+    "description": "Cross-game shared auction house and heirloom gear provenance graph with conserved GLD ledger, two-phase atomic trades, appraisal multipliers, and NPC market dynamics.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "economy",
+    "genres": [
+      "economy",
+      "auction",
+      "rpg",
+      "social"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "auction",
+      "cli",
+      "economy",
+      "game",
+      "id-graph",
+      "progression",
+      "rpg",
+      "social",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "auction-house",
+      "escrow-trades",
+      "provenance-graph",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
+    "screenshot": "/try/store/screenshots/heirloom-bazaar.png"
+  },
+  {
     "id": "hex-minesweeper",
     "title": "Hex Minesweeper",
     "version": "0.1.0",
@@ -6841,10 +8088,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -6876,6 +8129,56 @@
     "screenshot": "/try/store/screenshots/hex-minesweeper.png"
   },
   {
+    "id": "hex-tactics",
+    "title": "Hex Tactics",
+    "version": "0.1.0",
+    "description": "Radius-3 axial hex skirmish for two players or a deterministic AI bot: seeded shrine, hill and forest terrain, infantry, archer and rider squads, elimination and three-round shrine hold victory.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "tactics",
+    "genres": [
+      "tactics",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "solo",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg",
+    "screenshot": "/try/store/screenshots/hex-tactics.png"
+  },
+  {
     "id": "hitori",
     "title": "Hitori",
     "version": "0.1.0",
@@ -6886,10 +8189,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -6920,6 +8229,51 @@
     "screenshot": "/try/store/screenshots/hitori.png"
   },
   {
+    "id": "hnefatafl",
+    "title": "Hnefatafl",
+    "version": "0.1.0",
+    "description": "Viking tafl siege on the 11 by 11 board: the attackers close in with custodial captures while the defenders guide their king to a corner.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "strategy"
+    ],
+    "tags": [
+      "board",
+      "canvas-screen",
+      "cli",
+      "game",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg",
+    "screenshot": "/try/store/screenshots/hnefatafl.png"
+  },
+  {
     "id": "holdem",
     "title": "Texas Hold'em",
     "version": "0.1.0",
@@ -6939,6 +8293,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -6986,6 +8341,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -7035,6 +8391,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -7080,10 +8437,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "bullet-heaven",
     "genres": [
       "bullet-heaven",
       "survivors-like",
@@ -7143,6 +8506,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -7190,20 +8554,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -7223,10 +8595,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -7266,10 +8644,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -7321,6 +8705,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -7371,6 +8756,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -7426,6 +8812,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -7480,6 +8867,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -7527,6 +8915,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -7568,10 +8957,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -7620,6 +9015,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -7655,17 +9051,23 @@
     "id": "kenken",
     "title": "KenKen",
     "version": "0.1.0",
-    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -7706,10 +9108,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -7751,10 +9159,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -7805,24 +9219,34 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "game",
+    "primaryGenre": "card",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
     "tags": [
+      "card",
       "cli",
+      "game",
+      "pvp",
       "semantic-ui",
-      "tool",
-      "utility",
+      "tabletop",
       "wasm",
       "world"
     ],
-    "playStyle": "tool",
-    "era": "utility",
-    "players": "1",
-    "mechanics": [],
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-2",
+    "mechanics": [
+      "seeded-deal",
+      "set-collection",
+      "deck-management"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "utility",
+    "qualityTier": "warehouse",
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg",
     "screenshot": "/try/store/screenshots/koi-koi.png"
@@ -7831,17 +9255,23 @@
     "id": "kuromasu",
     "title": "Kuromasu",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Kuromasu: shade cells so every number sees exactly that many white cells along its row and column, no two shaded cells touch and the white cells stay connected, with a uniqueness-checked deal, short-sight highlighting, keep marks and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Kuromasu: shade cells so every number sees exactly that many white cells along its row and column, no two shaded cells touch and the white cells stay connected, with a uniqueness-checked deal, short-sight highlighting, keep marks and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -7882,10 +9312,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -7934,6 +9370,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -7977,10 +9414,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8022,10 +9465,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -8069,10 +9518,15 @@
       "roc-world",
       "roc-web-wasm",
       "roc-stdio",
-      "roc-html"
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -8121,6 +9575,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -8178,10 +9633,15 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "productivity",
+    "genres": [
+      "productivity",
+      "utility"
+    ],
     "tags": [
       "cli",
+      "productivity",
       "semantic-ui",
       "tool",
       "utility",
@@ -8191,7 +9651,10 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -8217,6 +9680,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8258,13 +9722,23 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "utility",
+    "genres": [
+      "utility",
+      "everyday-tool"
+    ],
     "tags": [
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -8274,7 +9748,10 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -8287,17 +9764,23 @@
     "id": "letter-lattice",
     "title": "Letter Lattice",
     "version": "0.1.0",
-    "description": "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, on web, stdio and roc-world.",
+    "description": "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8328,6 +9811,66 @@
     "screenshot": "/try/store/screenshots/letter-lattice.png"
   },
   {
+    "id": "lexicon-ledger",
+    "title": "Lexicon Ledger",
+    "version": "0.1.0",
+    "description": "Chants of Sennaar-style multi-chapter conlang glyph-decoding puzzle game wrapping id-lexicon-ledger with witness clues, hypothesis journal notes, and confirmation waves.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "adventure",
+      "language"
+    ],
+    "tags": [
+      "adventure",
+      "cli",
+      "game",
+      "id-graph",
+      "language",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "conlang-glyphs",
+      "hypothesis-journal",
+      "confirmation-waves",
+      "hints",
+      "undo"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lexicon-ledger.svg",
+    "screenshot": "/try/store/screenshots/lexicon-ledger.png"
+  },
+  {
     "id": "liars-dice",
     "title": "Liar's Dice",
     "version": "0.1.0",
@@ -8347,6 +9890,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -8395,6 +9939,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8437,10 +9982,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8481,10 +10032,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -8534,20 +10091,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -8567,10 +10132,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8618,6 +10189,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -8672,9 +10244,15 @@
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -8684,7 +10262,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -8697,7 +10279,7 @@
     "id": "lounge",
     "title": "Lounge",
     "version": "0.1.0",
-    "description": "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio.",
+    "description": "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [
       "players",
@@ -8718,6 +10300,7 @@
     ],
     "surface": "text",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -8760,10 +10343,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -8795,6 +10384,56 @@
     "screenshot": "/try/store/screenshots/lumber-boardfoot.png"
   },
   {
+    "id": "lunar-lander",
+    "title": "Lunar Lander",
+    "version": "0.1.0",
+    "description": "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
+    "screenshot": "/try/store/screenshots/lunar-lander.png"
+  },
+  {
     "id": "mahjong-solitaire",
     "title": "Mahjong Solitaire",
     "version": "0.1.0",
@@ -8805,10 +10444,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -8849,10 +10494,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -8901,6 +10552,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -8943,10 +10595,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -8995,6 +10653,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9046,6 +10705,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9094,6 +10754,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9146,6 +10807,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -9186,6 +10848,7 @@
     ],
     "surface": "html",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -9224,10 +10887,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -9277,25 +10946,35 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "tabletop"
+    ],
     "tags": [
+      "board",
       "cli",
+      "game",
+      "pvp",
       "seeded",
       "semantic-ui",
-      "tool",
-      "utility",
+      "tabletop",
       "wasm",
       "world"
     ],
-    "playStyle": "tool",
-    "era": "utility",
-    "players": "1",
-    "mechanics": [],
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "2-4",
+    "mechanics": [
+      "turn-based",
+      "seeded-deal",
+      "dominoes"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "utility",
+    "qualityTier": "arcade",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/mexican-train.svg",
     "screenshot": "/try/store/screenshots/mexican-train.png"
@@ -9320,6 +10999,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -9359,10 +11039,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9405,10 +11091,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9451,10 +11143,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -9485,10 +11183,10 @@
     "screenshot": "/try/store/screenshots/mirror-lasers.png"
   },
   {
-    "id": "moon-wheel",
-    "title": "Moon Wheel",
+    "id": "mirror-market",
+    "title": "Mirror Market",
     "version": "0.1.0",
-    "description": "Six spins of a single-zero roulette wheel with ten inside and outside bets.",
+    "description": "Trade reflections at a street market: mirror a span of stalls to swap its ends and turn its signs, until your row mirrors the north row. A fixed tutorial two trades from solved, and seeded Normal and Hard streets mixed by random trades, so each has a legal solution.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -9499,6 +11197,105 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
+    "screenshot": "/try/store/screenshots/mirror-market.png"
+  },
+  {
+    "id": "missile-command",
+    "title": "Missile Command",
+    "version": "0.1.0",
+    "description": "Real-time arcade defence: aim the crosshair and launch interceptors from three silos to stop warheads and splitting MIRVs from reaching six cities over five waves.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "action"
+    ],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/missile-command.svg",
+    "screenshot": "/try/store/screenshots/missile-command.png"
+  },
+  {
+    "id": "moon-wheel",
+    "title": "Moon Wheel",
+    "version": "0.1.0",
+    "description": "Six spins of a single-zero roulette wheel with ten inside and outside bets.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9541,10 +11338,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -9587,10 +11390,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -9632,13 +11441,24 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -9648,7 +11468,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -9674,6 +11498,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -9716,10 +11541,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -9775,6 +11606,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -9823,20 +11655,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "productivity",
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -9867,21 +11707,29 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "productivity",
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "seeded",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -9894,17 +11742,23 @@
     "id": "nurikabe",
     "title": "Nurikabe",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -9959,6 +11813,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -10009,6 +11864,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -10059,6 +11915,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -10090,6 +11947,64 @@
     "screenshot": "/try/store/screenshots/ohms-led-divider.png"
   },
   {
+    "id": "orb-merge",
+    "title": "Orb Merge",
+    "version": "0.1.0",
+    "description": "Deterministic Suika-style integer-board physics drop and merge puzzle with chain combos, overflow danger line, target tier progression, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "casual",
+    "genres": [
+      "casual",
+      "physics",
+      "merge",
+      "replay-overlay"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "merge",
+      "physics",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "drop-physics",
+      "tier-merge",
+      "combos",
+      "multi-replay-overlay",
+      "high-score"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
+    "screenshot": "/try/store/screenshots/orb-merge.png"
+  },
+  {
     "id": "orbit",
     "title": "Orbit Arcade",
     "version": "0.1.0",
@@ -10109,6 +12024,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -10156,6 +12072,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -10204,6 +12121,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -10246,10 +12164,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -10302,6 +12226,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -10351,6 +12276,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -10403,6 +12329,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -10450,10 +12377,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -10496,10 +12429,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -10547,6 +12486,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -10601,6 +12541,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -10648,6 +12589,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -10681,7 +12623,7 @@
     "id": "password-entropy",
     "title": "Password Entropy & Passphrase Estimator",
     "version": "0.1.0",
-    "description": "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline on web, stdio and roc-world.",
+    "description": "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -10696,20 +12638,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -10738,6 +12688,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -10770,17 +12721,23 @@
     "id": "pastebin-snippet",
     "title": "Pastebin & Snippet Share",
     "version": "0.1.0",
-    "description": "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline on web, stdio and roc-world.",
+    "description": "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -10820,10 +12777,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -10858,20 +12821,31 @@
     "id": "paycheck-estimator",
     "title": "Paycheck & Withholding Estimator",
     "version": "0.1.0",
-    "description": "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline on web, stdio and roc-world.",
+    "description": "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -10881,7 +12855,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -10901,10 +12879,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -10947,10 +12931,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -11001,6 +12991,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -11052,6 +13043,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11105,6 +13097,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -11146,10 +13139,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -11199,6 +13198,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -11251,6 +13251,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -11298,6 +13299,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -11346,6 +13348,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -11389,10 +13392,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -11444,6 +13453,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -11493,6 +13503,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11543,6 +13554,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11599,6 +13611,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11636,6 +13649,62 @@
     "screenshot": "/try/store/screenshots/print-fit.png"
   },
   {
+    "id": "prism-match",
+    "title": "Prism Match",
+    "version": "0.1.0",
+    "description": "Deterministic 6x6 match-3 cascade puzzle with combo multipliers, hints, deadlock auto-shuffle, escalating stages, and replayable checkpoints.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "match-3",
+      "casual"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "match-3",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "cascade-combos",
+      "auto-shuffle",
+      "hints",
+      "stage-targets",
+      "high-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
+    "screenshot": "/try/store/screenshots/prism-match.png"
+  },
+  {
     "id": "prism-quay",
     "title": "Prism Quay",
     "version": "0.1.0",
@@ -11646,10 +13715,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -11692,10 +13767,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11737,10 +13818,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -11792,6 +13879,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -11842,6 +13930,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -11881,10 +13970,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -11917,6 +14012,51 @@
     "screenshot": "/try/store/screenshots/quarry-four.png"
   },
   {
+    "id": "quiet-march",
+    "title": "Quiet March",
+    "version": "0.1.0",
+    "description": "Two caravans race for one bridge with sealed plans: each round both seal two moves and a bid from a shrinking purse, and the higher bid takes a contested bridge.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "canvas-screen",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/quiet-march.svg",
+    "screenshot": "/try/store/screenshots/quiet-march.png"
+  },
+  {
     "id": "race-pace-splits",
     "title": "Race Pace & Split Calculator",
     "version": "0.1.0",
@@ -11936,6 +14076,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -11989,6 +14130,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -12041,6 +14183,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12091,6 +14234,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12147,9 +14291,15 @@
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "export",
       "presets",
       "semantic-ui",
@@ -12164,6 +14314,7 @@
     "players": "1",
     "mechanics": [
       "ab-compare",
+      "exact-math",
       "export",
       "history",
       "presets",
@@ -12196,20 +14347,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "productivity",
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -12229,10 +14388,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -12275,10 +14440,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -12327,6 +14498,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12383,6 +14555,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12424,10 +14597,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -12476,6 +14655,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -12525,6 +14705,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -12558,6 +14739,61 @@
     "screenshot": "/try/store/screenshots/ribbon-rush.png"
   },
   {
+    "id": "riichi-mahjong",
+    "title": "Riichi Mahjong",
+    "version": "0.1.0",
+    "description": "Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment and Shanghai solitaire mode.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "tabletop",
+      "multiplayer"
+    ],
+    "tags": [
+      "board",
+      "cli",
+      "game",
+      "multiplayer",
+      "progression",
+      "pvp",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-4",
+    "mechanics": [
+      "sha256-wall-commit",
+      "yaku-scoring",
+      "shanghai-solitaire",
+      "points-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
+    "screenshot": "/try/store/screenshots/riichi-mahjong.png"
+  },
+  {
     "id": "river-crossing",
     "title": "River Crossing",
     "version": "0.1.0",
@@ -12574,6 +14810,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -12617,10 +14854,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -12671,6 +14914,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12721,6 +14965,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -12765,10 +15010,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "roguelike",
     "genres": [
       "roguelike",
       "adventure"
@@ -12822,6 +15073,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12872,10 +15124,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "falling-sand",
     "genres": [
       "falling-sand",
       "automation",
@@ -12932,6 +15190,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -12987,20 +15246,28 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "dev-tool",
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -13029,6 +15296,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -13080,6 +15348,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -13130,6 +15399,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -13178,6 +15448,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13231,6 +15502,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -13279,6 +15551,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -13326,10 +15599,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13381,6 +15660,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -13422,10 +15702,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -13468,10 +15754,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13523,6 +15815,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -13573,6 +15866,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -13613,10 +15907,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -13650,17 +15950,23 @@
     "id": "skyscrapers-puzzle",
     "title": "Skyscrapers",
     "version": "0.1.0",
-    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13702,10 +16008,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -13748,10 +16060,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13784,6 +16102,56 @@
     "screenshot": "/try/store/screenshots/slitherlink.png"
   },
   {
+    "id": "snake-arena",
+    "title": "Snake Arena",
+    "version": "0.1.0",
+    "description": "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
+    "screenshot": "/try/store/screenshots/snake-arena.png"
+  },
+  {
     "id": "sokoban",
     "title": "Sokoban Episodes",
     "version": "0.1.0",
@@ -13797,10 +16165,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -13854,6 +16228,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -13901,6 +16276,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -13951,6 +16327,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -14009,6 +16386,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -14061,6 +16439,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -14111,6 +16490,7 @@
     ],
     "surface": "semantic",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -14158,6 +16538,7 @@
     ],
     "surface": "screen",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -14209,6 +16590,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -14257,6 +16639,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -14310,6 +16693,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "bbs-door",
     "genres": [
       "bbs-door",
       "economy",
@@ -14353,7 +16737,8 @@
     "description": "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks.",
     "service": false,
     "permissions": [
-      "document.put"
+      "document.put",
+      "notes"
     ],
     "platforms": [
       "Web",
@@ -14367,10 +16752,15 @@
       "roc-ssh"
     ],
     "surface": "semantic",
-    "category": "utility",
-    "genres": [],
+    "category": "tool",
+    "primaryGenre": "productivity",
+    "genres": [
+      "productivity",
+      "utility"
+    ],
     "tags": [
       "cli",
+      "productivity",
       "seeded",
       "semantic-ui",
       "tool",
@@ -14381,7 +16771,10 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -14410,9 +16803,15 @@
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -14422,7 +16821,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
@@ -14430,6 +16833,61 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
     "screenshot": "/try/store/screenshots/stitch-row-counter.png"
+  },
+  {
+    "id": "stix-slice",
+    "title": "Stix Slice",
+    "version": "0.1.0",
+    "description": "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "action",
+      "replay-overlay"
+    ],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "area-capture",
+      "fast-slow-draw",
+      "qix-hazards",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
+    "screenshot": "/try/store/screenshots/stix-slice.png"
   },
   {
     "id": "street-brawler",
@@ -14445,10 +16903,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "beat-em-up",
     "genres": [
       "beat-em-up",
       "arcade",
@@ -14506,6 +16970,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -14538,17 +17003,25 @@
     "id": "stunt-bike-trials",
     "title": "Stunt Bike Trials",
     "version": "0.1.0",
-    "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, on web, stdio and roc-world.",
+    "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -14557,6 +17030,7 @@
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -14598,6 +17072,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -14639,10 +17114,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -14684,10 +17165,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -14729,10 +17216,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -14782,6 +17275,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -14818,17 +17312,23 @@
     "id": "tangram",
     "title": "Tangram",
     "version": "0.1.0",
-    "description": "Seeded tangram puzzles: slide, turn and flip the seven tans into a generated silhouette, with exact 45-degree geometry, hints and overlap checks, on web, stdio and roc-world.",
+    "description": "Seeded tangram puzzles: slide, turn and flip the seven tans into a generated silhouette, with exact 45-degree geometry, hints and overlap checks, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -14880,6 +17380,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -14909,6 +17410,56 @@
     "screenshot": "/try/store/screenshots/telnet-viewer.png"
   },
   {
+    "id": "tempest-tunnel",
+    "title": "Tempest Tunnel",
+    "version": "0.1.0",
+    "description": "Fixed-timestep geometric tunnel-web rim shooter with lane-indexed flippers, tankers, spikers, superzapper, and wave warping.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
+    "screenshot": "/try/store/screenshots/tempest-tunnel.png"
+  },
+  {
     "id": "tents-and-trees",
     "title": "Tents and Trees",
     "version": "0.1.0",
@@ -14919,10 +17470,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -14976,6 +17533,7 @@
     ],
     "surface": "screen",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -15031,6 +17589,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "puzzle",
@@ -15087,6 +17646,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -15143,6 +17703,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -15185,10 +17746,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -15236,6 +17803,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -15279,10 +17847,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -15333,6 +17907,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -15387,6 +17962,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -15432,6 +18008,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -15480,6 +18057,7 @@
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -15520,10 +18098,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -15572,6 +18156,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -15623,6 +18208,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -15676,6 +18262,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -15718,10 +18305,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "board",
     "genres": [
       "board",
       "strategy"
@@ -15764,10 +18357,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -15815,6 +18414,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -15870,6 +18470,7 @@
     ],
     "surface": "semantic",
     "category": "social",
+    "primaryGenre": "social",
     "genres": [
       "social",
       "collaboration"
@@ -15920,6 +18521,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -15970,6 +18572,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -16017,10 +18620,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -16071,6 +18680,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -16112,10 +18722,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -16155,10 +18771,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -16191,6 +18813,66 @@
     "screenshot": "/try/store/screenshots/vault-dice.png"
   },
   {
+    "id": "vaultbreak",
+    "title": "Vaultbreak",
+    "version": "0.1.0",
+    "description": "Dual-phase cyber-heist and vault architect game over deterministic security graphs with pathfinding solvability checks, radial FOV pulsing, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "stealth-puzzle",
+    "genres": [
+      "stealth-puzzle",
+      "strategy",
+      "cyberpunk"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "cyberpunk",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "stealth-puzzle",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "vault-builder",
+      "shadowcast-fov",
+      "pathfinding-check",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
+    "screenshot": "/try/store/screenshots/vaultbreak.png"
+  },
+  {
     "id": "vector-tank",
     "title": "Vector Tank",
     "version": "0.1.0",
@@ -16207,6 +18889,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "arcade",
     "genres": [
       "arcade",
       "action"
@@ -16250,10 +18933,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "card",
     "genres": [
       "card",
       "tabletop"
@@ -16301,6 +18990,7 @@
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -16352,6 +19042,7 @@
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -16402,6 +19093,7 @@
     ],
     "surface": "semantic",
     "category": "tool",
+    "primaryGenre": "productivity",
     "genres": [
       "productivity",
       "dev-tool"
@@ -16441,10 +19133,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "simulation",
+    "primaryGenre": "simulation",
     "genres": [
       "simulation",
       "sandbox"
@@ -16484,10 +19182,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -16529,10 +19233,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
+    "primaryGenre": "calculator",
     "genres": [
       "calculator",
       "everyday-tool"
@@ -16567,17 +19277,23 @@
     "id": "wireworld-lab",
     "title": "Wireworld Lab",
     "version": "0.1.0",
-    "description": "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across web, stdio, and roc-world.",
+    "description": "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "indie",
     "genres": [
       "indie",
       "strategy"
@@ -16611,17 +19327,23 @@
     "id": "word-search",
     "title": "Word Search",
     "version": "0.1.0",
-    "description": "A deterministic seeded word-search puzzle playable across web, stdio, and roc-world.",
+    "description": "A deterministic seeded word-search puzzle playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "puzzle",
     "genres": [
       "puzzle",
       "logic"
@@ -16664,10 +19386,16 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
+    "primaryGenre": "dice",
     "genres": [
       "dice",
       "push-your-luck"
@@ -16710,13 +19438,24 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [],
+    "primaryGenre": "calculator",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -16726,7 +19465,11 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
