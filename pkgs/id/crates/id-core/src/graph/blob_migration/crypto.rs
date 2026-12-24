@@ -210,6 +210,7 @@ fn push_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), BlobMigratio
     Ok(())
 }
 
+// hkdf-audit: info=blob-migration HKDF-SHA256 construction: blake3 salt over BLOB_AEAD_HKDF_SALT_DOMAIN and the binding fields, IKM is the binding key bytes
 fn build_hkdf(
     binding: &EncryptedBinding<'_>,
     logical_id: LogicalBlobId,
@@ -235,6 +236,7 @@ fn build_hkdf(
     push_len_prefixed(&mut salt_input, &binding.residency_cbor)?;
 
     let salt = blake3::hash(&salt_input);
+    // hkdf-audit: info=blob-migration HKDF-SHA256 construction (extract with the blake3 binding salt over the binding key bytes)
     Ok(Hkdf::<Sha256>::new(
         Some(salt.as_bytes()),
         binding.key_bytes,
@@ -246,6 +248,7 @@ fn expand_subkey(
     err: BlobMigrationError,
 ) -> Result<Zeroizing<[u8; 32]>, BlobMigrationError> {
     let mut subkey = Zeroizing::new([0u8; 32]);
+    // hkdf-audit: info=BLOB_AEAD_HKDF_KEY_INFO_DOMAIN (blob AEAD subkey expansion)
     hk.expand(BLOB_AEAD_HKDF_KEY_INFO_DOMAIN, &mut subkey[..])
         .map_err(|_err| err)?;
     Ok(subkey)
@@ -279,6 +282,7 @@ pub fn derive_aead_subkey(
     ctx: &BlobSealContext<'_>,
 ) -> Result<AeadSubkey, BlobMigrationError> {
     let binding = validate_encrypted_binding(key, ctx)?;
+    // hkdf-audit: info=blob-migration HKDF construction for derive_aead_subkey (expand uses BLOB_AEAD_HKDF_KEY_INFO_DOMAIN)
     let hk = build_hkdf(&binding, ctx.logical_id)?;
     Ok(AeadSubkey(expand_subkey(
         &hk,
@@ -300,6 +304,7 @@ pub fn derive_synthetic_xnonce(
         });
     }
     let binding = validate_encrypted_binding(key, ctx)?;
+    // hkdf-audit: info=blob-migration HKDF construction for the seal nonce derivation (expand uses BLOB_AEAD_HKDF_NONCE_INFO_DOMAIN)
     let hk = build_hkdf(&binding, ctx.logical_id)?;
     expand_nonce(&hk, plaintext, plan_nonce)
 }
@@ -416,6 +421,7 @@ pub fn seal_blob_payload(
         });
     }
     let binding = validate_encrypted_binding(key, ctx)?;
+    // hkdf-audit: info=blob-migration HKDF construction for sealing (subkey and nonce expansions)
     let hk = build_hkdf(&binding, ctx.logical_id)?;
     let subkey = expand_subkey(&hk, BlobMigrationError::AeadEncryptionFailed)?;
     let nonce_bytes = expand_nonce(&hk, plaintext, plan_nonce)?;
@@ -458,6 +464,7 @@ pub fn open_blob_payload(
     }
     let binding = validate_encrypted_binding(key, ctx)?;
     let (header, nonce_bytes) = parse_sealed_header(payload, &binding)?;
+    // hkdf-audit: info=blob-migration HKDF construction for opening (subkey expansion)
     let hk = build_hkdf(&binding, ctx.logical_id)?;
     let subkey = expand_subkey(&hk, BlobMigrationError::AeadDecryptionFailed)?;
     let aad = build_aead_aad_from_binding(&header, &binding, ctx)?;
@@ -556,6 +563,7 @@ pub fn derive_coaf_locator(
         residency_scope: &unscoped,
     };
     let binding = validate_encrypted_binding(key, &ctx)?;
+    // hkdf-audit: info=blob-migration HKDF construction for derive_coaf_locator (locator expansion)
     let hk = build_hkdf(&binding, logical_id)?;
     let mut locator = [0u8; 32];
     hk.expand_multi_info(
