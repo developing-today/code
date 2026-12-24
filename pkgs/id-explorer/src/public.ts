@@ -1248,7 +1248,15 @@ export default {
           }
           const superSkipsManifest = hasManifestNone(nextSuperCsp);
           let superHasManifest = false;
+          let superMetaManifestNone = false;
           const superRewrite = new HTMLRewriter()
+            .on("meta[http-equiv]", {
+              element(el) {
+                if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy") {
+                  if (hasManifestNone(el.getAttribute("content"))) superMetaManifestNone = true;
+                }
+              },
+            })
             .on("link[rel]", {
               element(el) {
                 if ((el.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("manifest")) {
@@ -1273,7 +1281,7 @@ export default {
                   { html: true },
                 );
                 el.onEndTag((end) => {
-                  if (!superHasManifest && !superSkipsManifest) {
+                  if (!superHasManifest && !superSkipsManifest && !superMetaManifestNone) {
                     end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
                   }
                 });
@@ -1341,6 +1349,7 @@ export default {
           /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
             url.pathname,
           );
+        const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);
         const rewrite = new HTMLRewriter().on("a[href]", {
           element(el) {
             const href = el.getAttribute("href");
@@ -1352,7 +1361,7 @@ export default {
               dest.pathname = "/try/store/";
               if (everyday && !el.hasAttribute("class")) el.setInnerContent("Open Launchpad ↗");
             }
-            if (dest.pathname === "/try/store/" && url.pathname !== "/try/store/") {
+            if (isStorePath(dest.pathname) && !isStorePath(url.pathname)) {
               // Preserve same-tab navigation back to Launchpad on top-level pages.
               // Inside cabinet iframes, navigate the top frame because /try/store/ sends frame-ancestors 'none'.
               el.setAttribute("href", withTarget(dest.href, url));
@@ -1598,7 +1607,7 @@ export default {
             },
           });
         if (room === "live" && !hasOverride(url.searchParams)) {
-          const isRace = url.pathname.startsWith("/try/live/races");
+          const isRace = /^\/try\/live\/races(?:\/|$)/.test(url.pathname);
           rewrite.on("body", {
             element(el) {
               el.setAttribute("data-live-cloud", "");

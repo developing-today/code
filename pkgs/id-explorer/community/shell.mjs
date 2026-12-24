@@ -16,8 +16,8 @@ const LISTENER_KEY = "__idShellSyncListenerInstalled";
 
 function safeLabel(value) {
   if (typeof value !== "string") return "";
-  // Strip C0/DEL and Unicode bidi override/isolate controls before assigning to textContent.
-  const cleaned = value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  // Strip C0/DEL/C1 controls and Unicode bidi mark/override/isolate controls before assigning to textContent.
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
   const chars = Array.from(cleaned);
   return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : cleaned;
 }

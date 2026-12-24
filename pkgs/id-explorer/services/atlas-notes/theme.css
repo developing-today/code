@@ -1,5 +1,5 @@
 :root {
-  color-scheme: dark;
+  color-scheme: var(--id-scheme, dark);
   font:
     16px / 1.5 var(--id-font, system-ui, sans-serif);
   background: var(--id-bg, #0b111c);
@@ -135,13 +135,13 @@ button:hover {
 textarea {
   resize: vertical;
 }
-[role="status"]:not(:empty),
-[role="alert"]:not(:empty) {
+main [role="status"]:not(:empty),
+main [role="alert"]:not(:empty) {
   margin-top: 0.9rem;
   color: var(--accent);
 }
-[role="alert"]:not(:empty) {
-  color: #ffbc95;
+main [role="alert"]:not(:empty) {
+  color: var(--id-danger, #ffbc95);
 }
 #text {
   margin: 0;

@@ -138,6 +138,7 @@
   overflow-wrap: anywhere;
   text-transform: none;
   letter-spacing: normal;
+  margin: 0;
 }
 
 .id-shell-sync::before {

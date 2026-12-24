@@ -252,8 +252,12 @@ test("oracle: public.ts rewrites #hosted-note on GET /try/, handles rel token li
   const tokenManifestHtml =
     '<!doctype html><html><head><meta charset="utf-8"><link rel="shortcut icon manifest" href="/try/store/manifest.webmanifest"><title>Token</title></head><body><a href="/try/store/">Home</a></body></html>';
   const plainHtml =
-    '<!doctype html><html><head><meta charset="utf-8"><title>Plain</title></head><body><a href="/try/store/">Launchpad</a></body></html>';
+    '<!doctype html><html><head><meta charset="utf-8"><title>Plain</title></head><body><a href="/try/store/">Launchpad</a><a href="/try/store/index.html">Launchpad Index</a><a href="/try/store">Launchpad Bare</a></body></html>';
   const superNoneHtml = read("super/index.html");
+  const superMetaNoneHtml = superNoneHtml.replace(
+    "</head>",
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; manifest-src \'none\'"></head>',
+  );
   const racesHtml = read("live/races/index.html");
 
   const metaNoneHtml =
@@ -265,7 +269,9 @@ test("oracle: public.ts rewrites #hosted-note on GET /try/, handles rel token li
       ["/try/pages/", { body: tokenManifestHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
       ["/try/reach/", { body: metaNoneHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
       ["/try/player/", { body: plainHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/super/", { body: superMetaNoneHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
       ["/try/live/races/", { body: racesHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/live/races-other/", { body: racesHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
     ]),
   );
 
@@ -296,17 +302,32 @@ test("oracle: public.ts rewrites #hosted-note on GET /try/, handles rel token li
   const metaReachRes = await mf.dispatchFetch(origin + "/try/reach/");
   assert.doesNotMatch(await metaReachRes.text(), /<link\b[^>]*rel="[^"]*\bmanifest\b/i);
 
-  // cabinet=1 iframe sets target="_top" on /try/store/ links to escape frame-ancestors 'none'.
+  // /try/super/ HTML with <meta> manifest-src 'none' skips injecting <link rel="manifest">.
+  const superMetaRes = await mf.dispatchFetch(origin + "/try/super/");
+  assert.doesNotMatch(await superMetaRes.text(), /<link\b[^>]*rel="[^"]*\bmanifest\b/i);
+
+  // cabinet=1 iframe sets target="_top" on /try/store/, /try/store/index.html, and /try/store links.
   const cabRes = await mf.dispatchFetch(origin + "/try/player/?cabinet=1");
   const cabHtml = await cabRes.text();
-  const cabAnchor = cabHtml.match(/<a\b[^>]*href="[^"]*\/try\/store\/[^"]*"[^>]*>/);
-  assert.ok(cabAnchor);
-  assert.match(cabAnchor[0], /\btarget="_top"/);
+  for (const label of ["Launchpad", "Launchpad Index", "Launchpad Bare"]) {
+    const m = cabHtml.match(new RegExp(`<a\\b[^>]*>${label}</a>`));
+    assert.ok(m, `missing anchor ${label}`);
+    assert.match(m[0], /\btarget="_top"/, `${label} must get target="_top" inside cabinet=1`);
+  }
+  const topPlayerHtml = await (await mf.dispatchFetch(origin + "/try/player/")).text();
+  for (const label of ["Launchpad", "Launchpad Index", "Launchpad Bare"]) {
+    const m = topPlayerHtml.match(new RegExp(`<a\\b[^>]*>${label}</a>`));
+    assert.ok(m, `missing top-level anchor ${label}`);
+    assert.doesNotMatch(m[0], /\btarget=/i, `top-level ${label} must not force target`);
+  }
 
-  // /try/live/races/ carries data-shell-mode="race".
+  // /try/live/races/ carries data-shell-mode="race", while /try/live/races-other/ does not.
   const raceRes = await mf.dispatchFetch(origin + "/try/live/races/");
   const raceHtml = await raceRes.text();
   assert.match(raceHtml, /<body\b[^>]*data-shell-mode="race"/);
+  const raceOtherRes = await mf.dispatchFetch(origin + "/try/live/races-other/");
+  const raceOtherHtml = await raceOtherRes.text();
+  assert.doesNotMatch(raceOtherHtml, /data-shell-mode="race"/);
 
   // Also test real src/public.ts HTTP CSP header handling when upstream sends trailing semicolon or manifest-src 'none'.
   const cspMf = await makeWorker(
@@ -414,9 +435,14 @@ test("oracle: all 15 owned HTML pages declare viewport-fit=cover, avoid stale lo
   }
 
   // Honest sync copy: graph/ and realms/party.mjs do not auto-sync to Cloudflare.
+  const graphHtml = read("graph/index.html");
   assert.doesNotMatch(
-    read("graph/index.html"),
+    graphHtml,
     /Cached locally for offline access\. Syncs to Cloudflare/i,
+  );
+  assert.match(
+    graphHtml,
+    /<span data-id-sync-badge data-state="local-cache">In this tab<\/span>/,
   );
   assert.doesNotMatch(
     read("realms/index.html"),
@@ -427,6 +453,16 @@ test("oracle: all 15 owned HTML pages declare viewport-fit=cover, avoid stale lo
     /cached locally; syncs on Launchpad/i,
   );
   assert.match(read("realms/party.mjs"), /saved locally in this browser/i);
+
+  // atlas-notes/theme.css respects light/dark tokens and scopes status/alert selectors to main.
+  const atlasTheme = read("services/atlas-notes/theme.css");
+  assert.match(atlasTheme, /color-scheme:\s*var\(--id-scheme,\s*dark\)/);
+  assert.match(atlasTheme, /main\s+\[role="status"\]:not\(:empty\)/);
+  assert.match(atlasTheme, /main\s+\[role="alert"\]:not\(:empty\)/);
+  assert.match(atlasTheme, /color:\s*var\(--id-danger,\s*#ffbc95\)/);
+  assert.doesNotMatch(atlasTheme, /(?:^|\n)\s*\[role="(?:status|alert)"\]/);
+  const shellCss = read("community/shell.css");
+  assert.match(shellCss, /\.id-shell-sync\s*\{[^}]*\bmargin:\s*0;/);
 });
 
 test("oracle: community/shell.mjs handles sync states safely via textContent and opts out on Super/cabinet hosts", () => {
@@ -490,10 +526,14 @@ test("oracle: community/shell.mjs handles sync states safely via textContent and
   assert.ok(emojiOut.text.endsWith("…"));
   assert.doesNotMatch(emojiOut.text, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
 
-  // Bidi override/isolate controls are stripped.
+  // Bidi marks/overrides/isolates and C1 controls are stripped.
   assert.equal(
     syncStateLabel({ state: "synced", label: "Ok\u202Eevil\u2066test\u2069" }).text,
     "Okeviltest",
+  );
+  assert.equal(
+    syncStateLabel({ state: "synced", label: "A\u200eB\u200fC\u061cD\u0085E\u009bF" }).text,
+    "ABCDEF",
   );
 
   // Huge pending count clamps to "999999+".
