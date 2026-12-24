@@ -318,7 +318,7 @@ function mount(room,embed) {
     const local = element("details",null,{id:"local-workspace"});
     document.getElementById("status").before(host,local);
     local.append(element("summary","On this device"),
-      element("p","This workspace stays in this browser profile. Nothing typed here is posted to the public room."));
+      element("p","This workspace caches drafts in this browser profile. Published posts and synced account data are stored on Cloudflare."));
     for (const id of ["autosave","status","surface","controls","restart"]) {
       const node=document.getElementById(id);
       if (node) local.append(node);
@@ -434,7 +434,7 @@ function mount(room,embed) {
     panel.append(summary,links);
     links.classList.add("destinations");
   }
-  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
+  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1"});
   login.className="login";
   if (android) {
     login.target = "_self";

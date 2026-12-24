@@ -21,7 +21,14 @@ function el(tag, text, attrs = {}) {
 }
 
 function link(href, text) {
-  return el("a", text, {href, target:"_blank", rel:"noopener noreferrer"});
+  let external = false;
+  try {
+    const parsed = new URL(href, location.origin);
+    external = parsed.origin !== location.origin || !parsed.pathname.startsWith("/try/");
+  } catch {
+    external = !String(href || "").startsWith("/try/");
+  }
+  return el("a", text, external ? {href, target:"_blank", rel:"noopener noreferrer"} : {href});
 }
 
 function row(item, origin, showRoom, showSubject, profiles) {
@@ -158,7 +165,7 @@ function mount(button) {
       });
       if (pending !== request || !dialog.open || !enabled()) return;
       if (mine && (response.status === 401 || response.status === 403)) {
-        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad ↗"), " then refresh to see your public activity.");
+        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad"), " then refresh to see your public activity.");
         return;
       }
       if (!response.ok) throw new Error("Unavailable feed");
