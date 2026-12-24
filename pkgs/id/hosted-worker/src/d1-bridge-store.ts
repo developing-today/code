@@ -27,7 +27,7 @@
 // credential or broad tenant-path token.
 
 import { CONSUMER_SCHEMA } from "./log-consumers.ts";
-import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
+import { DEFAULT_WAITING_LIMITS, type HeldEvent, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
 import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
@@ -906,6 +906,39 @@ export class D1BridgeStore {
       for (const row of results) held.add(String(row.id));
     }
     return held;
+  }
+
+  /** The events among `ids` held in any form, each with its exact
+   * signed bytes, as `heldEvent` reads one: a stored event before a
+   * proof header before a waiting one. One query answers up to
+   * `HELD_IDS_PER_QUERY` ids (#29745), so a session answering a
+   * 512-id want reads 16 times, not 512. Absent ids are not in the
+   * map. */
+  async heldEventsById(ids: readonly string[]): Promise<Map<string, HeldEvent>> {
+    const found = new Map<string, HeldEvent & { ord: number }>();
+    const unique = [...new Set(ids)];
+    for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
+      const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
+      const marks = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(
+          `SELECT 1 AS ord, id, author, seq, bytes FROM bridge_events WHERE id IN (${marks})
+           UNION ALL SELECT 2 AS ord, id, author, seq, bytes FROM bridge_proof_headers WHERE id IN (${marks})
+           UNION ALL SELECT 3 AS ord, id, author, seq, bytes FROM bridge_waiting WHERE id IN (${marks})`,
+        )
+        .bind(...chunk, ...chunk, ...chunk)
+        .all<{ ord: unknown; id: unknown; author: unknown; seq: unknown; bytes: unknown }>();
+      for (const row of results) {
+        const id = String(row.id);
+        const ord = Number(row.ord);
+        const prior = found.get(id);
+        if (prior !== undefined && prior.ord <= ord) continue;
+        found.set(id, { ord, id, author: String(row.author), seq: Number(row.seq), bytes: blobToBytes(row.bytes) });
+      }
+    }
+    const out = new Map<string, HeldEvent>();
+    for (const [id, { author, seq, bytes }] of found) out.set(id, { author, seq, id, bytes });
+    return out;
   }
 
   /** Open fork reports, sorted by (author, seq). No branch is

@@ -294,6 +294,10 @@ async function fetchHeldEventsInChunks(
   events: SyncEventStore,
   ids: readonly string[],
 ): Promise<(HeldEvent | null)[]> {
+  if (events.heldEventsById) {
+    const found = await events.heldEventsById(ids);
+    return ids.map((id) => found.get(id) ?? null);
+  }
   const out: (HeldEvent | null)[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
     const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
@@ -420,6 +424,9 @@ export interface SyncEventStore {
    * than one `heldEvent` each. Optional: a store without it is asked
    * id by id (#29742). */
   heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
+  /** The events among `ids` this store holds, with their bytes, in
+   * fewer round trips than one `heldEvent` each. Optional (#29745). */
+  heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
@@ -839,13 +846,12 @@ export class BridgeSessionServer {
             uniqueEvents.push(event);
           }
         }
-        const existing = await fetchHeldEventsInChunks(
-          this.events,
-          uniqueEvents.map((event) => event.id),
-        );
+        const ids = uniqueEvents.map((event) => event.id);
+        const heldIds = this.events.heldIds ? await this.events.heldIds(ids) : null;
+        const existing = heldIds ? null : await fetchHeldEventsInChunks(this.events, ids);
         let newBytes = 0;
         for (let i = 0; i < uniqueEvents.length; i++) {
-          if (!existing[i]) newBytes += uniqueEvents[i].bytes.length;
+          if (heldIds ? !heldIds.has(ids[i]) : !existing?.[i]) newBytes += uniqueEvents[i].bytes.length;
         }
         const verdict = await this.opts.guardBatch(newBytes);
         if (verdict === false) {

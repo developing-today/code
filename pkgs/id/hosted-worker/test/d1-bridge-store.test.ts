@@ -548,3 +548,44 @@ test("heldIds checks a whole batch in one query per 33 ids (#29742)", async () =
   for (const id of asked) assert.equal(held.has(id), (await store.heldEvent(id)) !== null, id);
   assert.equal((await store.heldIds([])).size, 0);
 });
+
+test("heldEventsById reads a whole want with its bytes, as heldEvent would (#29745)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  await store.appendEvent({ author: AUTHOR, seq: 0, id: eventId(AUTHOR, 0), bytes: EVENT_BYTES });
+  await store.holdEvent(
+    { author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: new Uint8Array([3, 3]) },
+    [],
+    false,
+    11,
+  );
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e4".repeat(32), AUTHOR_B, 5, new Uint8Array([4]))
+    .run();
+  // The same id as a proof header and a waiting event: the header wins.
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e3".repeat(32), AUTHOR_B, 2, new Uint8Array([9]))
+    .run();
+
+  const absent = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const asked = ["e3".repeat(32), ...absent, eventId(AUTHOR, 0), "e4".repeat(32)];
+  prepares = 0;
+  const found = await store.heldEventsById(asked);
+  assert.equal(prepares, 2, "43 ids are two queries");
+  assert.equal(found.size, 3);
+  for (const id of asked) assert.deepEqual(found.get(id) ?? null, await store.heldEvent(id), id);
+  assert.deepEqual([...(found.get("e3".repeat(32))?.bytes ?? [])], [9]);
+});
