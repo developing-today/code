@@ -14,32 +14,32 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 ## Puzzles (All Verified Uniquely Solvable)
 
-| # | Slug | Grid | Description |
-| --- | --- | --- | --- |
-| 1 | `kenken` | 4x4 | KenKen / Calcudoku using `+`, `-`, `*`, `/`, and `=` cages |
-| 2 | `killer` | 4x4 | Killer Sudoku with sum-only cages and zero givens |
-| 3 | `classic` | 9x9 | Classic Sudoku with 30 locked clues (9 row-sum-45 `Grid.Cage`s) |
-| 4 | `cage` | 9x9 | Full Cage (Killer) Sudoku with 47 sum cages covering all 81 cells |
+| #   | Slug      | Grid | Description                                                       |
+| --- | --------- | ---- | ----------------------------------------------------------------- |
+| 1   | `kenken`  | 4x4  | KenKen / Calcudoku using `+`, `-`, `*`, `/`, and `=` cages        |
+| 2   | `killer`  | 4x4  | Killer Sudoku with sum-only cages and zero givens                 |
+| 3   | `classic` | 9x9  | Classic Sudoku with 30 locked clues (9 row-sum-45 `Grid.Cage`s)   |
+| 4   | `cage`    | 9x9  | Full Cage (Killer) Sudoku with 47 sum cages covering all 81 cells |
 
 `init(seed)` normalizes `seed % 1000000` and deterministically selects puzzle `(seed % 4) + 1`.
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `set <r> <c> <v>` (`put`, `s`) | Place digit `v` at 1-based row `r`, col `c` |
-| `clear <r> <c>` (`erase`, `del`) | Clear cell `(r, c)` back to empty |
-| `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell |
-| `notes` | Toggle detailed pencil notes overlay |
-| `cages` | Toggle full cage target/operator legend |
-| `check` | Validate rows, cols, boxes, and cages via `id-cage-sudoku` + cage ops |
-| `hint` | Fix a wrong cell or fill a blank cell with `Grid.candidates` |
-| `undo` | Revert the previous board/note edit |
-| `puzzle <1..4>` / `mode <name>` | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`) |
-| `reset` | Reset the current seed |
-| `seed <n>` | Load deterministic seed `n` |
-| `records` | Toggle raw JSON export (`app_result` completion schema) |
-| `help` / `?` | Toggle command help overlay |
+| Command                               | Effect                                                                |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| `set <r> <c> <v>` (`put`, `s`)        | Place digit `v` at 1-based row `r`, col `c`                           |
+| `clear <r> <c>` (`erase`, `del`)      | Clear cell `(r, c)` back to empty                                     |
+| `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell                                |
+| `notes`                               | Toggle detailed pencil notes overlay                                  |
+| `cages`                               | Toggle full cage target/operator legend                               |
+| `check`                               | Validate rows, cols, boxes, and cages via `id-cage-sudoku` + cage ops |
+| `hint`                                | Fix a wrong cell or fill a blank cell with `Grid.candidates`          |
+| `undo`                                | Revert the previous board/note edit                                   |
+| `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
+| `reset`                               | Reset the current seed                                                |
+| `seed <n>`                            | Load deterministic seed `n`                                           |
+| `records`                             | Toggle raw JSON export (`app_result` completion schema)               |
+| `help` / `?`                          | Toggle command help overlay                                           |
 
 ## Export & Save Schemas
 

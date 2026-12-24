@@ -1,6 +1,6 @@
 # Ember Engine (`ember-engine-idle`)
 
-An unfolding, pure-Roc text incremental game inspired by *A Dark Room*, *Candy Box*, and *Universal Paperclips*. Built on two shared zero-dependency packages:
+An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy Box_, and _Universal Paperclips_. Built on two shared zero-dependency packages:
 
 - `pkgs/id/packages/id-ember-engine/` (`Engine.roc`) — pure kiln, fuel, bellows, ore, wood, ingots, bounded `advance` ticks (1..60), and canonical inner `EE1:` workshop snapshots.
 - `pkgs/id/packages/id-economy/` (`Currency.roc`) — integer minor-unit ledger conserving `SCR`, `IRN`, `GLS`, `COL`, and `REL` across `treasury`, `hearth`, and `beacon` escrow accounts with continuous `Currency.conserved` verification.
@@ -24,25 +24,25 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `stoke` / `s` | Warm the hearth and gain embers (free ash-fanning when cold) |
-| `gather` / `g` | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth) |
-| `fuel` / `f` | `Engine.fuel`: 1 wood -> +4 fuel & +6 warmth |
-| `advance [1..60]` / `wait` / `w` / `tick` / `t` | Step kiln smelting, traps, workers, smelters, and cooling |
-| `build kiln\|bellows\|trap\|hut\|smelter\|forge` | Construct workshop upgrades |
-| `assign <gather\|fuel\|smith\|scout\|idle> [n]` | Assign or reset workshop workers |
-| `craft iron\|glass\|coil` | Refine `IRN`, blow `GLS`, wind `COL` |
-| `salvage [n]` | Convert 1..20 available ingots into +3 `SCR` each |
-| `scout [short\|deep]` | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR` |
-| `trade relic\|iron` | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN` |
-| `beacon frame\|lens\|core` | Escrow Signal Beacon assemblies into `beacon` account |
-| `ignite` | Ignite the assembled Signal Beacon (warmth >= 40, fuel >= 2) |
-| `prestige` | Start a new loop after victory with warmth & gather bonuses |
-| `seed <n>` | Restart deterministically with seed `n mod 1_000_000` |
-| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `reset` | Reset the current seed |
+| Command                                                   | Effect                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------ |
+| `stoke` / `s`                                             | Warm the hearth and gain embers (free ash-fanning when cold) |
+| `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)       |
+| `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +6 warmth                 |
+| `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling    |
+| `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                  |
+| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                             |
+| `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                         |
+| `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each            |
+| `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`         |
+| `trade relic\|iron`                                       | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN`                 |
+| `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account        |
+| `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40, fuel >= 2) |
+| `prestige`                                                | Start a new loop after victory with warmth & gather bonuses  |
+| `seed <n>`                                                | Restart deterministically with seed `n mod 1_000_000`        |
+| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                     |
+| `records`                                                 | Toggle raw JSON export (`stdio_program` and `view`)          |
+| `reset`                                                   | Reset the current seed                                       |
 
 ## Export & Save Schemas
 

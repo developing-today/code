@@ -257,6 +257,21 @@ proptest! {
             expires_at: Some(expires_at),
         };
 
+        // Production precedence: direction is judged before the peer is
+        // looked up, so a mismatched direction denies as WrongDirection
+        // for missing, out-of-window, and present policies alike.
+        if dir != op.direction() {
+            prop_assert_eq!(
+                decide(None, op, dir, &gate, now),
+                Decision::Deny(DenyReason::WrongDirection)
+            );
+            prop_assert_eq!(
+                decide(Some(&policy), op, dir, &gate, now),
+                Decision::Deny(DenyReason::WrongDirection)
+            );
+            return Ok(());
+        }
+
         // Missing policy always denies as UnknownPeer.
         prop_assert_eq!(
             decide(None, op, dir, &gate, now),
@@ -268,12 +283,6 @@ proptest! {
         // Outside validity window or Unknown class -> UnknownPeer.
         if now < valid_from || now >= expires_at || class == PeerClass::Unknown {
             prop_assert_eq!(decision, Decision::Deny(DenyReason::UnknownPeer));
-            return Ok(());
-        }
-
-        // Direction mismatch is always denied.
-        if dir != op.direction() {
-            prop_assert_eq!(decision, Decision::Deny(DenyReason::WrongDirection));
             return Ok(());
         }
 

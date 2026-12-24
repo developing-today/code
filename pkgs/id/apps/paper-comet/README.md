@@ -9,13 +9,13 @@ Guide a folded paper swallow across dusk mountain passes by balancing **wing fol
 
 Every action advances one column east (`x + 1`):
 
-| Key | Action | Cost | Trajectory | Fuel Δ | Effect |
-| --- | --- | --- | --- | --- | --- |
-| `d` | Glide (Drift) | free | `y + 1` | `+12` (cap 100) | Gentle descent; recharges boost reserve |
-| `s` | Dive (Steep Drift) | free | `y + 2` | `+22` (cap 100) | Fast drop into thermals/stars; big fuel regen |
-| `w` | Fold (Climb) | `1` fold | `y - 1` | `0` | Climbs over ridges (ignored at `0` folds) |
-| `b` | Boost (Pierce) | `25` fuel | `y` | `-25` | Level burn; **pierces** headwinds `<` and downdrafts `v` |
-| `e` | Flare (Power Climb) | `35` fuel | `y - 1` | `-35` | Emergency climb without spending a fold; **pierces** `<` and `v` |
+| Key | Action              | Cost      | Trajectory | Fuel Δ          | Effect                                                           |
+| --- | ------------------- | --------- | ---------- | --------------- | ---------------------------------------------------------------- |
+| `d` | Glide (Drift)       | free      | `y + 1`    | `+12` (cap 100) | Gentle descent; recharges boost reserve                          |
+| `s` | Dive (Steep Drift)  | free      | `y + 2`    | `+22` (cap 100) | Fast drop into thermals/stars; big fuel regen                    |
+| `w` | Fold (Climb)        | `1` fold  | `y - 1`    | `0`             | Climbs over ridges (ignored at `0` folds)                        |
+| `b` | Boost (Pierce)      | `25` fuel | `y`        | `-25`           | Level burn; **pierces** headwinds `<` and downdrafts `v`         |
+| `e` | Flare (Power Climb) | `35` fuel | `y - 1`    | `-35`           | Emergency climb without spending a fold; **pierces** `<` and `v` |
 
 Use `reset` to start a new attempt on the same seed (preserving cumulative best score, best medal, and recording the prior attempt as a ghost trace). In the terminal, `tick` advances one passive glide beat once airborne (`x > 0`).
 
@@ -60,6 +60,7 @@ dddddwddddwd
 dsdddwddddwd
 dddwddsdwddd
 ```
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `paper-comet` (web adapter route `/paper-comet`):

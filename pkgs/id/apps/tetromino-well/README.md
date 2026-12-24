@@ -15,24 +15,24 @@ From `app.toml` and `game/Game.roc`:
 
 ## Controls
 
-| Command | Action |
-|---|---|
-| `left` / `a` / `l` | Move cursor left (clamped to `0`) |
-| `right` / `d` / `r` | Move cursor right (clamped to piece width in active facing) |
-| `rot` / `cw` / `q` / `e` | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column |
-| `ccw` / `z` | Rotate counter-clockwise, clamping cursor column |
-| `drop` / `space` / `x` | Hard drop current piece at selected facing and column |
-| `place <rot> <col>` | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`) |
-| `audit` | Show `Score.audit` breakdown and `Replay.play` verification |
-| `trace` | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`) |
-| `graph` | Show `id.tetromino-well/v1:...` graph triples |
-| `retry [seed]` | Archive current attempt to replay overlay, preserve `best_score`, and start a fresh run |
-| `reset` | Reset board, `best_score`, and overlay on the current seed |
-| `seed <N>` | Start a fresh run with canonical unsigned 64-bit seed `N` |
-| `help` | Show controls reference |
-| `legend` | Show ASCII well, overlay, and scoring legend |
-| `board` / `play` / `back` | Return to the 20×10 well view |
-| `records` | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim) |
+| Command                   | Action                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `left` / `a` / `l`        | Move cursor left (clamped to `0`)                                                                              |
+| `right` / `d` / `r`       | Move cursor right (clamped to piece width in active facing)                                                    |
+| `rot` / `cw` / `q` / `e`  | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                              |
+| `ccw` / `z`               | Rotate counter-clockwise, clamping cursor column                                                               |
+| `drop` / `space` / `x`    | Hard drop current piece at selected facing and column                                                          |
+| `place <rot> <col>`       | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                |
+| `audit`                   | Show `Score.audit` breakdown and `Replay.play` verification                                                    |
+| `trace`                   | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                  |
+| `graph`                   | Show `id.tetromino-well/v1:...` graph triples                                                                  |
+| `retry [seed]`            | Archive current attempt to replay overlay, preserve `best_score`, and start a fresh run                        |
+| `reset`                   | Reset board, `best_score`, and overlay on the current seed                                                     |
+| `seed <N>`                | Start a fresh run with canonical unsigned 64-bit seed `N`                                                      |
+| `help`                    | Show controls reference                                                                                        |
+| `legend`                  | Show ASCII well, overlay, and scoring legend                                                                   |
+| `board` / `play` / `back` | Return to the 20×10 well view                                                                                  |
+| `records`                 | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim) |
 
 Note: `Replay.play` enforces a 256-drop limit per attempt; drops past turn 256 are refused with a prompt to `retry` or `reset`.
 
@@ -115,7 +115,7 @@ Top-Out Markers:
   (no top-out markers)
 ```
 
-  - `records`: emits valid JSON with `"best_score":172`, `"score":36`, `"result_kind":"score"`, `"score_audit":{"points":36,...,"verified":true}`, `"graph_records":["id.tetromino-well/v1:run:0:a2 has_seed 0",...]`, and `"replay_trace":{"schema":"id.replay-overlay/v1","maxAttempts":64,"durationTicks":5,...}`.
+- `records`: emits valid JSON with `"best_score":172`, `"score":36`, `"result_kind":"score"`, `"score_audit":{"points":36,...,"verified":true}`, `"graph_records":["id.tetromino-well/v1:run:0:a2 has_seed 0",...]`, and `"replay_trace":{"schema":"id.replay-overlay/v1","maxAttempts":64,"durationTicks":5,...}`.
 
 ## Verification
 

@@ -17,12 +17,12 @@ A deal starts from a path that snakes through every cell, shuffles it with backb
 
 ## Controls
 
-| Surface  | Control                                                                 |
-| -------- | ----------------------------------------------------------------------- |
-| Text     | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints |
-| Text     | `clear <letter>`, `reset`, `new <seed> [5|6|7|8]`                     |
-| Pointer  | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
-| Pointer  | A secondary tap clears the path under it                                |
+| Surface | Control                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints                                            |
+| Text    | `clear <letter>`, `reset`, `new <seed> [5                                                                                              | 6   | 7   | 8]` |
+| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
+| Pointer | A secondary tap clears the path under it                                                                                               |
 
 Rows and columns are numbered from 1, so `draw a 1,1 1,2 2,2` runs from the top-left corner.
 
