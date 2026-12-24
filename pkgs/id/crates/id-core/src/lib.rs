@@ -46,7 +46,8 @@
 //!   [`array_shorthand`], [`cbor_time`], [`durable_write`], [`frames`],
 //!   [`fresh_host_import`], [`game_persistence`], [`gtfs_schedule`],
 //!   [`migration_control`], [`numeric_order`], [`numeric_value`],
-//!   [`portable_graph`], [`schema_lens`], [`social_object`], [`stream_record`],
+//!   [`partial_replication`], [`portable_graph`], [`schema_lens`],
+//!   [`social_object`], [`stream_record`],
 //!   [`text`], [`time`], [`triples`], [`tuple`], and [`typed_value`].
 //! - **Discovery, networking, and sync**: [`connectivity`], [`discovery`],
 //!   [`discovery_search`], [`interest_plan`], [`intranet`], [`port`],
