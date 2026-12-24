@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run kangaroo/waldump/forward/CSI-capacity tests (#27146 #27144 #27143 #27142 lane-CS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_kangaroo_flash_cache.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_waldump_triage.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_forward_connector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_csi_storage_capacity.py' -v
       - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
