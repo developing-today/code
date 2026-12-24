@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PV priority/high tranche 33 guards (#9201 #9198 #14084 #14107)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_projection_staleness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_crosswalk_census_drift_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_response_central_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_migration_fallback_drill_guard.py' -v
+          python3 scripts/pm_projection_staleness_guard.py
+          python3 scripts/crosswalk_census_drift_guard.py
+          python3 scripts/push_response_central_guard.py
+          python3 scripts/pm_migration_fallback_drill_guard.py
+          echo LANE-PV-VERIFY-PASS
       - name: lane-PX kind/feature tranche 52 guards (#21533 #13816 #13950 #21455)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_capability_gateway_replay_guard.py' -v
