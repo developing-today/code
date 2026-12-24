@@ -781,10 +781,11 @@ mod proptests {
                 |_| None,
             )
             .unwrap_err();
-            prop_assert!(matches!(
+            let duplicate = matches!(
                 err,
                 FunctionTickDriverCheckpointError::DuplicateBinding { .. }
-            ));
+            );
+            prop_assert!(duplicate);
         }
     }
 }
