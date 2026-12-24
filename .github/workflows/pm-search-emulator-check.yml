@@ -88,6 +88,8 @@ jobs:
 
       - name: Install, search, assert on the emulator
         uses: reactivecircus/android-emulator-runner@69c8581131285561115a2e413eb0037446bdc2d6 # v2.35.0
+        env:
+          PM_SEARCH_QUERY: ${{ inputs.query }}
         with:
           api-level: 35
           target: google_apis
@@ -95,57 +97,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: |
-            set -eu
-            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk"
-            adb shell am start -n today.developing.pm/.MainActivity
-            sleep 5
-            adb exec-out uiautomator dump /dev/tty > ui-initial.xml || true
-            python3 - <<'PYEOF'
-            import re, subprocess, sys, time
-
-            def dump(name):
-                out = subprocess.run(["adb", "exec-out", "uiautomator", "dump", "/dev/tty"],
-                                     capture_output=True, text=True).stdout
-                open(name, "w").write(out)
-                return out
-
-            def center(xml, pred):
-                for m in re.finditer(r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml):
-                    node = m.group(0)
-                    if pred(node):
-                        x1, y1, x2, y2 = (int(m.group(i)) for i in range(1, 5))
-                        return (x1 + x2) // 2, (y1 + y2) // 2
-                return None
-
-            xml = dump("ui-step1.xml")
-            field = center(xml, lambda n: "android.widget.EditText" in n)
-            if not field:
-                print("EditText not found"); sys.exit(1)
-            subprocess.run(["adb", "shell", "input", "tap", str(field[0]), str(field[1])], check=True)
-            q = "${{ inputs.query }}".replace(" ", "%s")
-            subprocess.run(["adb", "shell", "input", "text", q], check=True)
-            time.sleep(1)
-            xml = dump("ui-step2.xml")
-            button = center(xml, lambda n: 'text="Search"' in n and "android.widget.Button" in n)
-            if not button:
-                print("Search button not found"); sys.exit(1)
-            subprocess.run(["adb", "shell", "input", "tap", str(button[0]), str(button[1])], check=True)
-            deadline = time.time() + 180
-            ok = False
-            while time.time() < deadline:
-                time.sleep(10)
-                xml = dump("ui-poll.xml")
-                if "result(s) across" in xml:
-                    ok = True
-                    break
-                if "Search failed" in xml:
-                    print("App reported: Search failed")
-                    break
-            subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=open("screenshot-final.png", "wb"))
-            print("SEARCH RENDERED RESULTS" if ok else "SEARCH DID NOT RENDER RESULTS")
-            sys.exit(0 if ok else 1)
-            PYEOF
+          script: python3 "$GITHUB_WORKSPACE/.github/scripts/pm-search-emulator-check.py"
 
       - name: Upload emulator evidence
         if: always()
