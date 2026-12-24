@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PG priority/high tranche 32 guards (#18340 #16874 #15533 #14944)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_flake_broker_package_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_replica_sync_conflict_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_boot_bind_retry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_tunnel_failover_guard.py' -v
+          python3 scripts/flake_broker_package_guard.py
+          python3 scripts/replica_sync_conflict_guard.py
+          python3 scripts/boot_bind_retry_guard.py
+          python3 scripts/pm_tunnel_failover_guard.py
+          echo LANE-PG-VERIFY-PASS
       - name: lane-PE priority/high tranche 31 guards (#9568 #8625 #8583 #12406)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_reporting_event_delivery_guard.py' -v
