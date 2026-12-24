@@ -8,11 +8,17 @@ Inspect := {}.{
     stdio = |game| {
         init: |seed| { state: (game.init)(seed), inspect: Bool.False },
         update: |m, line|
-            if line == "records" {
+            if asks_records(line) {
                 { ..m, inspect: Bool.True }
             } else {
-                { state: (game.update)(m.state, 1, line), inspect: Bool.False }
+                { state: (game.update)(m.state, player_one, line), inspect: Bool.False }
             },
         view: |m| if m.inspect { (game.records)(m.state) } else { (game.view)(m.state) },
     }
 }
+
+player_one : U64
+player_one = 1
+
+asks_records : Str -> Bool
+asks_records = |line| line == "records"
