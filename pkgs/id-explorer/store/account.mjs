@@ -74,13 +74,19 @@ async function signedIn(id,ticket) {
   rememberSignOut(false);
   changed();
   await clearShellCache();
+  const approveTicket=typeof location!=="undefined" ? new URLSearchParams(location.search).get("approve-link") : "";
   if (ticket) location.replace("/try/store/?android="+ticket);
-  else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
+  else if (android && location.pathname==="/try/store/") {
+    const next=/^[a-f0-9]{64}$/.test(approveTicket||"")
+      ? "/try/store/?connected=1&approve-link="+encodeURIComponent(approveTicket)
+      : "/try/store/?connected=1";
+    location.replace(next);
+  }
   else location.reload();
 }
 
 async function auth(command) {
-  const res = await fetch("./auth",{method:"POST",referrerPolicy:"same-origin",
+  const res = await fetch("/try/store/auth",{method:"POST",referrerPolicy:"same-origin",
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
   if (!res.ok) {
@@ -246,7 +252,15 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
       else {
         device.textContent="Retry device sign-in";
         device.disabled=false;
-        device.onclick=()=>location.replace("/try/store/?"+(androidApproval ? "android="+androidApproval : "account=1"));
+        device.onclick=()=>{
+          const approveTicket=typeof location!=="undefined" ? new URLSearchParams(location.search).get("approve-link") : "";
+          const query=androidApproval
+            ? "android="+androidApproval
+            : (/^[a-f0-9]{64}$/.test(approveTicket||"")
+              ? "account=1&approve-link="+encodeURIComponent(approveTicket)
+              : "account=1");
+          location.replace("/try/store/?"+query);
+        };
       }
     });
   }
@@ -375,23 +389,30 @@ export async function manageIDs(owner,connected=false) {
   identity.before(methods);
   // A plain sign-in changes the active ID. Sharing access is always
   // a separate operation requiring both proofs and an explicit review.
+  const hasProfile=document.body.hasAttribute("data-people");
+  if (hasProfile) {
+    const profileBtn=button("edit-profile","My profile & linked accounts",async()=>{
+      const people=await import("../community/people.mjs");
+      await people.inspectPerson(owner,owner);
+    });
+    profileBtn.className="primary";
+    methods.append(profileBtn);
+  }
   if (picker) methods.append(googleButton());
-  const other=button("other-signin",picker ? "Other sign-in options" : "Sign in with Google or a passkey",
+  const other=button("other-signin",picker ? "Other sign-in options" : "Switch to a different account",
     ()=>accountDialog({switchFrom:owner,browser:android && !picker}));
-  if (!picker) other.className="primary";
+  if (!picker && !hasProfile) other.className="primary";
   methods.append(other);
   const help=add("p","Signing in switches accounts. Choose Link to keep access to both IDs.");
   methods.after(help);
   let deviceNoteEl=null,deviceIdRaw="";
-  if (document.body.hasAttribute("data-people"))
-    button("edit-profile","Edit profile and colors",async()=>{
-      const people=await import("../community/people.mjs");
-      await people.inspectPerson(owner,owner);
-    });
   try {
-    const {root,peers} = await auth({op:"ids",owner});
+    const {root,peers,links:linkMeta,readOnly} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
-    if (owner===root) {
+    const metaByPeer=new Map(Array.isArray(linkMeta) ? linkMeta.map(item=>[item.peer,item]) : []);
+    if (readOnly || owner!==root) {
+      add("p","Viewing a switched account (read-only). Switch back to your primary ID to manage links.");
+    } else {
       if (android) {
         const link=button("link-device","Link device ID with Google or a passkey",async()=>{
           if (!pairingStartGate.canStart()) {
@@ -406,9 +427,7 @@ export async function manageIDs(owner,connected=false) {
         link.className="link-action";
       }
       button("link-id",android ? "Link an external Ed25519 ID" : "Link another ID",()=>proof("verify",owner))
-        .className=android ? "" : "primary";
-    } else {
-      add("p","Switch back to manage links.");
+        .className="";
     }
     if (android) button("app-signout","Sign out of this app",signOut);
     let device;
@@ -426,14 +445,24 @@ export async function manageIDs(owner,connected=false) {
     if (deviceNoteEl) identity.append(deviceNoteEl);
     for (const [i,peer] of [root,...peers].entries()) {
       if (peer===owner) continue;
-      add("h3",peer===device ? "Device ID" : peer===root ? "Signed in with" : "Linked ID");
+      const meta=metaByPeer.get(peer);
+      const heading=add("h3",peer===device ? "Device ID" : peer===root ? "Signed in with" : "Linked ID");
+      if (meta?.relation) {
+        const badge=document.createElement("span");
+        badge.className="link-meta-badge";
+        badge.textContent=meta.relation.replaceAll("_"," ");
+        heading.append(badge);
+      }
       add("div","").append(personBadge(peer,owner));
+      if (meta?.note) add("p",meta.note);
+      if (meta?.supersedes?.length) add("p","Supersedes → "+meta.supersedes.map(x=>shownId(x)||"linked ID").join(", "));
+      if (meta?.supersededBy?.length) add("p","Superseded by ← "+meta.supersededBy.map(x=>shownId(x)||"linked ID").join(", "));
       maskedCodes.push([add("code",shownId(peer)),peer]);
       button("switch-"+i,"Switch to this ID",async()=>{
         await auth({op:"switch",peer,owner});
         location.reload();
       });
-      if (root===owner) button("unlink-"+i,"Disconnect",async()=>{
+      if (root===owner && !readOnly) button("unlink-"+i,"Disconnect",async()=>{
         if (!confirm("Remove access in both directions? This closes switched sessions, keeping both IDs and their data.")) return;
         await auth({op:"unlink",owner,peer});
         await manageIDs(owner);
@@ -635,4 +664,184 @@ export async function approveAndroid(ticket,owner) {
     approve.click();
   });
   button("android-decline","Cancel",()=>location.replace(location.pathname));
+}
+
+export const LINK_APPROVAL_CHANNEL = "id-link-approval";
+const SAME_MACHINE_RELATIONS = [
+  ["same_person", "Same person"],
+  ["device", "My device"],
+  ["alt", "Alternate account"],
+  ["backup", "Backup account"],
+  ["supersedes", "Supersedes"],
+  ["superseded_by", "Superseded by"],
+  ["bot", "Bot / automation"],
+  ["org", "Organization / group"],
+  ["related", "Related account"],
+];
+
+function validateLoopbackRedirect(rawUrl, ticket) {
+  if (typeof rawUrl !== "string") return null;
+  const m = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/callback\?ticket=([a-f0-9]{64})&approved=1$/.exec(rawUrl);
+  if (!m) return null;
+  const port = Number(m[1]);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  if (m[2] !== ticket) return null;
+  return rawUrl;
+}
+
+// Broadcast ONLY opaque { ticket, origin }. Never publish verifiers, cookies, or tokens.
+export function notifySameMachineLinkRequest(ticket) {
+  if (typeof BroadcastChannel === "undefined" || !/^[a-f0-9]{64}$/.test(ticket || "")) return false;
+  try {
+    const ch = new BroadcastChannel(LINK_APPROVAL_CHANNEL);
+    ch.postMessage({ ticket, origin: location.origin });
+    ch.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function approveSameMachineLink(ticket, owner) {
+  if (window !== window.top) return;
+  if (!/^[a-f0-9]{64}$/.test(ticket || "")) return;
+  const checking = panel("Checking link request…");
+  let preview;
+  try {
+    preview = await auth({ op: "link-pending-preview", ticket });
+  } catch (e) {
+    if (!checking.error.isConnected || !checking.error.closest("dialog")?.open) return;
+    const msg = e.message || "This link request is unavailable.";
+    checking.error.textContent = msg;
+    const isSwitchedAccount = /original id|switch back|switched/i.test(msg);
+    if (!isSwitchedAccount) {
+      const fallback = checking.button("same-machine-code-fallback", "Use 6-digit code instead", () => approveAndroid(ticket, owner));
+      fallback.className = "primary";
+    }
+    checking.button("same-machine-cancel", "Close", () => location.replace(location.pathname));
+    return;
+  }
+  if (!checking.error.isConnected || !checking.error.closest("dialog")?.open) return;
+
+  const { add, button, error } = panel("Approve this link?");
+  add("p", "Approve only if you just clicked Link on this device. Both accounts will have mutual access.");
+  if (preview.sourceLabel) add("p", "Request from: " + preview.sourceLabel);
+  const badgeEl = add("p", preview.matchBadge || "--");
+  badgeEl.className = "match-badge";
+  badgeEl.setAttribute("aria-label", "Visual match code " + (preview.matchBadge || ""));
+
+  add("p", "Account requesting link:");
+  add("div", "").append(personBadge(preview.sourceId, owner));
+  if (preview.sourceAlias) add("p", preview.sourceAlias);
+  add("code", shownId(preview.sourceId));
+
+  add("p", "Your signed-in account:");
+  add("div", "").append(personBadge(preview.targetId || owner, owner));
+  if (preview.targetAlias) add("p", preview.targetAlias);
+  add("code", shownId(preview.targetId || owner));
+
+  const relLabel = add("label", "Relationship");
+  const relSelect = document.createElement("select");
+  for (const [val, label] of SAME_MACHINE_RELATIONS) relSelect.add(new Option(label, val));
+  relSelect.value = "same_person";
+  relLabel.append(relSelect);
+
+  const noteLabel = add("label", "Note (optional)");
+  const noteInput = document.createElement("input");
+  noteInput.type = "text";
+  noteInput.maxLength = 240;
+  noteInput.placeholder = "e.g. desktop browser, work laptop";
+  noteLabel.append(noteInput);
+
+  const submit = async (approval) => {
+    const result = await auth({
+      op: "link-approve-same-machine",
+      ticket,
+      confirm: true,
+      owner,
+      approvalNonce: preview.approvalNonce,
+      relation: relSelect.value,
+      note: noteInput.value,
+      ...(approval ? { approval } : {}),
+    });
+    history.replaceState(null, "", location.pathname);
+    const safeRedirect = validateLoopbackRedirect(result.redirectUrl, ticket);
+    if (safeRedirect) {
+      panel("Link approved").add("p", "Returning to your local app…");
+      location.assign(safeRedirect);
+      return;
+    }
+    panel("Link approved").add("p", "You can return to the requesting window or app to finish connecting.");
+  };
+
+  const approveBtn = document.createElement("button");
+  approveBtn.id = "same-machine-approve";
+  approveBtn.className = "primary";
+  approveBtn.textContent = "Yes, approve link";
+  // Anti-double-tap / focus guard: keep disabled for 500 ms after dialog opens.
+  approveBtn.disabled = true;
+  const formBox = document.querySelector("#form");
+  formBox.append(approveBtn);
+  const enableTimer = setTimeout(() => {
+    if (approveBtn.isConnected) approveBtn.disabled = false;
+  }, 500);
+  const modalEl = document.querySelector("#modal");
+  const clearEnableTimer = () => clearTimeout(enableTimer);
+  modalEl?.addEventListener("close", clearEnableTimer, { once: true });
+
+  approveBtn.addEventListener("click", async (event) => {
+    if (!event.isTrusted || approveBtn.disabled) return;
+    approveBtn.disabled = true;
+    error.textContent = "";
+    try {
+      await submit();
+    } catch (e) {
+      if (e.code === "step_up_required") {
+        clearEnableTimer();
+        modalEl?.removeEventListener("close", clearEnableTimer);
+        proof("verify", owner, undefined, false, async (approval) => {
+          await submit(approval);
+        });
+        return;
+      }
+      error.textContent = e.message || "Could not approve this link.";
+      approveBtn.disabled = false;
+    }
+  });
+
+  const switchAcctBtn = button("same-machine-switch", "Use a different account", () => {
+    clearEnableTimer();
+    modalEl?.removeEventListener("close", clearEnableTimer);
+    history.replaceState(null, "", location.pathname + "?approve-link=" + encodeURIComponent(ticket));
+    accountDialog();
+  });
+  switchAcctBtn.type = "button";
+
+  const cancelBtn = button("same-machine-cancel", "Cancel", () => {
+    clearEnableTimer();
+    modalEl?.removeEventListener("close", clearEnableTimer);
+    history.replaceState(null, "", location.pathname);
+    modalEl?.close();
+  });
+  cancelBtn.type = "button";
+}
+
+export function openSameMachineApprovalListener(owner) {
+  if (typeof BroadcastChannel === "undefined" || !owner || window !== window.top) return () => {};
+  let ch;
+  try {
+    ch = new BroadcastChannel(LINK_APPROVAL_CHANNEL);
+    ch.onmessage = (event) => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== "object" || msg.origin !== location.origin) return;
+      if (typeof msg.ticket !== "string" || !/^[a-f0-9]{64}$/.test(msg.ticket)) return;
+      if (document.querySelector("#modal")?.open) return;
+      approveSameMachineLink(msg.ticket, owner);
+    };
+  } catch {
+    return () => {};
+  }
+  return () => {
+    try { ch.close(); } catch {}
+  };
 }
