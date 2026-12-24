@@ -16,14 +16,14 @@ Each command must be a single line of at most 400 UTF-8 bytes. Invalid entries l
 
 In addition to `shoe`, `clothing`, `example`, `help`, and `reset`, `core/App.roc` implements reference charts and `Workspace` commands:
 
-| Command | Effect |
-| --- | --- |
-| `chart shoe men` / `chart shoe women` / `chart clothing` | Show the full men's shoe, women's shoe, or clothing conversion chart |
+| Command                                                         | Effect                                                                                             |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `chart shoe men` / `chart shoe women` / `chart clothing`        | Show the full men's shoe, women's shoe, or clothing conversion chart                               |
 | `preset save\|load\|del <name>` / `preset defaults` / `presets` | Manage saved presets or load the 4 featured presets (`men-9`, `women-8`, `men-10.5`, `clothing-m`) |
-| `history` / `history clear` | View or clear recent conversion history |
-| `pin a\|b [seq]` / `pin clear` / `compare` | Pin the current or sequenced entry to slot A/B and compare side by side |
-| `undo` / `redo` | Step backward or forward through workspace state |
-| `export csv\|md\|json\|graph` | Export workspace history in CSV, Markdown, JSON, or graph format |
+| `history` / `history clear`                                     | View or clear recent conversion history                                                            |
+| `pin a\|b [seq]` / `pin clear` / `compare`                      | Pin the current or sequenced entry to slot A/B and compare side by side                            |
+| `undo` / `redo`                                                 | Step backward or forward through workspace state                                                   |
+| `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                   |
 
 `core/App.roc` includes 25 inline `expect` tests covering conversions, validation, charts, snapshots, and workspace commands.
 
