@@ -21,7 +21,8 @@ from pathlib import Path
 
 CN_FALLBACK = re.compile(
     r"(common_?name|commonName)\b[^\n]{0,80}"
-    r"(fallback|fall_?back|if[^\n]{0,40}san|match|verify|hostname)",
+    r"(fallback|fall_?back|if[^\n]{0,40}san|match|verify|hostname)"
+    r"|(verify|hostname|match)[^\n]{0,80}\b(common_?name|commonName)\b",
     re.IGNORECASE)
 
 
