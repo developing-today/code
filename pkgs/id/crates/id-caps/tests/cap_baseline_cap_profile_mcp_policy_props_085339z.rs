@@ -3,11 +3,11 @@
 //! Property-based tests for `cap_baseline`, `cap_profile`, and `mcp_policy`
 //! (`id-caps` audit batch `20261223-085339z`, Refs #4403, Refs #25105).
 
+use ed25519_dalek::SigningKey;
 use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline};
 use id_caps::cap_profile::CapName;
 use id_caps::mcp_policy::{AuditLog, CeilingLeg, QUOTA_PARK_EVENT, Quota};
 use id_caps::world_caps::CATALOG;
-use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 

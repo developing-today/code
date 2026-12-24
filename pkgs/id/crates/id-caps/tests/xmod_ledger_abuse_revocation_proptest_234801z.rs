@@ -13,7 +13,7 @@
 //!   routing, and `ConfirmedInFuture` clock-skew refusal.
 
 use id_caps::abuse_terms::{AbuseTerms, MAX_BURST, MAX_WINDOW_SECS, RateTerms};
-use id_caps::agent_quota_ledger::{QuotaLedgerStore};
+use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::mcp_policy::Quota;
 use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessDecision, FreshnessRefusal, NamespaceContracts, PolicyPosition,
@@ -33,7 +33,10 @@ fn quota_of(frames: u64, tool_calls: u64, program_invocations: u64) -> Quota {
 
 fn rel_frontier(rev_seq: u64, role_seq: u64) -> Frontier {
     Frontier::from_inputs(vec![
-        (InputId::new("revocations"), InputFrontier::relation(rev_seq)),
+        (
+            InputId::new("revocations"),
+            InputFrontier::relation(rev_seq),
+        ),
         (InputId::new("roles"), InputFrontier::relation(role_seq)),
     ])
 }

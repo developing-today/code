@@ -94,9 +94,8 @@ fn location_fields_take_precedence_over_missing_or_unknown_kind() {
             })
         );
 
-        let unknown_kind = format!(
-            "[storage.needs.log]\nkind = \"bogus_kind\"\n{field} = \"redb://local\"\n"
-        );
+        let unknown_kind =
+            format!("[storage.needs.log]\nkind = \"bogus_kind\"\n{field} = \"redb://local\"\n");
         assert_eq!(
             storage_needs_from_app_toml(&unknown_kind),
             Err(StorageNeedsError::LocationField {

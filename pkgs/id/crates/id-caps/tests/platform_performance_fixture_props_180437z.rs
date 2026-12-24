@@ -9,8 +9,8 @@ use id_caps::platform_performance::{
     PerformanceEvidenceRefusal, PerformanceEvidenceStatus, classify_performance_evidence,
 };
 use id_caps::platform_performance_fixture::{
-    ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture,
-    GuestRuntimeProfile, HostProfile, PerformanceFixtureError,
+    ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture, GuestRuntimeProfile,
+    HostProfile, PerformanceFixtureError,
 };
 use proptest::prelude::*;
 

@@ -44,7 +44,8 @@ fn mint_tenant_bundle(
     let root_pk = root_issuer.verifying_key().to_bytes();
     let holder_pk = holder.verifying_key().to_bytes();
 
-    let lease_id = LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
+    let lease_id =
+        LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

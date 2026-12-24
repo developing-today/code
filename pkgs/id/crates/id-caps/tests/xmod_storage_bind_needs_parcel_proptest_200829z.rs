@@ -15,9 +15,7 @@ use id_caps::parcel::{
 use id_caps::storage_binding::{
     StoragePlane, StorageStore, StoreBackend, StoreDurability, bind_storage_needs,
 };
-use id_caps::storage_needs::{
-    JournalOrdering, NeedKind, storage_needs_from_app_toml,
-};
+use id_caps::storage_needs::{JournalOrdering, NeedKind, storage_needs_from_app_toml};
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 

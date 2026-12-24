@@ -12,8 +12,8 @@
 //! - `shared_review::SharedEditQueue` fail-closed deny/expire invariants, `SpendCharger` initial
 //!   cursor invariants, and `requesting_agents` extraction.
 
-use id_caps::owner_review::{DEFAULT_REVIEW_TTL_SECS, ReviewQueue, short_key};
 use id_caps::agent_delegation::AgentId;
+use id_caps::owner_review::{DEFAULT_REVIEW_TTL_SECS, ReviewQueue, short_key};
 use id_caps::role_config::{RoleRegistry, starter_roles};
 use id_caps::shared_review::{
     NOT_PERMITTED, SURFACE_ACT_CHARGE, SharedEditQueue, SpendCharger, requesting_agents,
