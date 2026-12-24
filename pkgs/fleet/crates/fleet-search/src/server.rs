@@ -511,10 +511,22 @@ where
             // Launchpad scope (#30921): the by-id path applies
             // the same classification predicate as the search
             // boundary, and a scoped miss reads exactly like a
-            // missing chunk. The scoped core entry re-derives
-            // the facts and re-checks the predicate itself, and
-            // withholds neighbor expansion; the caller's ceiling
-            // still bounds the derived payloads.
+            // missing chunk — the 404 shape above, not the core
+            // entry's fatal error. The scoped core entry then
+            // re-derives the facts and re-checks the predicate
+            // itself, and withholds neighbor expansion; the
+            // caller's ceiling still bounds the derived payloads.
+            let owners = self
+                .backend
+                .chunk_owners(&[chunk_id])
+                .map_err(|e| ServerError::from_core(&e))?
+                .remove(&chunk_id)
+                .unwrap_or_default();
+            let facts =
+                atlas_core::launchpad::CandidateFacts::from_detail(detail, None, owners);
+            if !scope.admits(&facts) {
+                return Err(not_found());
+            }
             return atlas_core::search::run_get_chunk_scoped(
                 self.backend.as_ref(),
                 chunk_id,
