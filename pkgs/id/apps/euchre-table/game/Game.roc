@@ -2,6 +2,7 @@
 # Cards are rank * 4 + suit. Ranks 1..6 are 9 T J Q K A. The adjacent
 # suits within each pair share a colour. Zero marks a vacated slot.
 import lib.RocText
+import kit.Tape
 
 Model : {
     seed : U64, humans : U64, difficulty : U64, journal : Str,
@@ -421,7 +422,7 @@ restore = |text| {
 }
 
 play : Model, Str -> Model
-play = |start, keys| List.fold(Str.to_utf8(keys), start, |m, byte| update(m, 1, RocText.text_of([byte])))
+play = |start, keys| Tape.play(start, keys, |m, byte| update(m, 1, byte))
 
 # Oracle: every shuffled card occurs once. Four suits, six ranks each.
 expect List.all([0, 1, 104729, 999999], |seed| {

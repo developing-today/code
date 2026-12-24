@@ -289,9 +289,24 @@ async function withImportKeySpy<T>(fn: (getCount: () => number) => Promise<T>): 
 
 test("AdmissionGate caches imported Ed25519 CryptoKeys across repeated admissions", async () => {
   const g = gate();
-  const env1 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("one") });
-  const env2 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("two") });
-  const envBob = await buildEnvelope({ actor: bob, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("bob") });
+  const env1 = await buildEnvelope({
+    actor: alice,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("one"),
+  });
+  const env2 = await buildEnvelope({
+    actor: alice,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("two"),
+  });
+  const envBob = await buildEnvelope({
+    actor: bob,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("bob"),
+  });
 
   await withImportKeySpy(async (calls) => {
     await g.admitCanonical(env1, context("alice", "tenant-a"));
@@ -341,11 +356,17 @@ test("AdmissionGate evicts the least-recently-used CryptoKey when capacity is ex
 
 test("AdmissionGate does not cache failed importKey calls and validates cache size", async () => {
   assert.throws(
-    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: -1 }),
+    () =>
+      new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), {
+        maxKeyCacheSize: -1,
+      }),
     RangeError,
   );
   assert.throws(
-    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: 1.5 }),
+    () =>
+      new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), {
+        maxKeyCacheSize: 1.5,
+      }),
     RangeError,
   );
 

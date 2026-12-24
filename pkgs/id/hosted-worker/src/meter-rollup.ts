@@ -75,7 +75,20 @@ async function readState(db: TenancyDatabase, day: string): Promise<DriverState>
   if (row === null) return fresh(day);
   try {
     const s = JSON.parse(String(row.value)) as DriverState;
-    if (s.v === 1 && s.day === day && typeof s.after === "string") return s;
+    if (
+      s.v === 1 &&
+      s.day === day &&
+      typeof s.after === "string" &&
+      typeof s.done === "boolean" &&
+      typeof s.written === "number" &&
+      Number.isSafeInteger(s.written) &&
+      s.written >= 0 &&
+      typeof s.failures === "number" &&
+      Number.isSafeInteger(s.failures) &&
+      s.failures >= 0
+    ) {
+      return s;
+    }
   } catch {
     // a malformed state restarts today's pass
   }
@@ -167,39 +180,50 @@ export async function meterTick(
       (
         await (
           db.prepare(
-            "SELECT binding_id FROM binding WHERE binding_id > ? AND status = 'active' ORDER BY binding_id LIMIT ?",
+            "SELECT binding_id, account_id FROM binding WHERE binding_id > ? AND status = 'active' ORDER BY binding_id LIMIT ?",
           ) as unknown as ListStatement
         )
           .bind(state.after, limit)
-          .all<{ binding_id: string }>()
+          .all<{ binding_id: string; account_id?: string | null }>()
       ).results ?? [];
-    for (let offset = 0; offset < rows.length; offset += concurrency) {
-      const chunk = rows.slice(offset, offset + concurrency);
-      const outcomes = await Promise.all(
-        chunk.map(async (row) => {
+    const outcomes = new Array<{ bindingId: string; ok: boolean }>(rows.length);
+    let cursor = 0;
+    const workerCount = Math.min(concurrency, rows.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const index = cursor++;
+          if (index >= rows.length) break;
+          const row = rows[index];
           const bindingId = String(row.binding_id);
+          const accountId = row.account_id !== undefined && row.account_id !== null ? String(row.account_id) : null;
           try {
             const rollup = await readBindingRollup(env, userStubFor, bindingId, day, registry);
-            const stmt = (
-              db.prepare(
-                "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
-              ) as unknown as ListStatement
-            ).bind(JSON.stringify(rollup), bindingId);
+            const stmt =
+              accountId !== null
+                ? (
+                    db.prepare("UPDATE account SET meter_rollup = ? WHERE account_id = ?") as unknown as ListStatement
+                  ).bind(JSON.stringify(rollup), accountId)
+                : (
+                    db.prepare(
+                      "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
+                    ) as unknown as ListStatement
+                  ).bind(JSON.stringify(rollup), bindingId);
             if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
             await stmt.run();
-            return { bindingId, ok: true };
+            outcomes[index] = { bindingId, ok: true };
           } catch {
             // A binding that cannot report keeps yesterday's rollup; the
             // failure count tells an operator how many were missed today.
-            return { bindingId, ok: false };
+            outcomes[index] = { bindingId, ok: false };
           }
-        }),
-      );
-      for (const outcome of outcomes) {
-        if (outcome.ok) state.written++;
-        else state.failures++;
-        state.after = outcome.bindingId;
-      }
+        }
+      }),
+    );
+    for (const outcome of outcomes) {
+      if (outcome.ok) state.written++;
+      else state.failures++;
+      state.after = outcome.bindingId;
     }
     budget -= rows.length;
     if (rows.length < limit) state.done = true;

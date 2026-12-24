@@ -9,9 +9,9 @@
 # binary, and runs `verify.test.mjs` for cross-host ABI v1 parity.
 # Usage: bash verify.sh (no arguments)
 set -euo pipefail
-if (( $# )); then
-    echo 'usage: bash verify.sh' >&2
-    exit 2
+if (($#)); then
+  echo 'usage: bash verify.sh' >&2
+  exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source ../roc-toolchain.sh

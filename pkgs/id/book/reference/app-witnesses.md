@@ -110,14 +110,14 @@ alone earns no receipt. The test runs the local player on Linux through Playwrig
 using its own staged assets. It exercises 360 × 820 touch controls and switches
 to 1200 × 900 for Chess and Bricks.
 
-| Input | Observed result |
-|---|---|
-| Click five Tic Tac Toe cells and play two Connect Four moves with mouse and keyboard | X wins the first game. The second records X at cell 38 and two moves. |
-| Advance Cells and Chip8 once | Generation 1 and nine cycles with register V0 equal to 5, respectively |
-| Dig in Burrow, deposit ore in Colony and move right while firing in Orbit | Three cleared cells, one stored ore and ten points on the first tick |
-| Submit a caption and a post in the local Instagram and Twitter examples | The guest records contain `Garden` and `Good day` |
-| Start a one-second tea timer in Timers | One ring |
-| Select seat two in Chess and step the paused Bricks clock | The records identify `p2` and the displayed time increases by one |
+| Input                                                                                | Observed result                                                        |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Click five Tic Tac Toe cells and play two Connect Four moves with mouse and keyboard | X wins the first game. The second records X at cell 38 and two moves.  |
+| Advance Cells and Chip8 once                                                         | Generation 1 and nine cycles with register V0 equal to 5, respectively |
+| Dig in Burrow, deposit ore in Colony and move right while firing in Orbit            | Three cleared cells, one stored ore and ten points on the first tick   |
+| Submit a caption and a post in the local Instagram and Twitter examples              | The guest records contain `Garden` and `Good day`                      |
+| Start a one-second tea timer in Timers                                               | One ring                                                               |
+| Select seat two in Chess and step the paused Bricks clock                            | The records identify `p2` and the displayed time increases by one      |
 
 The [build job](https://github.com/developing-today-forks/fleet/actions/runs/49037571276/job/150836031823)
 built the guests at `b7bf7a3e77f0a4861232d009e41c809b2408d638`. A separate
@@ -243,16 +243,16 @@ browser using the web interface. Its receipt stays separate from the CLI.
 The [QOTD manifest](../../apps/qotd/app.toml) and
 [tic-tac-toe manifest](../../apps/tic-tac-toe/app.toml) both declare these hosts:
 
-| Declared host | QOTD (`qotd`, `social`) | Tic-tac-toe (`tic-tac-toe`, `board`) |
-| --- | --- | --- |
-| `roc-world` | Unverified here | Unverified here |
-| `roc-web-wasm` | Unverified here | Pass: Chromium player above (`b7bf7a3e77f0a4861232d009e41c809b2408d638`) |
-| `roc-stdio` | Pass: native session below | Pass: native session below |
-| `roc-html` | Unverified here | Unverified here |
-| `roc-gopher` | Unverified here | Unverified here |
-| `roc-gemini` | Unverified here | Unverified here |
-| `roc-telnet` | Unverified here | Unverified here |
-| `roc-ssh` | Unverified here | Unverified here |
+| Declared host  | QOTD (`qotd`, `social`)    | Tic-tac-toe (`tic-tac-toe`, `board`)                                     |
+| -------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `roc-world`    | Unverified here            | Unverified here                                                          |
+| `roc-web-wasm` | Unverified here            | Pass: Chromium player above (`b7bf7a3e77f0a4861232d009e41c809b2408d638`) |
+| `roc-stdio`    | Pass: native session below | Pass: native session below                                               |
+| `roc-html`     | Unverified here            | Unverified here                                                          |
+| `roc-gopher`   | Unverified here            | Unverified here                                                          |
+| `roc-gemini`   | Unverified here            | Unverified here                                                          |
+| `roc-telnet`   | Unverified here            | Unverified here                                                          |
+| `roc-ssh`      | Unverified here            | Unverified here                                                          |
 
 “Unverified here” means this ledger has no execution receipt for that app/host;
 it does not mean unsupported or known broken. A passing `roc-stdio` session (or
@@ -272,10 +272,10 @@ Toolchain: Roc `nightly-2026-10-04-130536d`, Zig 0.16 via the ID flake;
 `ID_DISPLAY=text`. Each native process exited zero; the harness checked output
 and absence of ESC bytes, then printed a JSON `RECEIPT` with the source revision.
 
-| App | Host / normal entry point | Input lines, in order | Observed result at 06:44:01 UTC |
-| --- | --- | --- | --- |
-| `qotd` (`social`) | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh` | `date 2026-12-11`, `clear_corpus`, `quit` | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
-| `tic-tac-toe` (`board`) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE` |
+| App                     | Host / normal entry point                                                                                             | Input lines, in order                      | Observed result at 06:44:01 UTC                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `qotd` (`social`)       | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh`                      | `date 2026-12-11`, `clear_corpus`, `quit`  | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
+| `tic-tac-toe` (`board`) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE`        |
 
 Selected stdout retained here so the observed result survives run-log expiry:
 

@@ -33,12 +33,12 @@ The browser accepts the same selection at `/meeting-planner/handoff?date=2026-03
 
 The terminal commands `review` and `draft` and the local server `serve` accept `--date-destinations`. The local host supplies this list. A file cannot register or run a handler.
 
-| Setting | Behavior |
-| --- | --- |
-| `none` | Download the portable JSON in the browser or use `python3 planner.py portable --selection-file date.json > copy.json`. |
-| `local` (default) | Start a 30-minute team meeting at 09:00. |
-| `utc` | Start a 30-minute meeting at 09:00 UTC, regardless of the selected zone. |
-| `both` | Pick a destination in the browser or pass `--recipient meeting-planner-utc` or `--recipient meeting-planner` to the terminal. |
+| Setting           | Behavior                                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `none`            | Download the portable JSON in the browser or use `python3 planner.py portable --selection-file date.json > copy.json`.        |
+| `local` (default) | Start a 30-minute team meeting at 09:00.                                                                                      |
+| `utc`             | Start a 30-minute meeting at 09:00 UTC, regardless of the selected zone.                                                      |
+| `both`            | Pick a destination in the browser or pass `--recipient meeting-planner-utc` or `--recipient meeting-planner` to the terminal. |
 
 These are two local presets inside Meeting Planner. Neither opens an external calendar. The chosen date stays the same in the destination zone. Once a handler disappears, a link naming it fails without switching destinations.
 
@@ -76,12 +76,12 @@ Run `python3 -m unittest -v` from the application directory on Fleet for the par
 
 ## Manifest Contract (`app.toml`)
 
-| Field | Declared Value |
-| --- | --- |
-| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0` |
-| `app.primary_genre` / `app.genres` | `calculator` / `["calculator", "everyday-tool"]` |
-| `program.kind` / `program.source` | `local-service` / `planner.py` |
-| `interfaces.cli.commands` | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve` |
-| `interfaces.web.mode` / `route` | `direct` / `/meeting-planner` |
-| `resources.files` | `meeting.py`, `selection.py` |
-| `platforms.supported` | `[]` (local-service app; no Roc hosts) |
+| Field                                 | Declared Value                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------- |
+| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                             |
+| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                            |
+| `program.kind` / `program.source`     | `local-service` / `planner.py`                                              |
+| `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve` |
+| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
+| `resources.files`                     | `meeting.py`, `selection.py`                                                |
+| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |

@@ -73,6 +73,18 @@ impl WorldScopes {
         self.contains(Self::MODERATOR)
     }
 
+    /// Whether this set includes either admin authority bit (`BUILDER` or `MODERATOR`).
+    #[must_use]
+    pub const fn has_admin_authority(self) -> bool {
+        self.is_builder() || self.is_moderator()
+    }
+
+    /// Whether no scope bit is set.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
     /// Role presets used by `id world invite --role`. `spectator` joins and
     /// sees the world but not the chat; `observer` also reads chat without
     /// sending it; `player` submits input; `guest` (the default) also chats;
@@ -135,6 +147,12 @@ impl WorldScopes {
         Self(self.0 & other.0)
     }
 
+    /// The scopes in this set that are not in `other`.
+    #[must_use]
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// Whether this scope set includes `required`.
     #[must_use]
     pub const fn contains(self, required: Self) -> bool {
@@ -190,6 +208,17 @@ impl WorldScopes {
         }
     }
 
+    /// Every scope with its stable wire name, in bit order.
+    pub const NAMED: [(&'static str, Self); 7] = [
+        ("join", Self::JOIN),
+        ("chat", Self::CHAT),
+        ("input", Self::INPUT),
+        ("delegate", Self::DELEGATE),
+        ("history", Self::HISTORY),
+        ("builder", Self::BUILDER),
+        ("moderator", Self::MODERATOR),
+    ];
+
     /// Scopes named on the wire (`join`, `chat`, `history`, `input`,
     /// `delegate`, `builder`, `moderator`), or `None` if a name is unknown.
     #[must_use]
@@ -207,5 +236,62 @@ impl WorldScopes {
             };
             Some(Self(scopes.0 | bit.0))
         })
+    }
+
+    /// The wire names of the scopes in this set, in bit order.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        Self::NAMED
+            .into_iter()
+            .filter(move |(_, scope)| self.contains(*scope))
+            .map(|(name, _)| name)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_difference_and_admin_authority_helpers() {
+        assert!(WorldScopes::EMPTY.is_empty());
+        assert!(!WorldScopes::JOIN.is_empty());
+        assert!(!WorldScopes::ALL.has_admin_authority());
+        assert!(WorldScopes::BUILDER.has_admin_authority());
+        assert!(WorldScopes::MODERATOR.has_admin_authority());
+
+        let guest_without_chat = WorldScopes::GUEST.difference(WorldScopes::CHAT);
+        assert_eq!(
+            guest_without_chat,
+            WorldScopes::JOIN.union(WorldScopes::INPUT)
+        );
+        assert!(WorldScopes::GUEST.difference(WorldScopes::GUEST).is_empty());
+    }
+
+    #[test]
+    fn wire_names_round_trip_in_bit_order() {
+        let parsed = WorldScopes::from_names(["history", "join", "builder"]).unwrap();
+        assert_eq!(
+            parsed.names().collect::<Vec<_>>(),
+            ["join", "history", "builder"]
+        );
+        assert_eq!(WorldScopes::EMPTY.names().count(), 0);
+        assert_eq!(WorldScopes::from_names(["join", "unknown"]), None);
+        for (name, scope) in WorldScopes::NAMED {
+            assert_eq!(WorldScopes::from_names([name]), Some(scope));
+        }
+    }
+
+    #[test]
+    fn attenuate_and_from_bits_enforce_bounds() {
+        let delegator = WorldScopes::from_role("delegator").unwrap();
+        let observer = WorldScopes::from_role("observer").unwrap();
+        assert_eq!(delegator.attenuate(observer), Some(observer));
+        assert_eq!(delegator.attenuate(WorldScopes::CHAT), None);
+        assert_eq!(
+            WorldScopes::from_bits(WorldScopes::all_recognized().bits()),
+            Some(WorldScopes::all_recognized())
+        );
+        assert_eq!(WorldScopes::from_bits(0b1000_0000), None);
     }
 }

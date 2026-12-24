@@ -9,9 +9,10 @@ Ride a narrow viaduct above the clouds. Reach row 64, collecting stars on the ce
 - **reset** returns to the starting line. A line host can issue **tick** manually. A running world subscribes to `time.tick:300`.
 
 For an even seed, send `w d tick d tick d tick d tick` as separate commands. The first star is at row four. A save includes a version, course orientation, pending controls and at most 64 input bytes. Restore replays the course with the same rules.
+
 ## Hosts and checks
 
-Supports the three platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/switchback-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]` (`time.tick:300` while a run is active in `game/Game.roc`).
+Declared in `app.toml` (`id = "switchback"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, web route `/switchback`): supports `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/switchback-web.wasm`), and `roc-stdio` (`stdio/main.roc`), using `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `"{}"` when finished (`over(m)`) or before launch (`m.choice == 64`) and subscribes to `time.tick:300` while a run is active; `game/Game.roc` contains 14 `expect` checks.
 
 From `pkgs/id/apps/switchback` inside the pinned ID build environment on a Fleet runner:
 

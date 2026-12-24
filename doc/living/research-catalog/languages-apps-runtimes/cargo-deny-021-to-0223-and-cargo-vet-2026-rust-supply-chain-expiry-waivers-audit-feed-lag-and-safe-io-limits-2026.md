@@ -18,12 +18,12 @@ Rust workspace supply-chain defense in 2026 splits cleanly across two complement
 
 `cargo-deny` validates four dimensions of a `Cargo.lock` dependency graph—**advisories** (RustSec), **licenses** (SPDX), **bans** (duplicates, wildcards, build scripts), and **sources** (registries, git URLs). Its late-2026 releases closed the most common CI-rot failure mode—stale, unbounded CVE ignores:
 
-| Release | Date | High-Impact Changes |
-| :--- | :--- | :--- |
-| **`0.21.0`** | Nov 16, 2026 | Added `advisories.ignore-expiry` (global duration or absolute date) & per-ignore `advisories.ignore.expiry`; added `advisories.ignore.allow` (restricts which `PackageSpec` dependents may pull in an ignored vulnerable crate so graph blast radius cannot grow silently); added `.config/deny.toml` discovery, `unmatched-allow-build-script` / `allowed-crate-without-build-script`, dependency-cycle stack-overflow fix, and actionable `cargo update -p` gating |
-| **`0.22.0`** | Nov 19, 2026 | Added `advisory-withdrawn` diagnostic (distinguishes withdrawn RustSec records from absent crates); changed `advisories.unmaintained` default scope from `all` to `workspace` (reducing transitive noise) |
-| **`0.22.1`** | Nov 24, 2026 | Added `advisories.patched` diagnostic (warns/errors as soon as a semver-compatible fix exists for an ignored advisory); fixed multi-version advisory scoping, consistent exit codes across output formats, and source-replacement unused-dep false positives |
-| **`0.22.2` / `0.22.3`** | Nov 27 / Dec 3, 2026 | Hardened `PackageSpec` / cannot-be-a-base URL validation; removed intentional panic on cached-index yank deserialization failures and updated `tame-index` |
+| Release                 | Date                 | High-Impact Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| :---------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.21.0`**            | Nov 16, 2026         | Added `advisories.ignore-expiry` (global duration or absolute date) & per-ignore `advisories.ignore.expiry`; added `advisories.ignore.allow` (restricts which `PackageSpec` dependents may pull in an ignored vulnerable crate so graph blast radius cannot grow silently); added `.config/deny.toml` discovery, `unmatched-allow-build-script` / `allowed-crate-without-build-script`, dependency-cycle stack-overflow fix, and actionable `cargo update -p` gating |
+| **`0.22.0`**            | Nov 19, 2026         | Added `advisory-withdrawn` diagnostic (distinguishes withdrawn RustSec records from absent crates); changed `advisories.unmaintained` default scope from `all` to `workspace` (reducing transitive noise)                                                                                                                                                                                                                                                            |
+| **`0.22.1`**            | Nov 24, 2026         | Added `advisories.patched` diagnostic (warns/errors as soon as a semver-compatible fix exists for an ignored advisory); fixed multi-version advisory scoping, consistent exit codes across output formats, and source-replacement unused-dep false positives                                                                                                                                                                                                         |
+| **`0.22.2` / `0.22.3`** | Nov 27 / Dec 3, 2026 | Hardened `PackageSpec` / cannot-be-a-base URL validation; removed intentional panic on cached-index yank deserialization failures and updated `tame-index`                                                                                                                                                                                                                                                                                                           |
 
 ## `cargo-vet` in 2026: Empirical Adoption vs. Review Bottlenecks
 
@@ -37,14 +37,15 @@ An August 2026 ecosystem study by Light Squares analyzing **408 `cargo-vet` repo
 
 ## Beyond `unsafe`: Why Manual Auditing Fails on Safe Rust (`arXiv:2602.06466v1`)
 
-A February 2026 paper (*Auditing Rust Crates Effectively*) demonstrated two fundamental limits of naive grep/manual `cargo-vet` reviews:
+A February 2026 paper (_Auditing Rust Crates Effectively_) demonstrated two fundamental limits of naive grep/manual `cargo-vet` reviews:
 
 1. **Ambient Capabilities in Safe Rust**: Crates advertising `#![forbid(unsafe_code)]` (e.g., `axum`) still depend on transitive crates like `hyper` (~160,000 LOC across 30 crates) that invoke `std::net` or `std::fs` through completely safe functions (such as `bind()` wrapping `AddrIncoming::new()`). Auditing only `unsafe` blocks misses exfiltration, socket binding, and filesystem tampering.
-2. **Polymorphic `unsafe` Trait Contracts**: In traits like `tracing_core::Subscriber::downcast_raw`, the default implementation is safe, so `downcast_ref` looks benign—yet soundness depends on auditing *every* downstream `impl` of that trait across the dependency graph.
+2. **Polymorphic `unsafe` Trait Contracts**: In traits like `tracing_core::Subscriber::downcast_raw`, the default implementation is safe, so `downcast_ref` looks benign—yet soundness depends on auditing _every_ downstream `impl` of that trait across the dependency graph.
 
 ## Relevance to `developing-today/code`
 
 Neither tool alone is sufficient for a fast-moving Rust monorepo like `developing-today/code` (`id`, `fleet`, `launchpad`, `super`):
+
 - **Default Hard Gate**: Run **`cargo-deny 0.22.3+`** in CI with `advisories.ignore-expiry`, `advisories.ignore.allow`, `advisories.patched = "deny"`, and `allow-build-scripts` checks to keep waivers time-bounded and blast-radius-capped.
 - **Selective Proactive Layer**: Pair `cargo-deny` with **`cargo-vet`** scoped to security-critical leaf/crypto/network crates (importing Mozilla, Google, and Bytecode Alliance feeds) plus **`cargo-auditable`** binary SBOM embedding so production binaries remain traceable without stalling routine crate updates behind 29-day feed lag.
 

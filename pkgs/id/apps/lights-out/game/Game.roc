@@ -1,6 +1,8 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -58,13 +60,6 @@ Game := {}.{
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> List(U64)
@@ -75,7 +70,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
@@ -128,7 +123,7 @@ init = |seed| deal(seed, 3 + seed % 8)
 
 deal : U64, U64 -> Model
 deal = |seed, count| {
-    pressed = List.take_first(shuffle(RocList.range(0, 25), rng_next(U64.bitwise_xor(seed, 11400714819323198485))), count)
+    pressed = List.take_first(shuffle(RocList.range(0, 25), Rng.step(U64.bitwise_xor(seed, 11400714819323198485))), count)
     start = press_all(List.repeat(Bool.False, 25), pressed)
     base = List.keep_if(RocList.range(0, 25), |i| List.contains(pressed, i))
     solution = List.fold(quiet, base, |best, q| {
@@ -224,9 +219,10 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= 5 or y >= 5 { model } else { apply_move(model, "press ${(y + 1).to_str()} ${(x + 1).to_str()}") }
     }
     Err(_) => model
@@ -264,7 +260,7 @@ wants = |_model| "{}"
 ## The public projection: the lights, the counts and par. The solving set
 ## is never included.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -285,6 +281,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -292,7 +289,7 @@ records = |model| encode(
 ## Canonical complete state: seed and press count fix the deal and the
 ## history replays the moves. Lights, moves and won are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -302,6 +299,7 @@ snapshot = |model| encode(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay. Any move that does not apply, or a check field that
@@ -309,18 +307,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        count = number_field(doc, "count")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and count >= 3 and count <= 10
+        count = RocJson.get_number_u64_or(doc, "count", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and count >= 3 and count <= 10
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), count)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), count)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "lights") == light_rows(m.lights) and has_numeric_field(doc, "moves") and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "lights", []) == light_rows(m.lights) and RocJson.has_number_u64(doc, "moves") and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -328,18 +326,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
