@@ -236,4 +236,30 @@ out="$(bash "$sync" 2>&1)" || fail "both-names-taken marker exited non-zero: $ou
 [ "$(git -C "$clone" rev-parse "rebuild-marker/$marker5^{commit}")" = "$marker5" ] || fail "marker not kept under full sha: $out"
 [ "$(cat "$clone/tracked.txt")" = thirteen ] || fail "pull after both-names-taken marker did not land"
 
+# 14. The unexpected-commit tag name already keeps another commit:
+# it is not force-moved either; the late commit is kept under its
+# full sha and the earlier tag still points where it did (#12520).
+fresh fourteen
+mkdir -p "$tmp/bin2"
+cat >"$tmp/bin2/git" <<SHIM2
+#!/usr/bin/env bash
+if [ "\${1:-}" = "reset" ] && [ ! -e "$tmp/shim2-done" ]; then
+  : >"$tmp/shim2-done"
+  "$real_git" -C "$clone" commit -q --allow-empty -m "amd 601"
+  late_sha="\$("$real_git" -C "$clone" rev-parse HEAD)"
+  "$real_git" -C "$clone" tag "rebuild-marker/unexpected-\$("$real_git" -C "$clone" rev-parse --short=12 "\$late_sha")" "$marker2"
+  printf '%s' "\$late_sha" >"$tmp/late-sha"
+fi
+exec "$real_git" "\$@"
+SHIM2
+chmod +x "$tmp/bin2/git"
+rm -f "$tmp/shim2-done"
+if out="$(PATH="$tmp/bin2:$PATH" bash "$sync" 2>&1)"; then fail "a commit at the move with a taken tag name did not fail: $out"; fi
+late_sha="$(cat "$tmp/late-sha")"
+late_short="$(git -C "$clone" rev-parse --short=12 "$late_sha")"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_short^{commit}")" = "$marker2" ] || fail "taken unexpected tag was force-moved: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_sha^{commit}")" = "$late_sha" ] || fail "late commit not kept under full sha: $out"
+printf '%s\n' "$out" | grep -q 'is NOT on main' || fail "wrong message for taken unexpected tag: $out"
+out="$(bash "$sync" 2>&1)" || fail "run after taken unexpected tag exited non-zero: $out"
+
 echo "pm-git-sync markers suite passed."
