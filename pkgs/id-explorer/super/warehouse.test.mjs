@@ -568,6 +568,38 @@ test('Warehouse discovery oracle • each advertised cabinet exists and district
   }
 })
 
+test('Cabinet grouping oracle • ordinary stations mix small trios with six- and nine-cabinet bays',()=>{
+  const counts=new Set()
+  for(let x=0;x<30;x++){
+    const layout=layoutForStation({x,y:2})
+    for(const east of [false,true]){
+      const onSide=layout.filter(([dx])=>(dx>0)===east)
+      assert.equal(onSide.length,12)
+      for(const south of [false,true])counts.add(onSide.filter(([,dy])=>(dy>0)===south).length)
+    }
+  }
+  assert.deepEqual(counts,new Set([3,6,9]))
+})
+
+test('Return routing oracle • a numbered outlet and the transfer chooser use the same closest known walk-in',t=>{
+  const m=station(t)
+  m.use('terminal')
+  Object.assign(m.player,center(4,0))
+  m.use('terminal')
+  m.submit('2.2','0.17')
+  m.advance()
+  assert.equal(m.player.x,2*W+744)
+  m.use('iris')
+  assert.deepEqual(m.form.elements.slice(0,2).map(v=>Number(v.value)),[4,0])
+  m.submit('1.1','0.17')
+  assert.deepEqual(m.signals.at(-1).target,{x:4,y:0})
+  m.advance(700)
+  assert.equal(m.player.x,W-744)
+  m.use('iris')
+  m.submit()
+  assert.deepEqual(m.signals.at(-1).target,local)
+})
+
 test('numbered outlets agree with the host across the lattice, including boundary rows',t=>{
   const {floor}=station(t)
   for(const [x,y] of [[0,0],[1,0],[4,4],[6,5],[MAX-1,MAX-1]]){

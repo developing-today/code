@@ -126,6 +126,21 @@ function listWalkIns(registeredWalkIns) {
   }
   return out
 }
+// Use the actual disc, including its numbered outlet's displacement.
+// A grid-only tie can otherwise send an eastbound rider back west.
+function closestWalkIn(from,walkIns) {
+  const disc=stationPoint(from)
+  let best=null,distance=Infinity
+  for(const candidate of walkIns) {
+    const d=dist(disc,stationPoint(candidate,true))
+    if(d<distance || (d===distance && (candidate.x<best.x ||
+      (candidate.x===best.x && candidate.y<best.y)))) {
+      best=candidate
+      distance=d
+    }
+  }
+  return best
+}
 // Closest discovered/registered walk-in routing: iris-to-iris trips always route
 // underground to the closest known walk-in first, then lift out to the target iris.
 export function routeTrip(fromIris, toDest, registeredWalkIns) {
@@ -147,15 +162,7 @@ export function routeTrip(fromIris, toDest, registeredWalkIns) {
   // Iris-to-iris (or iris-to-unregistered): stop over at the closest registered walk-in.
   if (!walkIns.length) return []
   if (key(from) === key(to) && toDest?.kind !== 'tube') return []
-  let via = walkIns[0], best = Math.hypot((via.x-from.x)*W,(via.y-from.y)*H)
-  for (let i = 1; i < walkIns.length; i++) {
-    const cand = walkIns[i]
-    const d = Math.hypot((cand.x-from.x)*W,(cand.y-from.y)*H)
-    if (d < best || (d === best && (cand.x < via.x || (cand.x === via.x && cand.y < via.y)))) {
-      via = cand
-      best = d
-    }
-  }
+  const via=closestWalkIn(from,walkIns)
   return [
     {from, to:via, fromKind:'iris', toKind:'tube', returning:true, underground:true},
     {from:via, to, fromKind:'tube', toKind:'iris', returning:false, underground:false}
@@ -425,10 +432,15 @@ export function layoutForStation(p) {
     return Math.floor(seed/4294967296*n)
   }
   const layout=[]
-  const bays=p.y?4:2, perBay=BANK/bays
+  const bays=p.y?4:2
+  // Redistribute one side of some interior stations. Keep the 24 canonical
+  // slots, alternating west/east hands and leaving a broad open quadrant.
+  const sparse=p.y && (seed&4) ? seed%4 : -1
   const ring=Math.min(6,Math.floor(Math.max(p.x,p.y)/4))
   for(let bay=0;bay<bays;bay++){
     const points=[]
+    const dense=sparse>=0&&(bay+2)%4===sparse
+    const perBay=bay===sparse?3:dense?9:BANK/bays
     const right=bay%2===1, south=p.y!==0&&(bay===1||bay===2)
     // The front wall cuts off the southern half of row zero. Alternate
     // staggered shelves and two concentric islands there. Interior stations
@@ -436,7 +448,14 @@ export function layoutForStation(p) {
     const stagger=next(2), transpose=next(2), phase=next(360)*Math.PI/180
     for(let i=0;i<perBay;i++){
       let dx,dy
-      if(stagger){
+      if(bay===sparse){
+        const angle=phase+2*Math.PI*i/3
+        dx=286*Math.cos(angle)
+        dy=286*Math.sin(angle)
+      }else if(dense){
+        dx=(i%3-1)*260+(Math.floor(i/3)%2?22:-22)
+        dy=(Math.floor(i/3)-1)*267
+      }else if(stagger){
         const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
         dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
         dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
@@ -453,7 +472,9 @@ export function layoutForStation(p) {
     }
     for(let i=0;i<perBay;i++){
       const index=next(points.length)
-      layout[i*bays+bay]=points.splice(index,1)[0]
+      // Fill the three vacant slots on the same side from the larger bay.
+      const slot=i>=6&&dense?(i-3)*bays+sparse:i*bays+bay
+      layout[slot]=points.splice(index,1)[0]
     }
   }
   return layout
@@ -1150,8 +1171,7 @@ export function warehouse(api) {
     search.oninput=()=>{pages=16;refresh()}
     refresh()
     const preset=prefs.selection
-    const distance=p=>Math.abs(s.x-p.x)*W+Math.abs(s.y-p.y)*H
-    const nearest=back?Object.values(confirmed).sort((a,b)=>distance(a)-distance(b))[0]:null
+    const nearest=back?closestWalkIn(s,listWalkIns(confirmed)):null
     const initial=back?nearest:quick&&preset?.walkIn===k?validPt(preset):null
     choose(initial||s,initial&&!back?dot(initial):message,'',false)
     if(full||init) {
