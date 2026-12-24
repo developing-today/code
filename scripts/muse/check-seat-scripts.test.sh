@@ -9,8 +9,8 @@ script="$here/check-seat-scripts.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/tools" "$tmp/tracked" "$tmp/bin"
-cp "$here/init.sh" "$here/init-ensure.sh" "$tmp/tracked/"
-cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tools/"
+cp "$here/init.sh" "$here/init-ensure.sh" "$here/nix-keeper-check.py" "$tmp/tracked/"
+cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tracked/nix-keeper-check.py" "$tmp/tools/"
 expect_usage() {
   local label="$1"
   shift
@@ -28,7 +28,11 @@ expect_usage 'empty tracked dir' "$tmp/tools" ''
 expect_usage 'option-like' --help "$tmp/tracked"
 # Good fixture: both files MATCH with real 64-char hashes, the #19390
 # heal oracle passes, and the whole check exits 0.
-bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1
+if ! bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1; then
+  echo 'unexpected failure: good fixture' >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
 grep -Eq '^MATCH init\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -Eq '^MATCH init-ensure\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -q '^TEST PASS (#19390)' "$tmp/out"
