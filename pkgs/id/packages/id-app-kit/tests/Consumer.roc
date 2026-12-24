@@ -343,3 +343,30 @@ expect {
         Str.contains(custom_ui, "Start over") and
         Str.contains(custom_ui, "Share result")
 }
+
+Calc : { ok : Bool, message : Str, total : U64 }
+
+calc_init : U64 -> Calc
+calc_init = |seed| { ok: Bool.True, message: "ready", total: seed }
+
+calc_example : Calc -> Calc
+calc_example = |m| { ..m, message: "example" }
+
+calc_apply : Calc, List(Str) -> Calc
+calc_apply = |m, words| { ..m, total: List.len(words), message: "ran" }
+
+calc_run : Calc, Str -> Calc
+calc_run = |m, raw| Commands.dispatch(m, raw, 12, "Add numbers.", { reset: calc_init, example: calc_example, apply: calc_apply })
+
+## dispatch answers the shared cases and hands the rest to the app.
+expect {
+    m = { ok: Bool.True, message: "", total: 5 }
+    long = calc_run(m, "add 1 2 3 4 5 6")
+    multi = calc_run(m, "add 1\nadd 2")
+    help = calc_run(m, "help")
+    ran = calc_run(m, "add 1 2")
+    !long.ok and long.message == "Use at most 12 UTF-8 bytes. Enter help for an example."
+        and multi.message == Commands.multiline_message and help.message == "Add numbers."
+        and ran.total == 3 and calc_run(m, "example").message == "example"
+        and calc_run(m, "reset").total == 0
+}

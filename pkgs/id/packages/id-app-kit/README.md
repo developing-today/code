@@ -32,6 +32,12 @@ After terminal sanitization and trimming, the whole line `help` or `?` gives
 runs of spaces without quoting. Empty input produces `Submit([])`. Check
 the argument count before treating `Commands.arg` as a required value.
 
+Most one-calculation apps answer those cases the same way, so
+`Commands.dispatch(model, raw, limit, help_message, { reset, example, apply })`
+is their whole `update`: it reports `TooLong` and `Multiline` on the model's
+`ok` and `message`, shows `help_message` for `Help`, and calls `reset(0)`,
+`example(model)` or `apply(model, words)` for the rest.
+
 The original `Commands.parse` remains available for hosts that already enforce
 a single line. It delivers help as ordinary words and removes line breaks
 during sanitization, so use `read` for pasted input.
