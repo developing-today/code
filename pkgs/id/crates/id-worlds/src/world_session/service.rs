@@ -404,10 +404,7 @@ impl WorldService {
 
     /// Replace the optional tombstone set enforced on direct bundle sideloads
     /// and updates (#28216 item 3). Passing `None` clears the check.
-    pub fn set_tombstones(
-        &self,
-        set: Option<crate::program_gallery_admission::TombstoneSet>,
-    ) {
+    pub fn set_tombstones(&self, set: Option<crate::program_gallery_admission::TombstoneSet>) {
         *self
             .tombstones
             .write()
@@ -417,10 +414,7 @@ impl WorldService {
     /// Attach a tombstone set enforced on direct bundle sideloads and updates
     /// (#28216 item 3).
     #[must_use]
-    pub fn with_tombstones(
-        mut self,
-        set: crate::program_gallery_admission::TombstoneSet,
-    ) -> Self {
+    pub fn with_tombstones(mut self, set: crate::program_gallery_admission::TombstoneSet) -> Self {
         self.tombstones = Arc::new(std::sync::RwLock::new(Some(set)));
         self
     }
