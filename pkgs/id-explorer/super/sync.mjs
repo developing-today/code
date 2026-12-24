@@ -383,6 +383,10 @@ export function connect(api,route=null) {
     ...(typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?{scaleClass:p.scaleClass}:{}),
   })
   let draft=null,fullNotice=false
+  // Feet move by whole animation frames, and a pose can be sent well after
+  // the timestamp of its frame. Start the next sample at the frame that last
+  // moved them, or a late frame makes an honest sprint look over the limit.
+  const stepped=now=>Math.min(now,api.frameTime?.()??now)
   function pose(frameSeconds) {
     if(riding||recovering||closed||restoring) return
     const frame=Number.isFinite(frameSeconds)&&!online()
@@ -391,7 +395,7 @@ export function connect(api,route=null) {
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
       dirty=true
-      last=now
+      last=frame?now:stepped(now)
       const point={x:p.x,y:p.y,ms,n:n+1,...(p.jump>0?{jump:Math.round(p.jump)}:{})}
       if(frame&&tail===draft&&extendStep(pending.at(-2)??anchor,tail,point)){
         Object.assign(tail,{x:p.x,y:p.y,ms:tail.ms+ms})
@@ -470,7 +474,7 @@ export function connect(api,route=null) {
       recovering=null
       thaw()
       persist()
-      last=performance.now()
+      last=stepped(performance.now())
       previous=''
       // Push profile immediately after confirmation so the server doesn't keep
       // displaying 'Visitor' until the next movement tick (#27722).
