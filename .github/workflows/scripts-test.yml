@@ -25,6 +25,61 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OT priority/high tranche 30 guards (#27581 #26532 #25201 #24498)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_boot_timer_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_broker_edge_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pathbuf_join_containment_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_container_image_release_binding_guard.py' -v
+          python3 scripts/boot_timer_restore_guard.py
+          python3 scripts/queue_broker_edge_recovery_guard.py
+          python3 scripts/pathbuf_join_containment_guard.py
+          python3 scripts/container_image_release_binding_guard.py
+          echo LANE-OT-VERIFY-PASS
+      - name: lane-OL Astra tranche 19 guards (#26108 #26105 #26112 #26243)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_module_digest_pin_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_extraction_consumer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_tier_transitive_import_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_session_handoff_guard.py' -v
+          python3 scripts/roc_module_digest_pin_guard.py
+          python3 scripts/roc_extraction_consumer_guard.py
+          python3 scripts/roc_tier_transitive_import_guard.py
+          python3 scripts/server_switch_session_handoff_guard.py
+          echo LANE-OL-VERIFY-PASS
+      - name: lane-OS priority/high tranche 29 guards (#18339 #18338 #16304 #17146)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_worker_drift_census_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nixos_rebuild_rollback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_watchdog_escalation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_credential_probe_guard.py' -v
+          python3 scripts/worker_drift_census_guard.py
+          python3 scripts/nixos_rebuild_rollback_guard.py
+          python3 scripts/backup_watchdog_escalation_guard.py
+          python3 scripts/atlas_credential_probe_guard.py
+          echo LANE-OS-VERIFY-PASS
+      - name: lane-OU oldest normal tranche 23 guards (#10142 #10356 #10357 #10395)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_kaneo_single_manager_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_connect_transport_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_context_propagation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fork_upkeep_gap_guard.py' -v
+          python3 scripts/kaneo_single_manager_guard.py
+          python3 scripts/fleet_connect_transport_guard.py
+          python3 scripts/context_propagation_guard.py
+          python3 scripts/fork_upkeep_gap_guard.py
+          echo LANE-OU-VERIFY-PASS
+      - name: lane-NV low tranche 28 guards (#8827 #8820 #8835 #8833)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_one_queue_model_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cloudflare_credential_scope_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_globalping_outside_in_watch_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cold_store_backup_guard.py' -v
+          python3 scripts/one_queue_model_guard.py
+          python3 scripts/cloudflare_credential_scope_guard.py
+          python3 scripts/globalping_outside_in_watch_guard.py
+          python3 scripts/cold_store_backup_guard.py
+          echo LANE-NV-VERIFY-PASS
       - name: lane-OK kind/bug tranche 39 guards (#30909 #1241 #23208 #16006)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_kitty_trailing_field_guard.py' -v
@@ -340,6 +395,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run midway-platforming/midway-simulation/phase14-plan/atlas-tuning tests (#23602 #23605 #6312 #13107 lane-OJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_platforming_checkpoint_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_simulation_oracle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_phase14_plan_ladder_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_hot_cache_tuning_guard.py' -v
+          python3 scripts/midway_platforming_checkpoint_guard.py
+          python3 scripts/midway_simulation_oracle_guard.py
+          python3 scripts/phase14_plan_ladder_guard.py
+          python3 scripts/atlas_hot_cache_tuning_guard.py
+          echo LANE-OJ-VERIFY-PASS
       - name: Run cleaner-exclusion/restore-drill/alert-escalation/merge-queue-drain tests (#1862 #3860 #8925 #13126 lane-ON)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_tmpdir_cleaner_exclusion_guard.py' -v

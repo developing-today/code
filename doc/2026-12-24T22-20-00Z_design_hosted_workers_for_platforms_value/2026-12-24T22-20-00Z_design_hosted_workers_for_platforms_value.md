@@ -33,13 +33,14 @@ It would not raise one tenant's ceiling. A D1 database is also capped at 10 GB a
 
 ## What is built and waiting for it
 
-| Piece                             | Where                                                                                   | State                                              |
-| --------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Per-tenant script bindings        | `src/tenant-worker-binding.ts`                                                          | built, tested                                      |
-| Script upload from `TenantOpsDO`  | `src/tenant-worker-upload.ts`, `doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/` | built, tested against a fake API                   |
-| Activation gate in the front door | `src/worker.ts`                                                                         | built: routes only on a verified activation record |
-| Migration fence and coordinator   | `src/migration-*.ts`                                                                    | built                                              |
-| Registry cache for tenant scripts | #30203                                                                                  | designed, next to build                            |
+| Piece                             | Where                                                                                   | State                                                  |
+| --------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Per-tenant script bindings        | `src/tenant-worker-binding.ts`                                                          | built, tested                                          |
+| Script upload from `TenantOpsDO`  | `src/tenant-worker-upload.ts`, `doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/` | built, tested against a fake API                       |
+| Activation gate in the front door | `src/worker.ts`                                                                         | built: routes only on a verified activation record     |
+| Migration fence and coordinator   | `src/migration-*.ts`                                                                    | built                                                  |
+| Registry cache for tenant scripts | `src/user-do.ts`, `src/tenant-ops.ts`, #30203                                           | built, tested: a script verifies through TenantOps     |
+| Per-request tenant limits         | `src/tenant-worker-limits.ts`, #30975                                                   | built, tested: off until `TENANT_WORKER_LIMITS` is set |
 
 ## When to turn it on
 
@@ -54,3 +55,19 @@ Until then, features that would use it are built behind the binding check and th
 
 - This record is linked from #30203.
 - Each feature built for the tenant script path is tested with the namespace bound in tests and unbound in production config, and production behaviour is unchanged.
+
+## 2026-12-24T23-40-00Z Update: tenant scripts verify registry stamps
+
+The registry cache now works for tenant scripts too, so turning WfP on no longer puts those tenants back on a central read for every request.
+
+- A tenant script has no `TENANCY_DB`. Its UserDO now reads its central stamp from the hosted worker's `TenantOpsDO`, through a new cross-script `TENANT_OPS` binding on every uploaded script. `TenantOpsDO` answers only for the database id that the tenant's row names, and refuses the route to clients through the front door.
+- The front door now sends tenant scripts the stamp. It caches a tenant script's row only after that script answers with `x-hosted-registry-verified`, so a script uploaded before this change keeps a fresh read on every request and is never routed unverified.
+- A script that cannot reach `TenantOpsDO` serves as before, without the header, so the front door keeps reading fresh for it.
+- Nothing changes in production, which binds no `TENANT_WORKERS`.
+
+## 2026-12-24T23-55-00Z Update: a per-request cost cap for tenant scripts (#30975)
+
+- A new deploy setting, `TENANT_WORKER_LIMITS` (JSON with `cpuMs` and `subRequests`), rides every tenant dispatch as Workers for Platforms custom limits. Unset means no limits. A malformed value refuses the request with `503 tenant_worker_limits_invalid` rather than dispatching unlimited.
+- What it buys: a known worst case per request. At $0.02 per million CPU ms past the included allowance, a 50 ms cap means one tenant's requests can cost at most $1 of CPU per million requests, whatever they do. Without it, one runaway tenant can spend up to the platform's own per-request ceiling on every call.
+- A tenant script that throws, including one stopped by its limit, is answered `503 tenant_worker_failed` with `retry-after: 5`, not a bare 500. The script's own error text goes to the logs, not the client.
+- Suggested starting value when Workers for Platforms is turned on: `{"cpuMs": 50, "subRequests": 50}`, then raise it from the per-script CPU numbers in the dashboard. It is not set in `wrangler.deploy.toml` today, since no tenant scripts are bound.

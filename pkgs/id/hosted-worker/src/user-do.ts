@@ -31,6 +31,7 @@ import {
   type BlobsEnv,
   type Jurisdiction,
   type ObjectNamespaceLike,
+  tenantOpsStub,
   type R2BucketLike,
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
@@ -39,6 +40,9 @@ import {
   HDR_REGISTRY_CACHED,
   HDR_REGISTRY_DROP,
   HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
+  REGISTRY_STAMP_PATH,
+  registryStamp,
   REGISTRY_DROP_PATH,
   REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
   RegistryStampCheck,
@@ -80,6 +84,7 @@ import {
 } from "./bridge-session.ts";
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
 import {
   ExportProductionError,
@@ -253,6 +258,9 @@ interface Env extends BlobsEnv {
    * only after migration activation records a verified state digest
    * for this exact database id. */
   TENANT_DB_ID?: string;
+  /** In a tenant Worker script, the hosted worker's TenantOpsDO, bound
+   * across scripts, which reads this tenant's registry stamp (#30203). */
+  TENANT_OPS?: ObjectNamespaceLike;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -441,6 +449,9 @@ export const PULL_HEADS_HEADER_MAX = 64 * 1024;
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
 
+/** TenantOpsDO could not be asked for the stamp (#30203). */
+class StampReadUnavailable extends Error {}
+
 export class UserDO {
   private state: DOState;
   private ready: Promise<void>;
@@ -454,6 +465,41 @@ export class UserDO {
   private env: Env;
   /** The registry stamp this object last verified (#29625). */
   private registryStamps = new RegistryStampCheck();
+  /** Requests whose registry stamp this object verified, so their
+   * answers can say so (#30203). */
+  private verifiedRequests = new WeakSet<Request>();
+
+  /** How this object reads its binding's central registry stamp: from
+   * TENANCY_DB in the hosted worker, or from TenantOpsDO in a tenant
+   * Worker script, which has no TENANCY_DB (#30203). Null when it can
+   * do neither, and then a stamp goes unverified, as before. */
+  private registryStampReader(bindingId: string, jurisdiction: string): (() => Promise<string | null>) | null {
+    if (this.env.TENANCY_DB) {
+      const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      return async () => {
+        const row = await registry.binding(bindingId);
+        return row === null ? null : await registryStamp(row);
+      };
+    }
+    const ops = this.env.TENANT_OPS;
+    const databaseId = this.env.TENANT_DB_ID;
+    if (!ops || !databaseId) return null;
+    return async () => {
+      let res: Response;
+      try {
+        res = await tenantOpsStub(ops, bindingId, parseJurisdiction(jurisdiction)).fetch(
+          new Request(`https://tenant-ops${REGISTRY_STAMP_PATH}`, {
+            headers: { [HDR_TENANT_DATABASE_ID]: databaseId.toLowerCase() },
+          }),
+        );
+      } catch {
+        throw new StampReadUnavailable();
+      }
+      if (!res.ok) throw new StampReadUnavailable();
+      const body = (await res.json()) as { stamp?: unknown };
+      return typeof body.stamp === "string" ? body.stamp : null;
+    };
+  }
   /** Requests counted since the last write of `meta.requests`. A
    * write holds the response until it is replicated, so the counter is
    * written at most once per REQUEST_FLUSH_MS rather than on every
@@ -2068,6 +2114,13 @@ export class UserDO {
         // Ignore malformed URLs.
       }
     }
+    if (this.verifiedRequests.has(req) && res.status !== 101) {
+      try {
+        res.headers.set(HDR_REGISTRY_VERIFIED, "1");
+      } catch {
+        // An immutable answer goes without it: the door just reads fresh.
+      }
+    }
     // #5863 §2.3: every successful answer names the watermark it was
     // served at (a write: the one it committed at).
     if (res.status < 400 && res.status !== 101 && this.meta("binding_id") !== null) {
@@ -2106,18 +2159,26 @@ export class UserDO {
       // verified is checked against the central row before anything
       // else runs; a stale one is refused for the front door to retry.
       const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
-      if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
-        const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      const readStamp = this.registryStampReader(bindingId, jurisdiction);
+      if (registryStamp !== null && !isMigration && !internalCall && readStamp !== null) {
         // #30040: a write the front door routed on a cached row read
         // nothing central on its way in, so it is trusted for a
         // shorter time: a suspension reaches writes within it.
         const cachedWrite =
           req.headers.get(HDR_REGISTRY_CACHED) === "1" && req.method !== "GET" && req.method !== "HEAD";
-        await this.registryStamps.check(
-          registryStamp,
-          () => registry.binding(bindingId),
-          cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined,
-        );
+        const verified = await this.registryStamps
+          .checkStamp(registryStamp, readStamp, cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined)
+          .then(
+            () => true,
+            (e: unknown) => {
+              // A tenant script that could not reach TenantOpsDO has
+              // not verified the stamp, and says nothing; a stale
+              // stamp is refused as it is for the hosted UserDO.
+              if (e instanceof StampReadUnavailable) return false;
+              throw e;
+            },
+          );
+        if (verified) this.verifiedRequests.add(req);
       }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.countRequest();
