@@ -668,6 +668,8 @@ mod tests {
         assert_eq!(set.remaining_entries(), 3);
         assert_eq!(set.remaining_bytes(), 10);
         assert_eq!(set.lookup(INPUT, "view", 5), Ok(None));
+    }
+
     proptest::proptest! {
         #[test]
         fn memo_key_derive_is_deterministic_and_sensitive_to_every_field(
