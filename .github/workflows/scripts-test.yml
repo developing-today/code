@@ -34,6 +34,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkcs5_pbkdf2_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2183_content_disposition.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2387_multipart_related.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
