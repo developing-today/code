@@ -96,7 +96,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
-            set -euo pipefail
+            set -eu
             adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk"
             adb shell am start -n today.developing.pm/.MainActivity
             sleep 5
