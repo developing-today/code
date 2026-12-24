@@ -81,7 +81,7 @@ class FakeGh:
         ] + [{"id": 999, "name": "fleet-rust-tests"}]
         self.runs = {}
         for wf in self.workflows:
-            sha = head_sha if wf["name"] == "fleet-rust-tests" else parent_sha
+            sha = head_sha if wf["name"] in ("fleet-rust-tests", "mcpx") else parent_sha
             self.runs[wf["id"]] = [
                 {
                     "id": 100 + wf["id"],
@@ -231,7 +231,9 @@ class TestReleaseSuccess(ReleaseFixture):
             self.gh.runs[wid] = [
                 {
                     "id": 500 + wid,
-                    "head_sha": self.parent,
+                    "head_sha": self.head
+                    if workflow["name"] == "mcpx"
+                    else self.parent,
                     "status": "completed",
                     "conclusion": "success",
                     "created_at": "2026-11-23T00:00:00Z",
@@ -320,6 +322,81 @@ class TestReleaseSuccess(ReleaseFixture):
         self.assertIn("would cut fleet/v0.1.0", "\n".join(lines))
         self.assertEqual(self.remote_tag_names(), [])
         self.assertEqual(deploy.read_releases(self.state), [])
+
+
+class TestIdPhase12(ReleaseFixture):
+    def audit(self, *, missing=None, bad=None, date="2026-12-24"):
+        name = f"{date}T02-20-00Z_phase_id_phase12_exit_audit_rerun"
+        folder = os.path.join(self.work, "doc", name)
+        os.makedirs(folder)
+        with open(os.path.join(folder, name + ".md"), "w") as fh:
+            for n in range(1, 10):
+                if n != missing:
+                    status = "Not met" if n == bad else "Met"
+                    print(
+                        f"| {n} | Goal {n} | **{status}** | cmd{n} passed | source |",
+                        file=fh,
+                    )
+            print("**Tally: 9 met, 0 not met, 0 unmeasured.**", file=fh)
+        git(self.work, "add", "doc")
+        git(self.work, "commit", "-qm", "audit")
+        git(self.work, "push", "origin", "main")
+        self.head = git(self.work, "rev-parse", "HEAD")
+        self.gh = FakeGh(self.parent, self.head)
+        self.gh.real_run_cmd = self._real_run_cmd
+        deploy.run_cmd = self.gh
+
+    def test_id_first_release_has_all_notes_and_attestation(self):
+        self.audit()
+        code, lines = self.release("id", requested_version="0.12.0")
+        self.assertEqual(code, 0, lines)
+        tag = "id/v0.12.0"
+        self.assertIn(tag, self.remote_tag_names())
+        message = git(
+            self.work, "for-each-ref", f"refs/tags/{tag}", "--format=%(contents)"
+        )
+        self.assertIsNotNone(
+            deploy.verify_attestation(message, "id", "0.12.0", self.head)
+        )
+        for n in range(1, 10):
+            self.assertIn(f"{n}. Goal {n} — cmd{n} passed", message)
+        self.assertEqual(self.release("id", bump="patch")[0], 0)
+        self.assertIn("id/v0.12.1", self.remote_tag_names())
+
+    def test_id_rejects_missing_or_red_latest_audit_even_with_green_tally(self):
+        self.assertEqual(self.release("id")[0], 1)
+        self.audit()
+        self.audit(missing=3, date="2026-12-25")
+        self.assertEqual(self.release("id")[0], 1)
+        self.audit(bad=7, date="2026-12-26")
+        self.assertEqual(self.release("id")[0], 1)
+        self.assertEqual(self.remote_tag_names(), [])
+
+    def test_id_refuses_other_initial_versions_stale_heads_and_old_pushes(self):
+        self.audit()
+        for request in ("0.1.0", "0.12.1", "1.0.0"):
+            self.assertEqual(self.release("id", requested_version=request)[0], 1)
+        self.assertEqual(self.release("id", commit_arg=self.parent)[0], 1)
+        self.gh.runs[3][0]["head_sha"] = self.parent
+        code, lines = self.release("id")
+        self.assertEqual(code, 1)
+        self.assertIn("mcpx: no push run", "\n".join(lines))
+        self.assertEqual(self.remote_tag_names(), [])
+
+    def test_id_preview_preserves_local_tags_and_detects_moved_remote(self):
+        self.audit()
+        git(self.work, "tag", "id/v0.12.0", self.parent)
+        code, lines = self.release("id", dry_run=True)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("cmd9 passed", "\n".join(lines))
+        self.assertEqual(git(self.work, "rev-parse", "id/v0.12.0"), self.parent)
+        git(self.work, "commit", "--allow-empty", "-qm", "newer main")
+        git(self.work, "push", "origin", "main")
+        git(self.work, "update-ref", "refs/remotes/origin/main", self.head)
+        code, lines = self.release("id", dry_run=True)
+        self.assertEqual(code, 1)
+        self.assertIn("remote main moved", "\n".join(lines))
+        self.assertEqual(self.remote_tag_names(), [])
 
 
 class TestReleaseRefusals(ReleaseFixture):
