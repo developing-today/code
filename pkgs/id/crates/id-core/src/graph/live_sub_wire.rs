@@ -48,6 +48,7 @@ pub const PUMP_BUDGET: usize = 64;
 
 /// A subscription request on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubRegister {
     /// The query, in the query IR (opaque to this layer).
     pub query_ir: Vec<u8>,
@@ -63,6 +64,7 @@ pub struct SubRegister {
 
 /// Client to host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum ClientFrame {
     /// Open a subscription.
     Register(SubRegister),
@@ -87,6 +89,7 @@ pub enum ClientFrame {
 
 /// Why the host refused a client frame. Deliberately coarse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Refusal {
     /// Unknown, foreign or unauthorized: the same answer for all three.
     Unavailable,
@@ -108,6 +111,7 @@ pub enum Refusal {
 
 /// Host to client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum HostFrame {
     /// The registration was accepted under this id.
     Registered {
