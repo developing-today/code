@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run yang-json/recvlogical/checksums/pod-replacement tests (#27129 #27125 #27058 #26996 lane-HS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_yang_json_rfc7951.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_recvlogical_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_checksums_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_replacement_policy.py' -v
+          python3 scripts/yang_json_rfc7951.py
+          python3 scripts/pg_recvlogical_guard.py
+          python3 scripts/pg_checksums_guard.py
+          python3 scripts/k8s_pod_replacement_policy.py
       - name: Run mutating-admission/sumconnector/jwt7518/protojson tests (#25815 #25816 #25819 #25820 lane-HF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_mutating_admission_idempotency.py' -v
