@@ -848,3 +848,109 @@ mod tests {
         );
     }
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn signed_appeal_roundtrips_and_rejects_tamper(
+            hash_bytes in any::<[u8; 32]>(),
+            detail in "[a-zA-Z0-9 .,;:!?\n\t_-]{0,128}",
+            filed_at_ms in any::<u64>(),
+            key_seed in any::<[u8; 32]>(),
+            other_seed in any::<[u8; 32]>(),
+        ) {
+            let key = SigningKey::from_bytes(&key_seed);
+            let action_hash = encode_hex(&hash_bytes);
+
+            let signed = SignedAppeal::sign(&action_hash, &detail, filed_at_ms, &key).unwrap();
+            let verified = signed.verify().unwrap();
+            prop_assert_eq!(&verified.action_hash, &action_hash);
+            prop_assert_eq!(&verified.detail, &detail);
+            prop_assert_eq!(verified.filed_at_ms, filed_at_ms);
+            prop_assert_eq!(
+                verified.appellant,
+                encode_hex(&key.verifying_key().to_bytes())
+            );
+
+            let id = signed.id();
+            prop_assert_eq!(id.len(), 64);
+            prop_assert!(parse_hex::<32>(&id).is_some());
+            prop_assert_eq!(&id, &signed.id());
+
+            // Flipping the first nibble of the signature must fail verification.
+            let mut bad_sig = signed.clone();
+            let first = bad_sig.signature.as_bytes()[0];
+            let flipped = if first == b'0' { '1' } else { '0' };
+            bad_sig.signature.replace_range(0..1, &flipped.to_string());
+            prop_assert_eq!(bad_sig.verify(), Err(AppealError::Signature));
+
+            // Appending trailing garbage to the signed appeal JSON must fail.
+            let mut bad_appeal = signed.clone();
+            bad_appeal.appeal.push(' ');
+            prop_assert!(bad_appeal.verify().is_err());
+
+            if other_seed != key_seed {
+                let other_key = SigningKey::from_bytes(&other_seed);
+                let other_signed =
+                    SignedAppeal::sign(&action_hash, &detail, filed_at_ms, &other_key).unwrap();
+                prop_assert_ne!(other_signed.id(), id);
+            }
+        }
+
+        #[test]
+        fn signed_appeal_rejects_invalid_hash_control_chars_and_oversize_detail(
+            key_seed in any::<[u8; 32]>(),
+            hash_bytes in any::<[u8; 32]>(),
+            bad_ctrl in prop_oneof![
+                Just('\x00'),
+                Just('\x07'),
+                Just('\x1b'),
+                Just('\r'),
+            ],
+            extra_len in 1usize..64usize,
+        ) {
+            let key = SigningKey::from_bytes(&key_seed);
+            let valid_hash = encode_hex(&hash_bytes);
+
+            let upper_hash = valid_hash.to_ascii_uppercase();
+            if upper_hash != valid_hash {
+                prop_assert!(matches!(
+                    SignedAppeal::sign(&upper_hash, "ok", 1, &key),
+                    Err(AppealError::Malformed(_))
+                ));
+            }
+
+            let short_hash = &valid_hash[..62];
+            prop_assert!(matches!(
+                SignedAppeal::sign(short_hash, "ok", 1, &key),
+                Err(AppealError::Malformed(_))
+            ));
+
+            let bad_detail = format!("before{bad_ctrl}after");
+            prop_assert!(matches!(
+                SignedAppeal::sign(&valid_hash, &bad_detail, 1, &key),
+                Err(AppealError::Malformed(_))
+            ));
+
+            let oversize = "a".repeat(MAX_APPEAL_DETAIL_BYTES + extra_len);
+            prop_assert!(matches!(
+                SignedAppeal::sign(&valid_hash, &oversize, 1, &key),
+                Err(AppealError::Malformed(_))
+            ));
+        }
+
+        #[test]
+        fn signed_appeal_verify_never_panics_on_arbitrary_strings(
+            appeal in ".{0,256}",
+            signature in ".{0,160}",
+        ) {
+            let raw = SignedAppeal { appeal, signature };
+            let _ = raw.verify();
+        }
+    }
+}
