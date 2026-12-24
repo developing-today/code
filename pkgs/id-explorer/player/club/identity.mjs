@@ -91,7 +91,7 @@ export function drawAvatar(node,id,avatar,hue,palette){
   node.classList.add("id-avatar");
   node.setAttribute("aria-hidden","true");
   if(!validAvatar(avatar))avatar="";
-  if(!avatar || avatar.startsWith("p2:")){
+  if(!avatar || validPortrait(avatar)){
     drawPortrait(node,id,avatar ? decodePortrait(avatar) : portraitFor(id),hue,palette);
     return;
   }

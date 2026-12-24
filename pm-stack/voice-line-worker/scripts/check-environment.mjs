@@ -5,8 +5,8 @@ import { releaseRepository, uploadEnvironment, promotionEnvironment, validateEnv
 const [environment, ...extra] = process.argv.slice(2);
 if (extra.length || !(environment === uploadEnvironment || environment === promotionEnvironment)
   || process.env.GITHUB_REPOSITORY !== releaseRepository || process.env.GITHUB_REF !== "refs/heads/main"
-  || process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || !process.env.GH_TOKEN) {
-  throw new Error("Voice Line environment guard requires the exact manual main workflow");
+  || !["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME) || !process.env.GH_TOKEN) {
+  throw new Error("Voice Line environment guard requires the exact main-branch release workflow");
 }
 const endpoint = `https://api.github.com/repos/${releaseRepository}/environments/${environment}`;
 async function read(url) {

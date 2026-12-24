@@ -1,6 +1,6 @@
 # Fifteen Puzzle (fifteen-puzzle)
 
-The fifteen puzzle, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26154).
+The fifteen puzzle, for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26154).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 sets the deal: the gap takes a random walk of 120 steps from the solved frame, never stepping straight back, so every deal can be solved. The same seed and moves give the same game on every platform.
 
@@ -41,4 +41,4 @@ bash apps/fifteen-puzzle/web/build.sh
 bash apps/fifteen-puzzle/stdio/build.sh
 ```
 
-The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+The layout follows the other games here: the game lives in `core/App.roc` (`purity = "pure"`, `permissions = []`), the `program/`, `web/` (`web/fifteen-puzzle-web.wasm`) and `stdio/` adapters each wrap it, and `line_mode = true` (`default_surface = "semantic"`) exposes it across `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.

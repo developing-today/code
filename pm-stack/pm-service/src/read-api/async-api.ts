@@ -16,11 +16,7 @@
 import type { AsyncSqlDb } from "../tenant-store/libsql-http.ts";
 import { deriveGenealogy } from "./genealogy.ts";
 import { eventsProjectionJson } from "./events-projection.ts";
-import {
-  conflictsProjectionJson,
-  discussProjectionJson,
-  sessionsProjectionJson,
-} from "./heavy-projections.ts";
+import { conflictsProjectionJson, discussProjectionJson, sessionsProjectionJson } from "./heavy-projections.ts";
 import { searchItemsAsync } from "./search.ts";
 import {
   loadBoardSummariesAsync,

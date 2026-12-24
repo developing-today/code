@@ -3,6 +3,8 @@ id = "brass-darts"
 name = "Brass Darts"
 version = "0.1.0"
 description = "Aim for a sector and a ring. Throw three darts per visit. Count down from 101, finishing exactly on a double or bull. Closest wins after eight rounds."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/brass-darts"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/brass-darts-web.wasm"

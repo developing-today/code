@@ -11,6 +11,7 @@ Daily := {}.{
         excluded : List(Recurrence.Date),
     }.{}
     Preview := { dates : List(Recurrence.Date), truncated : Bool }.{}
+    FirstMatch := [Found(Recurrence.Date), NoneInWindow].{}
     Failure := [InvalidDate, ReversedWindow, InvalidInterval, InvalidLimit, InvalidEnding, TooManyExclusions].{}
 
     ## Return at most limit dates in [from, through]. DTSTART is occurrence
@@ -45,6 +46,30 @@ Daily := {}.{
                 _ => Err(Failure.InvalidDate)
             }
         }
+    }
+
+    ## Return Bool.True iff `date` is an occurrence of `rule` (honoring COUNT, UNTIL, and exclusions).
+    occurs_on : Rule, Recurrence.Date -> Try(Bool, Failure)
+    occurs_on = |rule, date| match preview(rule, date, date, 1) {
+        Err(problem) => Err(problem)
+        Ok(res) => Ok(!List.is_empty(res.dates))
+    }
+
+    ## Return the first non-excluded occurrence in [from, through], or FirstMatch.NoneInWindow.
+    first_in_window : Rule, Recurrence.Date, Recurrence.Date -> Try(FirstMatch, Failure)
+    first_in_window = |rule, from, through| match preview(rule, from, through, 1) {
+        Err(problem) => Err(problem)
+        Ok(res) => match List.get(res.dates, 0) {
+            Ok(date) => Ok(FirstMatch.Found(date))
+            Err(_) => Ok(FirstMatch.NoneInWindow)
+        }
+    }
+
+    ## Count non-excluded occurrences in [from, through] up to `limit` (1..=366).
+    count_in_window : Rule, Recurrence.Date, Recurrence.Date, U64 -> Try(U64, Failure)
+    count_in_window = |rule, from, through, limit| match preview(rule, from, through, limit) {
+        Err(problem) => Err(problem)
+        Ok(res) => Ok(List.len(res.dates))
     }
 }
 
@@ -81,5 +106,43 @@ collect = |start, interval, serial, window, skipped, limit, dates| {
         { dates, truncated: Bool.True }
     } else {
         collect(start, interval, serial + 1, window, skipped, limit, List.append(dates, Ordinal.date_at(index)))
+    }
+}
+
+expect {
+    rule : Daily.Rule
+    rule = {
+        start: { year: 2026, month: 3, day: 1 },
+        interval: 2,
+        ending: Daily.Ending.Count(4),
+        excluded: [{ year: 2026, month: 3, day: 3 }],
+    }
+    match (
+        Daily.occurs_on(rule, { year: 2026, month: 3, day: 1 }),
+        Daily.occurs_on(rule, { year: 2026, month: 3, day: 3 }),
+        Daily.occurs_on(rule, { year: 2026, month: 3, day: 5 }),
+        Daily.occurs_on(rule, { year: 2026, month: 3, day: 9 }),
+    ) {
+        (Ok(d1), Ok(d3), Ok(d5), Ok(d9)) => d1 and !d3 and d5 and !d9
+        _ => Bool.False
+    }
+}
+
+expect {
+    rule : Daily.Rule
+    rule = {
+        start: { year: 2026, month: 3, day: 1 },
+        interval: 3,
+        ending: Daily.Ending.Until({ year: 2026, month: 3, day: 10 }),
+        excluded: [{ year: 2026, month: 3, day: 4 }],
+    }
+    match (
+        Daily.first_in_window(rule, { year: 2026, month: 3, day: 2 }, { year: 2026, month: 3, day: 10 }),
+        Daily.first_in_window(rule, { year: 2026, month: 3, day: 11 }, { year: 2026, month: 3, day: 20 }),
+        Daily.count_in_window(rule, { year: 2026, month: 3, day: 1 }, { year: 2026, month: 3, day: 31 }, 10),
+    ) {
+        (Ok(Daily.FirstMatch.Found(first)), Ok(Daily.FirstMatch.NoneInWindow), Ok(cnt)) =>
+            first.year == 2026 and first.month == 3 and first.day == 7 and cnt == 3
+        _ => Bool.False
     }
 }

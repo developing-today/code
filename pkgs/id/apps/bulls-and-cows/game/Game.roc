@@ -9,6 +9,8 @@
 # - Invalid commands are rejected idempotently without mutating the model.
 # - `restore(snapshot(m)) == m` holds for all reachable states, and legacy
 #   `B1s...` / `B1c...` snapshots continue to restore cleanly.
+import lib.RocText
+
 
 ModeSpec : {
     name : Str,
@@ -130,7 +132,7 @@ pad_right = |s, width, ch| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 slice_from : Str, U64 -> Str
 slice_from = |text, count| Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), count))

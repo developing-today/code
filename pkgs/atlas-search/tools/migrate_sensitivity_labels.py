@@ -58,7 +58,9 @@ def table_counts(connection, table, column, mapping):
         f'SELECT "{column}", COUNT(*) FROM "{table}" GROUP BY "{column}"'
     )
     counts = Counter()
-    counts.update({("<NULL>" if value is None else str(value)): count for value, count in rows})
+    counts.update(
+        {("<NULL>" if value is None else str(value)): count for value, count in rows}
+    )
     return {
         "values": dict(sorted(counts.items())),
         "migratable": sum(counts.get(key, 0) for key in mapping),
@@ -128,7 +130,9 @@ def run(database_path, apply=False, backup_path=None, reverse=False):
         timeout=10,
     )
     try:
-        connection.execute("PRAGMA query_only=ON" if not apply else "PRAGMA trusted_schema=OFF")
+        connection.execute(
+            "PRAGMA query_only=ON" if not apply else "PRAGMA trusted_schema=OFF"
+        )
         profile = inspect_schema(connection)
         direction = "reverse" if reverse else "forward"
         if profile == "staging_v1":

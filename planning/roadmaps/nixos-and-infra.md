@@ -2,7 +2,7 @@
 
 This file covers the NixOS flake (`flake.nix`, `lib/`, `nixos/`, `keys/`, `sops/`) and the manifests that run beside it (`infra/talos`, `infra/dns`, `apps/`).
 
-It is the thinnest roadmap in the repo. The open issues I read (the 30 most recently updated) hold no NixOS or infra work, and the daily Jules flake sync keeps inputs current. Items below come from the repo's own notes, so most of them are ideas that still need an owner's decision. How to read this file: [planning README](../README.md).
+The rows under Now and Next were filled on 2026-12-24 from open issues that no roadmap listed. The rest come from the repo's own notes and are ideas. How to read this file: [planning README](../README.md).
 
 ## Constraints that shape the work
 
@@ -12,14 +12,20 @@ It is the thinnest roadmap in the repo. The open issues I read (the 30 most rece
 
 ## Now
 
-| Title | Status | Intent | Links |
-| ----- | ------ | ------ | ----- |
+| Title                                                   | Status      | Intent                                                                                                                                 | Links          |
+| ------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| The laptop rebuilds itself, behind health gates         | in-progress | The machine follows main daily without a hand-run rebuild. It defers whenever a desktop session is logged in, so it has yet to switch. | #18338, #20473 |
+| The laptop does not sleep on one bad battery reading    | in-progress | A single wrong sample took the machine away for 2 h 40 m on 2026-10-28.                                                                | #1687          |
+| Fleet services survive a boot before Tailscale is ready | in-progress | The broker and the agent start when the address appears, instead of giving up. The last time cost about 20 hours.                      | #15533         |
 
 ## Next
 
-| Title                                  | Status   | Intent                                                                                                    | Links    |
-| -------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------- | -------- |
-| Name an owner for NixOS and infra work | proposed | The roadmap has no items of its own. Decide what the next host, service or cluster change is and file it. | none yet |
+| Title                                            | Status      | Intent                                                                                                                       | Links                                                               |
+| ------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Infrastructure as code under Fleet               | in-progress | Cloudflare, DNS and the other live resources have remote state and are imported, and a plan that comes back empty proves it. | #28198                                                              |
+| Laptop services converge from a verified release | in-progress | Services and timers on the laptop pull the release they should run and report which one they have.                           | #28199, #18340                                                      |
+| Home Manager override ledger                     | in-progress | A temporary override is recorded, and the next build does not silently revert it.                                            | #18342                                                              |
+| Name an owner for NixOS and infra work           | dropped     | Superseded: the work above is filed, and work here does not wait for a named owner.                                          | [FDR-0013](../../doc/decisions/FDR-0013-no-owner-decision-gates.md) |
 
 ## Later and ideas
 

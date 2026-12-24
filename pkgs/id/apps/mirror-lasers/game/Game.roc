@@ -275,10 +275,10 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        format = string_field(doc, "format")
+        format = RocJson.get_string_or(doc, "format", "")
         seed = number_field(doc, "seed", max_u64)
         tick = number_field(doc, "tick", max_u64)
-        cells = array_numbers(field(doc, "cells"))
+        cells = array_numbers(RocJson.get_or_null(doc, "cells"))
         if format != "mirror-lasers-v1" or seed == max_u64 or tick == max_u64 or !valid_cells(cells) {
             init(0)
         } else {
@@ -294,20 +294,8 @@ valid_cells = |cells| {
     List.len(cells) == cell_count and List.all(cells, |tile| tile <= splitter_left) and sources == 1 and crystals > 0
 }
 
-field : RocJson, Str -> RocJson
-field = |doc, key| match RocJson.get(doc, key) {
-    Ok(value) => value
-    Err(_) => RocJson.Null
-}
-
-string_field : RocJson, Str -> Str
-string_field = |doc, key| match RocJson.as_string(field(doc, key)) {
-    Ok(text) => text
-    Err(_) => ""
-}
-
 number_field : RocJson, Str, U64 -> U64
-number_field = |doc, key, fallback| match RocJson.as_number(field(doc, key)) {
+number_field = |doc, key, fallback| match RocJson.as_number(RocJson.get_or_null(doc, key)) {
     Ok(text) => parse_u64(text, fallback)
     Err(_) => fallback
 }

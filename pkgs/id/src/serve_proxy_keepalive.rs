@@ -248,9 +248,7 @@ impl BrokerIdle {
     /// once the leg has been silent for [`BROKER_IDLE_TIMEOUT`]; the
     /// leg is then closed and stays closed.
     pub fn poll(&mut self, now: Duration) -> Option<ResumeWindow> {
-        if self.closed.is_none()
-            && now >= self.last_frame_at.saturating_add(BROKER_IDLE_TIMEOUT)
-        {
+        if self.closed.is_none() && now >= self.last_frame_at.saturating_add(BROKER_IDLE_TIMEOUT) {
             self.closed = Some(ResumeWindow::opened_at(now));
         }
         self.closed
@@ -509,7 +507,10 @@ mod tests {
         let mut idle = BrokerIdle::new(near_max);
         assert_eq!(idle.deadline(), Some(Duration::MAX));
         assert_eq!(idle.poll(near_max), None);
-        assert_eq!(idle.poll(Duration::MAX), Some(ResumeWindow::opened_at(Duration::MAX)));
+        assert_eq!(
+            idle.poll(Duration::MAX),
+            Some(ResumeWindow::opened_at(Duration::MAX))
+        );
 
         let w = ResumeWindow::opened_at(near_max);
         assert_eq!(w.expires_at(), Duration::MAX);

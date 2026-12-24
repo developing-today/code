@@ -3,6 +3,8 @@ id = "koi-koi"
 name = "Koi-Koi"
 version = "0.1.0"
 description = "Two-seat Koi-Koi on the 48-card hanafuda deck: match cards by month, build yaku from captures, then stop for points or call koi-koi and play on, with per-viewer hands."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

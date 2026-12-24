@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv wallpaper-rolls-web.wasm.opt wallpaper-rolls-web.wasm
 $WASM_TOOLS strip wallpaper-rolls-web.wasm -o wallpaper-rolls-web.wasm.stripped
 mv wallpaper-rolls-web.wasm.stripped wallpaper-rolls-web.wasm
 $WASM_TOOLS validate wallpaper-rolls-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget wallpaper-rolls wallpaper-rolls-web.wasm

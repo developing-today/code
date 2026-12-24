@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Stunt Bike Trials: a side-view motorbike trials course. The bike is two
 # wheels held a fixed wheelbase apart, with the rider's head above the frame.
@@ -155,7 +156,7 @@ heights_for = |course, seed| {
     points = profile(course)
     n = List.len(points)
     built = List.fold(List.map_with_index(points, |h, i| { h: h, i: i }), { r: U64.bitwise_xor(seed, 11400714819323198485), out: [] }, |acc, entry| {
-        r = xorshift(acc.r)
+        r = Rng.step(acc.r)
         base = entry.h * 128
         inner = entry.i >= 3 and entry.i + 3 < n
         bump = if inner { ((r % 5).to_i64_wrap() - 2) * 16 } else { 0 }
@@ -679,7 +680,7 @@ hash = |model| {
         model.faults.to_i64_wrap(),
         model.best_time.to_i64_wrap(),
     ]
-    List.fold(words, xorshift(U64.bitwise_xor(model.seed, 6364136223846793005)), |h, word| xorshift(U64.bitwise_xor(h, word.to_u64_wrap())))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.seed, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word.to_u64_wrap())))
 }
 
 outcome : U64 -> Str
@@ -761,14 +762,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Floor square root by Newton's method.
 isqrt : I64 -> I64

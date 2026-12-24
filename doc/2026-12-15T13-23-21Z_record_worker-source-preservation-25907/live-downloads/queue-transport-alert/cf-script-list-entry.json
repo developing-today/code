@@ -26,22 +26,15 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "9c6787eca51aca30d6e65f6a0582ebfbbe7934a6dbc8aeeb745279dba00352ad",
-  "handlers": [
-    "scheduled",
-    "fetch"
-  ],
+  "handlers": ["scheduled", "fetch"],
   "named_handlers": [
     {
       "name": "TransportState",
-      "handlers": [
-        "class"
-      ]
+      "handlers": ["class"]
     },
     {
       "name": "probeBroker",
-      "handlers": [
-        "class"
-      ]
+      "handlers": ["class"]
     }
   ],
   "last_deployed_from": "cf_cli",

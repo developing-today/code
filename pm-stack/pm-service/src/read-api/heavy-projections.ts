@@ -103,7 +103,12 @@ WHERE projection_name = ?`;
 
 const UPSERT_WATERMARK_PREFIX = `INSERT INTO pm_projection_watermarks (projection_name, rebuilt_at, source_row_count, projected_row_count) VALUES`;
 
-function watermarkUpsert(name: ProjectionName, rebuiltAt: string, sourceCountSql: string, projectedCountSql: string): SqlStatement {
+function watermarkUpsert(
+  name: ProjectionName,
+  rebuiltAt: string,
+  sourceCountSql: string,
+  projectedCountSql: string,
+): SqlStatement {
   return {
     sql: `${UPSERT_WATERMARK_PREFIX} (?, ?, (${sourceCountSql}), (${projectedCountSql}))
 ON CONFLICT (projection_name) DO UPDATE SET
@@ -328,11 +333,17 @@ async function runStatementsAsync(
   return { projection: name, ...freshness };
 }
 
-export function rebuildSessionsProjection(db: SqlDb, now: () => string = () => new Date().toISOString()): RebuildSummary {
+export function rebuildSessionsProjection(
+  db: SqlDb,
+  now: () => string = () => new Date().toISOString(),
+): RebuildSummary {
   return runStatementsSync(db, "sessions", sessionsRebuildStatements(now()));
 }
 
-export function rebuildDiscussProjection(db: SqlDb, now: () => string = () => new Date().toISOString()): RebuildSummary {
+export function rebuildDiscussProjection(
+  db: SqlDb,
+  now: () => string = () => new Date().toISOString(),
+): RebuildSummary {
   return runStatementsSync(db, "discuss", discussRebuildStatements(now()));
 }
 

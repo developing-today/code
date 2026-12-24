@@ -17,3 +17,13 @@ Every figure is exact integer arithmetic over the frame length: hundredths of a 
 `apps/serial-baud-timing/core/App.roc` carries the hand-computed expectations for 9600 8N1 with a 16 MHz clock, 115200 8E2, an exact divider (1,536,000 Hz at 9600 gives divider 10 and no error), a divider that falls short (1 MHz at 9600 gives divider 7 and -6.99%), 1 baud, and the refusal set. `test-web.mjs` recomputes every figure with its own reference implementation over the built WASM.
 
 The issue that requested this app stated one megabyte at 115200 8N1 takes about 90.7 s. The exact figure is 91.02 s for 1,000,000 bytes and 109.23 s for one MiB of 12-bit 8E2 frames, so the app reports the computed value and the README states the basis rather than repeating the issue's approximate number.
+
+## Interactive Commands & Input Limits
+
+Alongside `uart`, `example`, and `reset`, `help` prints the 8N1 summary and usage string. Commands must be single-line and at most 160 UTF-8 bytes (`Commands.read(raw, 160)` in `core/App.roc`); parity accepts case-insensitive `n`/`N`, `e`/`E`, or `o`/`O`.
+
+## Manifest & Adapters
+
+`app.toml` declares app ID `serial-baud-timing` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/serial-baud-timing` (`mode = "adapter"`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+
+Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.

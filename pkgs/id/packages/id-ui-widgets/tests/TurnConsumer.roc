@@ -76,3 +76,29 @@ expect match (TurnOrder.project(1, [first, second], "z"), TurnOrder.project(1, [
         and List.is_empty(TurnOrder.upcoming_ready(nobody))
     _ => Bool.False
 }
+
+expect {
+    old_entries = [
+        { id: "a", label: "First", status: TurnOrder.Status.Ready },
+        { id: "b", label: "Second", status: TurnOrder.Status.Ready },
+        { id: "c", label: "Third", status: TurnOrder.Status.Waiting },
+    ]
+    before_panel = TurnOrder.project(1, old_entries, "a") ?? crash "valid first panel"
+    reordered_panel = TurnOrder.project(1, List.fold(old_entries, [], |acc, entry| List.prepend(acc, entry)), "a") ?? crash "valid reordered panel"
+    after_panel = TurnOrder.project(2, [
+        { id: "d", label: "Fourth", status: TurnOrder.Status.Out },
+        { id: "b", label: "Renamed", status: TurnOrder.Status.Ready },
+        { id: "a", label: "First", status: TurnOrder.Status.Waiting },
+    ], "b") ?? crash "valid second panel"
+    unchanged_panel = TurnOrder.transition(before_panel, reordered_panel)
+    changed_panel = TurnOrder.transition(before_panel, after_panel)
+    !unchanged_panel.active_changed and !unchanged_panel.round_changed
+        and List.is_empty(unchanged_panel.added) and List.is_empty(unchanged_panel.removed)
+        and List.is_empty(unchanged_panel.status_changes)
+        and changed_panel.active_changed and changed_panel.round_changed
+        and changed_panel.added == ["d"] and changed_panel.removed == ["c"]
+        and match changed_panel.status_changes {
+            [{ id: "a", before: TurnOrder.Status.Ready, after: TurnOrder.Status.Waiting }] => Bool.True
+            _ => Bool.False
+        }
+}

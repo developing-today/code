@@ -1,1 +1,88 @@
-{"result":[{"id":"c1eb0681bdff4f10ab035dc396a2e8b8","tag":"c1eb0681bdff4f10ab035dc396a2e8b8","name":"agent-inbox: inbox@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"inbox@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":11,"source":"api"},{"id":"0d3c09383bdf4c0cbe1e48f539aefe93","tag":"0d3c09383bdf4c0cbe1e48f539aefe93","name":"agent-inbox: codes@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"codes@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":12,"source":"api"},{"id":"1a6ccbe9470f47ccae82b25429ab8391","tag":"1a6ccbe9470f47ccae82b25429ab8391","name":"agent-inbox: alerts@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"alerts@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":13,"source":"api"},{"id":"d9706a4767024d528671bbe3dbef86d1","tag":"d9706a4767024d528671bbe3dbef86d1","name":"agent-inbox: builds@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"builds@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":14,"source":"api"},{"id":"9c318bd684214e278670eb2fef965e22","tag":"9c318bd684214e278670eb2fef965e22","name":"agent-inbox: signups@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"signups@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":15,"source":"api"},{"id":"6aa62d6c97924e28882a4b41f3f8804d","tag":"6aa62d6c97924e28882a4b41f3f8804d","name":"agent-inbox: vendor@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"vendor@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":16,"source":"api"},{"id":"f8990c78ca5c4498a9ca41ca6c8a252a","tag":"f8990c78ca5c4498a9ca41ca6c8a252a","name":"agent-inbox: test@agents.security.cab","matchers":[{"type":"literal","field":"to","value":"test@agents.security.cab"}],"actions":[{"type":"worker","value":["agent-inbox"]}],"enabled":true,"priority":17,"source":"api"},{"id":"b8e3fcebec6447719cacf962ed7bef6c","tag":"b8e3fcebec6447719cacf962ed7bef6c","name":"","matchers":[{"type":"all"}],"actions":[{"type":"drop"}],"enabled":false,"priority":2147483647,"source":"api"}],"success":true,"errors":[],"messages":[],"result_info":{"page":1,"per_page":20,"count":8,"total_count":8}}
+{
+  "result": [
+    {
+      "id": "c1eb0681bdff4f10ab035dc396a2e8b8",
+      "tag": "c1eb0681bdff4f10ab035dc396a2e8b8",
+      "name": "agent-inbox: inbox@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "inbox@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 11,
+      "source": "api"
+    },
+    {
+      "id": "0d3c09383bdf4c0cbe1e48f539aefe93",
+      "tag": "0d3c09383bdf4c0cbe1e48f539aefe93",
+      "name": "agent-inbox: codes@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "codes@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 12,
+      "source": "api"
+    },
+    {
+      "id": "1a6ccbe9470f47ccae82b25429ab8391",
+      "tag": "1a6ccbe9470f47ccae82b25429ab8391",
+      "name": "agent-inbox: alerts@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "alerts@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 13,
+      "source": "api"
+    },
+    {
+      "id": "d9706a4767024d528671bbe3dbef86d1",
+      "tag": "d9706a4767024d528671bbe3dbef86d1",
+      "name": "agent-inbox: builds@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "builds@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 14,
+      "source": "api"
+    },
+    {
+      "id": "9c318bd684214e278670eb2fef965e22",
+      "tag": "9c318bd684214e278670eb2fef965e22",
+      "name": "agent-inbox: signups@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "signups@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 15,
+      "source": "api"
+    },
+    {
+      "id": "6aa62d6c97924e28882a4b41f3f8804d",
+      "tag": "6aa62d6c97924e28882a4b41f3f8804d",
+      "name": "agent-inbox: vendor@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "vendor@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 16,
+      "source": "api"
+    },
+    {
+      "id": "f8990c78ca5c4498a9ca41ca6c8a252a",
+      "tag": "f8990c78ca5c4498a9ca41ca6c8a252a",
+      "name": "agent-inbox: test@agents.security.cab",
+      "matchers": [{ "type": "literal", "field": "to", "value": "test@agents.security.cab" }],
+      "actions": [{ "type": "worker", "value": ["agent-inbox"] }],
+      "enabled": true,
+      "priority": 17,
+      "source": "api"
+    },
+    {
+      "id": "b8e3fcebec6447719cacf962ed7bef6c",
+      "tag": "b8e3fcebec6447719cacf962ed7bef6c",
+      "name": "",
+      "matchers": [{ "type": "all" }],
+      "actions": [{ "type": "drop" }],
+      "enabled": false,
+      "priority": 2147483647,
+      "source": "api"
+    }
+  ],
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result_info": { "page": 1, "per_page": 20, "count": 8, "total_count": 8 }
+}

@@ -106,11 +106,27 @@ class SensitivityMigrationTest(unittest.TestCase):
         self.assertEqual(reversed_report["action"], "applied")
         restored_values = {
             "chunks": [
-                (row_id, {"public": "shareable", "internal": "personal", "private": "local-only", "sensitive": "secret-bearing"}.get(value, value))
+                (
+                    row_id,
+                    {
+                        "public": "shareable",
+                        "internal": "personal",
+                        "private": "local-only",
+                        "sensitive": "secret-bearing",
+                    }.get(value, value),
+                )
                 for row_id, value in canonical["chunks"]
             ],
             "session_labels": [
-                (session_id, {"public": "shareable", "internal": "personal", "private": "local-only", "sensitive": "secret-bearing"}.get(value, value))
+                (
+                    session_id,
+                    {
+                        "public": "shareable",
+                        "internal": "personal",
+                        "private": "local-only",
+                        "sensitive": "secret-bearing",
+                    }.get(value, value),
+                )
                 for session_id, value in canonical["session_labels"]
             ],
         }
@@ -133,27 +149,35 @@ class SensitivityMigrationTest(unittest.TestCase):
         self.assertTrue(backup.is_file())
         with sqlite3.connect(backup) as connection:
             self.assertEqual(
-                connection.execute("SELECT sensitivity FROM chunks ORDER BY id").fetchall(),
+                connection.execute(
+                    "SELECT sensitivity FROM chunks ORDER BY id"
+                ).fetchall(),
                 [(row[1],) for row in original["chunks"]],
             )
         self.assertEqual(self.values(database), original)
 
     def test_staging_v1_is_reported_and_never_reinterpreted_or_changed(self):
         database = self.create("staging.db", STAGING_SCHEMA)
-        before = sqlite3.connect(database).execute(
-            "SELECT id, sensitivity FROM items ORDER BY id"
-        ).fetchall()
+        before = (
+            sqlite3.connect(database)
+            .execute("SELECT id, sensitivity FROM items ORDER BY id")
+            .fetchall()
+        )
         dry_run = self.run_cli(database)
         self.assertEqual(dry_run["profile"], "staging_v1")
         self.assertEqual(dry_run["action"], "skipped_non_rung_tier_store")
-        self.assertEqual(dry_run["staging_tiers"], {"internal": 1, "public": 1, "secret": 1})
+        self.assertEqual(
+            dry_run["staging_tiers"], {"internal": 1, "public": 1, "secret": 1}
+        )
 
         backup = self.root / "staging-copy.db"
         applied = self.run_cli(database, "--apply", "--backup", backup)
         self.assertEqual(applied["changed"], 0)
         with sqlite3.connect(database) as connection:
             self.assertEqual(
-                connection.execute("SELECT id, sensitivity FROM items ORDER BY id").fetchall(),
+                connection.execute(
+                    "SELECT id, sensitivity FROM items ORDER BY id"
+                ).fetchall(),
                 before,
             )
         self.assertFalse(backup.exists())
