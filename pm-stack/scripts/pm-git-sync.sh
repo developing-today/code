@@ -132,8 +132,9 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   while IFS= read -r commit; do
     parents="$(git rev-list --parents -n 1 "$commit" | wc -w)"
     if [ "$parents" -ne 2 ] || [ "$(git rev-parse "$commit^{tree}")" != "$(git rev-parse "$commit^^{tree}")" ]; then
-      echo "pm-git-sync: FAIL $REPO main has $ahead commit(s) origin does not and is $behind behind — not pulling."
-      echo "pm-git-sync: commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
+      echo "pm-git-sync: ALERT (#12520) $REPO main is diverged: $ahead commit(s) origin does not have, $behind behind origin/main — not pulling; a person or agent must land or move the local commit(s):"
+      git log --oneline origin/main..HEAD
+      echo "pm-git-sync: FAIL commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
       exit 1
     fi
   done < <(git rev-list origin/main..HEAD)
