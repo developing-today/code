@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.Pointer
+import rng.Rng
 
 # Boids Flock: an emergent flocking sandbox. Every boid steers by separation,
 # alignment and cohesion with the flock mates it can see, and also flees an
@@ -136,10 +138,10 @@ make_flock : U64, U64 -> List(Boid)
 make_flock = |seed, count| {
     start = U64.bitwise_xor(seed, 11400714819323198485)
     built = List.fold(List.repeat(0, count), { r: start, out: [] }, |acc, _zero| {
-        r1 = xorshift(acc.r)
-        r2 = xorshift(r1)
-        r3 = xorshift(r2)
-        r4 = xorshift(r3)
+        r1 = Rng.step(acc.r)
+        r2 = Rng.step(r1)
+        r3 = Rng.step(r2)
+        r4 = Rng.step(r3)
         boid = {
             x: (r1 % 12288).to_i64_wrap(),
             y: (r2 % 6144).to_i64_wrap(),
@@ -277,9 +279,10 @@ event = |raw| match RocJson.decode(raw) {
         if string_field(doc, "cap") == "time.tick" {
             Tick
         } else {
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            press = Pointer.read(doc)
+            valid = press.release and press.button == "primary" and press.is_click
+            x = press.x
+            y = press.y
             if valid and x < 48 and y < 24 { Goal(x.to_i64_wrap(), y.to_i64_wrap()) } else { Invalid }
         }
     Err(_) => Invalid
@@ -440,8 +443,8 @@ mean_speed = |model| {
 hash : Model -> U64
 hash = |model| {
     words = List.fold(model.boids, [], |acc, boid| List.concat(acc, [boid.x, boid.y, boid.vx, boid.vy]))
-    body = List.fold(words, xorshift(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| xorshift(U64.bitwise_xor(h, word.to_u64_wrap())))
-    xorshift(U64.bitwise_xor(xorshift(U64.bitwise_xor(body, model.px.to_u64_wrap())), model.py.to_u64_wrap()))
+    body = List.fold(words, Rng.step(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word.to_u64_wrap())))
+    Rng.step(U64.bitwise_xor(Rng.step(U64.bitwise_xor(body, model.px.to_u64_wrap())), model.py.to_u64_wrap()))
 }
 
 on_off : Bool -> Str
@@ -546,14 +549,6 @@ restore = |text| match RocJson.decode(text) {
 
 # --- small helpers -------------------------------------------------------------
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 ## Integer division and remainder truncate toward zero, so wrap fixes the sign.
 wrap : I64, I64 -> I64
 wrap = |v, limit| {
@@ -588,7 +583,6 @@ field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => 
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False

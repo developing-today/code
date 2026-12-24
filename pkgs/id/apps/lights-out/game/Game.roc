@@ -1,4 +1,8 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocList
+import lib.RocText
+import rng.Rng
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -56,28 +60,21 @@ Game := {}.{
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, b), j, a), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, b), j, a), state: s }
         }
     }).items
 }
@@ -115,7 +112,7 @@ quiet = [
 
 ## Cells in exactly one of the two sets, in increasing order.
 sym_diff : List(U64), List(U64) -> List(U64)
-sym_diff = |a, b| List.keep_if(range(0, 25), |i| List.contains(a, i) != List.contains(b, i))
+sym_diff = |a, b| List.keep_if(RocList.range(0, 25), |i| List.contains(a, i) != List.contains(b, i))
 
 ## ---- deal ------------------------------------------------------------------------
 
@@ -126,9 +123,9 @@ init = |seed| deal(seed, 3 + seed % 8)
 
 deal : U64, U64 -> Model
 deal = |seed, count| {
-    pressed = List.take_first(shuffle(range(0, 25), rng_next(U64.bitwise_xor(seed, 11400714819323198485))), count)
+    pressed = List.take_first(shuffle(RocList.range(0, 25), Rng.step(U64.bitwise_xor(seed, 11400714819323198485))), count)
     start = press_all(List.repeat(Bool.False, 25), pressed)
-    base = List.keep_if(range(0, 25), |i| List.contains(pressed, i))
+    base = List.keep_if(RocList.range(0, 25), |i| List.contains(pressed, i))
     solution = List.fold(quiet, base, |best, q| {
         other = sym_diff(base, q)
         if List.len(other) < List.len(best) { other } else { best }
@@ -155,7 +152,7 @@ lit_count = |lights| List.len(List.keep_if(lights, |on| on))
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.count) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -165,7 +162,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -222,9 +219,10 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= 5 or y >= 5 { model } else { apply_move(model, "press ${(y + 1).to_str()} ${(x + 1).to_str()}") }
     }
     Err(_) => model
@@ -233,11 +231,11 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
 ## ---- views -----------------------------------------------------------------------
 
 light_rows : List(Bool) -> List(Str)
-light_rows = |lights| List.map(range(0, 5), |r| Str.join_with(List.map(List.sublist(lights, { start: r * 5, len: 5 }), |on| if on { "*" } else { "." }), ""))
+light_rows = |lights| List.map(RocList.range(0, 5), |r| Str.join_with(List.map(List.sublist(lights, { start: r * 5, len: 5 }), |on| if on { "*" } else { "." }), ""))
 
 view : Model -> Str
 view = |model| {
-    rows = List.map_with_index(List.map(range(0, 5), |r| List.sublist(model.lights, { start: r * 5, len: 5 })), |row, r| {
+    rows = List.map_with_index(List.map(RocList.range(0, 5), |r| List.sublist(model.lights, { start: r * 5, len: 5 })), |row, r| {
         "${(r + 1).to_str()}  ${Str.join_with(List.map(row, |on| if on { "*" } else { "." }), " ")}"
     })
     title = "LIGHTS OUT seed=${model.seed.to_str()}"
@@ -266,7 +264,7 @@ records = |model| encode(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "lit", value: RocJson.Number(lit_count(model.lights).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "par", value: RocJson.Number(model.par.to_str()) },
@@ -295,8 +293,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "count", value: RocJson.Number(model.count.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -326,28 +324,9 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
@@ -382,7 +361,7 @@ expect sym_diff(List.get(quiet, 0) ?? [], List.get(quiet, 1) ?? []) == (List.get
 ## the board in par presses.
 expect deal(11, 6) == deal(11, 6)
 expect init(3) == deal(3, 6) and init(10) == deal(10, 5)
-expect List.all(range(0, 16), |s| {
+expect List.all(RocList.range(0, 16), |s| {
     g = init(s)
     lit_count(g.start) > 0 and g.par <= g.count and g.par == List.len(g.solution) and lit_count(press_all(g.start, g.solution)) == 0
 })
@@ -405,7 +384,7 @@ expect {
 }
 
 ## Win detection, with no presses after the win; par still toggles.
-expect List.all(range(0, 8), |s| {
+expect List.all(RocList.range(0, 8), |s| {
     g = init(s)
     moves = solving_moves(g)
     done = play(g, moves)

@@ -6,10 +6,12 @@
 //! Wasm one: `init`, `update`, `view`, `layout`, `records`, `wants`,
 //! `snapshot`, `restore`.
 //!
-//! Frame: big-endian `u32` length (excluding itself), then one opcode byte
-//! and the payload. Reply: big-endian `u32` length, then `0` (failure) or `1`
-//! followed by the payload. A crash exits with code 2; the parent treats any
-//! exit, short read or oversize frame as a poisoned program.
+//! Frame: big-endian `u32` length (excluding itself, capped at `MAX_PAYLOAD` =
+//! 1 MiB), then one opcode byte (`1=init`, `2=update`, `3=view`, `4=records`,
+//! `5=wants`, `6=snapshot`, `7=restore`, `8=layout`; semantics match
+//! `../../ABI.md`) and the payload. Reply: big-endian `u32` length, then `0`
+//! (failure) or `1` followed by the payload. A crash exits with code 2; the
+//! parent treats any exit, short read or oversize frame as a poisoned program.
 
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
@@ -39,6 +41,7 @@ var model: usize = 0;
 /// every call restores from this snapshot and every update saves a fresh
 /// one.
 var stored: []u8 = &.{};
+var initialized: bool = false;
 
 fn hostAlloc(length: usize, alignment: usize) callconv(.c) *anyopaque {
     return abi.DefaultAllocators.rocAlloc(&roc_host, length, alignment);
@@ -75,7 +78,58 @@ fn hostCrashed(_: [*]const u8, _: usize) callconv(.c) void {
     std.process.exit(2);
 }
 
+const AbiCheck = struct {
+    symbol: []const u8,
+    declared: type,
+    found: type,
+    role: []const u8,
+};
+
+fn abiMismatch(comptime check: AbiCheck) ?[]const u8 {
+    if (check.declared == check.found) return null;
+    return "roc-world native_worker ABI mismatch for `" ++ check.symbol ++ "` (" ++ check.role ++ ")\n" ++
+        "  declared in roc_platform_abi.zig: " ++ @typeName(check.declared) ++ "\n" ++
+        "  found in native_worker.zig:       " ++ @typeName(check.found) ++ "\n";
+}
+
+fn checkAbi(comptime checks: []const AbiCheck) void {
+    comptime var report: []const u8 = "";
+    inline for (checks) |check| {
+        if (comptime abiMismatch(check)) |message| report = report ++ message;
+    }
+    if (report.len != 0) @compileError(report);
+}
+
+const WorkerCalls = struct {
+    const roc_init = fn (u64) callconv(.c) abi.RocBox;
+    const roc_update = fn (abi.RocBox, u64, abi.RocStr) callconv(.c) abi.RocBox;
+    const roc_view = fn (abi.RocBox) callconv(.c) abi.RocStr;
+    const roc_layout = fn (abi.RocBox, u64, u64) callconv(.c) abi.RocStr;
+    const roc_records = fn (abi.RocBox) callconv(.c) abi.RocStr;
+    const roc_wants = fn (abi.RocBox) callconv(.c) abi.RocStr;
+    const roc_snapshot = fn (abi.RocBox) callconv(.c) abi.RocStr;
+    const roc_restore = fn (abi.RocStr) callconv(.c) abi.RocBox;
+};
+
+const abi_checks = [_]AbiCheck{
+    .{ .symbol = "roc_alloc", .declared = @TypeOf(abi.roc_alloc), .found = @TypeOf(hostAlloc), .role = "runtime symbol" },
+    .{ .symbol = "roc_dealloc", .declared = @TypeOf(abi.roc_dealloc), .found = @TypeOf(hostDealloc), .role = "runtime symbol" },
+    .{ .symbol = "roc_realloc", .declared = @TypeOf(abi.roc_realloc), .found = @TypeOf(hostRealloc), .role = "runtime symbol" },
+    .{ .symbol = "roc_dbg", .declared = @TypeOf(abi.roc_dbg), .found = @TypeOf(hostDbg), .role = "runtime symbol" },
+    .{ .symbol = "roc_expect_failed", .declared = @TypeOf(abi.roc_expect_failed), .found = @TypeOf(hostExpectFailed), .role = "runtime symbol" },
+    .{ .symbol = "roc_crashed", .declared = @TypeOf(abi.roc_crashed), .found = @TypeOf(hostCrashed), .role = "runtime symbol" },
+    .{ .symbol = "roc_init", .declared = @TypeOf(abi.roc_init), .found = WorkerCalls.roc_init, .role = "guest entrypoint" },
+    .{ .symbol = "roc_update", .declared = @TypeOf(abi.roc_update), .found = WorkerCalls.roc_update, .role = "guest entrypoint" },
+    .{ .symbol = "roc_view", .declared = @TypeOf(abi.roc_view), .found = WorkerCalls.roc_view, .role = "guest entrypoint" },
+    .{ .symbol = "roc_layout", .declared = @TypeOf(abi.roc_layout), .found = WorkerCalls.roc_layout, .role = "guest entrypoint" },
+    .{ .symbol = "roc_records", .declared = @TypeOf(abi.roc_records), .found = WorkerCalls.roc_records, .role = "guest entrypoint" },
+    .{ .symbol = "roc_wants", .declared = @TypeOf(abi.roc_wants), .found = WorkerCalls.roc_wants, .role = "guest entrypoint" },
+    .{ .symbol = "roc_snapshot", .declared = @TypeOf(abi.roc_snapshot), .found = WorkerCalls.roc_snapshot, .role = "guest entrypoint" },
+    .{ .symbol = "roc_restore", .declared = @TypeOf(abi.roc_restore), .found = WorkerCalls.roc_restore, .role = "guest entrypoint" },
+};
+
 comptime {
+    checkAbi(&abi_checks);
     @export(&hostAlloc, .{ .name = "roc_alloc", .visibility = .hidden });
     @export(&hostDealloc, .{ .name = "roc_dealloc", .visibility = .hidden });
     @export(&hostRealloc, .{ .name = "roc_realloc", .visibility = .hidden });
@@ -107,6 +161,7 @@ fn write_all(fd: c_int, buffer: []const u8) bool {
 /// Reply `[u32 len][u8 ok][payload]`; `len` covers the status byte and the
 /// payload.
 fn reply(ok: bool, payload: []const u8) bool {
+    if (payload.len >= MAX_PAYLOAD) return false;
     var header: [5]u8 = undefined;
     const total: u32 = @intCast(1 + payload.len);
     std.mem.writeInt(u32, header[0..4], total, .big);
@@ -155,10 +210,11 @@ pub fn main() u8 {
                 const seed = std.mem.readInt(u64, body[0..8], .big);
                 model = @intFromPtr(abi.roc_init(seed));
                 save_model();
+                initialized = true;
                 if (!reply(true, "")) return 1;
             },
             OP_UPDATE => {
-                if (body.len < 4) {
+                if (!initialized or body.len < 4) {
                     if (!reply(false, "")) return 1;
                     continue;
                 }
@@ -170,18 +226,34 @@ pub fn main() u8 {
                 if (!reply(true, "")) return 1;
             },
             OP_VIEW => {
+                if (!initialized) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
                 load_model();
                 if (!project(abi.roc_view(@ptrFromInt(model)))) return 1;
             },
             OP_RECORDS => {
+                if (!initialized) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
                 load_model();
                 if (!project(abi.roc_records(@ptrFromInt(model)))) return 1;
             },
             OP_WANTS => {
+                if (!initialized) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
                 load_model();
                 if (!project(abi.roc_wants(@ptrFromInt(model)))) return 1;
             },
             OP_SNAPSHOT => {
+                if (!initialized) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
                 // Answer from our own copy; no model round trip.
                 if (!reply(true, stored)) return 1;
             },
@@ -194,12 +266,13 @@ pub fn main() u8 {
                 if (stored.len != 0) std.heap.c_allocator.free(stored);
                 stored = copy;
                 load_model();
+                initialized = true;
                 if (!reply(true, "")) return 1;
             },
             OP_LAYOUT => {
-                if (body.len != 16) {
-                    _ = reply(false, "");
-                    return 1;
+                if (!initialized or body.len != 16) {
+                    if (!reply(false, "")) return 1;
+                    continue;
                 }
                 const width = std.mem.readInt(u64, body[0..8], .big);
                 const height = std.mem.readInt(u64, body[8..16], .big);

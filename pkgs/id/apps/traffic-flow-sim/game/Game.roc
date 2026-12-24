@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Traffic Flow: a signal timing sandbox on a 15x15 grid city.
 ##
@@ -97,7 +100,7 @@ is_road = |x, y| y == 4 or y == 10 or x == 4 or x == 10
 
 ## The intersection at a cell, or 4 for none.
 crossing_at : U64, U64 -> U64
-crossing_at = |x, y| List.fold(range(0, 4), 4, |found, k| {
+crossing_at = |x, y| List.fold(RocList.range(0, 4), 4, |found, k| {
     c = List.get(crossings, k) ?? { x: 99, y: 99 }
     if found == 4 and c.x == x and c.y == y { k } else { found }
 })
@@ -222,13 +225,13 @@ step : Model -> Model
 step = |m| {
     t = m.tick
     moved = List.fold(m.cars, { cars: [], occ: occupancy(m.cars), exited: m.exited, exited_wait: m.exited_wait }, |acc, car| move_car(m.plans, t, acc, car))
-    came = List.fold(range(0, 4), { cars: moved.cars, occ: moved.occ, next_id: m.next_id, turned: m.turned }, |acc, lane| arrive(m.seed, t, acc, lane))
+    came = List.fold(RocList.range(0, 4), { cars: moved.cars, occ: moved.occ, next_id: m.next_id, turned: m.turned }, |acc, lane| arrive(m.seed, t, acc, lane))
     { ..m, tick: t + 1, cars: came.cars, next_id: came.next_id, exited: moved.exited, exited_wait: moved.exited_wait, turned: came.turned }
 }
 
 ## Advance up to n ticks, stopping at the horizon.
 advance : Model, U64 -> Model
-advance = |model, n| List.fold(range(0, n), model, |m, _k| if m.tick < horizon { step(m) } else { m })
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| if m.tick < horizon { step(m) } else { m })
 
 ## ---- input ---------------------------------------------------------------------
 
@@ -239,7 +242,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -284,9 +287,10 @@ update_event = |model, raw| match RocJson.decode(raw) {
         if string_field(doc, "cap") == "time.tick" {
             if model.tick < horizon { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y") and (button == "primary" or button == "secondary")
-            k = crossing_at(number_field(doc, "x"), number_field(doc, "y"))
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release and (button == "primary" or button == "secondary")
+            k = crossing_at(tap.x, tap.y)
             if valid and k < 4 and model.tick < horizon {
                 p = plan_of(model.plans, k)
                 ns = if button == "primary" { p.ns % 20 + 1 } else { p.ns }
@@ -332,7 +336,7 @@ arrows = [">", "<", "v", "^"]
 ## arrows for cars.
 rows_text : Model -> List(Str)
 rows_text = |m| {
-    cells = List.map(range(0, size * size), |i| {
+    cells = List.map(RocList.range(0, size * size), |i| {
         x = i % size
         y = i / size
         k = crossing_at(x, y)
@@ -345,7 +349,7 @@ rows_text = |m| {
         }
     })
     drawn = List.fold(m.cars, cells, |acc, c| (List.set(acc, c.y * size + c.x, List.get(arrows, c.dir) ?? "?") ?? acc))
-    List.map(range(0, size), |y| Str.join_with(List.sublist(drawn, { start: y * size, len: size }), ""))
+    List.map(RocList.range(0, size), |y| Str.join_with(List.sublist(drawn, { start: y * size, len: size }), ""))
 }
 
 status : Model -> Str
@@ -388,9 +392,9 @@ records = |m| encode(
         { key: "tick", value: RocJson.Number(m.tick.to_str()) },
         { key: "horizon", value: RocJson.Number(horizon.to_str()) },
         { key: "status", value: RocJson.String(status(m)) },
-        { key: "demand", value: numbers_json(List.map(range(0, 4), |lane| demand(m.seed, lane))) },
+        { key: "demand", value: numbers_json(List.map(RocList.range(0, 4), |lane| demand(m.seed, lane))) },
         { key: "plans", value: plans_json(m.plans) },
-        { key: "green_ns", value: RocJson.Array(List.map(range(0, 4), |k| RocJson.Bool(green_ns(m.plans, k, m.tick)))) },
+        { key: "green_ns", value: RocJson.Array(List.map(RocList.range(0, 4), |k| RocJson.Bool(green_ns(m.plans, k, m.tick)))) },
         { key: "cars", value: cars_json(m.cars) },
         { key: "through", value: RocJson.Number(m.exited.to_str()) },
         { key: "turned_away", value: RocJson.Number(m.turned.to_str()) },
@@ -398,7 +402,7 @@ records = |m| encode(
         { key: "average_wait_tenths", value: RocJson.Number(average_wait_tenths(m).to_str()) },
         { key: "score", value: RocJson.Number(score(m).to_str()) },
         { key: "hash", value: RocJson.Number(state_hash(m).to_str()) },
-        { key: "rows", value: json_strings(rows_text(m)) },
+        { key: "rows", value: RocJson.from_strings(rows_text(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -481,23 +485,11 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -525,8 +517,8 @@ hash_at = |seed, ticks| state_hash(advance(init(seed), ticks))
 
 ## Demand and state hashes match an independent reference model of the
 ## same rules (the Python model this app was designed against).
-expect List.map(range(0, 4), |lane| demand(0, lane)) == [20, 12, 11, 18]
-expect List.map(range(0, 4), |lane| demand(1, lane)) == [9, 18, 16, 9]
+expect List.map(RocList.range(0, 4), |lane| demand(0, lane)) == [20, 12, 11, 18]
+expect List.map(RocList.range(0, 4), |lane| demand(1, lane)) == [9, 18, 16, 9]
 expect hash_at(0, 0) == 169050975 and hash_at(0, 1) == 3438057459 and hash_at(0, 10) == 2445934663
 expect hash_at(0, 50) == 4273628903 and hash_at(0, 400) == 2172142338
 expect hash_at(1, 50) == 429895311 and hash_at(1, 400) == 3423369204

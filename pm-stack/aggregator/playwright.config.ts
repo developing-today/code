@@ -39,6 +39,13 @@ export default defineConfig({
     timeout: 60_000,
     env: {
       PM_AGG_SOURCE: "fixtures",
+      PM_AGG_DEV: "1",
+      // Keep dismissals in the per-run Playwright output directory.
+      // A developer shell may otherwise inherit a remote store or vault.
+      PM_AGG_STORE_BACKEND: "file",
+      PM_AGG_ACTIONS_FILE: "test-results/actions.json",
+      BWS_BIN: "",
+      BWS_ACCESS_TOKEN_FILE: "",
       PM_AGG_PORT: String(PORT),
       PM_AGG_FRESHNESS_PORT: String(FRESHNESS_PORT),
     },

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 
 # Single-player word search. Board coordinates are row-major indices (0..99).
 Placement : { word : Str, start : U64, direction : U64, cells : List(U64) }
@@ -86,9 +87,10 @@ update = |model, _player, raw| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid_release = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and string_field(event, "button") == "primary" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid_release = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if !valid_release or x >= 10 or y >= 10 {
             model
         } else {
@@ -194,8 +196,8 @@ records = |model| encode(RocJson.Object([
     { key: "app_id", value: RocJson.String("word-search") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "board", value: RocJson.String(model.board) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "placements", value: json_placements(model.placements) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
@@ -214,12 +216,12 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "requested_words", value: json_strings(model.requested_words) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "requested_words", value: RocJson.from_strings(model.requested_words) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
-    { key: "history", value: json_strings(model.history) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "won", value: RocJson.Bool(model.won) },
 ]))
 
@@ -345,9 +347,6 @@ anchor_selection_valid = |model, selected, anchor, found|
 
 reverse_cells : List(U64) -> List(U64)
 reverse_cells = |cells| List.fold(cells, [], |acc, cell| List.prepend(acc, cell))
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |n| RocJson.Number(n.to_str())))
 json_placements : List(Placement) -> RocJson
@@ -361,7 +360,6 @@ encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
@@ -433,12 +431,12 @@ expect {
 snapshot_with_found = |found, won| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(fixture.seed.to_str()) },
-    { key: "requested_words", value: json_strings(fixture.requested_words) },
-    { key: "words", value: json_strings(fixture.words) },
+    { key: "requested_words", value: RocJson.from_strings(fixture.requested_words) },
+    { key: "words", value: RocJson.from_strings(fixture.words) },
     { key: "found", value: found },
     { key: "selected", value: json_numbers(fixture.selected) },
     { key: "anchor", value: RocJson.Number(fixture.anchor.to_str()) },
-    { key: "history", value: json_strings(fixture.history) },
+    { key: "history", value: RocJson.from_strings(fixture.history) },
     { key: "won", value: RocJson.Bool(won) },
 ]))
 
