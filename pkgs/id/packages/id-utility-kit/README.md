@@ -81,3 +81,14 @@ for apps that answer in one `message` line rather than in `extra_lines`, with
 `NotWorkspace`. `hooks` holds the app's `snapshot`, `summary`, `active`,
 `replay` and `compare` functions; see the module header for what each
 returns.
+
+## WorkspaceModes
+
+`WorkspaceModes.apply(model, words, hooks)` is the command set for apps that
+switch a view `mode` as they answer: `presets`, `history`, `compare` and
+`export` set `mode` to `Presets`, `History`, `Compare` or
+`Export(Csv | Md | Json | Graph)`. It returns `Ok(model)` or
+`Err(NotWorkspace)`. `hooks` holds the app's `preset` and `pin` handlers, its
+`restore(model, workspace, message)` step for `undo` and `redo`, and its
+`presets_message(workspace)`. `history`, `export`, `history_message`,
+`compare_message` and `active_entry` are there on their own too.
