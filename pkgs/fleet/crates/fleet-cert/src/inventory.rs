@@ -377,8 +377,8 @@ fn audit_one(
                                             record.subject_dn
                                         ),
                                     });
-                                } else if let Ok(info) = parse_cert(&der) {
-                                    if info.subject_dn != record.subject_dn {
+                                } else if let Ok(info) = parse_cert(&der)
+                                    && info.subject_dn != record.subject_dn {
                                         drift.push(DriftFinding {
                                             kind: "subject-mismatch".to_string(),
                                             path: record.cert_path.clone(),
@@ -388,7 +388,6 @@ fn audit_one(
                                             ),
                                         });
                                     }
-                                }
                             }
                             None => drift.push(DriftFinding {
                                 kind: "cert-unparseable".to_string(),
@@ -479,38 +478,31 @@ pub fn audit(req: &InventoryRequest) -> crate::Result<InventoryReport> {
 }
 
 fn filter_hit(filter: &SearchFilter, cert: &CertStatus) -> bool {
-    if let Some(sub) = &filter.subject {
-        if !cert
+    if let Some(sub) = &filter.subject
+        && !cert
             .subject_dn
             .to_ascii_lowercase()
             .contains(&sub.to_ascii_lowercase())
         {
             return false;
         }
-    }
-    if let Some(fp) = &filter.fingerprint {
-        if !cert
+    if let Some(fp) = &filter.fingerprint
+        && !cert
             .fingerprint_sha256
             .to_ascii_lowercase()
             .starts_with(&fp.to_ascii_lowercase())
         {
             return false;
         }
-    }
-    if let Some(role) = &filter.role {
-        if cert.role != *role {
+    if let Some(role) = &filter.role
+        && cert.role != *role {
             return false;
         }
-    }
-    if let Some(algo) = &filter.algorithm {
-        if cert.algorithm != *algo {
+    if let Some(algo) = &filter.algorithm
+        && cert.algorithm != *algo {
             return false;
         }
-    }
-    if filter.expired && cert.status != ExpiryStatus::Expired {
-        return false;
-    }
-    true
+    !(filter.expired && cert.status != ExpiryStatus::Expired)
 }
 
 /// Search every certificate record under `dir` (read-only; no bundle

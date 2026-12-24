@@ -236,7 +236,8 @@ pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
         RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
     };
     let key = &issuer.spki_bytes;
-    let ok = match subject.signature_oid.as_str() {
+
+    match subject.signature_oid.as_str() {
         "1.3.101.112" => UnparsedPublicKey::new(&ED25519, key)
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
@@ -259,8 +260,7 @@ pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
         _ => false,
-    };
-    ok
+    }
 }
 
 /// Verify a signed ASN.1 object with the certificate's public key.

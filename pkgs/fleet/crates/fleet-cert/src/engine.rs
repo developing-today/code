@@ -326,11 +326,10 @@ pub(crate) fn distinguished_name(
     cn: &str,
 ) -> rcgen::DistinguishedName {
     let mut dn = rcgen::DistinguishedName::new();
-    if !country.is_empty() {
-        if let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country) {
+    if !country.is_empty()
+        && let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country) {
             dn.push(DnType::CountryName, DnValue::PrintableString(ps));
         }
-    }
     dn.push(DnType::OrganizationName, organization);
     if let Some(ou) = ou {
         dn.push(DnType::OrganizationalUnitName, ou);
@@ -931,7 +930,7 @@ fn create_issuer_set_at(
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -1323,7 +1322,7 @@ pub fn renew_issuer_set(
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -1529,15 +1528,14 @@ fn issue_leaf_at(
     };
     let key_algo = match &csr {
         Some((_, csr_algo)) => {
-            if let Some(asked) = req.key_algorithm {
-                if asked != *csr_algo {
+            if let Some(asked) = req.key_algorithm
+                && asked != *csr_algo {
                     return Err(CertError::usage(format!(
                         "--algorithm {} does not match the CSR's {} key",
                         asked.name(),
                         csr_algo.name()
                     )));
                 }
-            }
             if profile.key_custody == KeyCustody::HostCsrOnly && *csr_algo != profile.key_algorithm
             {
                 return Err(CertError::policy(format!(
@@ -1570,9 +1568,9 @@ fn issue_leaf_at(
             )));
         }
     }
-    if profile.is_custom {
-        if let Some(requested) = req.key_algorithm {
-            if requested != profile.key_algorithm {
+    if profile.is_custom
+        && let Some(requested) = req.key_algorithm
+            && requested != profile.key_algorithm {
                 return Err(CertError::policy(format!(
                     "profile '{}' fixes key algorithm {}, not {}",
                     profile.name,
@@ -1580,8 +1578,6 @@ fn issue_leaf_at(
                     requested.name()
                 )));
             }
-        }
-    }
     let issuer_partition = req
         .issuer_partition
         .clone()

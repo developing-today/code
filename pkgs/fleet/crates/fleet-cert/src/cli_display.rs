@@ -10,7 +10,7 @@ use crate::algorithm::{self, AlgorithmId};
 use crate::algorithm_lab;
 use crate::bundle::{load_bundle, read_artifact};
 use crate::chain::TrustSelection;
-use crate::cli::{Parsed, emit, parse_algorithm_name, parse_args, validity, write_new_file};
+use crate::cli::{Parsed, emit, parse_algorithm_name, parse_args, write_new_file};
 use crate::engine;
 use crate::error::{CertError, Result};
 use crate::profile;
