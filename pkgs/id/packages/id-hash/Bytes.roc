@@ -114,6 +114,76 @@ Bytes := {}.{
             decode_hex_loop(raw, 0, len, [])
         }
     }
+
+    ## The 64-bit word at word index `i`, least significant byte first.
+    word64_le : List(U8), U64 -> U64
+    word64_le = |bytes, i| {
+        base = 8 * i
+        pack64(
+            byte64(bytes, base + 7),
+            byte64(bytes, base + 6),
+            byte64(bytes, base + 5),
+            byte64(bytes, base + 4),
+            byte64(bytes, base + 3),
+            byte64(bytes, base + 2),
+            byte64(bytes, base + 1),
+            byte64(bytes, base),
+        )
+    }
+
+    ## The 64-bit word at word index `i`, most significant byte first.
+    word64_be : List(U8), U64 -> U64
+    word64_be = |bytes, i| {
+        base = 8 * i
+        pack64(
+            byte64(bytes, base),
+            byte64(bytes, base + 1),
+            byte64(bytes, base + 2),
+            byte64(bytes, base + 3),
+            byte64(bytes, base + 4),
+            byte64(bytes, base + 5),
+            byte64(bytes, base + 6),
+            byte64(bytes, base + 7),
+        )
+    }
+
+    ## Unpack a 64-bit word into eight bytes, least significant byte first.
+    u64_to_bytes_le : U64 -> List(U8)
+    u64_to_bytes_le = |word| List.map([0, 8, 16, 24, 32, 40, 48, 56], |s| U64.shr_zf_wrap(word, s).to_u8_wrap())
+
+    ## Unpack a 64-bit word into eight bytes, most significant byte first.
+    u64_to_bytes_be : U64 -> List(U8)
+    u64_to_bytes_be = |word| List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.shr_zf_wrap(word, s).to_u8_wrap())
+
+    ## Rotate a 64-bit word left by `n mod 64` bits.
+    rotl64 : U64, U8 -> U64
+    rotl64 = |x, n| {
+        k = n % 64
+        if k == 0 { x } else { U64.bitwise_or(U64.shl_wrap(x, k), U64.shr_zf_wrap(x, 64 - k)) }
+    }
+
+    ## Rotate a 64-bit word right by `n mod 64` bits.
+    rotr64 : U64, U8 -> U64
+    rotr64 = |x, n| {
+        k = n % 64
+        if k == 0 { x } else { U64.bitwise_or(U64.shr_zf_wrap(x, k), U64.shl_wrap(x, 64 - k)) }
+    }
+}
+
+byte64 : List(U8), U64 -> U64
+byte64 = |bytes, i| U8.to_u64(List.get(bytes, i) ?? 0)
+
+pack64 : U64, U64, U64, U64, U64, U64, U64, U64 -> U64
+pack64 = |b7, b6, b5, b4, b3, b2, b1, b0| {
+    hi = U64.bitwise_or(
+        U64.bitwise_or(U64.shl_wrap(b7, 56), U64.shl_wrap(b6, 48)),
+        U64.bitwise_or(U64.shl_wrap(b5, 40), U64.shl_wrap(b4, 32)),
+    )
+    lo = U64.bitwise_or(
+        U64.bitwise_or(U64.shl_wrap(b3, 24), U64.shl_wrap(b2, 16)),
+        U64.bitwise_or(U64.shl_wrap(b1, 8), b0),
+    )
+    U64.bitwise_or(hi, lo)
 }
 
 byte : List(U8), U64 -> U32
@@ -226,3 +296,10 @@ expect Bytes.from_hex("000f10ff") == Ok([0, 15, 16, 255])
 expect Bytes.from_hex("00ABCDEF") == Ok([0, 171, 205, 239])
 expect Bytes.from_hex("abc") == Err(InvalidHex)
 expect Bytes.from_hex("zz") == Err(InvalidHex)
+expect Bytes.u64_to_bytes_be(72623859790382856) == [1, 2, 3, 4, 5, 6, 7, 8]
+expect Bytes.u64_to_bytes_le(72623859790382856) == [8, 7, 6, 5, 4, 3, 2, 1]
+expect Bytes.word64_be(Bytes.u64_to_bytes_be(72623859790382856), 0) == 72623859790382856
+expect Bytes.word64_le(Bytes.u64_to_bytes_le(72623859790382856), 0) == 72623859790382856
+expect Bytes.rotl64(72623859790382856, 0) == 72623859790382856
+expect Bytes.rotr64(72623859790382856, 64) == 72623859790382856
+expect Bytes.rotr64(Bytes.rotl64(72623859790382856, 19), 19) == 72623859790382856

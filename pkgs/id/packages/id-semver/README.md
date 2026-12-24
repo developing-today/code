@@ -141,5 +141,8 @@ excluded }`).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`
-  alternatives), `count_matching(range, candidates)`, and
-  `has_match(range, candidates)`.
+  alternatives), `alternative_count(range)` (returns 1..8 branches or
+  `Err(InvalidRange)`), `count_matching(range, candidates)`,
+  `has_match(range, candidates)`, `all_match(range, candidates)`, and
+  `excluding_any(range, candidates)` (returns excluded candidates in
+  input order).
