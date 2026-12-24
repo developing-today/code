@@ -5,6 +5,7 @@
 # Auto-Lock, Undo, Intel Hints, Wind conditions, Streak/Efficiency/Rating
 # scoring, Ship Status Panel, and backward-compatible F1/F2 save snapshots.
 import lib.RocText
+import kit.Tape
 
 
 VoyageLog : {
@@ -867,8 +868,7 @@ number = |bytes, start, len|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 has_extended_code : List(U8), U64, U64 -> Bool
 has_extended_code = |bytes, idx, end|
