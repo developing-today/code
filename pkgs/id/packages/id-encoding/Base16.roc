@@ -84,6 +84,34 @@ Base16 := {}.{
         Ok(bytes) => if List.len(bytes) == expected_bytes { Ok(bytes) } else { Err(BadLength) }
         Err(reason) => Err(reason)
     }
+
+    ## Strip an optional leading `"0x"` or `"0X"` prefix, leaving other strings unchanged.
+    strip_prefix : Str -> Str
+    strip_prefix = |text| {
+        bytes = Str.to_utf8(text)
+        b0 = List.get(bytes, 0) ?? 0
+        b1 = List.get(bytes, 1) ?? 0
+        if b0 == 48 and (b1 == 120 or b1 == 88) {
+            Str.from_utf8_lossy(List.drop_first(bytes, 2))
+        } else {
+            text
+        }
+    }
+
+    ## Encode bytes as `"0x"`-prefixed lowercase Base16.
+    encode_prefixed : List(U8) -> Str
+    encode_prefixed = |bytes| Str.concat("0x", Base16.encode(bytes))
+
+    ## Decode Base16 hex, accepting an optional leading `"0x"` or `"0X"` prefix.
+    decode_prefixed : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_prefixed = |text| Base16.decode(Base16.strip_prefix(text))
+
+    ## Return Bool.True when both strings are valid Base16 decoding to the same bytes regardless of case.
+    eq_ignore_case : Str, Str -> Bool
+    eq_ignore_case = |a, b| match (Base16.decode(a), Base16.decode(b)) {
+        (Ok(bytes_a), Ok(bytes_b)) => bytes_a == bytes_b
+        _ => Bool.False
+    }
 }
 
 alphabet : List(U8)
@@ -142,3 +170,17 @@ expect Base16.normalize_upper("0g") == Err(InvalidChar(1))
 expect Base16.decode_len_checked("00ff", 2) == Ok([0, 255])
 expect Base16.decode_len_checked("00ff", 3) == Err(BadLength)
 expect Base16.decode_len_checked("0g", 1) == Err(InvalidChar(1))
+expect Base16.strip_prefix("0xdeadbeef") == "deadbeef"
+expect Base16.strip_prefix("0XDEAD") == "DEAD"
+expect Base16.strip_prefix("dead") == "dead"
+expect Base16.strip_prefix("0") == "0"
+expect Base16.encode_prefixed([0, 255]) == "0x00ff"
+expect Base16.encode_prefixed([]) == "0x"
+expect Base16.decode_prefixed("0x00ff") == Ok([0, 255])
+expect Base16.decode_prefixed("0X00FF") == Ok([0, 255])
+expect Base16.decode_prefixed("00ff") == Ok([0, 255])
+expect Base16.decode_prefixed("0x") == Ok([])
+expect Base16.decode_prefixed("0x0g") == Err(InvalidChar(1))
+expect Base16.eq_ignore_case("00ffAB", "00FFab") == Bool.True
+expect Base16.eq_ignore_case("00ff", "00fe") == Bool.False
+expect Base16.eq_ignore_case("0g", "0g") == Bool.False

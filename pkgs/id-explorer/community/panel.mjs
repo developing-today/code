@@ -138,6 +138,7 @@ function button(label, action) {
 }
 
 function short(id) {
+  if(/^u-[a-f0-9]{64}$/.test(id))return "Member";
   return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
 }
 
@@ -317,7 +318,7 @@ function mount(room,embed) {
     const local = element("details",null,{id:"local-workspace"});
     document.getElementById("status").before(host,local);
     local.append(element("summary","On this device"),
-      element("p","This workspace stays in this browser profile. Nothing typed here is posted to the public room."));
+      element("p","This workspace caches drafts in this browser profile. Published posts and synced account data are stored on Cloudflare."));
     for (const id of ["autosave","status","surface","controls","restart"]) {
       const node=document.getElementById(id);
       if (node) local.append(node);
@@ -427,13 +428,13 @@ function mount(room,embed) {
       rooms.box.querySelector("a")?.focus();
     }));
     for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
-      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
+      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app}));
     }
-    links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
+    links.append(element("a","Connections",{href:"/try/graph/"}));
     panel.append(summary,links);
     links.classList.add("destinations");
   }
-  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
+  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1"});
   login.className="login";
   if (android) {
     login.target = "_self";
@@ -499,7 +500,7 @@ function mount(room,embed) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools navigation"});
   tools.append(home,activity,refresh,element("a","Recent activity",{
-    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
+    href:"/try/store/#activity/room/"+room,
   }),login);
   if (!summary.isConnected) panel.append(summary);
   const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :
@@ -907,9 +908,16 @@ function mount(room,embed) {
     }
     section.append(element("p",text,{dir:"auto"}));
     startingDeal(text,location.origin).then(link=>{
-      if (link) section.append(element("a","Play " + link.name + " · same deal",{
-        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
-      }));
+      if (link) {
+        const attrs = { href: link.href, class: "challenge" };
+        try {
+          if (new URL(link.href, location.href).origin !== location.origin) {
+            attrs.target = "_blank";
+            attrs.rel = "noopener noreferrer";
+          }
+        } catch {}
+        section.append(element("a","Play " + link.name + " · same deal",attrs));
+      }
     }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
@@ -943,7 +951,8 @@ function mount(room,embed) {
     // Quoted posts can survive an account change, too. Release any
     // previous viewer's nickname before the next profile read.
     for (const badge of panel.querySelectorAll(".source .id-person")) {
-      badge.replaceWith(byline(badge.title) ?? short(badge.title));
+      const actor=people?.badgeOwner(badge);
+      badge.replaceWith(actor && byline(actor) || "Member");
     }
   }
   function card(item) {
@@ -951,7 +960,7 @@ function mount(room,embed) {
     messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
-    const author = element("strong", null, {title:item.actor});
+    const author = element("strong");
     stamp.append(author,
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
@@ -1023,7 +1032,7 @@ function mount(room,embed) {
       if (!inCurrentThread && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target)}));
       row.append(actions);
     }
     if (forum && thread === null && item.hasReplies) {

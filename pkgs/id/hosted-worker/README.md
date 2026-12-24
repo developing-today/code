@@ -48,10 +48,11 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
-  runtime-reported jurisdiction mismatch. Routes (27 paths,
-  30 method routes total: 15 client/bridge paths with 18 method routes,
+  runtime-reported jurisdiction mismatch. Routes (37 paths,
+  41 method routes total: 23 client/bridge/log paths with 27 method routes,
   11 internal `/v1/migration/*` paths with 11 method routes, plus
-  1 internal `POST /v1/blob-holders/sync` route):
+  3 internal operational routes — `POST /v1/blob-holders/sync`,
+  `GET /v1/meter/rollup`, and `POST /v1/registry/drop`):
   `GET /v1/state`; `GET /v1/custody`; `GET /v1/usage` (usage,
   ceiling, `at_cap`, `budget_step` and `watermark`); `GET
 /v1/storage` (contract version, head, backend manifest,
@@ -77,14 +78,22 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   delete); the signed-object bridge
   routes (`GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
-  `GET /v1/bridge/export`, `GET /v1/bridge/ws`), covered in the bridge
-  section below; and the 11 `/v1/migration/*` routes (`GET /v1/migration/target`,
-  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`),
-  plus `POST /v1/blob-holders/sync` (#29536, guarded by the internal
-  `x-blob-holder: 1` header stripped at the front door; paginates up
-  to `HOLDER_SYNC_PAGE = 500` plaintext hashes via `?after=&limit=`
-  to admit them and retries pending `holder_release_pending:*`
-  releases). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
+  `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,
+  `GET /v1/bridge/export/blob/<64-hex>`, `GET /v1/bridge/ws`), covered
+  in the bridge section below; the 6 `/v1/log` commit-order and
+  consumer-group routes (`src/log-routes.ts`, #22870: `GET /v1/log`,
+  `GET /v1/log/groups`, `PUT|GET /v1/log/groups/<group>`,
+  `POST /v1/log/groups/<group>/{poll,commit,seek}`); the 11
+  `/v1/migration/*` routes (`GET /v1/migration/target`,
+  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`);
+  plus 3 internal operational routes: `POST /v1/blob-holders/sync`
+  (#29536, guarded by the internal `x-blob-holder: 1` header stripped at
+  the front door; paginates up to `HOLDER_SYNC_PAGE = 500` plaintext
+  hashes via `?after=&limit=` to admit them and retries pending
+  `holder_release_pending:*` releases), `GET /v1/meter/rollup`
+  (`METER_ROLLUP_PATH`, guarded by `x-meter-rollup: 1`), and
+  `POST /v1/registry/drop` (`REGISTRY_DROP_PATH`, guarded by
+  `x-hosted-registry-drop: 1`). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
   two dry sweeps complete. Storage
@@ -321,8 +330,12 @@ without that pinned key, the route stays closed.
   cooling-off window, drop, tombstone). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
-  it. Bound as `TENANT_OPS` in `wrangler.toml` but not routed by
-  the front door — the tenancy Worker drives it. The Turso
+  it. Bound as `TENANT_OPS` in `wrangler.toml` and
+  `wrangler.deploy.toml`; the front door routes owner-scoped
+  `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
+  owner actor from the authenticated binding and failing closed
+  (`503 tenant_ops_unavailable`) when unconfigured (operator and
+  platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
   fails closed. `test/tenant-ops.test.ts` exercises the machine
   against the real tenancy migrations.
@@ -378,10 +391,14 @@ serves no authoritative snapshot.
 - `src/bridge-session.ts` — the session protocol (challenge/auth,
   heads, resume tokens, range flights, bounded acknowledged
   batches, withholding detection), the server session, and a
-  reference client.
-- Routes: `GET /v1/bridge/challenge`, `GET /v1/bridge/heads`,
-  `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
-  `GET /v1/bridge/ws`. Push/ACK outcomes surface conflict reports
+  reference client. A client may open with HELLO_PAGED or
+  RESUME_PAGED and send no heads; the server answers with its heads
+  in HEADS pages of at most 2,048, so no opening frame grows with
+  the author count (#30609).
+- Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
+  `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
+  `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,
+  `GET /v1/bridge/export/blob/<64-hex>`, `GET /v1/bridge/ws`. Push/ACK outcomes surface conflict reports
   naming both forked event IDs; no branch is selected. `SyncCoord`
   persists one live owner and the latest tenant watermark per peer in
   the tenant DB; it stores no event content.
@@ -401,10 +418,12 @@ serves no authoritative snapshot.
   #13157): enumerates the DO's applied events and the R2 blobs
   they cite into the object/blob sets `build_export`
   (`pkgs/id/src/hosted_export.rs`) assembles, under the
-  object-model mapping recorded in the spec as §6.3. Route:
-  `GET /v1/bridge/export`, ID-key proof like the other bridge
-  HTTPS legs; a pure read, available at cap, and a referenced
-  blob R2 cannot produce fails it loudly (502 naming the hash).
+  object-model mapping recorded in the spec as §6.3. Routes:
+  `GET /v1/bridge/export` (full sets), `GET /v1/bridge/export/objects`
+  (object list), and `GET /v1/bridge/export/blob/<64-hex>` (individual
+  blob fetch), all with ID-key proof like the other bridge HTTPS legs;
+  pure reads, available at cap, and a referenced blob R2 cannot produce
+  fails loudly (502 naming the hash).
   The produced sets are pinned to
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.

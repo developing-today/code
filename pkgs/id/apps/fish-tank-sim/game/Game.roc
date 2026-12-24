@@ -57,12 +57,6 @@ last_beat = 240
 day_length : U64
 day_length = 30
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 cap : U64 -> U64
 cap = |v| if v > 100 { 100 } else { v }
 
@@ -89,13 +83,13 @@ Stocking : { rng : U64, fish : List(Fish), plants : List(U64), placed : U64 }
 stock : U64, Stocking -> Stocking
 stock = |difficulty, s|
     if List.len(s.fish) < fish_count(difficulty) {
-        x = sample(s.rng, columns)
-        y = sample(x.rng, water_rows)
-        d = sample(y.rng, 2)
-        h = sample(d.rng, 30)
+        x = Rng.park_miller_sample(s.rng, columns)
+        y = Rng.park_miller_sample(x.rng, water_rows)
+        d = Rng.park_miller_sample(y.rng, 2)
+        h = Rng.park_miller_sample(d.rng, 30)
         stock(difficulty, { ..s, rng: h.rng, fish: List.append(s.fish, { x: x.index, y: y.index, dir: d.index, hunger: h.index }) })
     } else if s.placed < 2 {
-        c = sample(s.rng, columns)
+        c = Rng.park_miller_sample(s.rng, columns)
         if (List.get(s.plants, c.index) ?? 1) == 0 {
             stock(difficulty, { ..s, rng: c.rng, plants: List.set(s.plants, c.index, 1) ?? s.plants, placed: s.placed + 1 })
         } else {
@@ -164,7 +158,7 @@ swim_one = |clock, middle, acc, f, i| {
                 if p.x != f.x { { rng: acc.rng, x: toward(f.x, p.x), y: f.y, dir: f.dir } }
                 else { { rng: acc.rng, x: f.x, y: toward(f.y, p.y), dir: f.dir } }
             } else {
-                turn = sample(acc.rng, 12)
+                turn = Rng.park_miller_sample(acc.rng, 12)
                 dir0 = if turn.index == 0 { 1 - f.dir } else { f.dir }
                 across =
                     if (clock + i) % 2 == 0 {
@@ -174,7 +168,7 @@ swim_one = |clock, middle, acc, f, i| {
                             if f.x > 0 { { x: f.x - 1, dir: dir0 } } else { { x: f.x + 1, dir: 0 } }
                         }
                     } else { { x: f.x, dir: dir0 } }
-                drift = sample(turn.rng, 4)
+                drift = Rng.park_miller_sample(turn.rng, 4)
                 y =
                     if drift.index == 0 { toward(f.y, middle) }
                     else if drift.index == 1 { if f.y > 0 { f.y - 1 } else { f.y + 1 } }

@@ -44,6 +44,14 @@ pub enum CoreType {
     Extension(String),
 }
 
+impl CoreType {
+    /// Returns `true` when this core type is a server-registered extension.
+    #[must_use]
+    pub const fn is_extension(&self) -> bool {
+        matches!(self, Self::Extension(_))
+    }
+}
+
 /// How core addresses map to and from path segments (§4 `encoding`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Encoding {
@@ -53,6 +61,14 @@ pub enum Encoding {
     B64,
     /// An encoding registered by the server under this identifier.
     Extension(String),
+}
+
+impl Encoding {
+    /// Returns `true` when this encoding is a server-registered extension.
+    #[must_use]
+    pub const fn is_extension(&self) -> bool {
+        matches!(self, Self::Extension(_))
+    }
 }
 
 impl fmt::Display for Encoding {
@@ -78,6 +94,26 @@ pub enum Access {
     Nobody,
     /// Whoever the server's named policy admits.
     Policy(String),
+}
+
+impl Access {
+    /// Returns `true` when this access rule permits anyone.
+    #[must_use]
+    pub const fn is_anyone(&self) -> bool {
+        matches!(self, Self::Anyone)
+    }
+
+    /// Returns `true` when this access rule permits nobody.
+    #[must_use]
+    pub const fn is_nobody(&self) -> bool {
+        matches!(self, Self::Nobody)
+    }
+
+    /// Returns `true` when this access rule delegates to a named server policy.
+    #[must_use]
+    pub const fn is_policy(&self) -> bool {
+        matches!(self, Self::Policy(_))
+    }
 }
 
 /// A namespace's resolution and write rules (§4 `rules`).
@@ -225,6 +261,18 @@ impl ServerAuthority {
             port: uri.port(),
         }
     }
+
+    /// The normalised host component of this authority.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The explicit port component of this authority, if present.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        self.port
+    }
 }
 
 impl fmt::Display for ServerAuthority {
@@ -244,6 +292,35 @@ pub enum NamespacePath {
     Text(Vec<String>),
     /// `b64` segments decoded to bytes.
     Bytes(Vec<Vec<u8>>),
+}
+
+impl NamespacePath {
+    /// Number of decoded path segments.
+    #[must_use]
+    pub const fn segment_count(&self) -> usize {
+        match self {
+            Self::Text(segments) => segments.len(),
+            Self::Bytes(segments) => segments.len(),
+        }
+    }
+
+    /// Returns `true` when there are no decoded path segments.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.segment_count() == 0
+    }
+
+    /// Returns `true` when this path holds UTF-8 text segments.
+    #[must_use]
+    pub const fn is_text(&self) -> bool {
+        matches!(self, Self::Text(_))
+    }
+
+    /// Returns `true` when this path holds decoded byte segments.
+    #[must_use]
+    pub const fn is_bytes(&self) -> bool {
+        matches!(self, Self::Bytes(_))
+    }
 }
 
 /// The result of selecting a URL's namespace.
@@ -353,6 +430,24 @@ impl NamespaceRegistry {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&NamespaceDeclaration> {
         self.namespaces.get(&name.to_ascii_lowercase())
+    }
+
+    /// Number of namespaces declared in this registry.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.namespaces.len()
+    }
+
+    /// Returns `true` when no namespaces have been declared in this registry.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.namespaces.is_empty()
+    }
+
+    /// Returns `true` when a namespace with `name` (case-insensitive) is declared.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.get(name).is_some()
     }
 
     /// Selects the namespace a URL names on this server and interprets
@@ -845,5 +940,55 @@ mod tests {
             ),
             Err(ResolveError::UnknownNamespace { .. })
         ));
+    }
+
+    #[test]
+    fn namespace_type_authority_path_and_registry_helpers() -> Result<(), Box<dyn std::error::Error>>
+    {
+        assert!(!CoreType::Hierarchical.is_extension());
+        assert!(CoreType::Extension("custom".to_owned()).is_extension());
+
+        assert!(!Encoding::Text.is_extension());
+        assert!(Encoding::Extension("hex".to_owned()).is_extension());
+
+        assert!(Access::Anyone.is_anyone());
+        assert!(!Access::Anyone.is_nobody());
+        assert!(Access::Nobody.is_nobody());
+        assert!(Access::Policy("members".to_owned()).is_policy());
+
+        let auth = ServerAuthority::parse("Example.Test:8443")?;
+        assert_eq!(auth.host(), "example.test");
+        assert_eq!(auth.port(), Some(8443));
+
+        let text_path = NamespacePath::Text(vec!["a".to_owned(), "b".to_owned()]);
+        assert!(text_path.is_text());
+        assert!(!text_path.is_bytes());
+        assert_eq!(text_path.segment_count(), 2);
+        assert!(!text_path.is_empty());
+
+        let empty_bytes = NamespacePath::Bytes(Vec::new());
+        assert!(empty_bytes.is_bytes());
+        assert!(!empty_bytes.is_text());
+        assert!(empty_bytes.is_empty());
+        assert_eq!(empty_bytes.segment_count(), 0);
+
+        let mut reg = NamespaceRegistry::new(auth);
+        assert!(reg.is_empty());
+        assert_eq!(reg.len(), 0);
+        assert!(!reg.contains("docs"));
+
+        let decl = NamespaceDeclaration::new(
+            "Docs",
+            CoreType::Hierarchical,
+            HandlerId("files".to_owned()),
+            Encoding::Text,
+            NamespaceRules::default(),
+        )?;
+        reg.declare(decl)?;
+        assert!(!reg.is_empty());
+        assert_eq!(reg.len(), 1);
+        assert!(reg.contains("docs"));
+        assert!(reg.contains("DOCS"));
+        Ok(())
     }
 }

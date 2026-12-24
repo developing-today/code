@@ -47,7 +47,13 @@ import {
   type SpendSession,
   type SpendTokens,
 } from "./spend-attribution.ts";
-import { rootSessionCensus, sourcePopulationCensus, type CensusWindow } from "./cost-anomaly-census-producers.ts";
+import {
+  closureCensus,
+  rootSessionCensus,
+  sourcePopulationCensus,
+  type CensusWindow,
+} from "./cost-anomaly-census-producers.ts";
+import type { ClosureRead, ClosureScope } from "./cost-anomaly-closure-read.ts";
 import type { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import {
   buildSpendRollups,
@@ -141,6 +147,10 @@ export interface SpendIngestionDeps {
    * source-population censuses go, for the cost-anomaly loader's
    * certified seams. Absent = no census is produced. */
   census?: Pick<CostAnomalyCensusStore, "record">;
+  /** #4825: the GitHub closure-census read recorded alongside each
+   * window's other censuses. Absent = no closure entries are
+   * recorded and burn-without-progress stays suppressed. */
+  closureRead?: ClosureRead;
 }
 
 class ExportProblem extends Error {
@@ -430,7 +440,8 @@ export async function ingestSpendRollupsOnce(
 
     const built = buildSpendRollups(events, { attributionVersion: ATTRIBUTION_VERSION, coverageStart, coverage });
     const { appended, skippedIdentical } = await deps.appendRollups(built);
-    if (deps.census) recordCensus(deps.census, built, projection.facts, factTimes, usage, coverage);
+    if (deps.census)
+      await recordCensus(deps.census, built, projection.facts, factTimes, usage, coverage, deps.closureRead);
     return {
       status: "ok",
       sessions: usage.sessions.length,
@@ -459,14 +470,15 @@ function inWindow(ts: string, window: CensusWindow): boolean {
  * with. A session in no token-bearing fact is placed by its own time.
  * Every session counts toward the population, attributed or not.
  */
-function recordCensus(
+async function recordCensus(
   census: Pick<CostAnomalyCensusStore, "record">,
   built: readonly SpendRollup[],
   facts: readonly SpendAttributionFact[],
   factTimes: ReadonlyMap<SpendAttributionFact, string>,
   usage: ParsedUsage,
   coverage: readonly SourceCoverageSpan[],
-): void {
+  closureRead?: ClosureRead,
+): Promise<void> {
   const sessionTime = new Map(usage.sessionTimes);
   for (const [fact, ts] of factTimes) for (const id of fact.sessionIds) sessionTime.set(id, ts);
   const windows = new Map<string, CensusWindow>();
@@ -487,11 +499,33 @@ function recordCensus(
       const ts = sessionTime.get(s.id);
       return ts !== undefined && inWindow(ts, window);
     });
+    // #4825: closure entries for this window's scopes. A failed
+    // read records uncertified entries (unknown coverage), never a
+    // fabricated zero; no read configured records none at all.
+    let closures: ReturnType<typeof closureCensus> = [];
+    if (closureRead) {
+      const scopes = new Map<string, ClosureScope>();
+      for (const r of built) {
+        if (r.windowKind !== window.windowKind || r.windowStart !== window.windowStart) continue;
+        if (r.scopeKind === "unattributed") continue;
+        scopes.set(`${r.scopeKind}|${r.scopeId}`, { scopeKind: r.scopeKind, scopeId: r.scopeId });
+      }
+      try {
+        closures = await closureRead([...scopes.values()], window);
+      } catch {
+        closures = closureCensus(
+          [...scopes.values()].map((s) => ({ ...s, closedAt: [] })),
+          window,
+          false,
+        );
+      }
+    }
     census.record(
       window,
       coverage,
       rootSessionCensus(windowFacts, window, source),
       sourcePopulationCensus(windowSessions, window, source),
+      closures,
     );
   }
 }
@@ -506,10 +540,11 @@ export function productionSpendIngestion(
   store: { append: SpendIngestionDeps["appendRollups"] },
   home: string = homedir(),
   census?: SpendIngestionDeps["census"],
+  closureRead?: ClosureRead,
 ): (() => Promise<SpendIngestionResult>) | undefined {
   const cfg = spendIngestionConfig(env, home);
   if (!cfg.enabled) return undefined;
-  return () => ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records), census });
+  return () => ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records), census, closureRead });
 }
 
 /**

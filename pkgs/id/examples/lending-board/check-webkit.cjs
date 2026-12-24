@@ -1,4 +1,7 @@
 // Usage: node check-webkit.cjs GENERATED_FILE.html
+// ABI boundary: Playwright WebKit offline-HTML check; invokes no Wasm guest
+// exports from ../roc-world/ABI.md (`plaza_*`, v1), ../roc-web-wasm/ABI.md
+// (`web_*`, v1), or ../roc-stdio/platform.roc.
 const { webkit } = require("../../e2e/node_modules/@playwright/test");
 const { readFileSync } = require("node:fs");
 const { strict: assert } = require("node:assert");

@@ -100,6 +100,50 @@ Cards := {}.{
         if st < 4 and rk < 13 { Ok(st * 13 + rk) } else { Err(NotACard) }
     }
 
+    ## True when `deck` is exactly the standard 52 cards, each once, in
+    ## any order. Apps validating a restored or received deck use this
+    ## instead of re-deriving the permutation check (#26157).
+    is_standard_deck : List(U64) -> Bool
+    is_standard_deck = |deck|
+        List.len(deck) == 52 and List.all(fresh_deck, |card| List.len(List.keep_if(deck, |other| other == card)) == 1)
+
+    ## Cut the deck at `at`: the top `at` cards move to the bottom,
+    ## preserving order. A cut past the end (or of an empty deck) is the
+    ## deck unchanged; nothing is invented or dropped.
+    cut : List(U64), U64 -> List(U64)
+    cut = |deck, at|
+        if at >= List.len(deck) {
+            deck
+        } else {
+            List.concat(List.drop_first(deck, at), List.take_first(deck, at))
+        }
+
+    ## Take up to `count` cards off the top: `{ drawn, rest }` partitions
+    ## the deck, and a short deck draws short rather than inventing cards.
+    draw_top : List(U64), U64 -> { drawn : List(U64), rest : List(U64) }
+    draw_top = |deck, count| { drawn: List.take_first(deck, count), rest: List.drop_first(deck, count) }
+
+    ## Burn up to `count` cards off the top before dealing (poker-style):
+    ## `{ burned, rest }` partitions the deck, short decks burn short.
+    burn : List(U64), U64 -> { burned : List(U64), rest : List(U64) }
+    burn = |deck, count| { burned: List.take_first(deck, count), rest: List.drop_first(deck, count) }
+
+    ## Sort a hand suit-major then rank-ascending. The 0-51 encoding is
+    ## already suit * 13 + (rank - 1), so numeric order is display order;
+    ## cards past 51 sort after the standard deck, nothing is dropped.
+    sort_hand : List(U64) -> List(U64)
+    sort_hand = |hand|
+        List.fold(hand, [], |sorted, card|
+            List.concat(
+                List.append(List.keep_if(sorted, |other| other <= card), card),
+                List.keep_if(sorted, |other| other > card),
+            ))
+
+    ## Cards of one suit (0-3) in a hand, in hand order. A suit past 3
+    ## matches only nonstandard cards encoding that suit number.
+    cards_of_suit : List(U64), U64 -> List(U64)
+    cards_of_suit = |hand, wanted| List.keep_if(hand, |card| suit(card) == wanted)
+
     ## What one viewer may see of every hand: their own cards and only a count
     ## for everyone else. A viewer past the last seat sees no cards at all.
     project : List(List(U64)), U64 -> List({ seat : U64, count : U64, cards : List(U64) })

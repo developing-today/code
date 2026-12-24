@@ -1,4 +1,11 @@
 //! Small JNI surface for the Kotlin Android shell.
+//!
+//! UnwindSafe justification (#25959): every `catch_unwind` here is a
+//! JNI/thread boundary guard. On panic the closure's state is
+//! discarded (a sentinel 0/null is returned to Java, or the session
+//! thread ends); shared session state is only touched through
+//! mutexes whose poisoning is handled via `.lock().ok()`, so no
+//! broken logical invariant is observed after an unwind.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -9,17 +16,20 @@ use std::sync::{
 use std::thread;
 use std::time::Instant;
 
+use anyhow::Context as _;
 use jni::JNIEnv;
 use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::chat::{ChatLine, ChatLog, chat_frame};
+use crate::form::{ActiveForm, FormTracker, form_result_frame};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
@@ -45,6 +55,13 @@ struct SessionSnapshot {
     /// `None` when the view has no well-formed screen; the shell then
     /// shows the view's text projection.
     styled: Option<Vec<Vec<StyledRun>>>,
+    /// The form in force, when the view presents one the host has not
+    /// settled (#29878); the shell renders its fields and actions and
+    /// answers through `nativeFormResult`.
+    form: Option<ActiveForm>,
+    /// The world's recent chat, oldest first (#30232); empty until the
+    /// join's snapshot or a chat event names some.
+    chat: Vec<ChatLine>,
 }
 
 struct SessionControl {
@@ -142,6 +159,8 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             error: None,
             notice: None,
             styled: None,
+            form: None,
+            chat: Vec::new(),
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -288,6 +307,19 @@ async fn drive_session(
     // of as a bare release. A resumed session starts a fresh
     // translator: a press open on the dropped stream died with it.
     let mut gestures = AndroidGestures::new();
+    // Answers to presented forms and the host's replies (#29878). A
+    // resumed session took a fresh snapshot, so it starts afresh too.
+    let mut forms = FormTracker::default();
+    // The join's snapshot seeds the chat; events add to it (#30232).
+    let mut chat = ChatLog::default();
+    for entry in session.recorded_frames() {
+        if entry["from"] == "server" {
+            chat.fold(&entry["frame"]);
+        }
+    }
+    if let Ok(mut snapshot) = control.snapshot.lock() {
+        snapshot.chat = chat.lines();
+    }
     loop {
         tokio::select! {
             changed = cancel_rx.changed() => {
@@ -320,12 +352,38 @@ async fn drive_session(
                     .map(|mut frames| frames.drain(..).collect())
                     .unwrap_or_default();
                 for frame in &typed {
-                    session.send_text_input_frame(frame).await?;
+                    if session.send_queued_frame(frame).await? == "form_result"
+                        && let Ok(mut snapshot) = control.snapshot.lock()
+                    {
+                        let surface = snapshot.view.as_ref().and_then(|view| view.surface.clone());
+                        forms.answered(frame, surface.as_ref());
+                        snapshot.form = forms.active(surface.as_ref());
+                        snapshot.notice = Some("form sent".to_owned());
+                    }
                 }
             }
             next = session.next_update() => match next? {
                 RemoteSessionUpdate::View(view) => {
+                    let form = forms.active(view.surface.as_ref());
                     update(control, "connected", Some(view), None);
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.form = form;
+                    }
+                }
+                RemoteSessionUpdate::Event(frame) => {
+                    if chat.fold(&frame)
+                        && let Ok(mut snapshot) = control.snapshot.lock()
+                    {
+                        snapshot.chat = chat.lines();
+                    }
+                }
+                RemoteSessionUpdate::FormStatus(status) => {
+                    forms.settle(&status);
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        let surface = snapshot.view.as_ref().and_then(|view| view.surface.clone());
+                        snapshot.form = forms.active(surface.as_ref());
+                        snapshot.notice = Some(status.notice());
+                    }
                 }
                 RemoteSessionUpdate::InputRefused(refusal) => {
                     if let Ok(mut snapshot) = control.snapshot.lock() {
@@ -390,6 +448,8 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 error: None,
                 notice: None,
                 styled: None,
+                form: None,
+                chat: Vec::new(),
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -617,6 +677,81 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeResize<'lo
             return 0;
         };
         queue_outgoing(id, resize_frame(columns, rows))
+    }))
+    .unwrap_or(0)
+}
+
+/// Answer the form in force with one of its actions (#29878).
+/// `values` is a JSON object of field id to answer; the answer is
+/// checked against the form and the shell contract before it is
+/// queued, and a refused answer shows its reason as the notice.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFormResult<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    action: JString<'local>,
+    values: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(action) = java_string(&mut env, &action) else {
+            return 0;
+        };
+        let Some(values) = java_string(&mut env, &values) else {
+            return 0;
+        };
+        let Some(control) = SESSIONS
+            .lock()
+            .ok()
+            .and_then(|sessions| sessions.get(&id).cloned())
+        else {
+            return 0;
+        };
+        let form = control
+            .snapshot
+            .lock()
+            .ok()
+            .and_then(|snapshot| snapshot.form.clone());
+        let frame = form
+            .context("no form is waiting for an answer")
+            .and_then(|form| {
+                anyhow::ensure!(
+                    !form.pending,
+                    "the last answer is still waiting for the host"
+                );
+                let values: Map<String, Value> =
+                    serde_json::from_str(&values).context("form values must be a JSON object")?;
+                form_result_frame(&form.form, &action, values)
+            });
+        let queued = queue_outgoing(id, frame);
+        if queued != 0
+            && let Ok(mut snapshot) = control.snapshot.lock()
+            && let Some(form) = snapshot.form.as_mut()
+        {
+            // Until the worker sends it, a second tap must not queue
+            // the same answer again.
+            form.pending = true;
+        }
+        queued
+    }))
+    .unwrap_or(0)
+}
+
+/// Send one chat line to the joined world (#30232). A line the world
+/// would refuse (empty, multi-line or oversize) is refused here, and the
+/// notice says why.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeChat<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    text: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(text) = java_string(&mut env, &text) else {
+            return 0;
+        };
+        queue_outgoing(id, chat_frame(&text))
     }))
     .unwrap_or(0)
 }

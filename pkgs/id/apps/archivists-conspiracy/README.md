@@ -20,6 +20,12 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `archivists-conspiracy` (`name = "Archivist's Conspiracy"`, `version = "0.1.0"`, `primary_genre = "deduction"`, `genres = ["deduction", "mystery", "puzzle"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/archivists-conspiracy` (`mode = "adapter"`, `wasm_bundle = "web/archivists-conspiracy-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## Controls
 
 | Command                                         | Effect                                                                              |

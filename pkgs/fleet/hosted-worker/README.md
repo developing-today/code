@@ -357,8 +357,8 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`
-  — secrets) whose records — per-caller service tokens issued after
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON`
+  in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new
   source rather than rewriting an older one whose full contents
@@ -367,12 +367,10 @@ so it does not appear in the capabilities `doors` list.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).
-- **Session store**: the registry's production home is the fleet
-  metadata DB's session table (#9074's DB), so `SessionRegistry` is
-  an interface with a fixture in-memory implementation
-  (`FixtureSessionRegistry`; the worker entry holds one instance at
-  module scope). A DB-backed implementation replaces it behind the
-  same interface.
+- **Session store**: `QUEUE_D1` selects `D1SessionRegistry`
+  (`src/d1-session-registry.ts`, wired by `buildDeps` in `src/worker.ts`);
+  only unbound local/dev runs fall back to the module-scoped
+  `FixtureSessionRegistry`.
 - **Metadata and backfill stores**: `QUEUE_D1` selects `D1MetadataStore`
   and `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456).
   Stamp create, query, ingestion and backfill share `fleet_metadata`
@@ -396,19 +394,19 @@ so it does not appear in the capabilities `doors` list.
 - **Queue store**: the queue door's backend is the `QueueStore`
   interface (`src/queue-store.ts`) — task/ledger/lease/lane/event
   rows plus the one conditional-update primitive claim atomicity
-  rests on. Its production home is the existing fleet-queue Turso
-  DB (#6741), the same backend the native broker serves, behind a
-  libSQL implementation of the same interface; until it lands the
-  Worker wires the fixture in-memory store at module scope, like
-  the other seams. The dep-recheck probe is the same posture: the
+  rests on. When `QUEUE_D1` is bound (as in `wrangler.toml`,
+  `fleet-queue`, #14870), `buildDeps` selects `D1QueueStore`
+  (`src/d1-queue-store.ts`); otherwise it falls back to optional
+  libSQL (`QUEUE_LIBSQL_URL` / `QUEUE_LIBSQL_FILE`) or the
+  module-scoped `FixtureQueueStore` for unbound local/dev runs.
+  The dep-recheck probe is the same posture: the
   native broker runs with no GitHub probe configured, and so does
   this door by default (task deps resolve from the store; GitHub
   deps stay blocked until their TTL).
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev semantics — this
-  package is not deployed).
+  and the fixture writer otherwise (local/dev semantics).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement
@@ -437,6 +435,7 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
 ## Schedule Registry
 
 Recurring schedules for `fleet-hosted` are inventoried in

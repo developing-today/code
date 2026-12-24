@@ -31,7 +31,11 @@ fn healthy_sample(at_ms: u64, commands_total: u64, queue_depth: u64) -> HotnessS
     }
 }
 
-fn critical_latency_window(count: usize, base_ms: u64, thresholds: &HotnessThresholds) -> Vec<HotnessSample> {
+fn critical_latency_window(
+    count: usize,
+    base_ms: u64,
+    thresholds: &HotnessThresholds,
+) -> Vec<HotnessSample> {
     (0..count)
         .map(|idx| HotnessSample {
             at_ms: base_ms + (idx as u64) * 1_000,
@@ -43,7 +47,11 @@ fn critical_latency_window(count: usize, base_ms: u64, thresholds: &HotnessThres
         .collect()
 }
 
-fn warning_latency_window(count: usize, base_ms: u64, thresholds: &HotnessThresholds) -> Vec<HotnessSample> {
+fn warning_latency_window(
+    count: usize,
+    base_ms: u64,
+    thresholds: &HotnessThresholds,
+) -> Vec<HotnessSample> {
     (0..count)
         .map(|idx| HotnessSample {
             at_ms: base_ms + (idx as u64) * 1_000,
@@ -55,7 +63,11 @@ fn warning_latency_window(count: usize, base_ms: u64, thresholds: &HotnessThresh
         .collect()
 }
 
-fn host_with_backlog(queued_bytes: u64, queued_frames: u64, oldest_age_ms: u64) -> HostCapacitySnapshot {
+fn host_with_backlog(
+    queued_bytes: u64,
+    queued_frames: u64,
+    oldest_age_ms: u64,
+) -> HostCapacitySnapshot {
     HostCapacitySnapshot {
         outbound: OutboundSnapshot {
             queued_bytes,

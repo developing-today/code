@@ -69,7 +69,12 @@ fn negotiate_pair(
         .encode()
         .unwrap();
     let (server_session, accept) = server
-        .accept_hello_bytes(&hello, [0x22; 32], Some([0x11; 32]), ts_ms.saturating_add(1))
+        .accept_hello_bytes(
+            &hello,
+            [0x22; 32],
+            Some([0x11; 32]),
+            ts_ms.saturating_add(1),
+        )
         .unwrap();
     let client_session = client
         .handle_response_bytes(&accept.encode().unwrap())
@@ -305,13 +310,19 @@ async fn session_host_availability_and_busy_contract() {
         busy: true,
         seen_envelopes: Arc::new(Mutex::new(0)),
     };
-    let read = busy_host.read_artifacts("alice".to_owned(), 0).await.unwrap();
+    let read = busy_host
+        .read_artifacts("alice".to_owned(), 0)
+        .await
+        .unwrap();
     assert!(matches!(read, Availability::Busy));
 
     let ready_host = MockHost {
         busy: false,
         seen_envelopes: Arc::new(Mutex::new(0)),
     };
-    let read_ok = ready_host.read_artifacts("alice".to_owned(), 0).await.unwrap();
+    let read_ok = ready_host
+        .read_artifacts("alice".to_owned(), 0)
+        .await
+        .unwrap();
     assert!(matches!(read_ok, Availability::Available(ref v) if v.is_empty()));
 }

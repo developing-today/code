@@ -56,7 +56,10 @@ fn arb_safe_text() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9 _.,:;!?\\n\\t-]{0,120}"
 }
 
-fn build_journal_bytes(world_id: &str, revocations: &[(u64, Option<u64>, Option<u64>)]) -> Result<Vec<u8>, TestCaseError> {
+fn build_journal_bytes(
+    world_id: &str,
+    revocations: &[(u64, Option<u64>, Option<u64>)],
+) -> Result<Vec<u8>, TestCaseError> {
     let mut out = Vec::new();
     let header = JournalEntry::Created {
         world_id: world_id.to_owned(),

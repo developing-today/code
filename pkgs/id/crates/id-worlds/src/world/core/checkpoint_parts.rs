@@ -65,7 +65,7 @@ pub(super) fn split_checkpoint_snapshot(
                     .saturating_add(MAX_CHECKPOINT_PART_BYTES)
                     .min(snapshot.len()),
             );
-            let mut low = start + 1;
+            let mut low = start.saturating_add(1);
             let mut high = max_end;
             let mut best_end = start;
             while low <= high {
@@ -147,17 +147,17 @@ pub(super) fn split_checkpoint_events(
         let event_len = serde_json::to_vec(event)
             .context("serialize checkpoint event")?
             .len()
-            + 1;
+            .saturating_add(1);
         ensure!(
-            overhead + event_len <= MAX_CHECKPOINT_PART_BYTES,
+            overhead.saturating_add(event_len) <= MAX_CHECKPOINT_PART_BYTES,
             "one event cannot fit in a checkpoint part"
         );
-        if current_len + event_len > MAX_CHECKPOINT_PART_BYTES {
+        if current_len.saturating_add(event_len) > MAX_CHECKPOINT_PART_BYTES {
             chunks.push(std::mem::take(&mut current));
             current_len = overhead;
         }
         current.push(event.clone());
-        current_len += event_len;
+        current_len = current_len.saturating_add(event_len);
     }
     if !current.is_empty() || chunks.is_empty() {
         chunks.push(current);
@@ -186,7 +186,7 @@ pub(super) fn split_checkpoint_events(
 
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     while !text.is_char_boundary(index) {
-        index -= 1;
+        index = index.saturating_sub(1);
     }
     index
 }
@@ -339,5 +339,160 @@ impl PendingCheckpointParts {
         let events = self.events.parts.into_iter().flatten().collect();
         let admin = self.admin.parts.into_iter().flatten().collect();
         Ok((snapshot, events, admin))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod checkpoint_parts_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_world_event() -> impl Strategy<Value = WorldEvent> {
+        (
+            1u64..=10_000,
+            1u64..=1_000,
+            prop_oneof![
+                r"\PC{0,64}".prop_map(WorldEventKind::Chat),
+                proptest::collection::vec(any::<u8>(), 0..48).prop_map(WorldEventKind::Input),
+            ],
+        )
+            .prop_map(|(sequence, participant_id, kind)| WorldEvent {
+                sequence,
+                participant_id,
+                kind,
+            })
+    }
+
+    proptest! {
+        #[test]
+        fn floor_char_boundary_always_lands_on_maximal_valid_boundary(
+            text in r"\PC{0,128}",
+            raw_index in 0usize..=160,
+        ) {
+            let clamped = raw_index.min(text.len());
+            let floored = floor_char_boundary(&text, clamped);
+            prop_assert!(floored <= clamped);
+            prop_assert!(text.is_char_boundary(floored));
+            for candidate in (floored + 1)..=clamped {
+                prop_assert!(!text.is_char_boundary(candidate));
+            }
+        }
+
+        #[test]
+        fn split_and_reassemble_checkpoint_snapshot_roundtrips_utf8(
+            sequence in any::<u64>(),
+            snapshot in r"\PC{0,512}",
+        ) {
+            let parts = split_checkpoint_snapshot(sequence, &snapshot).unwrap();
+            prop_assert!(!parts.is_empty());
+
+            let expected_count = u32::try_from(parts.len()).unwrap();
+            let mut pending = PendingCheckpointParts::default();
+            for (idx, entry) in parts.into_iter().enumerate() {
+                prop_assert!(checkpoint_part_json_len(&entry).unwrap() <= MAX_CHECKPOINT_PART_BYTES);
+                match entry {
+                    JournalEntry::CheckpointSnapshotPart {
+                        sequence: part_seq,
+                        part_index,
+                        part_count,
+                        bytes,
+                    } => {
+                        prop_assert_eq!(part_seq, sequence);
+                        prop_assert_eq!(part_index, u32::try_from(idx).unwrap());
+                        prop_assert_eq!(part_count, expected_count);
+                        pending
+                            .push_snapshot(part_seq, part_index, part_count, bytes)
+                            .unwrap();
+                    }
+                    _ => prop_assert!(false, "expected CheckpointSnapshotPart"),
+                }
+            }
+            pending.push_events(sequence, 0, 1, Vec::new()).unwrap();
+            pending.push_admin(sequence, 0, 1, Vec::new()).unwrap();
+            let (reassembled, events, admin) = pending.assemble(sequence).unwrap();
+            prop_assert_eq!(reassembled, snapshot);
+            prop_assert!(events.is_empty());
+            prop_assert!(admin.is_empty());
+        }
+
+        #[test]
+        fn split_and_reassemble_checkpoint_events_roundtrips_both_kinds(
+            sequence in any::<u64>(),
+            retained in proptest::collection::vec(arb_world_event(), 0..24),
+            admin in proptest::collection::vec(arb_world_event(), 0..16),
+        ) {
+            let retained_parts =
+                split_checkpoint_events(sequence, &retained, CheckpointEventPartKind::Retained)
+                    .unwrap();
+            let admin_parts =
+                split_checkpoint_events(sequence, &admin, CheckpointEventPartKind::Admin).unwrap();
+
+            let mut pending = PendingCheckpointParts::default();
+            pending
+                .push_snapshot(sequence, 0, 1, String::new())
+                .unwrap();
+
+            for entry in retained_parts {
+                prop_assert!(checkpoint_part_json_len(&entry).unwrap() <= MAX_CHECKPOINT_PART_BYTES);
+                match entry {
+                    JournalEntry::CheckpointEventsPart {
+                        sequence: s,
+                        part_index,
+                        part_count,
+                        events,
+                    } => pending.push_events(s, part_index, part_count, events).unwrap(),
+                    _ => prop_assert!(false, "expected CheckpointEventsPart"),
+                }
+            }
+            for entry in admin_parts {
+                prop_assert!(checkpoint_part_json_len(&entry).unwrap() <= MAX_CHECKPOINT_PART_BYTES);
+                match entry {
+                    JournalEntry::CheckpointAdminPart {
+                        sequence: s,
+                        part_index,
+                        part_count,
+                        events,
+                    } => pending.push_admin(s, part_index, part_count, events).unwrap(),
+                    _ => prop_assert!(false, "expected CheckpointAdminPart"),
+                }
+            }
+
+            let (_snap, got_retained, got_admin) = pending.assemble(sequence).unwrap();
+            prop_assert_eq!(got_retained, retained);
+            prop_assert_eq!(got_admin, admin);
+        }
+
+        #[test]
+        fn pending_checkpoint_parts_rejects_invalid_transitions_and_mismatches(
+            seq_a in 0u64..1000,
+            seq_delta in 1u64..1000,
+            bad_index in 1u32..8,
+        ) {
+            let seq_b = seq_a.saturating_add(seq_delta);
+
+            // Reject part_count == 0
+            let mut p0 = PendingCheckpointParts::default();
+            prop_assert!(p0.push_snapshot(seq_a, 0, 0, String::new()).is_err());
+
+            // Reject out-of-order first part index
+            let mut p1 = PendingCheckpointParts::default();
+            prop_assert!(p1.push_snapshot(seq_a, bad_index, bad_index.saturating_add(1), String::new()).is_err());
+
+            // Reject events pushed before snapshot
+            let mut p2 = PendingCheckpointParts::default();
+            prop_assert!(p2.push_events(seq_a, 0, 1, Vec::new()).is_err());
+
+            // Reject sequence mismatch between snapshot and events
+            let mut p3 = PendingCheckpointParts::default();
+            p3.push_snapshot(seq_a, 0, 1, String::new()).unwrap();
+            prop_assert!(p3.push_events(seq_b, 0, 1, Vec::new()).is_err());
+
+            // Reject premature assemble before admin group arrives
+            let mut p4 = PendingCheckpointParts::default();
+            p4.push_snapshot(seq_a, 0, 1, String::new()).unwrap();
+            p4.push_events(seq_a, 0, 1, Vec::new()).unwrap();
+            prop_assert!(p4.assemble(seq_a).is_err());
+        }
     }
 }

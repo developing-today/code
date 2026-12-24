@@ -817,7 +817,7 @@ triple_line : Str, Str, Str -> Str
 triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
 
 strings : List(Str) -> RocJson
-strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
+strings = |items| RocJson.from_strings(items)
 
 mark_json : Bookmark -> RocJson
 mark_json = |b| RocJson.Object([

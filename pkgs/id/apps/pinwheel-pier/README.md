@@ -13,7 +13,9 @@ For a seed-zero jackpot, serve straight and flip on beats 7 and 23. Each period 
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/pinwheel-pier` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pinwheel-pier-web.wasm"`.
+`app.toml` registers `id = "pinwheel-pier"` (`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pinwheel-pier"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pinwheel-pier-web.wasm"`.
+
+In `game/Game.roc`, `wants` returns `"{}"` while `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == ".")`, and `{"v":1,"subscribe":["time.tick:430"],"requests":[]}` while active. `game/Game.roc` contains 16 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

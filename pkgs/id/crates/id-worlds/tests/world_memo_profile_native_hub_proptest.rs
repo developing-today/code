@@ -11,8 +11,8 @@ use id_worlds::world_hub::{
     directory_json, validate_world_name,
 };
 use id_worlds::world_memo::{
-    DEFAULT_MEMO_LRU_BYTES, MemoEligibility, MemoKeyInput, MemoLookup, MemoStoreOutcome,
-    MemoValue, PureCallMemo, content_hash, memo_key,
+    DEFAULT_MEMO_LRU_BYTES, MemoEligibility, MemoKeyInput, MemoLookup, MemoStoreOutcome, MemoValue,
+    PureCallMemo, content_hash, memo_key,
 };
 use id_worlds::world_native::is_native_module;
 use id_worlds::world_profile::{

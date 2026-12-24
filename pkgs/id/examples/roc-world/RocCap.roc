@@ -8,6 +8,10 @@
 ## documents — in every program. This module keeps that in one place.
 ##
 ## Everything here is pure; the app owns its model and decides when to send.
+##
+## ABI boundary: pure Roc capability-protocol helper for the `plaza_wants` /
+## `roc_wants` JSON wire contract in ./ABI.md (`plaza_*`, v1) and ./platform.roc;
+## defines no raw Wasm exports or FFI symbols directly.
 import RocJson
 RocCap := {
 	next : U64,

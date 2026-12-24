@@ -1282,7 +1282,7 @@ encode_frame_json = |f| {
                 { key: "ring", value: RocJson.Number(U64.to_str(n.ring)) },
                 { key: "angle", value: RocJson.Number(U64.to_str(n.angle)) },
                 { key: "more", value: RocJson.Number(U64.to_str(n.more)) },
-                { key: "badges", value: RocJson.Array(List.map(n.badges, |b| RocJson.String(b))) },
+                { key: "badges", value: RocJson.from_strings(n.badges) },
             ])
         })
         edges_j = List.map(f.edges, |e| {
@@ -1308,7 +1308,7 @@ encode_frame_json = |f| {
                     { key: "radius", value: RocJson.Bool(f.cuts_radius) },
                 ]),
             },
-            { key: "ignored_supersedes", value: RocJson.Array(List.map(f.ignored_supersedes, |s| RocJson.String(s))) },
+            { key: "ignored_supersedes", value: RocJson.from_strings(f.ignored_supersedes) },
             { key: "skipped_unknown_verbs", value: RocJson.Number(U64.to_str(f.skipped_unknown_verbs)) },
             { key: "nodes", value: RocJson.Array(nodes_j) },
             { key: "edges", value: RocJson.Array(edges_j) },
@@ -1329,7 +1329,7 @@ records = |model| {
             { key: "budget", value: RocJson.Number(U64.to_str(model.budget)) },
             { key: "verb_filter", value: RocJson.String(model.verb_filter) },
             { key: "since", value: RocJson.String(model.since) },
-            { key: "history", value: RocJson.Array(List.map(model.history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.history) },
             { key: "frame", value: encode_frame_json(model.frame) },
             {
                 key: "last_intent",
@@ -1361,7 +1361,7 @@ snapshot = |model| {
             { key: "budget", value: RocJson.Number(U64.to_str(model.budget)) },
             { key: "verb_filter", value: RocJson.String(model.verb_filter) },
             { key: "since", value: RocJson.String(model.since) },
-            { key: "history", value: RocJson.Array(List.map(model.history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.history) },
             { key: "li_intent", value: RocJson.String(model.last_intent.intent) },
             { key: "li_target", value: RocJson.String(model.last_intent.target_id) },
             { key: "li_ok", value: RocJson.Bool(model.last_intent.ok) },
@@ -1372,7 +1372,7 @@ snapshot = |model| {
             { key: "last_error", value: RocJson.String(model.last_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }

@@ -200,7 +200,30 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 
 The view is the host's latest validated text projection. When the view carries
 a `screen` surface, its xterm-256 colors and bold are drawn as spans over the
-same monospace text, one character per cell (#29663, `styled.rs`). The native
-session
+same monospace text, one character per cell (#29663, `styled.rs`).
+
+When the view presents a `form/1` surface, the app shows it above the screen as
+native controls (#29878, `form.rs`). Text, number and date fields get boxes,
+choices get radio buttons and confirms get a checkbox. A field behind a branch
+shows only while its earlier answer matches. Each action gets a button, which
+is disabled while an answer waits for the host. An answer is checked against
+the form and the shell contract before it is sent, so a malformed one stays on
+the phone with its reason. An accepted form closes. A form the host presents
+again under a fresh token keeps what was typed.
+
+Under the screen the app shows the world's chat, the last six of up to 50
+lines, each named by the participant's display name from the join's snapshot
+(or `#id` for someone who joined later), the way the TUI's chatroom names them
+(#30232, `chat.rs`). The chat box sends one line as a `chat` frame. An empty,
+multi-line or over-2048-byte line stays on the phone with its reason, and a
+line the host rate-limits shows as a refusal while the session stays connected.
+
+The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
+
+## Scheduled release & nightly CI
+
+- **Auto-publish timer (Surface 2b)**: `pkgs/id/android/launchpad/id-launchpad-release.timer` runs `id-launchpad-release.service` (`pkgs/id/android/launchpad/publish.py`) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see `pkgs/id/android/launchpad/RELEASE.md` for install and verification details.
+- **Nightly Android tests (Surface 4)**: `.github/workflows/id-launchpad-android-tests.yml` runs on a daily `29 7 * * *` (07:29 UTC) schedule and manual `workflow_dispatch` (no `push` or `pull_request` trigger; see `.github/ci-policy.md`).
+- **Registry**: Both schedules are tracked in `doc/fleet-schedule-registry.md` (Surfaces 2b and 4).

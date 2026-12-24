@@ -45,11 +45,14 @@ restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
-(`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`,
-`purity = "impure"`, `permissions = ["time.tick"]`). All 31 `expect` tests live in
-`game/Game.roc` (`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not
-checked in yet).
+Declared in `app.toml` (`id = "trio-drop"`, `name = "Trio Drop"`, `version = "0.1.0"`,
+`primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`,
+`source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/trio-drop"`):
+
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
+- **Tests & build scripts:** 31 inline `expect` tests in `game/Game.roc`; `program/build.sh` and `web/build.sh` are checked in (`stdio/main.roc` is present, while a standalone `stdio/build.sh` script is not checked in yet)
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

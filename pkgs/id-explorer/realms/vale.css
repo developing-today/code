@@ -7,20 +7,21 @@ body[data-vale] > main {
 body[data-vale] {
   min-height: 100vh;
   min-height: 100svh;
+  min-height: 100dvh;
   background:
     radial-gradient(ellipse at 30% 0%, #193a39 0, transparent 58%), linear-gradient(135deg, #0d2027, #0c1722 80%);
 }
 #valeGame,
 #valeGate {
   color-scheme: dark;
-  --v-ink: #081b22;
-  --v-wall: #132c31;
-  --v-edge: #355459;
-  --v-note: #b5cbc7;
-  --v-paper: #fff3d4;
-  --v-gold: #ffd27a;
-  --v-sea: #8eefcf;
-  --v-serif: Georgia, Cambria, "Times New Roman", serif;
+  --v-ink: var(--id-bg, #081b22);
+  --v-wall: var(--id-panel, #132c31);
+  --v-edge: var(--id-border, #355459);
+  --v-note: var(--id-muted, #b5cbc7);
+  --v-paper: var(--id-text, #fff3d4);
+  --v-gold: var(--id-warm, #ffd27a);
+  --v-sea: var(--id-accent, #8eefcf);
+  --v-serif: var(--id-title-font, Georgia, Cambria, "Times New Roman", serif);
   color: var(--v-paper);
   overflow-wrap: anywhere;
 }
@@ -621,6 +622,7 @@ body[data-vale] {
   #vPanel {
     max-height: calc(100vh - 110px);
     max-height: calc(100svh - 110px);
+    max-height: calc(100dvh - 110px);
     overflow-y: auto;
     scrollbar-color: #598379 #0c2026;
   }
@@ -731,7 +733,7 @@ body[data-vale] {
 }
 #valeGame .v-tools button {
   font-size: 14px;
-  min-height: 43px;
+  min-height: 44px;
   padding: 5px 6px;
 }
 #valeGame .v-tools [aria-pressed="true"] {

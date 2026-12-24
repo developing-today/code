@@ -12,9 +12,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
@@ -24,8 +26,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -44,6 +49,15 @@ private sealed interface NdefReadOutcome {
     data object Ready : NdefReadOutcome
 }
 
+/** A local reason a form answer cannot be sent (#29878). */
+private class FormInputError(message: String) : Exception(message)
+
+/** One rendered form field: its row, and how to read its answer (null when empty). */
+private class FormInput(val id: String, val row: View, val read: () -> Any?)
+
+/** A branch: [fieldId] shows only while the earlier field [dependsOn] equals [equals]. */
+private data class FormBranch(val fieldId: String, val dependsOn: String, val equals: Any?)
+
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
     private lateinit var addressInput: EditText
@@ -60,6 +74,17 @@ class MainActivity : Activity() {
     private var sentGrid: Triple<Long, Int, Int>? = null
     // The styled rows now on the surface, as their JSON text (#29663).
     private var shownStyled: String? = null
+    // The presented form (#29878): its panel, the structure now shown,
+    // its rendered fields, branches and action buttons.
+    private var formPanel: LinearLayout? = null
+    private var formErrorView: TextView? = null
+    private var shownFormKey: String? = null
+    private var formInputs: List<FormInput> = emptyList()
+    private var formBranches: List<FormBranch> = emptyList()
+    private var formButtons: List<Button> = emptyList()
+    // The world's chat (#30232): the lines now shown, as their JSON text.
+    private var chatView: TextView? = null
+    private var shownChat: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -88,6 +113,18 @@ class MainActivity : Activity() {
         }
         statusView = status
         surfaceView = surface
+        chatView = TextView(this).apply {
+            text = NO_CHAT
+            maxLines = CHAT_LINES_SHOWN
+            setPadding(12, 8, 12, 8)
+            contentDescription = "Chat in the live app"
+        }
+        formPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(12, 12, 12, 12)
+            contentDescription = "Form from the live app"
+        }
         ndefStatusView = TextView(this).apply {
             text = "NFC reader unavailable"
             contentDescription = "NDEF reader status"
@@ -246,6 +283,24 @@ class MainActivity : Activity() {
             contentDescription = "Send text to the live app"
             setOnClickListener { sendTyped(typed, status) }
         }
+        // #30232: say something in the world's chat, beside the app.
+        val chatInput = EditText(this).apply {
+            hint = "Chat with the world"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true)
+            contentDescription = "Chat message"
+        }
+        val chatSend = Button(this).apply {
+            text = "Chat"
+            isAllCaps = false
+            contentDescription = "Send the chat message"
+            setOnClickListener { sendChat(chatInput, status) }
+        }
+        val chatRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(chatSend, LinearLayout.LayoutParams(-2, -2))
+        }
         surface.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> sendGrid(view as TextView) }
         // #29615 follow-up: the keys a terminal app reads that a phone
         // keyboard lacks, plus a paste of the clipboard's text.
@@ -292,10 +347,13 @@ class MainActivity : Activity() {
             addView(capability, LinearLayout.LayoutParams(-1, -2))
             addView(connect, LinearLayout.LayoutParams(-1, -2))
             addView(disconnect, LinearLayout.LayoutParams(-1, -2))
+            addView(formPanel, LinearLayout.LayoutParams(-1, -2))
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
             addView(typed, LinearLayout.LayoutParams(-1, -2))
             addView(send, LinearLayout.LayoutParams(-1, -2))
             addView(keys, LinearLayout.LayoutParams(-1, -2))
+            addView(chatView, LinearLayout.LayoutParams(-1, -2))
+            addView(chatRow, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -483,6 +541,8 @@ class MainActivity : Activity() {
         status.text = "Connecting to world host…"
         surface.text = "Remote app surface\n\nWaiting for a contract-valid host view."
         shownStyled = null
+        showForm(null)
+        showChat(null)
         poll(sessionId, status, surface)
     }
 
@@ -521,6 +581,8 @@ class MainActivity : Activity() {
                                 Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
                             }
                             sendGrid(surface)
+                            showForm(snapshot.optJSONObject("form"))
+                            showChat(snapshot.optJSONArray("chat"))
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         // #26044: the native session lost its relay and is
@@ -557,6 +619,230 @@ class MainActivity : Activity() {
         status.text = "Not connected"
         surface.text = "Remote app surface\n\nConnect to a live app to view its screen."
         shownStyled = null
+        showForm(null)
+        showChat(null)
+    }
+
+    /** Show the world's last chat lines, `who: text`, newest last. */
+    private fun showChat(lines: JSONArray?) {
+        val view = chatView ?: return
+        val key = lines?.toString()
+        if (key == shownChat) return
+        shownChat = key
+        view.text = formatChatLines(lines)
+    }
+
+    private fun sendChat(field: EditText, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before chatting."
+            return
+        }
+        // A refused line keeps its text; the next poll shows why.
+        if (native.nativeChat(sessionId, field.text.toString())) field.text.clear()
+    }
+
+    /**
+     * Show the form in force (#29878), or hide the panel when there is
+     * none. The controls are rebuilt only when the form's structure
+     * changes, so a re-presented form keeps what was typed; while an
+     * answer waits for the host, the action buttons are disabled.
+     */
+    private fun showForm(form: JSONObject?) {
+        val panel = formPanel ?: return
+        if (form == null) {
+            if (shownFormKey != null) {
+                panel.removeAllViews()
+                panel.visibility = View.GONE
+                shownFormKey = null
+                formInputs = emptyList()
+                formBranches = emptyList()
+                formButtons = emptyList()
+                formErrorView = null
+            }
+            return
+        }
+        val key = formKey(form)
+        if (key != shownFormKey) {
+            buildForm(panel, form)
+            shownFormKey = key
+        }
+        val pending = form.optBoolean("pending", false)
+        formButtons.forEach { it.isEnabled = !pending }
+    }
+
+    private fun buildForm(panel: LinearLayout, form: JSONObject) {
+        panel.removeAllViews()
+        panel.visibility = View.VISIBLE
+        panel.addView(
+            TextView(this).apply {
+                text = form.optString("title")
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
+            },
+        )
+        val inputs = mutableListOf<FormInput>()
+        val fields = form.optJSONArray("fields") ?: JSONArray()
+        for (i in 0 until fields.length()) {
+            val field = fields.optJSONObject(i) ?: continue
+            formInput(field)?.let {
+                inputs += it
+                panel.addView(it.row, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val branches = mutableListOf<FormBranch>()
+        val branchList = form.optJSONArray("branches") ?: JSONArray()
+        for (i in 0 until branchList.length()) {
+            val branch = branchList.optJSONObject(i) ?: continue
+            branches += FormBranch(branch.optString("field_id"), branch.optString("depends_on"), branch.opt("equals"))
+        }
+        val error = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(0xffb00020.toInt())
+        }
+        panel.addView(error, LinearLayout.LayoutParams(-1, -2))
+        val buttons = mutableListOf<Button>()
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val actions = form.optJSONArray("actions") ?: JSONArray()
+        for (i in 0 until actions.length()) {
+            val action = actions.optJSONObject(i) ?: continue
+            val id = action.optString("id")
+            val cancel = action.optString("kind", "submit") == "cancel"
+            val button = Button(this).apply {
+                text = action.optString("label", id)
+                isAllCaps = false
+                setOnClickListener { submitForm(id, cancel) }
+            }
+            buttons += button
+            actionRow.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        panel.addView(actionRow, LinearLayout.LayoutParams(-1, -2))
+        formInputs = inputs
+        formBranches = branches
+        formButtons = buttons
+        formErrorView = error
+        refreshFormBranches()
+    }
+
+    /** The row and reader for one field of the closed `form/1` kind set. */
+    private fun formInput(field: JSONObject): FormInput? {
+        val id = field.optString("id")
+        val label = field.optString("label", id)
+        val caption = if (field.optBoolean("required", false)) "$label *" else label
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 8, 0, 8)
+        }
+        fun addCaption() = row.addView(TextView(this).apply { text = caption })
+        fun edit(type: Int, hintText: String): EditText = EditText(this).apply {
+            inputType = type
+            hint = hintText
+            setSingleLine(true)
+            contentDescription = label
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) = refreshFormBranches()
+            })
+        }.also { row.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        val read: () -> Any? = when (field.optString("kind")) {
+            "text" -> {
+                addCaption()
+                val box = edit(InputType.TYPE_CLASS_TEXT, "Up to ${field.optInt("max_length")} characters")
+                val reader: () -> Any? = { box.text.toString().takeIf { it.isNotEmpty() } }
+                reader
+            }
+            "number" -> {
+                addCaption()
+                val min = field.optLong("min")
+                val max = field.optLong("max")
+                val box = edit(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, "$min to $max")
+                val reader: () -> Any? = {
+                    val text = box.text.toString().trim()
+                    if (text.isEmpty()) null else text.toLongOrNull() ?: throw FormInputError("$label must be a whole number")
+                }
+                reader
+            }
+            "date" -> {
+                addCaption()
+                val box = edit(
+                    InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+                    formatDateHint(field.optString("min").takeIf { !field.isNull("min") }, field.optString("max").takeIf { !field.isNull("max") }),
+                )
+                val reader: () -> Any? = { box.text.toString().trim().takeIf { it.isNotEmpty() } }
+                reader
+            }
+            "choice" -> {
+                addCaption()
+                val group = RadioGroup(this).apply { contentDescription = label }
+                val byId = HashMap<Int, String>()
+                val options = field.optJSONArray("options") ?: JSONArray()
+                for (i in 0 until options.length()) {
+                    val option = options.optString(i)
+                    val button = RadioButton(this).apply {
+                        this.id = View.generateViewId()
+                        text = option
+                    }
+                    byId[button.id] = option
+                    group.addView(button)
+                }
+                group.setOnCheckedChangeListener { _, _ -> refreshFormBranches() }
+                row.addView(group, LinearLayout.LayoutParams(-1, -2))
+                val reader: () -> Any? = { byId[group.checkedRadioButtonId] }
+                reader
+            }
+            "confirm" -> {
+                val box = CheckBox(this).apply {
+                    text = caption
+                    setOnCheckedChangeListener { _, _ -> refreshFormBranches() }
+                }
+                row.addView(box, LinearLayout.LayoutParams(-1, -2))
+                val reader: () -> Any? = { box.isChecked }
+                reader
+            }
+            else -> return null
+        }
+        return FormInput(id, row, read)
+    }
+
+    /** Show each branched field only while its earlier answer matches. */
+    private fun refreshFormBranches() {
+        val answers = HashMap<String, Any?>()
+        for (input in formInputs) {
+            val visible = isFormFieldVisible(formBranches, input.id, answers)
+            input.row.visibility = if (visible) View.VISIBLE else View.GONE
+            if (!visible) continue
+            val answer = try {
+                input.read()
+            } catch (_: FormInputError) {
+                null
+            }
+            if (answer != null) answers[input.id] = answer
+        }
+    }
+
+    private fun submitForm(actionId: String, cancel: Boolean) {
+        val native = bridge ?: return
+        val sessionId = activeSession ?: return
+        val values = JSONObject()
+        if (!cancel) {
+            try {
+                for (input in formInputs) {
+                    if (!isFormFieldVisible(formBranches, input.id, values.toMap())) continue
+                    input.read()?.let { values.put(input.id, it) }
+                }
+            } catch (error: FormInputError) {
+                formErrorView?.apply {
+                    text = error.message
+                    visibility = View.VISIBLE
+                }
+                return
+            }
+        }
+        formErrorView?.visibility = View.GONE
+        // A refused answer keeps the form; the status line shows why.
+        native.nativeFormResult(sessionId, actionId, values.toString())
     }
 
     /** Rows of `{text, fg?, bg?, bold?}` runs as one spanned text, a line per row. */
@@ -659,6 +945,8 @@ class MainActivity : Activity() {
         statusView?.text = "Not connected"
         surfaceView?.text = "Remote app surface\n\nConnect to a live app to view its screen."
         shownStyled = null
+        showForm(null)
+        showChat(null)
         super.onStop()
     }
 
@@ -681,6 +969,17 @@ class MainActivity : Activity() {
         )
         // Alpha for a host 0xRRGGBB color.
         private const val OPAQUE: Int = -0x1000000
+        private const val NO_CHAT = "No chat yet."
+        private const val CHAT_LINES_SHOWN = 6
+
+        /** The last [CHAT_LINES_SHOWN] chat lines as `who: text`, or a placeholder. */
+        internal fun formatChatLines(lines: JSONArray?): String {
+            if (lines == null || lines.length() == 0) return NO_CHAT
+            val from = (lines.length() - CHAT_LINES_SHOWN).coerceAtLeast(0)
+            return (from until lines.length()).mapNotNull { i ->
+                lines.optJSONObject(i)?.let { "${it.optString("who")}: ${it.optString("text")}" }
+            }.joinToString("\n")
+        }
         private const val STATE_ADDRESS = "remoteDraftAddress"
         private const val STATE_WORLD = "remoteDraftWorld"
         private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
@@ -735,6 +1034,38 @@ class MainActivity : Activity() {
                 "Connection failed: $detail"
             }
         }
+
+        /** The structure that identifies a shown form, without its presentation token. */
+        internal fun formKey(form: JSONObject): String = listOf(
+            form.optString("form_id"),
+            form.optInt("revision", 1).toString(),
+            form.optString("title"),
+            form.optJSONArray("fields")?.toString().orEmpty(),
+            form.optJSONArray("branches")?.toString().orEmpty(),
+            form.optJSONArray("actions")?.toString().orEmpty(),
+        ).joinToString("\u0000")
+
+        internal fun formatDateHint(min: String?, max: String?): String = when {
+            min != null && max != null -> "YYYY-MM-DD, $min to $max"
+            min != null -> "YYYY-MM-DD, from $min"
+            max != null -> "YYYY-MM-DD, until $max"
+            else -> "YYYY-MM-DD"
+        }
+
+        /** Whether a branched field shows, given the answers to the fields before it. */
+        private fun isFormFieldVisible(branches: List<FormBranch>, fieldId: String, answers: Map<String, Any?>): Boolean {
+            val branch = branches.firstOrNull { it.fieldId == fieldId } ?: return true
+            return answers.containsKey(branch.dependsOn) && formValuesEqual(answers[branch.dependsOn], branch.equals)
+        }
+
+        /** JSON equality between a collected answer and a branch's `equals` value. */
+        internal fun formValuesEqual(answer: Any?, expected: Any?): Boolean = when {
+            answer is Number && expected is Number -> answer.toDouble() == expected.toDouble()
+            expected == JSONObject.NULL -> answer == null
+            else -> answer == expected
+        }
+
+        private fun JSONObject.toMap(): Map<String, Any?> = keys().asSequence().associateWith { opt(it) }
 
         internal fun formatNdefPreview(candidate: String?): String? =
             candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }
