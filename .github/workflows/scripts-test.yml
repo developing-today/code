@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OU oldest normal tranche 23 guards (#10142 #10356 #10357 #10395)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_kaneo_single_manager_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_connect_transport_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_context_propagation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fork_upkeep_gap_guard.py' -v
+          python3 scripts/kaneo_single_manager_guard.py
+          python3 scripts/fleet_connect_transport_guard.py
+          python3 scripts/context_propagation_guard.py
+          python3 scripts/fork_upkeep_gap_guard.py
+          echo LANE-OU-VERIFY-PASS
       - name: lane-NV low tranche 28 guards (#8827 #8820 #8835 #8833)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_one_queue_model_guard.py' -v
