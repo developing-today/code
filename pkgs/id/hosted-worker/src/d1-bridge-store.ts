@@ -1582,7 +1582,10 @@ export class D1BridgeStore {
         arrivedAt: Number(next.arrived_at),
         arrival: Number(next.arrival),
       };
-      await this.db.batch(this.leaveWaiting(row.id));
+      // The row stays held while it is decided (#29899): the decision
+      // ignores the event's own row, and each outcome below takes it
+      // out or puts it back in the write it makes anyway, so a stored
+      // release costs no write of its own.
       // The bytes were signature-verified when they first arrived.
       const event = parseEvent(row.bytes);
       const decision = await this.decide(event);
@@ -1592,8 +1595,10 @@ export class D1BridgeStore {
           // A proof header is never dropped: it parks, so later
           // arrivals at its position still conflict with it.
           if (await this.isProofHeaderOf(row.author, row.id)) await this.rehold(row, [], true);
+          else await this.db.batch(this.leaveWaiting(row.id));
           break;
         case "fork":
+          await this.db.batch(this.leaveWaiting(row.id));
           await this.recordFork(row.author, row.seq, decision.first, decision.second);
           break;
         case "store": {
@@ -1639,6 +1644,8 @@ export class D1BridgeStore {
     parked: boolean,
   ): Promise<void> {
     await this.db.batch([
+      // Its earlier missing dependencies give way to these.
+      this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE id = ?").bind(row.id),
       this.db
         .prepare(
           "INSERT OR REPLACE INTO bridge_waiting (id, author, seq, bytes, arrived_at, arrival, parked) VALUES (?, ?, ?, ?, ?, ?, ?)",
