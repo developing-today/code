@@ -1179,6 +1179,8 @@ export default {
           headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
         }
         if (url.pathname === "/try/store/auth") {
+          const site = request.headers.get("sec-fetch-site");
+          if (site) headers.set("sec-fetch-site", site);
           if (/^Dalvik[/]/.test(request.headers.get("user-agent") || "")) headers.set("user-agent", "Dalvik/legacy");
           const client =
             Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");

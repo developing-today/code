@@ -548,3 +548,88 @@ test("oracle: community/shell.mjs handles sync states safely via textContent and
   assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays/123"), true);
   assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays-evil/"), false);
 });
+
+test("oracle: POST /try/store/auth forwards sec-fetch-site verbatim (never fabricated) through public.ts to real identity.mjs link-approve-same-machine gate", async (t) => {
+  const { outputFiles } = await build({
+    entryPoints: ["src/public.ts"],
+    format: "esm",
+    bundle: true,
+    write: false,
+    external: ["cloudflare:*", "node:*"],
+  });
+  const spyWrapper = `
+import worker, { PublicLaunchpad as RealStore } from "./public.mjs";
+export class PublicLaunchpad extends RealStore {
+  async fetch(request) {
+    const hasSite = request.headers.has("sec-fetch-site");
+    const site = request.headers.get("sec-fetch-site");
+    const res = await super.fetch(request);
+    const out = new Headers(res.headers);
+    out.set("x-test-saw-sec-fetch-site", hasSite ? site : "<absent>");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+  }
+}
+export default worker;
+`;
+  const options = {
+    cf: {},
+    workers: [
+      {
+        name: "launchpad-auth-sec-fetch-site-test",
+        modules: [
+          { type: "ESModule", path: "spy.mjs", contents: spyWrapper },
+          { type: "ESModule", path: "public.mjs", contents: outputFiles[0].text },
+        ],
+        compatibilityDate: "2026-10-01",
+        compatibilityFlags: ["nodejs_compat"],
+        durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
+        serviceBindings: {
+          STARTER: () => new Response("not found", { status: 404 }),
+        },
+        d1Databases: { GRAPH: "graph-auth-test" },
+        r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
+      },
+    ],
+  };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+
+  const send = async (secFetchSite) => {
+    const body = JSON.stringify({ op: "link-approve-same-machine", confirm: false });
+    const headers = {
+      origin,
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+    };
+    if (secFetchSite !== null) headers["sec-fetch-site"] = secFetchSite;
+    const res = await mf.dispatchFetch(origin + "/try/store/auth", {
+      method: "POST",
+      headers,
+      body,
+    });
+    return {
+      status: res.status,
+      saw: res.headers.get("x-test-saw-sec-fetch-site"),
+      json: await res.json(),
+    };
+  };
+
+  // same-origin is forwarded verbatim and passes identity.mjs sec-fetch-site gate (hits confirm check -> 400).
+  const sameOrigin = await send("same-origin");
+  assert.equal(sameOrigin.saw, "same-origin");
+  assert.equal(sameOrigin.status, 400);
+  assert.equal(sameOrigin.json.error, "Explicit confirmation is required.");
+
+  // cross-site is forwarded verbatim (never rewritten to same-origin) and rejected 403 by identity.mjs.
+  const crossSite = await send("cross-site");
+  assert.equal(crossSite.saw, "cross-site");
+  assert.equal(crossSite.status, 403);
+  assert.equal(crossSite.json.error, "Same-origin approval required.");
+
+  // Missing sec-fetch-site is omitted (never fabricated) and rejected 403 by identity.mjs.
+  const absent = await send(null);
+  assert.equal(absent.saw, "<absent>");
+  assert.equal(absent.status, 403);
+  assert.equal(absent.json.error, "Same-origin approval required.");
+});
+
