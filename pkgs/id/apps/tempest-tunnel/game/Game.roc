@@ -67,8 +67,14 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
+## The campaign is five webs; winning offers a continue into endless
+## webs (shapes keep cycling, spawn tables keep growing), bounded only
+## by this sanity cap for snapshot validation.
 max_waves : U64
 max_waves = 5
+
+max_endless_web : U64
+max_endless_web = 999
 
 max_depth : U64
 max_depth = 8
@@ -305,7 +311,7 @@ step_bolts = |m| {
         if b.depth == 0 { acc }
         else { List.append(acc, { ..b, depth: b.depth - 1 }) }
     )
-    resolved = List.fold(moved, { kept_bolts: [], enemies: m.enemies, spikes: m.spikes, score: m.score, kills: m.kills, next_eid: m.next_eid }, |acc, b| {
+    resolved = List.fold(moved, { kept_bolts: [], enemies: m.enemies, spikes: m.spikes, score: m.score, kills: m.kills, next_eid: m.next_eid, notice: m.notice }, |acc, b| {
         # First check collision against enemies in the same lane within 1 depth step
         found = List.fold(acc.enemies, { hit: Bool.False, hit_e: { id: 0, kind: 0, lane: 0, depth: 0, dir: 1 }, rest: [] }, |st, e|
             if !st.hit and e.lane == b.lane and (e.depth == b.depth or e.depth == b.depth + 1) {
@@ -323,6 +329,7 @@ step_bolts = |m| {
                 score: acc.score + enemy_points(found.hit_e.kind),
                 kills: acc.kills + 1,
                 next_eid: split.next_eid,
+                notice: "${if found.hit_e.kind == 1 { "Tanker" } else if found.hit_e.kind == 2 { "Spiker" } else { "Flipper" }} down! +${enemy_points(found.hit_e.kind).to_str()}${if List.is_empty(split.enemies) { "" } else { " It split in two!" }}",
             }
         } else {
             # Also trim spikes if bolt hits tip
@@ -345,6 +352,7 @@ step_bolts = |m| {
         score: resolved.score,
         kills: resolved.kills,
         next_eid: resolved.next_eid,
+        notice: resolved.notice,
     }
 }
 
@@ -465,11 +473,41 @@ step_rim_collisions = |m| {
     }
 }
 
+## Deal the next web (campaign or endless), recharging the zapper.
+warp_to : Model, U64, U64 -> Model
+warp_to = |m, next_web, bonus| {
+    next_shape = shape_for_web(next_web)
+    sp = spawn_initial_wave(next_web, m.difficulty, m.next_eid, m.rng)
+    # Every fifth web cleared banks an extra life (max nine): the
+    # milestone a quarter player chases.
+    bonus_life = if next_web % 5 == 1 and next_web > 1 and m.lives < 9 { 1 } else { 0 }
+    {
+        ..m,
+        web: next_web,
+        lane: 0,
+        lives: m.lives + bonus_life,
+        zapper: 1,
+        invuln: 2,
+        score: m.score + bonus,
+        rng: sp.seed,
+        enemies: sp.enemies,
+        next_eid: sp.next_eid,
+        remaining: sp.remaining,
+        spawn_cd: if next_web > max_waves { 1 } else { 2 },
+        bolts: [],
+        ebolts: [],
+        spikes: List.repeat(0, lanes_for_shape(next_shape)),
+        phase: "in_progress",
+        milestone: Bool.True,
+        notice: "Warped to Web ${next_web.to_str()} (${shape_name(next_shape)})! +${bonus.to_str()} bonus, zapper recharged.${if bonus_life == 1 { " Extra life!" } else { "" }}",
+    }
+}
+
 check_wave_clear : Model -> Model
 check_wave_clear = |m|
     if m.phase != "in_progress" or !List.is_empty(m.enemies) or m.remaining > 0 {
         m
-    } else if m.web >= max_waves {
+    } else if m.web == max_waves {
         bonus : U64
         bonus = 1000
         {
@@ -477,32 +515,16 @@ check_wave_clear = |m|
             score: m.score + bonus,
             phase: "won",
             milestone: Bool.True,
-            notice: "ALL 5 WEBS CLEARED! Warp bonus +${bonus.to_str()}!",
+            notice: "ALL 5 WEBS CLEARED! Warp bonus +${bonus.to_str()}! C continues into endless webs.",
         }
     } else {
-        next_web = m.web + 1
-        next_shape = shape_for_web(next_web)
-        bonus = 250 * m.web
-        sp = spawn_initial_wave(next_web, m.difficulty, m.next_eid, m.rng)
-        {
-            ..m,
-            web: next_web,
-            lane: 0,
-            zapper: 1,
-            invuln: 2,
-            score: m.score + bonus,
-            rng: sp.seed,
-            enemies: sp.enemies,
-            next_eid: sp.next_eid,
-            remaining: sp.remaining,
-            spawn_cd: 2,
-            bolts: [],
-            ebolts: [],
-            spikes: List.repeat(0, lanes_for_shape(next_shape)),
-            milestone: Bool.True,
-            notice: "Warped to Web ${next_web.to_str()} (${shape_name(next_shape)})! +${bonus.to_str()} bonus, zapper recharged.",
-        }
+        warp_to(m, m.web + 1, 250 * m.web)
     }
+
+## Winning is not the end of the quarter: continue deals web 6 and the
+## tunnel keeps escalating from there.
+continue_run : Model -> Model
+continue_run = |m| warp_to(m, max_waves + 1, 0)
 
 max_tick : U64
 max_tick = 1000000
@@ -544,19 +566,21 @@ update = |m, _pid, raw| {
         } else {
             m
         }
+    } else if m.phase == "won" and (cmd == "c" or cmd == "continue") {
+        continue_run(m)
     } else if m.phase != "in_progress" {
         m
-    } else if cmd == "a" or cmd == "left" {
+    } else if cmd == "a" or cmd == "A" or cmd == "left" or cmd == "j" {
         shape = shape_for_web(m.web)
         nl = move_lane(m.lane, -1, shape)
         { ..m, lane: nl, notice: "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}" }
-    } else if cmd == "d" or cmd == "right" {
+    } else if cmd == "d" or cmd == "D" or cmd == "right" or cmd == "l" {
         shape = shape_for_web(m.web)
         nl = move_lane(m.lane, 1, shape)
         { ..m, lane: nl, notice: "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}" }
-    } else if cmd == "x" or cmd == "fire" {
+    } else if cmd == "x" or cmd == "X" or cmd == "f" or cmd == "fire" {
         fire_bolt(m)
-    } else if cmd == "z" or cmd == "zap" or cmd == "zapper" {
+    } else if cmd == "z" or cmd == "Z" or cmd == "zap" or cmd == "zapper" {
         trigger_zapper(m)
     } else if cmd == "tick" or cmd == "wait" or cmd == "." {
         step_tick(m)
@@ -593,14 +617,15 @@ view = |m| {
     shape = shape_for_web(m.web)
     nlanes = lanes_for_shape(shape)
     zap_s = if m.zapper > 0 { "READY" } else { "EMPTY" }
-    hdr = "TEMPEST TUNNEL  W${m.web.to_str()}/${max_waves.to_str()} (${shape_name(shape)})  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}"
+    web_label = if m.web > max_waves { "W${m.web.to_str()} ENDLESS" } else { "W${m.web.to_str()}/${max_waves.to_str()}" }
+    hdr = "TEMPEST TUNNEL  ${web_label} (${shape_name(shape)})  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}"
     lane_hdr = "   ${Str.join_with(List.map(indices(nlanes), |l| (l % 10).to_str()), " ")}"
     rows = List.map(indices(max_depth + 1), |d| {
         cells = Str.join_with(List.map(indices(nlanes), |l| cell_glyph(m, l, d)), " ")
         label = if d == max_depth { "R" } else { d.to_str() }
         "${label}: ${cells}"
     })
-    hint = "A/D lane  X fire  Z zapper  TICK/STEP N advance  V diff  RESET"
+    hint = "A/D lane  X fire  Z zapper  TICK/STEP N advance  V diff  C continue (after win)  RESET"
     Str.join_with(List.concat([hdr, lane_hdr], List.concat(rows, [m.notice, hint])), "\n")
 }
 
@@ -855,7 +880,9 @@ max_kills_up_to = |web, diff|
 
 wave_bonus_max : U64, Str -> U64
 wave_bonus_max = |web, phase| {
-    cleared_prev = List.fold(indices(web - 1), 0, |acc, idx| acc + 250 * (idx + 1))
+    # Campaign warps pay 250*web, the web-5 win pays 1000 instead of
+    # 1250, and endless warps resume at 250*web.
+    cleared_prev = List.fold(indices(web - 1), 0, |acc, idx| acc + (if idx + 1 == max_waves { 1000 } else { 250 * (idx + 1) }))
     if phase == "won" { cleared_prev + 1000 } else { cleared_prev }
 }
 
@@ -878,9 +905,9 @@ valid = |m| {
         and m.rng.current != 0
         and m.rng.draws <= max_rng_draws
         and m.tick <= max_tick
-        and m.web >= 1 and m.web <= max_waves
+        and m.web >= 1 and m.web <= max_endless_web
         and m.lane < nlanes
-        and m.lives <= lives_for_diff(m.difficulty)
+        and m.lives <= 9
         and m.zapper <= 1
         and m.invuln <= 3
         and m.remaining <= wave_spawn_count(m.web, m.difficulty)
@@ -944,8 +971,8 @@ restore = |raw| {
                         Ok([seed, diff, rng_cur, rng_draws, tick, web, lane, lives, zapper, invuln, score, kills, remaining, spawn_cd, next_eid, phase_c, ms_c]) => {
                             shape = shape_for_web(web)
                             nlanes = lanes_for_shape(shape)
-                            if diff < 1 or diff > 3 or rng_cur == 0 or web < 1 or web > max_waves
-                                or lane >= nlanes or lives > lives_for_diff(diff) or zapper > 1 or invuln > 3
+                            if diff < 1 or diff > 3 or rng_cur == 0 or web < 1 or web > max_endless_web
+                                or lane >= nlanes or lives > 9 or zapper > 1 or invuln > 3
                                 or phase_c > 2 or ms_c > 1
                             {
                                 init(0)
@@ -1216,4 +1243,25 @@ expect {
     and at_rng_cap.rng.draws == max_rng_draws
     and after_rng.rng.draws <= max_rng_draws
     and restore(snapshot(after_rng)) == after_rng
+}
+
+# 25: Endless continue — win, continue to web 6, clear it into web 7;
+# snapshot/restore round-trips the endless state, aliases work, and a
+# bolt kill reports itself in the notice.
+expect {
+    won = check_wave_clear({ ..init(7), web: 5, enemies: [], remaining: 0 })
+    cont = update(won, 1, "c")
+    cleared = check_wave_clear({ ..cont, enemies: [], remaining: 0 })
+    won.phase == "won"
+    and cont.phase == "in_progress" and cont.web == 6 and cont.zapper == 1
+    and List.len(cont.enemies) == 3 and cont.remaining == wave_spawn_count(6, 2) - 3
+    and cleared.web == 7 and cleared.phase == "in_progress" and cleared.score == cont.score + 1500
+    and restore(snapshot(cont)) == cont
+    and Str.contains(view(cont), "W6 ENDLESS")
+    and update(init(7), 1, "A").lane == 11 and List.len(update(init(7), 1, "f").bolts) == 1
+}
+expect {
+    f = { id: 1, kind: 0, lane: 3, depth: 7, dir: 1 }
+    m1 = step_tick(update({ ..init(1), lane: 3, enemies: [f], remaining: 1 }, 1, "x"))
+    Str.contains(m1.notice, "Flipper down! +100")
 }

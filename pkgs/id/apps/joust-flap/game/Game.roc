@@ -21,7 +21,9 @@ import kit.Tape
 # unseated enemy leaves an egg that falls, lands and hatches into a new rider
 # after 40 beats unless the player touches it first. From wave 2, the lava
 # troll reaches up for 10 beats in every 60 and grabs a player who flies low
-# over the lava. Clear three waves to win; three lives.
+# over the lava. Clear three waves to win; three lives. Winning offers a
+# continue into endless waves: eggs hatch faster, the troll reaches longer,
+# and every second endless wave pays an extra life (max five).
 #
 # Enemy flaps and turns, and the way a hatched rider faces, come from one
 # xorshift stream seeded by the run, so a seed and the keys pressed replay
@@ -72,6 +74,13 @@ seed_count = 90
 
 hatch_beats : U64
 hatch_beats = 40
+
+## Eggs hatch sooner the deeper the endless run goes (floor 16 beats).
+hatch_for_wave : U64 -> U64
+hatch_for_wave = |wave|
+    if wave <= last_wave { hatch_beats }
+    else if hatch_beats > 8 * (wave - last_wave) + 16 { hatch_beats - 8 * (wave - last_wave) }
+    else { 16 }
 
 guard_beats : U64
 guard_beats = 8
@@ -156,7 +165,10 @@ near = |a, b| {
 }
 
 troll_up : U64, U64 -> Bool
-troll_up = |wave, beat| wave >= 2 and beat % 60 >= 50
+troll_up = |wave, beat| {
+    reach = if wave >= 6 { 40 } else if wave >= 4 { 45 } else { 50 }
+    wave >= 2 and beat % 60 >= reach
+}
 
 ## ---- play ----------------------------------------------------------------------
 
@@ -219,7 +231,7 @@ joust = |m| {
         if acc.dead != "" or !near(acc.p, e) {
             { ..acc, riders: List.append(acc.riders, e) }
         } else if acc.p.y + 2 <= e.y {
-            { ..acc, laid: List.append(acc.laid, { body: { ..e, vx: 0, vy: 0 }, t: hatch_beats }), score: acc.score + 500, event: "Rider unseated!" }
+            { ..acc, laid: List.append(acc.laid, { body: { ..e, vx: 0, vy: 0 }, t: hatch_for_wave(m.wave) }), score: acc.score + 500, event: "Rider unseated!" }
         } else if e.y + 2 <= acc.p.y {
             { ..acc, riders: List.append(acc.riders, e), dead: "A rider unseated you." }
         } else {
@@ -260,11 +272,19 @@ tick = |m| {
     if met.dead != "" {
         die(after, met.dead)
     } else if List.len(after.enemies) == 0 and List.len(after.eggs) == 0 {
-        if after.wave >= last_wave {
+        if after.wave == last_wave {
             { ..after, score: after.score + 1000, phase: "won", event: "All three waves cleared!" }
         } else {
             wave = after.wave + 1
-            { ..after, wave, score: after.score + 1000, enemies: spawn(wave), event: "Wave ${wave.to_str()}!" }
+            bonus_life = if wave > last_wave and wave % 2 == 0 and after.lives < 5 { 1 } else { 0 }
+            {
+                ..after,
+                wave,
+                lives: after.lives + bonus_life,
+                score: after.score + 1000,
+                enemies: spawn(wave),
+                event: if bonus_life == 1 { "Wave ${wave.to_str()}! Extra life!" } else { "Wave ${wave.to_str()}!" },
+            }
         }
     } else {
         after
@@ -281,14 +301,39 @@ steer = |m, dv, key| {
     capped({ ..m, p: { ..m.p, vx }, path: "${m.path}${key}" })
 }
 
+## Winning is not the end of the quarter: continue banks an extra life
+## (max five) and deals wave 4, and endless waves keep escalating.
+continue_run : Model -> Model
+continue_run = |m| capped({
+    ..m,
+    wave: last_wave + 1,
+    lives: if m.lives < 5 { m.lives + 1 } else { m.lives },
+    p: home,
+    flap: Bool.False,
+    guard: guard_beats,
+    enemies: spawn(last_wave + 1),
+    eggs: [],
+    phase: "in_progress",
+    path: "${m.path}c",
+    event: "Endless wave ${(last_wave + 1).to_str()}! Extra life banked.",
+})
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if m.phase == "won" and (key == "c" or key == "continue") { continue_run(m) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "a" { steer(m, -1, "a") }
-    else if key == "d" { steer(m, 1, "d") }
-    else if key == "f" { capped({ ..m, flap: Bool.True, path: "${m.path}f" }) }
+    else if key == "a" or key == "A" or key == "left" { steer(m, -1, "a") }
+    else if key == "d" or key == "D" or key == "right" { steer(m, 1, "d") }
+    else if key == "f" or key == "F" or key == "w" or key == "W" or key == " " or key == "up" {
+        capped({ ..m, flap: Bool.True, path: "${m.path}f" })
+    }
+    else if key == "s" or key == "S" or key == "down" {
+        # Brake: kill sideways drift and dive, so stopping is one key,
+        # not an exact count of opposite taps.
+        capped({ ..m, p: { ..m.p, vx: 0, vy: high(m.p.vy, 2) }, flap: Bool.False, path: "${m.path}s" })
+    }
     else { m }
 
 wants : Model -> Str
@@ -327,18 +372,19 @@ board_rows = |m| List.map(RocList.indices(rows), |r| Str.join_with(List.map(RocL
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "All three waves cleared! Reset to play again." }
+    if m.phase == "won" { "All three waves cleared! C continues into endless waves, reset to play again." }
     else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "${m.event} No lives left. Reset to retry." }
     else if m.path == "" { "F flaps, A and D steer. Hit riders from above, then grab their eggs." }
     else if m.event != "" { m.event }
-    else { "Wave ${m.wave.to_str()}: unseat every rider and collect the eggs." }
+    else { if m.wave > last_wave { "Endless wave ${m.wave.to_str()}: eggs hatch in ${hatch_for_wave(m.wave).to_str()} beats. How deep can you go?" } else { "Wave ${m.wave.to_str()}: unseat every rider and collect the eggs." } }
 
 view : Model -> Str
 view = |m| {
-    head = "JOUST FLAP  Wave ${m.wave.to_str()} of ${last_wave.to_str()}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}"
+    wave_label = if m.wave > last_wave { "Wave ${m.wave.to_str()} (endless)" } else { "Wave ${m.wave.to_str()} of ${last_wave.to_str()}" }
+    head = "JOUST FLAP  ${wave_label}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}"
     status = "Riders ${List.len(m.enemies).to_str()}  Eggs ${List.len(m.eggs).to_str()}  Beat ${m.tick.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}\nA left  D right  F flap"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}\nA left  D right  F/W/space flap  S brake+dive"
 }
 
 layout : Model, U64, U64 -> Str
@@ -388,7 +434,7 @@ dots = |n| Str.join_with(List.repeat(".", n), "")
 expect {
     out = play(init(2), route_two)
     out.phase == "won" and out.wave == 3 and out.lives == 2 and out.score == 9750 and out.tick == 280
-    and restore(snapshot(out)) == out and Str.contains(view(out), "All three waves cleared! Reset to play again.")
+    and restore(snapshot(out)) == out and Str.contains(view(out), "C continues into endless waves")
 }
 expect board_rows(init(0)) == [
     "                        ", "                        ", "                        ", "  E                   E ",
@@ -472,3 +518,26 @@ expect restore("${snapshot(play(init(0), "f."))}q") == init(0)
 expect restore("JF1") == init(0) and restore("JF100f.") == init(0) and restore("bad") == init(0) and restore("JF199") == init(89)
 expect Str.contains(records(play(init(2), route_two)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "f")), "time.tick:150") and !Str.contains(wants(init(0)), "time.tick")
+
+# Controls: aliases flap/steer, S brakes to a stop and dives in one key.
+expect update(init(0), 1, "W").flap and update(init(0), 1, " ").flap and update(init(0), 1, "A").p.vx == -1
+expect {
+    braked = play(init(0), "ddds")
+    braked.p.vx == 0 and braked.p.vy == 2 and braked.path == "ddds"
+    and restore(snapshot(braked)) == braked
+}
+
+# Endless: winning offers a continue; wave 4 deals four fast riders and
+# banks a life, clearing it deals wave 5 instead of ending, and the
+# whole run still replays from its snapshot tape.
+expect {
+    out = play(init(2), route_two)
+    cont = update(out, 1, "c")
+    cleared = tick({ ..cont, enemies: [], eggs: [] })
+    cont.phase == "in_progress" and cont.wave == 4 and cont.lives == 3
+    and List.len(cont.enemies) == 4 and List.all(cont.enemies, |e| I64.abs(e.vx) == 2)
+    and cleared.wave == 5 and cleared.phase == "in_progress" and cleared.score == cont.score + 1000
+    and restore(snapshot(cont)) == cont
+    and hatch_for_wave(3) == 40 and hatch_for_wave(4) == 32 and hatch_for_wave(9) == 16
+    and troll_up(4, 45) and !troll_up(3, 45) and troll_up(6, 40)
+}
