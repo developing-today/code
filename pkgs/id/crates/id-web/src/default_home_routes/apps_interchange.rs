@@ -762,7 +762,9 @@ mod tests {
         });
         let input = serde_json::to_vec(&fixture).expect("encode independent fixture");
         let state = InterchangeState::from_persisted_bytes(&input).expect("open checkpoint");
-        let first = state.snapshot_json_bytes().expect("snapshot reopened state");
+        let first = state
+            .snapshot_json_bytes()
+            .expect("snapshot reopened state");
         let reopened = InterchangeState::from_persisted_bytes(&first).expect("reopen snapshot");
         let second = reopened.snapshot_json_bytes().expect("snapshot again");
 
