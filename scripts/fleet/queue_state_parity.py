@@ -514,6 +514,27 @@ def compare_worker_identity(
     }
 
 
+def compare_event_identity(
+    d1_event_ids: list[int], turso_event_ids: list[int]
+) -> dict[str, object]:
+    """Compare event primary keys; the oracle is exact integer-key membership."""
+    if any(type(value) is not int for value in (*d1_event_ids, *turso_event_ids)):
+        raise ParityError("event ID query returned a non-integer primary key")
+    d1, turso = set(d1_event_ids), set(turso_event_ids)
+    if len(d1) != len(d1_event_ids) or len(turso) != len(turso_event_ids):
+        raise ParityError("event ID query returned a duplicate primary key")
+    return {
+        "table": "events",
+        "key": "id",
+        "d1_rows": len(d1),
+        "turso_rows": len(turso),
+        "shared_keys": len(d1 & turso),
+        "d1_only_keys": len(d1 - turso),
+        "turso_only_keys": len(turso - d1),
+        "values_compared": False,
+    }
+
+
 def _worker_ids_from_d1(rows: list[dict[str, object]]) -> list[str]:
     worker_ids = [row.get("worker_id") for row in rows]
     if any(not isinstance(value, str) or not value for value in worker_ids):
@@ -782,13 +803,25 @@ def build_report(
         )
     else:
         worker_identity = None
+    if "events" in d1_names and "events" in turso_names:
+        d1_event_ids = _fetch_all_keys(
+            "events", "id", lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post))
+        )
+        turso_event_ids = _fetch_all_keys(
+            "events",
+            "id",
+            lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
+        )
+        event_identity = compare_event_identity(d1_event_ids, turso_event_ids)
+    else:
+        event_identity = None
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": D1_DATABASE_ID,
         "turso_database": TURSO_DATABASE,
-        "interpretation": "Counts plus task, lease, lane and worker key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
+        "interpretation": "Counts plus task, lease, lane, worker and event key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
         "d1_tables": len(d1_names),
         "turso_tables": len(turso_names),
         "count_query_chunk": COUNT_QUERY_CHUNK,
@@ -799,6 +832,7 @@ def build_report(
         "lease_identity": lease_identity,
         "lane_identity": lane_identity,
         "worker_identity": worker_identity,
+        "event_identity": event_identity,
         "summary": summary,
     }
 

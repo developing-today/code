@@ -317,6 +317,48 @@ class CompareWorkerIdentityTests(unittest.TestCase):
             parity._worker_ids_from_turso([[None]])
 
 
+class CompareEventIdentityTests(unittest.TestCase):
+    def test_event_key_delta_is_exact_set_membership(self):
+        result = parity.compare_event_identity([10, 20, 30], [20, 30, 40])
+        self.assertEqual(
+            result,
+            {
+                "table": "events",
+                "key": "id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_event_count_delta_equals_one_sided_key_delta_for_all_small_sets(self):
+        from itertools import combinations
+
+        keys = (1, 2, 3)
+        subsets = [
+            list(combo)
+            for size in range(len(keys) + 1)
+            for combo in combinations(keys, size)
+        ]
+        for d1_ids in subsets:
+            for turso_ids in subsets:
+                with self.subTest(d1=d1_ids, turso=turso_ids):
+                    result = parity.compare_event_identity(d1_ids, turso_ids)
+                    self.assertEqual(
+                        result["d1_rows"] - result["turso_rows"],
+                        result["d1_only_keys"] - result["turso_only_keys"],
+                    )
+
+    def test_duplicate_or_invalid_event_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_event_identity([1, 1], [1])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_event_identity([1, "2"], [1])
+
+
 class CompareLaneIdentityTests(unittest.TestCase):
     def test_exact_lane_key_membership_accounts_for_row_counts(self):
         actual = parity.compare_lane_identity(["a", "b", "c"], ["b", "c", "d"])
@@ -419,20 +461,30 @@ class MainTests(unittest.TestCase):
             parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
             parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
         }
-        tables = ["lanes", "leases", "repo_task_lane_ledger", "tasks", "workers"]
+        tables = [
+            "events",
+            "lanes",
+            "leases",
+            "repo_task_lane_ledger",
+            "tasks",
+            "workers",
+        ]
         lane_ids = {"d1": ["lane-a", "lane-b"], "turso": ["lane-b"]}
         worker_ids = {"d1": ["worker-a", "worker-b"], "turso": ["worker-b", "worker-c"]}
         d1_keys = {
+            "events": [100, 101, 102],
             "leases": [4, 6],
             "repo_task_lane_ledger": [1, 2, 4, 6],
             "tasks": [1, 2, 4, 6],
         }
         turso_keys = {
+            "events": [101, 102, 103],
             "leases": [3, 5, 6],
             "repo_task_lane_ledger": [1, 2, 3],
             "tasks": [1, 2, 3],
         }
         counts = {
+            "events": 3,
             "lanes": 2,
             "leases": 2,
             "repo_task_lane_ledger": 4,
@@ -562,6 +614,19 @@ class MainTests(unittest.TestCase):
                 "d1_rows": 2,
                 "turso_rows": 2,
                 "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["event_identity"],
+            {
+                "table": "events",
+                "key": "id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
                 "d1_only_keys": 1,
                 "turso_only_keys": 1,
                 "values_compared": False,
@@ -713,6 +778,28 @@ class MainTests(unittest.TestCase):
                         }
                     ]
                 }
+            if 'SELECT "id" AS key FROM "events"' in sql:
+                event_ids = [10, 11] if url == parity.D1_QUERY_URL else [11, 12]
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"key": key} for key in event_ids]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [{"type": "integer", "value": str(key)}]
+                                        for key in event_ids
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
             if url == parity.D1_QUERY_URL:
                 return {
                     "success": True,
@@ -776,6 +863,19 @@ class MainTests(unittest.TestCase):
         )
         self.assertEqual(report["d1_only_nonterminal_task_buckets"], [])
         self.assertEqual(
+            report["event_identity"],
+            {
+                "table": "events",
+                "key": "id",
+                "d1_rows": 2,
+                "turso_rows": 2,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
             [
                 call[2]["sql"]
                 for call in calls
@@ -787,7 +887,7 @@ class MainTests(unittest.TestCase):
             ],
         )
         self.assertTrue(all(c[1] in secrets.values() for c in calls))
-        self.assertEqual(len(calls), 9)
+        self.assertEqual(len(calls), 11)
 
 
 class ClassificationReceiptTests(unittest.TestCase):
