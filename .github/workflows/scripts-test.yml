@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OT priority/high tranche 30 guards (#27581 #26532 #25201 #24498)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_boot_timer_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_broker_edge_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pathbuf_join_containment_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_container_image_release_binding_guard.py' -v
+          python3 scripts/boot_timer_restore_guard.py
+          python3 scripts/queue_broker_edge_recovery_guard.py
+          python3 scripts/pathbuf_join_containment_guard.py
+          python3 scripts/container_image_release_binding_guard.py
+          echo LANE-OT-VERIFY-PASS
       - name: lane-OL Astra tranche 19 guards (#26108 #26105 #26112 #26243)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_roc_module_digest_pin_guard.py' -v
