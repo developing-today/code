@@ -69,6 +69,17 @@ pub struct WorldMemoryBudgetRefusal {
     pub requested_bytes: u64,
 }
 
+impl WorldMemoryBudgetRefusal {
+    /// How many logical bytes the refused charge would have exceeded the
+    /// budget by (saturating on `u64` overflow).
+    #[must_use]
+    pub const fn deficit_bytes(&self) -> u64 {
+        self.charged_bytes
+            .saturating_add(self.requested_bytes)
+            .saturating_sub(self.limit_bytes)
+    }
+}
+
 impl std::fmt::Display for WorldMemoryBudgetRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -142,6 +153,43 @@ impl WorldMemoryBudget {
         self.refusal_count
     }
 
+    /// Logical bytes remaining before the budget limit is reached.
+    ///
+    /// Saturates at zero if the limit was lowered below the current charge.
+    #[must_use]
+    pub const fn remaining_bytes(&self) -> u64 {
+        self.limit_bytes.saturating_sub(self.charged_bytes)
+    }
+
+    /// Whether the current charge has reached or exceeded the effective limit.
+    #[must_use]
+    pub const fn is_at_limit(&self) -> bool {
+        self.charged_bytes >= self.limit_bytes
+    }
+
+    /// Whether this ledger has refused at least one charge.
+    #[must_use]
+    pub const fn has_refusals(&self) -> bool {
+        self.refusal_count > 0
+    }
+
+    /// Current utilization in basis points (`0..=10_000`), computed without
+    /// `u64` overflow.
+    ///
+    /// Returns `0` when both `charged_bytes` and `limit_bytes` are zero, and
+    /// caps at `10_000` (100.00%) when `charged_bytes >= limit_bytes`.
+    #[must_use]
+    pub fn utilization_bps(&self) -> u16 {
+        ratio_bps(self.charged_bytes, self.limit_bytes)
+    }
+
+    /// Peak utilization in basis points (`0..=10_000`) relative to the
+    /// current effective limit, computed without `u64` overflow.
+    #[must_use]
+    pub fn high_water_bps(&self) -> u16 {
+        ratio_bps(self.high_water_bytes, self.limit_bytes)
+    }
+
     /// Charge `bytes` against the budget, or refuse the whole charge.
     ///
     /// # Errors
@@ -172,6 +220,14 @@ impl WorldMemoryBudget {
     pub const fn release(&mut self, bytes: u64) {
         self.charged_bytes = self.charged_bytes.saturating_sub(bytes);
     }
+}
+
+fn ratio_bps(numerator: u64, denominator: u64) -> u16 {
+    if denominator == 0 {
+        return if numerator == 0 { 0 } else { 10_000 };
+    }
+    let scaled = (u128::from(numerator) * 10_000) / u128::from(denominator);
+    u16::try_from(scaled.min(10_000)).unwrap_or(10_000)
 }
 
 impl Default for WorldMemoryBudget {
@@ -823,5 +879,45 @@ mod tests {
             .resolve(RuntimeLimits::default())
             .is_err()
         );
+    }
+
+    #[test]
+    fn memory_budget_observability_and_refusal_formatting() {
+        let mut budget = WorldMemoryBudget::new(1_000);
+        assert_eq!(budget.remaining_bytes(), 1_000);
+        assert!(!budget.is_at_limit());
+        assert!(!budget.has_refusals());
+        assert_eq!(budget.utilization_bps(), 0);
+        assert_eq!(budget.high_water_bps(), 0);
+
+        budget.try_charge(750).unwrap();
+        assert_eq!(budget.remaining_bytes(), 250);
+        assert!(!budget.is_at_limit());
+        assert_eq!(budget.utilization_bps(), 7_500);
+        assert_eq!(budget.high_water_bps(), 7_500);
+
+        let err = budget.try_charge(400).unwrap_err();
+        assert_eq!(err.deficit_bytes(), 150);
+        assert_eq!(
+            err.to_string(),
+            "world is at its memory budget: 750 charged + 400 requested exceeds the 1000-byte logical budget"
+        );
+        assert!(budget.has_refusals());
+        assert_eq!(budget.refusal_count(), 1);
+
+        budget.release(500);
+        assert_eq!(budget.utilization_bps(), 2_500);
+        assert_eq!(budget.high_water_bps(), 7_500);
+
+        // Lowering limit below current charge saturates remaining at 0 and caps bps at 10_000.
+        budget.set_limit_bytes(100);
+        assert_eq!(budget.remaining_bytes(), 0);
+        assert!(budget.is_at_limit());
+        assert_eq!(budget.utilization_bps(), 10_000);
+
+        // Zero-limit ledger stays well-defined.
+        let empty_zero = WorldMemoryBudget::new(0);
+        assert_eq!(empty_zero.utilization_bps(), 0);
+        assert!(empty_zero.is_at_limit());
     }
 }

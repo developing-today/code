@@ -554,7 +554,7 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
@@ -653,7 +653,7 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
@@ -765,5 +765,21 @@ mod wire_diagnostic_tests {
             map_verify_error(EnvelopeError::BadSignature, "synthetic-reader"),
             AdmissionRejection::BadSignature,
         );
+    }
+
+    #[test]
+    fn test_payload_and_digest_errors_classify_as_payload() {
+        let len_err = EnvelopeError::PayloadLength {
+            declared: 10,
+            actual: 9,
+        };
+        let mapped_len = map_verify_error(len_err.clone(), "carrier-peer");
+        assert_eq!(mapped_len, AdmissionRejection::Payload(len_err));
+        assert_eq!(mapped_len.class(), "payload");
+
+        let digest_err = EnvelopeError::Id(IdShapeError::DigestMismatch);
+        let mapped_digest = map_verify_error(digest_err.clone(), "carrier-peer");
+        assert_eq!(mapped_digest, AdmissionRejection::Payload(digest_err));
+        assert_eq!(mapped_digest.class(), "payload");
     }
 }

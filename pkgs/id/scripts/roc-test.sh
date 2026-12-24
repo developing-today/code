@@ -123,6 +123,9 @@ python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
 python3 scripts/test_roc_changed_scope.py
 python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== App packaging parity: declared platforms match entry points (#23089) ==="
+python3 scripts/test_roc_app_packaging_parity.py
+python3 scripts/roc_app_packaging_parity.py
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="

@@ -17,6 +17,8 @@ The Actions job deliberately produces an unsigned input. One Fleet host with the
 
 The timer checks every five minutes. Check `journalctl --user -u id-launchpad-release.service` for publication errors. A sleeping signer catches up once awake. To retry immediately, run `systemctl --user start id-launchpad-release.service`. After the 14-day artifact retention window, run **id-explorer deploy** on main again. To pause publication, stop `id-launchpad-release.timer` and wait for any active signing operation to finish.
 
+The repo-shipped user units ([`id-launchpad-release.timer`](id-launchpad-release.timer) and [`id-launchpad-release.service`](id-launchpad-release.service)) are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) (Surface 2b): `OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `Type=oneshot`, `After=network-online.target`, `UMask=0077`, and `TimeoutStartSec=900`.
+
 If an APK has already shipped, fix forward with a higher code and version. Android will reject a different application ID or certificate and the launcher rejects a downgrade.
 
 ## Retrying Android after web publication

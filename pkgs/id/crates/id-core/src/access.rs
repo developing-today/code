@@ -94,6 +94,13 @@ impl AccessPolicy {
         }
     }
 
+    /// Revoke a previously allowed writer at runtime.
+    ///
+    /// Returns `true` if `id` was present in the explicit allowlist and removed.
+    pub fn revoke(&self, id: &EndpointId) -> bool {
+        self.inner.writers.write().is_ok_and(|mut w| w.remove(id))
+    }
+
     /// Snapshot of explicitly allowed writers (sorted for stable output).
     pub fn writers(&self) -> Vec<EndpointId> {
         let mut v: Vec<EndpointId> = self
@@ -108,12 +115,18 @@ impl AccessPolicy {
 }
 
 /// Parse a node-ID list: one ID per line, `#` comments and blank lines ignored.
+///
+/// Strips a leading UTF-8 BOM (`\u{FEFF}`) if present and deduplicates repeated
+/// node IDs while preserving first-seen order.
 pub fn parse_allowed_nodes(text: &str) -> Vec<EndpointId> {
-    text.lines()
+    let mut seen = HashSet::new();
+    text.strip_prefix('\u{FEFF}')
+        .unwrap_or(text)
+        .lines()
         .map(|l| l.split('#').next().unwrap_or("").trim())
         .filter(|l| !l.is_empty())
         .filter_map(|l| match l.parse::<EndpointId>() {
-            Ok(id) => Some(id),
+            Ok(id) => seen.insert(id).then_some(id),
             Err(e) => {
                 warn!("ignoring invalid node id {l:?} in allow list: {e}");
                 None
@@ -405,5 +418,25 @@ mod tests {
             lines.iter().any(|l| l.contains(ALLOWED_NODES_FILE)),
             "unreadable file must be named in a diagnostic: {lines:?}"
         );
+    }
+
+    #[test]
+    fn revoke_removes_writer_across_all_clones() {
+        let p = AccessPolicy::restricted([id(1), id(2)]);
+        let q = p.clone();
+        assert!(q.can_write(&id(1)));
+        assert!(p.revoke(&id(1)));
+        assert!(!q.can_write(&id(1)));
+        assert!(q.can_write(&id(2)));
+        assert!(!p.revoke(&id(1)));
+        assert!(!p.revoke(&id(9)));
+    }
+
+    #[test]
+    fn parse_allowed_nodes_strips_utf8_bom_and_deduplicates() {
+        let a = id(4);
+        let b = id(5);
+        let text = format!("\u{FEFF}{a}\n{b}\n{a}\n");
+        assert_eq!(parse_allowed_nodes(&text), vec![a, b]);
     }
 }

@@ -27,9 +27,9 @@ Late 2026 brought major ergonomic and performance leaps to both leading multi-la
 
 - **Source-Only Metadata (`uniffi_parse_rs`, `#2841`)**: Run `uniffi-bindgen [options] src:<rust-crate-name>` to extract proc-macro metadata directly from Rust source without building a `.so`/`.dylib` first — dramatically speeding up Android/iOS CI and Nix codegen pipelines. Also supports building `uniffi-bindgen` without `cargo-metadata` (`#2746`).
 - **Kotlin Performance Leap (`#2911`, `#3011`, `#2878`)**:
-  - *Experimental JNI Backend (`uniffi-bindgen-kotlin-jni`)*: Replaces JNA marshaling with direct JNI calls; Mozilla reports large benchmark improvements and expects better stability than JNA once matured.
-  - *JNA Allocation Removal (`#3011`)*: Existing JNA bindings now pass call status via a pointer into a reusable per-thread buffer instead of allocating a JNA `Structure` on every FFI call (allocating only on error).
-  - *Direct `ByteBuffer` (`#2878`)*: `[ByRef]` UDL bytes now map to `&[u8]` in Rust (previously `&Vec<u8>`) and require direct `java.nio.ByteBuffer` in Kotlin.
+  - _Experimental JNI Backend (`uniffi-bindgen-kotlin-jni`)_: Replaces JNA marshaling with direct JNI calls; Mozilla reports large benchmark improvements and expects better stability than JNA once matured.
+  - _JNA Allocation Removal (`#3011`)_: Existing JNA bindings now pass call status via a pointer into a reusable per-thread buffer instead of allocating a JNA `Structure` on every FFI call (allocating only on error).
+  - _Direct `ByteBuffer` (`#2878`)_: `[ByRef]` UDL bytes now map to `&[u8]` in Rust (previously `&Vec<u8>`) and require direct `java.nio.ByteBuffer` in Kotlin.
 - **Expressiveness & Breaking Changes**: Added **remote trait interfaces** (`#[uniffi::export(remote)]`), methods on records/enums (`#2706`, `#2724`, `#2739`), TOML-driven interface renaming (`#2715`), and programmatic `uniffi::generate`. Breaking: `--lib-file` removed, `--config` now requires a global config file (`#2866`), and Kotlin/Python now error on async primary constructors unless excluded in `uniffi.toml`.
 
 ### Diplomat `0.17.0` Architecture (Verified)
@@ -39,17 +39,17 @@ Late 2026 brought major ergonomic and performance leaps to both leading multi-la
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | UniFFI `0.32.x` | Diplomat `0.17.0` |
-| --- | --- | --- |
-| **Wire / Marshaling Model** | `RustBuffer` serialization + object handles (plus new JNI / direct `ByteBuffer`) | Direct flat C-ABI structs & opaque pointers with borrowed lifetimes |
-| **Target Languages** | Kotlin (JNA + exp JNI), Swift, Python, Ruby (+ `oxikt` KMP) | C, C++, JS/TS (Wasm), Dart, .NET (C#), Kotlin (JNA), Python (`nanobind`) |
-| **Async & Traits** | Native async/Future & callback/remote traits | Sync-first (no native async Future bridge) |
-| **Codegen Speed** | Fast via `uniffi_parse_rs` (no compile needed) | Fast CLI `diplomat-tool` (AST/HIR per module, no whole-program build) |
+| Dimension                   | UniFFI `0.32.x`                                                                  | Diplomat `0.17.0`                                                        |
+| --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Wire / Marshaling Model** | `RustBuffer` serialization + object handles (plus new JNI / direct `ByteBuffer`) | Direct flat C-ABI structs & opaque pointers with borrowed lifetimes      |
+| **Target Languages**        | Kotlin (JNA + exp JNI), Swift, Python, Ruby (+ `oxikt` KMP)                      | C, C++, JS/TS (Wasm), Dart, .NET (C#), Kotlin (JNA), Python (`nanobind`) |
+| **Async & Traits**          | Native async/Future & callback/remote traits                                     | Sync-first (no native async Future bridge)                               |
+| **Codegen Speed**           | Fast via `uniffi_parse_rs` (no compile needed)                                   | Fast CLI `diplomat-tool` (AST/HIR per module, no whole-program build)    |
 
 - **Failure Modes to Watch**:
-  1. *Swift `RustBuffer` Deserialization Bottleneck (`#3013`)*: Checked on UniFFI `0.32.0`–`0.32.2` (Sept 2026), Swift `readInt` still invokes `Data.copyBytes(to:from:)` per integer, dominating read-heavy Swift FFI loops until fixed ([mozilla/uniffi-rs#3013](https://github.com/mozilla/uniffi-rs/issues/3013)).
-  2. *Experimental JNI Freshness*: Mozilla explicitly flags `uniffi-bindgen-kotlin-jni` as *"very fresh so use at your own risk"* — benchmark against JNA `#3011` before switching production Android builds.
-  3. *Diplomat Wasm C-ABI Flag*: Diplomat's modern JS/Wasm backend requires nightly `-Zwasm-c-abi=spec` unless configured for legacy bindings.
+  1. _Swift `RustBuffer` Deserialization Bottleneck (`#3013`)_: Checked on UniFFI `0.32.0`–`0.32.2` (Sept 2026), Swift `readInt` still invokes `Data.copyBytes(to:from:)` per integer, dominating read-heavy Swift FFI loops until fixed ([mozilla/uniffi-rs#3013](https://github.com/mozilla/uniffi-rs/issues/3013)).
+  2. _Experimental JNI Freshness_: Mozilla explicitly flags `uniffi-bindgen-kotlin-jni` as _"very fresh so use at your own risk"_ — benchmark against JNA `#3011` before switching production Android builds.
+  3. _Diplomat Wasm C-ABI Flag_: Diplomat's modern JS/Wasm backend requires nightly `-Zwasm-c-abi=spec` unless configured for legacy bindings.
 
 ## Relevance to `developing-today/code` (`id`, Android, Wasm, Roc)
 
