@@ -16,21 +16,21 @@
 
 ## 2025–2026 Release Progression
 
-| ZLS Version | Release Date | Paired Zig Release | Key Technical Changes |
-| :--- | :--- | :--- | :--- |
-| `0.15.0` / `0.15.1` | Aug 24 / Dec 5, 2025 | Zig `0.15.1` | Stabilized `enable_build_on_save` diagnostics via `zig build` and Zig `0.15` AST/std changes |
-| `0.16.0` / `0.16.1` | Apr 16 / Oct 18, 2026 | Zig `0.16.0` | `workspace/symbol` (`#2339`), reworked cross-file references/rename (`#2608`), per-module `@import` resolution (`#2510`), `@compileLog` diagnostics (`#2493`), branching comptime type hover (`#2349`) & merged completions (`#2638`), `@This()` navigation (`#2582`), `@import()` folding (`#2514`) |
-| `0.17.0` / `0.17.1` | Late 2026 / Dec 15, 2026 | Zig `0.17.0` | Alias-safe rename (`#3199`), Zig build system protocol integration for editor test/fuzz/coverage/debug workflows, plus tracked regressions (`#3277`) |
+| ZLS Version         | Release Date             | Paired Zig Release | Key Technical Changes                                                                                                                                                                                                                                                                                |
+| :------------------ | :----------------------- | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0.15.0` / `0.15.1` | Aug 24 / Dec 5, 2025     | Zig `0.15.1`       | Stabilized `enable_build_on_save` diagnostics via `zig build` and Zig `0.15` AST/std changes                                                                                                                                                                                                         |
+| `0.16.0` / `0.16.1` | Apr 16 / Oct 18, 2026    | Zig `0.16.0`       | `workspace/symbol` (`#2339`), reworked cross-file references/rename (`#2608`), per-module `@import` resolution (`#2510`), `@compileLog` diagnostics (`#2493`), branching comptime type hover (`#2349`) & merged completions (`#2638`), `@This()` navigation (`#2582`), `@import()` folding (`#2514`) |
+| `0.17.0` / `0.17.1` | Late 2026 / Dec 15, 2026 | Zig `0.17.0`       | Alias-safe rename (`#3199`), Zig build system protocol integration for editor test/fuzz/coverage/debug workflows, plus tracked regressions (`#3277`)                                                                                                                                                 |
 
 ## Architecture & Performance Benchmarks (`0.16.0`–`0.17.1`)
 
 1. **Per-Module Build-Graph Extraction (`#2510`)**: Earlier ZLS releases used a custom build runner that flattened a project's `build.zig` graph into a single merged module/compilation unit, causing spurious collisions and wrong completions in multi-package workspaces. ZLS `0.16.0` tracks each module independently, mirroring how `zig build` resolves `@import` across `build.zig.zon` dependencies.
 2. **Bounded-Memory Workspace Indexing (`#2339`)**: To power case-insensitive, underscore-ignoring `workspace/symbol` queries and reliable cross-file `Find All References` / `Rename Symbol` (`#2608`), ZLS loads workspace files at startup while excluding `.zig-cache` and `zig-pkg`. Lazy symbol-table population keeps memory predictable:
 
-| Codebase | RAM After Startup | RAM After `workspace/symbol` Request |
-| :--- | :--- | :--- |
-| ZLS | 11.8 MiB | 17.4 MiB |
-| Zig Compiler | 234.0 MiB | 338.8 MiB |
+| Codebase     | RAM After Startup | RAM After `workspace/symbol` Request |
+| :----------- | :---------------- | :----------------------------------- |
+| ZLS          | 11.8 MiB          | 17.4 MiB                             |
+| Zig Compiler | 234.0 MiB         | 338.8 MiB                            |
 
 3. **Comptime-Aware Type Analysis (`#2349`, `#2638`)**: Because Zig heavily uses comptime branching (for example, `std.Io.Evented` backends in Zig `0.16`), ZLS `0.16.0` expands all reachable comptime type variants in hover popups and deduplicates merged completions across branches.
 4. **Compact, Minisign-Signed Multi-Target Distribution (`0.17.0`)**: ZLS ships minisign-verified archives across 14 targets, including **`zls-aarch64-macos-0.17.0.tar.xz` (1.02 MiB)**, **`zls-x86_64-linux-0.17.0.tar.xz` (3.88 MiB)**, **`zls-riscv64-linux-0.17.0.tar.xz` (4.39 MiB)**, `loongarch64`, `s390x`, and **`zls-wasm32-wasi-0.17.0.tar.xz` (2.36 MiB)**—enabling browser/WASI-hosted Zig language intelligence without a native daemon.

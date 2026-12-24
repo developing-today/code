@@ -4,7 +4,7 @@
 - **Batch**: `21513-b604` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - The Rust Reference, *Crates and source files* (`[crate.no_main]`, `[crate.main.executable]`, `[crate.main.restriction]`): https://doc.rust-lang.org/reference/crates-and-source-files.html
+  - The Rust Reference, _Crates and source files_ (`[crate.no_main]`, `[crate.main.executable]`, `[crate.main.restriction]`): https://doc.rust-lang.org/reference/crates-and-source-files.html
 
 ## 1. Purpose and Entry-Point Semantics
 

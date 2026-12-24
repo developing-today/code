@@ -12,7 +12,7 @@ How can ROC Arcade (`#28437`) adapt **mGBA's savestate-in-PNG format**, **zero-h
 ## Concrete Design Patterns
 
 1. **Savestate-in-PNG Cartridges/Saves**: Store compressed ROC Arcade game-state snapshots inside custom PNG chunks alongside a rendered framebuffer thumbnail—making saves human-browsable in `id` and instantly shareable as a single image file.
-2. **State-Load Integrity Tests**: Mirror mGBA `0.10.5`'s *Golden Sun* savestate fix by adding CI tests that verify read-only cartridge ROM/asset memory hashes remain bit-identical before and after savestate reload.
+2. **State-Load Integrity Tests**: Mirror mGBA `0.10.5`'s _Golden Sun_ savestate fix by adding CI tests that verify read-only cartridge ROM/asset memory hashes remain bit-identical before and after savestate reload.
 3. **Headless Scripting Hook**: Expose a minimal Lua/Wasm or JSON-RPC frame-stepping hook so golden-frame and input-replay suites run identically without a GUI.
 
 ## Related Research

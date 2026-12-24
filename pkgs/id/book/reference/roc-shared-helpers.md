@@ -39,12 +39,14 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
 ## Seeds, hashes and games
 
-| Need                                         | Call                                             | Alias                                                |
-| -------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| Deal an unbiased index from a seed           | `Rng.park_miller_draw(state, count)`             | `rng: "../../../packages/id-rng/package.roc"`        |
-| Advance a xorshift state                     | `Rng.step(state)`                                | `rng`                                                |
-| SHA-256 as lowercase hex                     | `Sha256.hash_bytes(bytes)`                       | `hash: "../../../packages/id-hash/package.roc"`      |
-| Save, replay and report a seeded Midway game | `Tape.write`, `Tape.replay`, `Record.completion` | `kit: "../../../packages/id-midway-kit/package.roc"` |
+| Need                                          | Call                                                                      | Alias                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Deal an unbiased index from a seed            | `Rng.park_miller_draw(state, count)`                                      | `rng: "../../../packages/id-rng/package.roc"`        |
+| Advance a xorshift state                      | `Rng.step(state)`                                                         | `rng`                                                |
+| SHA-256 as lowercase hex                      | `Sha256.hash_bytes(bytes)`                                                | `hash: "../../../packages/id-hash/package.roc"`      |
+| Deal a deck by drawing without replacement    | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`             | `cards: "../../../packages/id-cards/package.roc"`    |
+| Write or read a card in the app's own letters | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)` | `cards`                                              |
+| Save, replay and report a seeded Midway game  | `Tape.write`, `Tape.replay`, `Record.completion`                          | `kit: "../../../packages/id-midway-kit/package.roc"` |
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.

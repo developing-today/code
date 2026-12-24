@@ -11,17 +11,17 @@
 
 ## Executive Summary
 
-**mGBA** (MPL-2.0, C, created by Vicki Pfau in 2013) remains the reference cross-platform Game Boy Advance, Game Boy, and Game Boy Color emulator—combining high hardware accuracy, low-end full-speed execution, zero mandatory dependencies, and first-class developer tooling (Lua scripting, GDB remote debugging compatible with Ghidra/IDA Pro, ELF loading, and savestate-in-PNG snapshots). Its latest stable release, **`0.10.5` (Mar 8, 2025; Switch archive refreshed Nov 18, 2025)**, patched a subtle savestate-loading ROM corruption bug affecting titles like *Golden Sun*, resolved Wii large-ZIP crashes and updater regressions, and closed the `0.10.x` maintenance branch ahead of **`0.11`**.
+**mGBA** (MPL-2.0, C, created by Vicki Pfau in 2013) remains the reference cross-platform Game Boy Advance, Game Boy, and Game Boy Color emulator—combining high hardware accuracy, low-end full-speed execution, zero mandatory dependencies, and first-class developer tooling (Lua scripting, GDB remote debugging compatible with Ghidra/IDA Pro, ELF loading, and savestate-in-PNG snapshots). Its latest stable release, **`0.10.5` (Mar 8, 2025; Switch archive refreshed Nov 18, 2025)**, patched a subtle savestate-loading ROM corruption bug affecting titles like _Golden Sun_, resolved Wii large-ZIP crashes and updater regressions, and closed the `0.10.x` maintenance branch ahead of **`0.11`**.
 
 ## Architecture & Developer-First Core Design
 
 1. **Zero Hard Dependencies**: mGBA's core library compiles without external libraries; every platform or power-user feature degrades cleanly when optional dependencies are omitted—Qt 5 (heavy GUI), SDL 2 (lightweight frontend + gamepad), `libpng`/`zlib` (screenshots and **savestate-in-PNG** embedding), `libelf` (direct homebrew ELF loading), `lua` + `json-c` (scripting + persistent storage API), `libedit` (CLI debugger), `ffmpeg` (video/GIF/WebP/APNG capture), and `SQLite3` (game databases).
-2. **Debugging & Hardware-Peripheral Fidelity**: Unlike many consumer-only emulators, mGBA treats homebrew/reverse-engineering workflows as first-class: built-in BIOS fallback, IPS/UPS/BPS patching, local same-machine link cable, RTC, solar sensor (*Boktai*), motion/rumble, e-Reader, Game Boy Camera/Printer, configurable rewind, and a **GDB remote stub** that attaches directly to Ghidra or IDA Pro.
+2. **Debugging & Hardware-Peripheral Fidelity**: Unlike many consumer-only emulators, mGBA treats homebrew/reverse-engineering workflows as first-class: built-in BIOS fallback, IPS/UPS/BPS patching, local same-machine link cable, RTC, solar sensor (_Boktai_), motion/rumble, e-Reader, Game Boy Camera/Printer, configurable rewind, and a **GDB remote stub** that attaches directly to Ghidra or IDA Pro.
 3. **Portability Footprint**: Ships native builds across Windows, macOS, Linux (x64 & arm64 AppImages ~23–24 MB), FreeBSD, Libretro/RetroArch, OpenEmu, Nintendo 3DS (1.16 MB), Switch (2.11 MB), Wii, and PS Vita.
 
 ## Failure Modes & Maintenance Trade-Offs
 
-- **Savestate Desync/Corruption Surface (`0.10.5`)**: Even mature C emulators suffer subtle state-serialization bugs—`0.10.5` specifically fixed a bug where loading a savestate corrupted a small region of ROM memory until hard reset (*Golden Sun*).
+- **Savestate Desync/Corruption Surface (`0.10.5`)**: Even mature C emulators suffer subtle state-serialization bugs—`0.10.5` specifically fixed a bug where loading a savestate corrupted a small region of ROM memory until hard reset (_Golden Sun_).
 - **Bus Factor of One**: The mGBA maintainer candidly documents that mGBA is written primarily by a single developer, leading to multi-year gaps between major releases (`0.10.0` in Oct 2022 -> `0.11` still in development across 2025–2026, with planned networked link cable, Dolphin/JOY bus link, MP2k high-quality audio mixing, TAS re-recording, and wireless adapter support).
 
 ## Relevance to `developing-today/code` & ROC Arcade (`#28437`)

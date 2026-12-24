@@ -21,11 +21,11 @@
 
 ## Trade-Offs vs. Automerge, Loro, Evolu & LiveStore
 
-| Engine | Core Model | Best Fit | Key Limitation |
-| :--- | :--- | :--- | :--- |
-| **TinyBase `v7.x`** | Reactive tabular store + **field-level LWW-map CRDT** (`MergeableStore`) | Lightweight JS/TS apps, Cloudflare Durable Objects, forms/dashboards | Not a rich-text/sequence CRDT (no Fugue/Peritext); no built-in E2EE relay layer |
-| **Automerge `3.5` / Loro `1.20`** | Full document/rich-text CRDTs (Rust -> Wasm) | Collaborative text editors, deep nested JSON/tree merges | Larger Wasm payload & history-compaction complexity |
-| **LiveStore / Evolu** | Event-sourced SQLite / E2EE SQLite + RBSR | Complex relational SQL queries or zero-knowledge E2EE sync | Heavier SQLite-in-Wasm runtime than pure-JS TinyBase |
+| Engine                            | Core Model                                                               | Best Fit                                                             | Key Limitation                                                                  |
+| :-------------------------------- | :----------------------------------------------------------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------------------------ |
+| **TinyBase `v7.x`**               | Reactive tabular store + **field-level LWW-map CRDT** (`MergeableStore`) | Lightweight JS/TS apps, Cloudflare Durable Objects, forms/dashboards | Not a rich-text/sequence CRDT (no Fugue/Peritext); no built-in E2EE relay layer |
+| **Automerge `3.5` / Loro `1.20`** | Full document/rich-text CRDTs (Rust -> Wasm)                             | Collaborative text editors, deep nested JSON/tree merges             | Larger Wasm payload & history-compaction complexity                             |
+| **LiveStore / Evolu**             | Event-sourced SQLite / E2EE SQLite + RBSR                                | Complex relational SQL queries or zero-knowledge E2EE sync           | Heavier SQLite-in-Wasm runtime than pure-JS TinyBase                            |
 
 ## Relevance to `developing-today/code`
 

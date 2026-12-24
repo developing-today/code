@@ -13,13 +13,14 @@
 
 ## API Comparison Sketch
 
-| Ergonomic Pattern | KAPLAY `v4000-alpha.28` | ROC Arcade Target (`#28437`) |
-| :--- | :--- | :--- |
+| Ergonomic Pattern     | KAPLAY `v4000-alpha.28`                                                        | ROC Arcade Target (`#28437`)                                                    |
+| :-------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------ |
 | **Scene Transitions** | `kaplayTypes<Opt<{ scenes, strictScenes: true }>>()` compile-time checked args | Roc tagged union `Scene` state machine (exhaustive pattern matching by default) |
-| **Loop Determinism** | `system(..., [SystemPhase.AfterFixedUpdate])` | Pure fixed-timestep `step : State, Input -> State` host contract |
-| **Crash Diagnostics** | On-canvas blue crash screen catching object-creation errors | Host overlay displaying panic/trap + last deterministic input seed |
-| **Build-Time Assets** | `repack: false` pre-packed sprite atlases | Pre-baked cartridge asset table inside read-only bundle |
+| **Loop Determinism**  | `system(..., [SystemPhase.AfterFixedUpdate])`                                  | Pure fixed-timestep `step : State, Input -> State` host contract                |
+| **Crash Diagnostics** | On-canvas blue crash screen catching object-creation errors                    | Host overlay displaying panic/trap + last deterministic input seed              |
+| **Build-Time Assets** | `repack: false` pre-packed sprite atlases                                      | Pre-baked cartridge asset table inside read-only bundle                         |
 
 ## Actionable Adoption Ideas
+
 1. Adopt KAPLAY's **`fakeMouse()` virtual cursor** pattern in ROC Arcade's shared UI layer so every cartridge works identically with mouse, touch, and gamepad D-pad/stick navigation.
 2. Add an on-canvas **structured error/trap overlay** to the ROC Arcade web/Android host so cartridge faults never silently freeze a blank canvas.
