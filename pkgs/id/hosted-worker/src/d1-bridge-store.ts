@@ -671,6 +671,31 @@ export class D1BridgeStore {
     }));
   }
 
+  /** Applied events after `cursor` in `(author, seq)` order, at most
+   * `limit`, for a paged export (#29830), and how many there are. */
+  async appliedEventsAfter(cursor: { author: string; seq: number } | null, limit: number): Promise<D1StoredEvent[]> {
+    const statement =
+      cursor === null
+        ? this.db.prepare("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq LIMIT ?").bind(limit)
+        : this.db
+            .prepare(
+              "SELECT author, seq, id, bytes FROM bridge_events WHERE author > ? OR (author = ? AND seq > ?) ORDER BY author, seq LIMIT ?",
+            )
+            .bind(cursor.author, cursor.author, cursor.seq, limit);
+    const { results } = await statement.all<{ author: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobToBytes(r.bytes),
+    }));
+  }
+
+  async appliedCount(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_events").bind().first<{ n: unknown }>();
+    return Number(row?.n ?? 0);
+  }
+
   /** Authors with an applied event in the topic, matching the native
    * `TopicStore::resolve` contract. Stored events at or past the first
    * fork are deliberately excluded by the applied chain head. */
