@@ -4442,7 +4442,9 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
-            HostedCommand::Sync { .. } | HostedCommand::Custody { .. } => {
+            HostedCommand::Sync { .. }
+            | HostedCommand::Custody { .. }
+            | HostedCommand::Export { .. } => {
                 unreachable!("unexpected hosted subcommand: {action}")
             }
         };
