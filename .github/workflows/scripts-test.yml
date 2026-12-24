@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pm-dispatch-retry/quota-staleness/needs-drew-escalation/provider-usage guard tests (#6992 #12200 #8605 #1241 lane-JN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_retry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_producer_staleness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_escalation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_usage_gap_guard.py' -v
+          python3 scripts/pm_dispatch_retry_guard.py
+          python3 scripts/quota_producer_staleness_guard.py
+          python3 scripts/needs_drew_escalation_guard.py
+          python3 scripts/provider_usage_gap_guard.py
       - name: Run hosted-session-join/routed-speech-format/host-class-ci-gate/nodeid-alpn-allowlist tests (#20629 #20421 #19978 #14720 lane-JI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_hosted_session_join_policy.py' -v
