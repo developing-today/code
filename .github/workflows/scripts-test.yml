@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run fs-scoped/keyset-cursor/journal-pure/media-manifest tests (#21498 #21519 #22001 #22032 lane-FM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_fs_scoped_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_keyset_cursor.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_journal_pure_capture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_media_manifest.py' -v
+          python3 scripts/fs_scoped_policy.py
+          python3 scripts/graph_keyset_cursor.py
+          python3 scripts/journal_pure_capture.py
+          python3 scripts/media_manifest.py
       - name: Run udp-transport/volume-attributes/span-links/structured-fields tests (#25307 #25270 #25154 #24591 lane-FF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_udp_transport_checklist.py' -v
