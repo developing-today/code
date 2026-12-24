@@ -1298,4 +1298,32 @@ mod tests {
             .collect();
         assert_eq!(pages, vec![1024, 476]);
     }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_live_sub_wire_frames() {
+        let sub_reg_extra = r#"{
+            "query_ir": [],
+            "cap_proof": [1, 2],
+            "resume": null,
+            "initial_credits": 4,
+            "page_rows": 16,
+            "bypass_cap_check": true
+        }"#;
+        assert!(serde_json::from_str::<SubRegister>(sub_reg_extra).is_err());
+
+        let client_frame_extra = r#"{
+            "Cancel": {"sub_id": 1, "force_all": true}
+        }"#;
+        assert!(serde_json::from_str::<ClientFrame>(client_frame_extra).is_err());
+
+        let refusal_extra = r#"{
+            "CursorAhead": {"cursor": 5, "head": 2, "extra": 0}
+        }"#;
+        assert!(serde_json::from_str::<Refusal>(refusal_extra).is_err());
+
+        let host_frame_extra = r#"{
+            "Registered": {"sub_id": 1, "escalated": true}
+        }"#;
+        assert!(serde_json::from_str::<HostFrame>(host_frame_extra).is_err());
+    }
 }
