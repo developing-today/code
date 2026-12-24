@@ -186,6 +186,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run hub tier, backup mesh, turso rotation, event drain tests (#15056 #13457 #13456 #17077 lane-ND)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hub_tier_limit_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_mesh_replication_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_turso_mesh_rotation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_event_drain_cursor_guard.py' -v
+          python3 scripts/hub_tier_limit_guard.py
+          python3 scripts/backup_mesh_replication_guard.py
+          python3 scripts/turso_mesh_rotation_guard.py
+          python3 scripts/event_drain_cursor_guard.py
       - name: Run oauth-introspection/location-redirect/405-allow/ecdsa-nonce tests (#25847 #25806 #25796 #25802 lane-MG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_oauth_introspection_guard.py' -v
