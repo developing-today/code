@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run RBAC/k8sattributes/visibility-map/cargo-resolver tests (#25564 #25566 #25568 #25569 lane-EX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_rbac_baseline_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_node_filter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_visibility_map_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_virtual_workspace_resolver_lint.py' -v
+          python3 scripts/k8s_rbac_baseline_lint.py
+          python3 scripts/otel_k8sattributes_node_filter_lint.py
+          python3 scripts/pg_visibility_map_check.py
+          python3 scripts/cargo_virtual_workspace_resolver_lint.py
       - name: Run PSS-hostUsers/QUIC-CID/Bigtable-lease/Spanner-commit-wait tests (#26555 #26506 #26505 #26479 lane-EO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_pss_hostusers.py' -v
