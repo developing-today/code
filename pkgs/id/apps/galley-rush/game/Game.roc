@@ -68,7 +68,12 @@ update = |model, _pid, raw| {
     } else if model.done {
         model
     } else if event == "tab" or event == "next" or event == "p" {
-        { ..model, active: 1 - model.active }
+        # A cook who has locked a dish is done until the round settles.
+        if model.claim_a == claim_none and model.claim_b == claim_none {
+            { ..model, active: 1 - model.active }
+        } else {
+            model
+        }
     } else {
         command = named_claim(event)
         if command.valid {
