@@ -346,7 +346,7 @@ mod tests {
         assert!(map.apply_expiry(7, 3, 200));
         assert_eq!(map.expires_at(7), Some(200));
         map.cancel(7);
-        assert!(map.live_entries(10).is_empty());
+        assert_eq!(map.live_entries(10), Vec::new());
         assert!(!map.apply_expiry(7, 3, 500));
         assert_eq!(map.reap_expired(200), vec![7]);
         assert!(!map.apply_expiry(7, 3, 500));

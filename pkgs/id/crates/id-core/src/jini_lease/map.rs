@@ -740,6 +740,10 @@ fn plan_delegate_windows(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use ed25519_dalek::SigningKey;
 
