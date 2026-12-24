@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run graphql-caps/parcel-constitution/cold-compaction/wgps-sync tests (#21451 #21495 #21512 #21531 lane-HZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_graphql_ast_caps.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_parcel_constitution_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cold_history_compaction_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wgps_sync_policy.py' -v
+          python3 scripts/graphql_ast_caps.py
+          python3 scripts/parcel_constitution_policy.py
+          python3 scripts/cold_history_compaction_policy.py
+          python3 scripts/wgps_sync_policy.py
       - name: Run btreemap-range/http-upgrade/k8s-scheduling-gates/otel-tailsampling tests (#25643 #25644 #25645 #25646 lane-HW)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_btreemap_range_lint.py' -v
