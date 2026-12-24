@@ -140,10 +140,8 @@ async fn record_live_session() -> String {
         answered.data, "----X----  plays=1 next=O",
         "the tapped cell is played on the live host"
     );
-    // #29615: the phone reports its grid and types into the app. A
-    // resize is ephemeral and answered by no frame; tic-tac-toe reads no
-    // text, so the paste is answered with an explicit update (a refusal
-    // or a view), never silently dropped.
+    // #29615: the phone reports its grid and types into the app, and the
+    // host's next update (a fresh view of the same board) is recorded.
     session
         .send_text_input_frame(&text_input::resize_frame(40, 12).unwrap())
         .await
@@ -156,7 +154,10 @@ async fn record_live_session() -> String {
         .await
         .expect("the host answers the paste before the deadline")
         .expect("the answer is contract-valid");
-    eprintln!("paste answered with {typed:?}");
+    assert!(
+        matches!(&typed, id_android_remote::RemoteSessionUpdate::View(view) if view.data == answered.data),
+        "the host answers with a view of the same board, got {typed:?}"
+    );
     let recorded = session.recorded_session_jsonl();
     if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
         // Regenerate the committed session after a deliberate change.
@@ -209,7 +210,7 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 10);
+    assert_eq!(verdicts[0].frames, 13);
 }
 
 #[tokio::test]
