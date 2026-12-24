@@ -20,7 +20,7 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
-import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -467,12 +467,7 @@ export function rallyTurn(previous,next,id,now) {
   return next.turn===id&&next.until>now&&next.until<=now+45000&&
     ['a','b','round','side'].every(k=>next[k]===old[k])
 }
-function station(s,walk) {
-  if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
-  const entry=!(s.x%4||s.y%4)
-  if(walk&&!entry) return null
-  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
-}
+const station=stationPoint
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
+import {nearestOutlet,readStop,warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
 import {CABINET_REGISTRY} from './cabinet-registry.mjs'
 import {destination} from './world.mjs'
 import {gap} from './play.mjs'
@@ -40,7 +40,8 @@ function station(t,storage=new Map()) {
     panel:()=>{close();search.value='';opened++;return panel},onClose:fn=>{cleanup=fn}
   }
   let floor=warehouse(api)
-  const find=kind=>floor.objects(player.x,player.y).find(o=>o.kind===kind)
+  const find=kind=>floor.objects(player.x,player.y).filter(o=>o.kind===kind)
+    .sort((a,b)=>Math.hypot(a.x-player.x,a.y-player.y)-Math.hypot(b.x-player.x,b.y-player.y))[0]
   function use(kind){const o=find(kind);assert.ok(o,kind);floor.act(o)}
   function put(a,b){x.value=String(a);y.value=String(b);form.oninput()}
   function submit(a=x.value,b=y.value){put(a,b);form.onsubmit({preventDefault(){}})}
@@ -133,15 +134,19 @@ test('S12.6/18/19/21/30/34 • search, copy, shortcut and return without typing 
   m.search.oninput()
   assert.equal(m.rows.length,1)
   m.rows[0].onclick()
-  const target=directory(399)
+  const loc=directory(399)
+  const selected=m.floor.objects(loc.x*W,-loc.y*H).find(o=>o.game?.id==='c399')
+  const target=nearestOutlet(loc,selected)
   assert.equal(m.status.textContent,'Cabinet 399')
   await m.copy.onclick()
-  assert.deepEqual(m.copies,[target.x+','+target.y])
+  assert.deepEqual(readStop(...m.copies[0].split(',')),target)
   m.star.onclick()
   m.reload()
   m.use('tube')
   assert.equal(m.form.hidden,false,'bookmark alone does not unlock the shortcut')
-  m.rows.find(b=>b.textContent.includes('★')).onclick()
+  assert.ok(m.canvas.hidden)
+  assert.deepEqual(readStop(...m.form.elements.slice(0,2).map(el=>el.value)),target)
+  assert.equal(m.rows.length,0)
   m.submit()
   m.advance()
   assert.equal(m.signals.at(-1).phase,'finish')
@@ -153,7 +158,7 @@ test('S12.6/18/19/21/30/34 • search, copy, shortcut and return without typing 
   assert.deepEqual(m.player,local)
   m.reload()
   m.use('tube')
-  assert.ok(m.canvas.hidden&&m.form.hidden)
+  assert.ok(m.canvas.hidden&&!m.form.hidden)
   assert.equal(m.rows.length,1)
   m.rows[0].onclick()
   m.advance()
@@ -393,7 +398,7 @@ test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-
   remote={actor:'a2',entries:[{x:0,y:0}],warned:false}
   m2.reload()
   m2.use('tube')
-  assert.ok(m2.canvas.hidden&&m2.form.hidden,'quick mode hides map and form')
+  assert.ok(m2.canvas.hidden&&!m2.form.hidden,'quick mode keeps coordinates but hides the map')
   assert.equal(m2.rows.length,2,'only visited bookmarks appear')
   m2.search.value=dot(b)
   m2.search.oninput()
