@@ -441,7 +441,9 @@ mod tests {
         assert!(!page.is_empty());
         assert_eq!(serving.platform_ceilings().max_objects_per_fetch, 2);
         assert_eq!(
-            serving.effective_limits(&ctx(&greedy)).max_objects_per_fetch,
+            serving
+                .effective_limits(&ctx(&greedy))
+                .max_objects_per_fetch,
             2
         );
 
