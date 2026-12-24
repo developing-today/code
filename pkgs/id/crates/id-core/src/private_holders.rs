@@ -239,7 +239,8 @@ impl Wire {
     }
 
     fn encode(&self) -> Result<Vec<u8>, PrivateHolderError> {
-        let payload = postcard::to_allocvec(self).map_err(|_error| PrivateHolderError::Malformed)?;
+        let payload =
+            postcard::to_allocvec(self).map_err(|_error| PrivateHolderError::Malformed)?;
         let mut frame = Vec::with_capacity(PRIVATE_HOLDER_FRAME_MAGIC.len() + payload.len());
         frame.extend_from_slice(PRIVATE_HOLDER_FRAME_MAGIC);
         frame.extend_from_slice(&payload);
@@ -366,8 +367,8 @@ pub fn open(
     }
     let verifying_key = VerifyingKey::from_bytes(wire.node_id.as_bytes())
         .map_err(|_error| PrivateHolderError::BadSignature)?;
-    let signature =
-        Signature::from_slice(&wire.signature).map_err(|_error| PrivateHolderError::BadSignature)?;
+    let signature = Signature::from_slice(&wire.signature)
+        .map_err(|_error| PrivateHolderError::BadSignature)?;
     verifying_key
         .verify_strict(&wire.signing_bytes()?, &signature)
         .map_err(|_error| PrivateHolderError::BadSignature)?;
