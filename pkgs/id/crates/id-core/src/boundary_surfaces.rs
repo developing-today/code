@@ -721,7 +721,7 @@ mod tests {
                     minimum_assurance: BoundaryAssurance::OrgAttested,
                     accepted_sources: accepted,
                 },
-                enforcement: [EnforcementPoint::Login].into_iter().collect(),
+                enforcement: std::iter::once(EnforcementPoint::Login).collect(),
                 failure: FailureBehaviour::Deny,
                 data_ref: None,
                 enabled: true,
@@ -746,7 +746,7 @@ mod tests {
         };
         let unrestricted = run(BTreeSet::new());
         assert_eq!(unrestricted.outcome, FrameworkOutcome::Allow);
-        let restricted = run(["control-plane".to_owned()].into_iter().collect());
+        let restricted = run(std::iter::once("control-plane".to_owned()).collect());
         assert!(
             matches!(restricted.outcome, FrameworkOutcome::Deny { .. }),
             "source outside the effective restriction must deny, got {:?}",
@@ -799,7 +799,7 @@ mod tests {
             "untrusted peer claims are capped at Self"
         );
 
-        let roots: BTreeSet<String> = [peer.to_owned()].into_iter().collect();
+        let roots: BTreeSet<String> = std::iter::once(peer.to_owned()).collect();
         let kept: Vec<SubjectEvidence> = asserted
             .iter()
             .cloned()

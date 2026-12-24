@@ -716,7 +716,7 @@ mod tests {
     fn evidence_requirement_checks_level_and_source() {
         let req = EvidenceRequirement {
             minimum_assurance: AssuranceLevel::OrgAttested,
-            accepted_sources: ["org-roster".to_owned()].into_iter().collect(),
+            accepted_sources: std::iter::once("org-roster".to_owned()).collect(),
         };
         assert!(!req.accepts(AssuranceLevel::SelfDeclared, "org-roster"));
         assert!(!req.accepts(AssuranceLevel::OrgAttested, "self-form"));
@@ -804,7 +804,7 @@ mod tests {
         let eff = effective(Some(&server_d), Some(&world_d), None).expect("composes");
         assert_eq!(
             eff.enforcement,
-            [EnforcementPoint::AccountCreation].into_iter().collect()
+            std::iter::once(EnforcementPoint::AccountCreation).collect()
         );
         let none = effective(None, None, None).expect("empty composition is off");
         assert_eq!(none.capability, None);

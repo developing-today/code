@@ -22,7 +22,7 @@ fn fallback_plan_resolves_richest_allowed_rung_and_tracks_dropped_tags() {
     let source_tags: BTreeSet<String> = ["animated".to_owned(), "solid".to_owned()]
         .into_iter()
         .collect();
-    let glyph_tags: BTreeSet<String> = ["solid".to_owned()].into_iter().collect();
+    let glyph_tags: BTreeSet<String> = std::iter::once("solid".to_owned()).collect();
 
     let rich_ref = AssetRef {
         id: AssetId::new("banner").expect("asset id"),
