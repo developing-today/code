@@ -144,17 +144,32 @@ def check_store(db, watermark):
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
         count = conn.execute("select count(*) from ValidPaths").fetchone()[0]
-    if watermark.exists() or watermark.is_symlink():
-        # Only a regular file is a watermark: reading a pre-planted
-        # FIFO would block the keeper forever, and a symlink/dir is
-        # another writer's doing, not a count to trust.
-        info = watermark.lstat()
-        # The keeper writes at most 13 bytes; a larger regular file is
-        # corruption, and reading it whole before the length check
-        # below would let a planted multi-GB file exhaust memory.
+    try:
+        # Open first, then judge the opened file: checking lstat and
+        # then read_text() leaves a swap window where a FIFO planted
+        # between the two blocks the keeper forever, or a symlink
+        # redirects the read. O_NONBLOCK makes opening a FIFO return
+        # at once so the fstat below can refuse it; O_NOFOLLOW
+        # refuses a symlink outright.
+        fd = os.open(watermark, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        fd = None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("invalid watermark") from exc
+        raise
+    if fd is not None:
+        info = os.fstat(fd)
+        # The keeper writes at most 13 bytes; a larger regular
+        # file is corruption, and reading it whole before the
+        # length check below would let a planted multi-GB file
+        # exhaust memory. Judge before fdopen: wrapping a directory
+        # fd raises IsADirectoryError instead of the refusal below.
         if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
+            os.close(fd)
             raise ValueError("invalid watermark")
-        raw = watermark.read_text().strip()
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(65).decode().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
         # More than 12 digits is likewise not a ValidPaths count: it

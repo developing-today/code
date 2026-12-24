@@ -417,7 +417,7 @@ records = |m| {
             { key: "pulses", value: RocJson.Number(m.pulses.to_str()) },
             { key: "log", value: RocJson.Array(List.map(m.log, |p| RocJson.Array([RocJson.Number(p.t.to_str()), RocJson.Number(p.d.to_str())]))) },
             { key: "score", value: RocJson.Number(score(m).to_str()) },
-            { key: "rows", value: RocJson.Array(List.map(rows_text(m), |row| RocJson.String(row))) },
+            { key: "rows", value: RocJson.from_strings(rows_text(m)) },
             {
                 key: "app_result",
                 value: RocJson.Object([

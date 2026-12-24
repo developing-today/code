@@ -698,7 +698,7 @@ workspace_export_json = |model| {
                 { key: "command", value: RocJson.String(p.command) },
             ]))),
         },
-        { key: "history", value: RocJson.Array(List.map(hist, |h| RocJson.String(h))) },
+        { key: "history", value: RocJson.from_strings(hist) },
     ])
 }
 
@@ -712,7 +712,7 @@ records = |model| {
         { key: "app_id", value: RocJson.String(app_id) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "ok", value: RocJson.Bool(model.ok) },
-        { key: "lines", value: RocJson.Array(List.map(model.result, |l| RocJson.String(l))) },
+        { key: "lines", value: RocJson.from_strings(model.result) },
         { key: "workspace_schema", value: RocJson.String("id.workspace/v1") },
         { key: "persistence_hint", value: RocJson.String(persistence_hint(model)) },
         { key: "workspace_export", value: workspace_export_json(model) },
@@ -746,7 +746,7 @@ snapshot = |model| {
                     { key: "command", value: RocJson.String(p.command) },
                 ]))),
             },
-            { key: "history", value: RocJson.Array(List.map(model.ws_history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.ws_history) },
         ])
         match RocJson.encode(doc) {
             Ok(text) => text

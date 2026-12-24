@@ -546,7 +546,7 @@ records = |model| {
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
         { key: "clues", value: RocJson.Array(List.map(clue_cells(model), |c| RocJson.String("${cell_name(c)} ${clue_at(model, c).to_str()}"))) },
         { key: "cells", value: RocJson.String(cells) },
-        { key: "islands", value: RocJson.Array(List.map(island_texts(model), |t| RocJson.String(t))) },
+        { key: "islands", value: RocJson.from_strings(island_texts(model)) },
         { key: "sea", value: RocJson.Number(sea_count(model).to_str()) },
         { key: "sea_parts", value: RocJson.Number(sea_parts(model).to_str()) },
         { key: "pools", value: RocJson.Number(pools(model).to_str()) },
@@ -650,7 +650,7 @@ expect {
     forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
     ]), "{}")
     m.history == ["sea B2", "dot B2", "undo", "new", "sea D4", "dot E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)

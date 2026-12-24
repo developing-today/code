@@ -262,7 +262,7 @@ fn read_journal<R: BufRead>(world_id: &str, mut journal: R) -> Result<WorldGrowt
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         buf.clear();
         let read = journal.by_ref().take(cap).read_until(b'\n', &mut buf)?;
         if read == 0 {
@@ -289,7 +289,7 @@ fn read_journal<R: BufRead>(world_id: &str, mut journal: R) -> Result<WorldGrowt
                 world_id: world_id.to_owned(),
                 line,
             })?;
-        journal_entries += 1;
+        journal_entries = journal_entries.saturating_add(1);
         if !header {
             let JournalEntry::Created {
                 world_id: found,
@@ -322,14 +322,15 @@ fn read_journal<R: BufRead>(world_id: &str, mut journal: R) -> Result<WorldGrowt
             ..
         } = entry
         {
-            total_joins += 1;
+            total_joins = total_joins.saturating_add(1);
             match issued_at {
                 Some(at) => {
                     let day = at - (at % DAY_MS);
-                    *joins_by_day.entry(day).or_default() += 1;
+                    let count = joins_by_day.entry(day).or_default();
+                    *count = count.saturating_add(1);
                     keys_by_day.entry(day).or_default().insert(participant.id);
                 }
-                None => undated_joins += 1,
+                None => undated_joins = undated_joins.saturating_add(1),
             }
         }
     }
@@ -595,5 +596,85 @@ mod tests {
             serde_json::from_str(&growth.to_json().unwrap()).unwrap();
         value["schema_version"] = serde_json::json!(999);
         assert!(AuthorGrowth::from_json(&value.to_string()).is_none());
+    }
+
+    mod property_tests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #[test]
+            fn growth_builder_conserves_joins_aligns_buckets_and_suppresses_small_returns(
+                events in proptest::collection::vec(
+                    (1_u64..=12_u64, proptest::option::of((0_u64..=5_u64, 0_u64..DAY_MS))),
+                    0..=40,
+                ),
+                add_torn_tail in any::<bool>(),
+            ) {
+                let mut journal = header("prop-world");
+                let mut expected_undated = 0_u64;
+                for (pid, maybe_time) in &events {
+                    let at = maybe_time.map(|(d, offset)| day(d) + offset);
+                    if at.is_none() {
+                        expected_undated += 1;
+                    }
+                    journal.push_str(&joined(*pid, &format!("visitor-{pid}"), at));
+                }
+                if add_torn_tail {
+                    journal.push_str("{\"entry\":\"issued\",\"partial\":true");
+                }
+
+                let mut builder = GrowthBuilder::new(&my_key(), day(10)).unwrap();
+                builder.add_world("prop-world", journal.as_bytes()).unwrap();
+                // Duplicate world is rejected without mutating the builder.
+                prop_assert!(matches!(
+                    builder.add_world("prop-world", journal.as_bytes()),
+                    Err(GrowthError::DuplicateWorld(_))
+                ));
+
+                let growth = builder.finish();
+                let world = growth.world("prop-world").unwrap();
+                prop_assert_eq!(world.torn_tail, add_torn_tail);
+                prop_assert_eq!(world.total_joins, events.len() as u64);
+                prop_assert_eq!(world.undated_joins, expected_undated);
+                prop_assert_eq!(world.journal_entries, 1 + events.len() as u64);
+
+                let bucket_join_sum: u64 = world.buckets.iter().map(|b| b.joins).sum();
+                prop_assert_eq!(bucket_join_sum + world.undated_joins, world.total_joins);
+
+                // Buckets are strictly ascending, UTC day-aligned, and never report counts < RETENTION_MIN_BUCKET.
+                let mut prev_day = None;
+                for bucket in &world.buckets {
+                    prop_assert_eq!(bucket.day_start_ms % DAY_MS, 0);
+                    prop_assert!(bucket.joins > 0);
+                    if let Some(prev) = prev_day {
+                        prop_assert!(bucket.day_start_ms > prev);
+                    }
+                    prev_day = Some(bucket.day_start_ms);
+                    if let BucketCount::Reported(count) = bucket.returning {
+                        prop_assert!(count >= RETENTION_MIN_BUCKET);
+                    }
+                }
+
+                // JSON round-trip and no-surveillance check.
+                let json = growth.to_json().unwrap();
+                prop_assert!(!json.contains("visitor-"));
+                prop_assert_eq!(AuthorGrowth::from_json(&json), Some(growth));
+            }
+
+            #[test]
+            fn growth_builder_rejects_invalid_author_hex_and_schema_mismatch(
+                bad_author in "[A-Za-z0-9]{0,63}",
+                wrong_schema in (0_u32..=100_u32).prop_filter("not current schema", |&v| v != GROWTH_SCHEMA_VERSION),
+            ) {
+                prop_assert!(matches!(GrowthBuilder::new(&bad_author, 0), Err(GrowthError::Author)));
+
+                let growth = build();
+                let mut value: serde_json::Value = serde_json::from_str(&growth.to_json().unwrap()).unwrap();
+                value["schema_version"] = serde_json::json!(wrong_schema);
+                prop_assert!(AuthorGrowth::from_json(&value.to_string()).is_none());
+            }
+        }
     }
 }

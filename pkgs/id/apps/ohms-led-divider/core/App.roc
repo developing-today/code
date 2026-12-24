@@ -463,7 +463,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "input", value: RocJson.String(model.input) },
     { key: "result", value: RocJson.String(model.result) },
     { key: "saved", value: RocJson.Array(List.map(model.saved, entry_json)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -476,7 +476,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("OHMS1") },
     { key: "input", value: RocJson.String(model.input) },
     { key: "saved", value: RocJson.Array(List.map(model.saved, |e| RocJson.String(e.input))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")

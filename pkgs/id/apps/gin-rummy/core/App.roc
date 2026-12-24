@@ -616,7 +616,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "hand_sizes", value: RocJson.Array(List.map(model.hands, |h| num(List.len(h)))) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
     { key: "hands_won", value: RocJson.Array(List.map(model.boxes, num)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -651,7 +651,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "boxes", value: RocJson.Array(List.map(model.boxes, num)) },
     { key: "winner", value: num(model.winner) },
     { key: "viewer", value: RocJson.String(model.viewer) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -715,7 +715,7 @@ restore = |raw| match RocJson.decode(raw) {
                         boxes: boxes,
                         winner: if phase == "over" { winner } else { 99 },
                         viewer: if seat_index(viewer) < 2 or viewer == "spectator" { viewer } else { "p1" },
-                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY gin-rummy")),
                     }
@@ -783,7 +783,7 @@ holds : List(U64), U64 -> Bool
 holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)

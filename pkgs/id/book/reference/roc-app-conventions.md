@@ -150,3 +150,10 @@ reaches nearly every app. `roc-test.sh` also refuses a change that pastes back o
 the shared helpers listed in [Shared Roc helpers](roc-shared-helpers.md).
 A warning fails the check, so name unused parameters with a leading
 underscore and never shadow a module-level name.
+
+A type declared with `:=`, and a `Try` whose error is such a type, has no
+`==`, so an `expect` cannot compare it with `== Ok(2)` or `== Err(Full)`.
+Match it instead, as in
+`expect match Stack.pop(s) { Ok(n) => n == 2  Err(_) => Bool.False }`, or
+compare its fields. Dispatch the `--changed origin/main` check above before
+merging a branch, so a break like this never reaches main.
