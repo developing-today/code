@@ -390,4 +390,24 @@ mod tests {
             Err(SyncHistoryError::UnsupportedVersion(9))
         );
     }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_sync_history_types() {
+        let record_extra = r#"{
+            "last_completed_ms": 1000,
+            "last_exchanged": 4,
+            "rate_per_hour_scaled": null,
+            "local_since": 0,
+            "last_method": "Bloom",
+            "extra_field": true
+        }"#;
+        assert!(serde_json::from_str::<PeerSyncRecord>(record_extra).is_err());
+
+        let persisted_extra = r#"{
+            "version": 1,
+            "rows": [],
+            "injected_peer": "bad"
+        }"#;
+        assert!(serde_json::from_str::<Persisted>(persisted_extra).is_err());
+    }
 }
