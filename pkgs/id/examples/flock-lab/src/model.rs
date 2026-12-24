@@ -1,4 +1,7 @@
 //! Fixed-step model. The grid contains moments of the previous frame only.
+//!
+//! Pure native Rust fixed-step flock model and `FLOCK1` row parser; invokes no
+//! Wasm guest ABI exports directly (see `../../roc-web-wasm/ABI.md` for ABI v1).
 use bevy_ecs::prelude::Component;
 
 pub const CELL: i32 = 256;
