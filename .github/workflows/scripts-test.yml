@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run pod-resize/via-loop/postcard-serde/tls-cbc-etm tests (#25688 #25687 #25682 #25681 lane-KD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_resize_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_via_loop_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_postcard_serde_hygiene_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cbc_etm_lint.py' -v
+          python3 scripts/k8s_pod_resize_lint.py
+          python3 scripts/http_via_loop_lint.py
+          python3 scripts/postcard_serde_hygiene_lint.py
+          python3 scripts/tls_cbc_etm_lint.py
       - name: Run idp-sso/pm-console-edge/pm-push/pm-cloudflare tests (#13658 #12518 #14084 #14107 lane-KK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_idp_sso_onboarding_guard.py' -v
