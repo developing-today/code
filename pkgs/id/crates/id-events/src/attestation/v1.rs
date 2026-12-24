@@ -318,13 +318,16 @@ mod tests {
         let body = decision.body().unwrap();
         assert_eq!(WitnessDecision::from_body(&body).unwrap(), decision);
 
-        let err = WitnessDecision::from_body(&repeated(br#"{"outcome":"other","#, &body))
-            .unwrap_err();
+        let err =
+            WitnessDecision::from_body(&repeated(br#"{"outcome":"other","#, &body)).unwrap_err();
         assert!(err.to_string().contains(r#""outcome""#), "{err}");
 
-        let err_version = WitnessDecision::from_body(&repeated(br#"{"version":99,"#, &body))
-            .unwrap_err();
-        assert!(err_version.to_string().contains(r#""version""#), "{err_version}");
+        let err_version =
+            WitnessDecision::from_body(&repeated(br#"{"version":99,"#, &body)).unwrap_err();
+        assert!(
+            err_version.to_string().contains(r#""version""#),
+            "{err_version}"
+        );
     }
 
     #[test]
@@ -341,9 +344,11 @@ mod tests {
         let err = Objection::from_body(&repeated(br#"{"grounds":"other","#, &body)).unwrap_err();
         assert!(err.to_string().contains(r#""grounds""#), "{err}");
 
-        let err_version =
-            Objection::from_body(&repeated(br#"{"version":2,"#, &body)).unwrap_err();
-        assert!(err_version.to_string().contains(r#""version""#), "{err_version}");
+        let err_version = Objection::from_body(&repeated(br#"{"version":2,"#, &body)).unwrap_err();
+        assert!(
+            err_version.to_string().contains(r#""version""#),
+            "{err_version}"
+        );
     }
 
     #[test]
