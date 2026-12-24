@@ -74,7 +74,7 @@ async fn get(client: &Client, url: Url, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
-            bytes.len() + chunk.len() <= limit,
+            bytes.len().saturating_add(chunk.len()) <= limit,
             "replay response too large"
         );
         bytes.extend_from_slice(&chunk);
@@ -175,9 +175,9 @@ where
     for id in ids {
         if !graph.contains(&id)? {
             let evidence = fetch_with(graph, &base, &id, &mut read).await?;
-            step.copied += 1;
+            step.copied = step.copied.saturating_add(1);
             if evidence.trust != Trust::Pinned {
-                step.quarantined += 1;
+                step.quarantined = step.quarantined.saturating_add(1);
             }
         }
     }
