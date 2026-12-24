@@ -936,7 +936,6 @@ impl fmt::Display for NumericError {
 
 impl std::error::Error for NumericError {}
 
-
 #[cfg(test)]
 mod helper_tests {
     use super::{BigInt, NumericError, NumericValue};

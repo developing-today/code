@@ -46,3 +46,11 @@ One `core/App.roc` drives every surface declared in `app.toml`
 `snapshot` writes the book as JSON; `restore` re-checks every contact the
 way `add` does, so a damaged snapshot cannot bring in a duplicate key or
 petname.
+
+## Manifest contract (`app.toml`) and build
+
+- **Identity:** `id = "contacts"`, `name = "Contacts"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/contacts"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/contacts-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 43 inline `expect` tests)
+- **Build & test:** `roc test apps/contacts/core/main.roc`, `program/build.sh` (`program/contacts.wasm`), `web/build.sh` (`web/contacts-web.wasm`), and `stdio/build.sh` (`stdio/contacts-stdio`)
