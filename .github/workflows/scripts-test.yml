@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run petname-skeleton/threat-feed/diagnostic-envelope/foreign-store tests (#22210 #22169 #22119 #22233 lane-HV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_petname_skeleton.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_threat_list_feed.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_diagnostic_envelope.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_foreign_store_conformance.py' -v
+          python3 scripts/petname_skeleton.py
+          python3 scripts/threat_list_feed.py
+          python3 scripts/diagnostic_envelope.py
+          python3 scripts/foreign_store_conformance.py
       - name: Run monitor-digest/content-throttle/queue-sampling/idempotency guard tests (#2154 #2227 #9204 #9513 lane-HR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_monitor_digest.py' -v
