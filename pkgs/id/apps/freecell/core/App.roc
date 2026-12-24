@@ -537,7 +537,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "columns", value: RocJson.Array(List.map(model.columns, |c| RocJson.String(deck_text(c)))) },
     { key: "cards_home", value: num(cards_home(model)) },
     { key: "won", value: RocJson.Bool(won(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -563,7 +563,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "cells", value: RocJson.Array(List.map(model.cells, |c| RocJson.String(if c == no_card { "" } else { card_name(c) }))) },
     { key: "home", value: RocJson.Array(List.map(model.home, num)) },
     { key: "moves", value: num(model.moves) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -578,9 +578,9 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             deal_no = RocJson.get_u64_or(obj, "deal", 0)
-            column_texts = List.map(RocJson.get_array_or(obj, "columns", []), json_as_str)
+            column_texts = RocJson.get_strings_or(obj, "columns", [])
             columns = List.map(column_texts, cards_in)
-            cell_texts = List.map(RocJson.get_array_or(obj, "cells", []), json_as_str)
+            cell_texts = RocJson.get_strings_or(obj, "cells", [])
             cells = List.map(cell_texts, slot_card)
             home = List.map(RocJson.get_array_or(obj, "home", []), json_num)
             words_ok = List.all(column_texts, |t| List.len(List.keep_if(Str.split_on(t, " "), |w| w != "")) == List.len(cards_in(t)))
@@ -598,7 +598,7 @@ restore = |raw| match RocJson.decode(raw) {
                     cells: cells,
                     home: home,
                     moves: RocJson.get_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    journal: Panel.journal_read(obj, max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY freecell")),
                 }
@@ -660,7 +660,7 @@ holds : List(U64), U64 -> Bool
 holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
@@ -668,9 +668,6 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {

@@ -775,7 +775,7 @@ snapshot = |model| encode_or_crash(
         { key: "peak_population", value: RocJson.Number(model.peak_population.to_str()) },
         { key: "births", value: RocJson.Number(model.births.to_str()) },
         { key: "deaths", value: RocJson.Number(model.deaths.to_str()) },
-        { key: "recent_hashes", value: RocJson.Array(List.map(model.recent_hashes, |h| RocJson.String(h))) },
+        { key: "recent_hashes", value: RocJson.from_strings(model.recent_hashes) },
         { key: "dynamics", value: RocJson.String(model.dynamics) },
         { key: "cells", value: RocJson.String(cells_to_str(model.cells, model.width, model.height)) },
         { key: "outcome", value: RocJson.String(model.outcome) },
