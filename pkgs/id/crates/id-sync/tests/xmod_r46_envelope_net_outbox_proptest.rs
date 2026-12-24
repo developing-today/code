@@ -6,7 +6,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload, check_target};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload, check_target};
 use proptest::prelude::*;
 use tempfile::tempdir;
 
