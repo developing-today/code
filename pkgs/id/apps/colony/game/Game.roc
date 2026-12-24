@@ -264,7 +264,7 @@ apply_command = |model, text|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Reset" {
         if model.mode == "frontier" {
             build_frontier(if model.seed >= 2 { model.seed } else { 2 })
@@ -287,8 +287,8 @@ apply_json = |model, cmd| {
 
 apply_prologue_json : Model, RocJson, Str -> Model
 apply_prologue_json = |model, cmd, kind| {
-    event_id = string_field(cmd, "event")
-    direction = string_field(cmd, "direction")
+    event_id = RocJson.get_string_or(cmd, "event", "")
+    direction = RocJson.get_string_or(cmd, "direction", "")
     valid_cmd =
         (kind == "Deposit")
         or ((kind == "Mine" or kind == "Walk") and is_direction(direction))
@@ -315,7 +315,7 @@ apply_prologue_json = |model, cmd, kind| {
 
 apply_frontier_json : Model, RocJson, Str -> Model
 apply_frontier_json = |model, cmd, kind| {
-    event_id = string_field(cmd, "event")
+    event_id = RocJson.get_string_or(cmd, "event", "")
     if event_id != "" and List.any(model.folded, |seen| seen == event_id) {
         { ..model, outcome: "already-folded" }
     } else if model.phase == "collapsed" {
@@ -324,19 +324,19 @@ apply_frontier_json = |model, cmd, kind| {
         next_folded = record_event(model.folded, event_id)
         stepped =
             if kind == "Walk" {
-                frontier_walk(model, string_field(cmd, "direction"))
+                frontier_walk(model, RocJson.get_string_or(cmd, "direction", ""))
             } else if kind == "Mine" or kind == "Harvest" {
-                frontier_harvest(model, string_field(cmd, "direction"))
+                frontier_harvest(model, RocJson.get_string_or(cmd, "direction", ""))
             } else if kind == "SelectColonist" {
                 select_colonist(model, number_field(cmd, "id"))
             } else if kind == "AssignTask" {
-                assign_task(model, number_field(cmd, "id"), string_field(cmd, "role"), string_field(cmd, "task"))
+                assign_task(model, number_field(cmd, "id"), RocJson.get_string_or(cmd, "role", ""), RocJson.get_string_or(cmd, "task", ""))
             } else if kind == "Build" {
-                build_structure(model, string_field(cmd, "building"), number_field(cmd, "x"), number_field(cmd, "y"))
+                build_structure(model, RocJson.get_string_or(cmd, "building", ""), number_field(cmd, "x"), number_field(cmd, "y"))
             } else if kind == "EndDay" {
                 end_day(model)
             } else if kind == "SuccessionSave" {
-                succession_save(model, string_field(cmd, "ruler"))
+                succession_save(model, RocJson.get_string_or(cmd, "ruler", ""))
             } else if kind == "Deposit" {
                 { ..model, outcome: "stored", action_count: model.action_count + 1 }
             } else {
@@ -1096,12 +1096,12 @@ restore_v1 = |doc|
             w = pos_of(doc, "worker")
             worker = { x: clamp(w.x, 0, prologue_width - 1), y: clamp(w.y, 0, prologue_height - 1) }
             ores = List.keep_if(
-                List.map(array_field(doc, "ore_cells"), pos_item),
+                List.map(RocJson.get_array_or(doc, "ore_cells", []), pos_item),
                 |p| p.x < prologue_width and p.y < prologue_height and p != worker,
             )
             pack = clamp(number_field(doc, "pack_ore"), 0, pack_capacity)
             stored = clamp(number_field(doc, "stored_ore"), 0, delivery_goal)
-            raw_phase = string_field(doc, "phase")
+            raw_phase = RocJson.get_string_or(doc, "phase", "")
             phase = if raw_phase == "supplied" or stored >= delivery_goal { "supplied" } else { "working" }
             folded = parse_folded(doc)
             {
@@ -1111,7 +1111,7 @@ restore_v1 = |doc|
                 pack_ore: pack,
                 stored_ore: stored,
                 phase: phase,
-                outcome: string_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 folded: folded,
             }
         }
@@ -1119,14 +1119,14 @@ restore_v1 = |doc|
 
 parse_pos_list : RocJson, Str, U64, U64 -> List(Pos)
 parse_pos_list = |doc, key, bw, bh|
-    List.keep_if(List.map(array_field(doc, key), pos_item), |p| p.x < bw and p.y < bh)
+    List.keep_if(List.map(RocJson.get_array_or(doc, key, []), pos_item), |p| p.x < bw and p.y < bh)
 
 restore_v2 : RocJson -> Model
 restore_v2 = |doc|
     match RocJson.as_array(RocJson.get_or_null(doc, "worker")) {
         Err(_) => initial
         Ok(_) => {
-            raw_mode = string_field(doc, "mode")
+            raw_mode = RocJson.get_string_or(doc, "mode", "")
             mode = if raw_mode == "frontier" { "frontier" } else { "prologue" }
             bw = if mode == "frontier" { frontier_width } else { prologue_width }
             bh = if mode == "frontier" { frontier_height } else { prologue_height }
@@ -1136,7 +1136,7 @@ restore_v2 = |doc|
             storage_limit = clamp(number_field(doc, "storage_cap"), 20, 500)
             pack = clamp(number_field(doc, "pack_ore"), 0, pack_capacity)
             stored = clamp(number_field(doc, "stored_ore"), 0, if mode == "frontier" { storage_limit } else { delivery_goal })
-            raw_phase = string_field(doc, "phase")
+            raw_phase = RocJson.get_string_or(doc, "phase", "")
             phase =
                 if mode == "frontier" {
                     if raw_phase == "thriving" or raw_phase == "collapsed" { raw_phase } else { "frontier" }
@@ -1149,7 +1149,7 @@ restore_v2 = |doc|
                 pack_ore: pack,
                 stored_ore: stored,
                 phase: phase,
-                outcome: string_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 folded: parse_folded(doc),
                 mode: mode,
                 seed: number_field(doc, "seed"),
@@ -1158,7 +1158,7 @@ restore_v2 = |doc|
                 day: clamp(number_field(doc, "day"), 1, 99999),
                 year: clamp(number_field(doc, "year"), 1, 9999),
                 season_idx: number_field(doc, "season_idx") % 4,
-                last_event: string_field(doc, "last_event"),
+                last_event: RocJson.get_string_or(doc, "last_event", ""),
                 wood: clamp(number_field(doc, "wood"), 0, storage_limit),
                 stone: clamp(number_field(doc, "stone"), 0, storage_limit),
                 food: clamp(number_field(doc, "food"), 0, storage_limit),
@@ -1168,11 +1168,11 @@ restore_v2 = |doc|
                 stone_cells: parse_pos_list(doc, "stone_cells", bw, bh),
                 fertile_cells: parse_pos_list(doc, "fertile_cells", bw, bh),
                 water_cells: parse_pos_list(doc, "water_cells", bw, bh),
-                colonists: List.take_first(List.map(array_field(doc, "colonists"), colonist_item), 8),
+                colonists: List.take_first(List.map(RocJson.get_array_or(doc, "colonists", []), colonist_item), 8),
                 selected_colonist: clamp(number_field(doc, "selected_colonist"), 1, 8),
-                buildings: List.take_first(List.map(array_field(doc, "buildings"), building_item), 64),
+                buildings: List.take_first(List.map(RocJson.get_array_or(doc, "buildings", []), building_item), 64),
                 succession_gen: number_field(doc, "succession_gen"),
-                lineage: List.take_first(List.map(array_field(doc, "lineage"), lineage_item), lineage_limit),
+                lineage: List.take_first(List.map(RocJson.get_array_or(doc, "lineage", []), lineage_item), lineage_limit),
                 frontier_score: number_field(doc, "frontier_score"),
                 action_count: number_field(doc, "action_count"),
             }
@@ -1183,7 +1183,7 @@ parse_folded : RocJson -> List(Str)
 parse_folded = |doc|
     List.take_first(
         List.keep_if(
-            List.map(array_field(doc, "folded"), |item|
+            List.map(RocJson.get_array_or(doc, "folded", []), |item|
                 match RocJson.as_string(item) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1200,11 +1200,11 @@ clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 colonist_item : RocJson -> Colonist
 colonist_item = |item| {
-    r = string_field(item, "role")
-    t = string_field(item, "task")
+    r = RocJson.get_string_or(item, "role", "")
+    t = RocJson.get_string_or(item, "task", "")
     {
         id: clamp(number_field(item, "id"), 1, 8),
-        name: string_field(item, "name"),
+        name: RocJson.get_string_or(item, "name", ""),
         role: if r == "farmer" or r == "builder" or r == "scout" { r } else { "miner" },
         x: clamp(number_field(item, "x"), 0, frontier_width - 1),
         y: clamp(number_field(item, "y"), 0, frontier_height - 1),
@@ -1216,7 +1216,7 @@ colonist_item = |item| {
 
 building_item : RocJson -> Building
 building_item = |item| {
-    k = string_field(item, "kind")
+    k = RocJson.get_string_or(item, "kind", "")
     {
         kind: if k == "farm" or k == "workshop" or k == "hearth" or k == "watchtower" { k } else { "stockpile" },
         x: clamp(number_field(item, "x"), 0, frontier_width - 1),
@@ -1229,9 +1229,9 @@ lineage_item = |item| {
     generation: number_field(item, "generation"),
     day: number_field(item, "day"),
     year: number_field(item, "year"),
-    ruler: string_field(item, "ruler"),
+    ruler: RocJson.get_string_or(item, "ruler", ""),
     score: number_field(item, "score"),
-    state_hash: string_field(item, "state_hash"),
+    state_hash: RocJson.get_string_or(item, "state_hash", ""),
 }
 
 pos_of : RocJson, Str -> Pos
@@ -1253,18 +1253,6 @@ item_number = |items, index|
     match List.get(items, index) {
         Ok(found) => number(found)
         Err(_) => 0
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 number_field = |value, key| number(RocJson.get_or_null(value, key))
