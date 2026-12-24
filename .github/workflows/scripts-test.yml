@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PQ oldest normal tranche 25 guards (#9441 #9453 #9455 #9456)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_work_link_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_accepted_intent_provenance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_desired_observed_snapshot_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_order_hash_guard.py' -v
+          python3 scripts/typed_work_link_guard.py
+          python3 scripts/accepted_intent_provenance_guard.py
+          python3 scripts/desired_observed_snapshot_guard.py
+          python3 scripts/canonical_order_hash_guard.py
+          echo LANE-PQ-VERIFY-PASS
       - name: lane-PB kind/feature tranche 50 guards (#1071 #6279 #6281 #6513)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_tui_input_keymap_guard.py' -v
