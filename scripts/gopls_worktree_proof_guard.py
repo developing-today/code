@@ -5,6 +5,7 @@ The three #961 checks only count when run through the currently running
 mcpx daemon with the worktree-scoped config generation active. A direct
 bridge call, or a proof from an unconnected CI runner, is not evidence.
 """
+
 from __future__ import annotations
 
 REQUIRED_SCOPE = "worktree"

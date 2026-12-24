@@ -29,9 +29,20 @@ from __future__ import annotations
 import sys
 
 _ELF_OS = {
-    "linux", "android", "freebsd", "netbsd", "openbsd", "dragonfly",
-    "solaris", "illumos", "hurd", "fuchsia", "redox", "vxworks",
-    "emscripten", "wasi",
+    "linux",
+    "android",
+    "freebsd",
+    "netbsd",
+    "openbsd",
+    "dragonfly",
+    "solaris",
+    "illumos",
+    "hurd",
+    "fuchsia",
+    "redox",
+    "vxworks",
+    "emscripten",
+    "wasi",
 }
 _MACHO_OS = {"darwin", "macos", "ios", "tvos", "watchos", "visionos"}
 _RELRO_LINKERS = {"ld.bfd", "ld", "bfd", "lld", "ld.lld", "mold", "gold"}
@@ -131,9 +142,7 @@ def validate_profile(
     if fmt == "unknown":
         findings.append(
             "target {!r} has an unrecognized object format; declare "
-            "its format before claiming hardening flags apply".format(
-                target
-            )
+            "its format before claiming hardening flags apply".format(target)
         )
         return findings
 
@@ -141,9 +150,7 @@ def validate_profile(
     if relro is not None:
         relro = str(relro).strip().lower()
         if relro not in {"full", "partial", "off"}:
-            findings.append(
-                "-C relro-level={!r} is not full/partial/off".format(relro)
-            )
+            findings.append("-C relro-level={!r} is not full/partial/off".format(relro))
             relro = None
     cfg = parsed.get("control-flow-guard")
     cfg_on = cfg is not None and _truthy(cfg)
@@ -163,8 +170,7 @@ def validate_profile(
                 "for {}".format(linker, target)
             )
         elif linker_supports_relro is None and (
-            linker_name is not None
-            and linker_name not in _RELRO_LINKERS
+            linker_name is not None and linker_name not in _RELRO_LINKERS
         ):
             findings.append(
                 "linker {!r} is not a known RELRO-capable ELF linker "
@@ -174,8 +180,9 @@ def validate_profile(
         for bad in ("norelro", "lazy"):
             if any(bad in arg for arg in link_args):
                 findings.append(
-                    "link arg containing {!r} undoes -C "
-                    "relro-level=full for {}".format(bad, target)
+                    "link arg containing {!r} undoes -C relro-level=full for {}".format(
+                        bad, target
+                    )
                 )
     if cfg_on and fmt != "pe-msvc":
         findings.append(
@@ -191,8 +198,9 @@ def validate_profile(
             )
         if any("/guard:no" in arg for arg in link_args):
             findings.append(
-                "link arg /GUARD:NO undoes -C control-flow-guard=on "
-                "for {}".format(target)
+                "link arg /GUARD:NO undoes -C control-flow-guard=on for {}".format(
+                    target
+                )
             )
     if hardened:
         if fmt == "elf" and relro != "full":
@@ -225,22 +233,24 @@ def audit_profiles(profiles):
 
 
 def _self_check():
-    assert validate_profile(
-        "x86_64-unknown-linux-gnu",
-        ["-C", "relro-level=full"],
-        linker="ld.lld",
-    ) == []
-    assert validate_profile(
-        "x86_64-pc-windows-msvc",
-        ["-C", "control-flow-guard=on"],
-        linker="link.exe",
-    ) == []
-    assert validate_profile(
-        "x86_64-pc-windows-msvc", ["-C", "relro-level=full"]
+    assert (
+        validate_profile(
+            "x86_64-unknown-linux-gnu",
+            ["-C", "relro-level=full"],
+            linker="ld.lld",
+        )
+        == []
     )
-    assert validate_profile(
-        "aarch64-apple-darwin", ["-C", "control-flow-guard=on"]
+    assert (
+        validate_profile(
+            "x86_64-pc-windows-msvc",
+            ["-C", "control-flow-guard=on"],
+            linker="link.exe",
+        )
+        == []
     )
+    assert validate_profile("x86_64-pc-windows-msvc", ["-C", "relro-level=full"])
+    assert validate_profile("aarch64-apple-darwin", ["-C", "control-flow-guard=on"])
     assert target_format("wasm32-wasip1") == "wasm"
     print("rustc_hardening_profile_audit self-check ok")
     return 0

@@ -21,20 +21,24 @@ For `developing-today/code`—specifically **`id`** (accountable key/handle dire
 ## Architecture & Lifecycle Model
 
 ### 1. Library-First "Personalities" Instead of Microservices
+
 Trillian v1 required running three cooperating services (Log Server, Log Signer, Personality/CTFE) plus leader election and a hot relational database serving both reads and writes. Tessera collapses the write path into a single Go library embedded inside an application-specific **personality** (e.g., TesseraCT, Rekor v2, or a custom keyserver), while offloading 100% of the read path to static **C2SP `tlog-tiles`** files served directly from object storage, a CDN, `nginx`, or Caddy ([Tessera GitHub](https://github.com/transparency-dev/tessera), [TesseraCT GitHub](https://github.com/transparency-dev/tesseract)).
 
 ### 2. Three-Stage Asynchronous Pipeline (`Sequencing -> Integration -> Publishing`)
+
 Tessera separates durability from Merkle tree computation and witness cosigning:
+
 1. **Sequencing**: `appender.Add(ctx, tessera.NewEntry(data))` buffers entries in memory (`WithBatching`) and returns a future `func() (Index, error)`. Once the sequencer flushes a batch to the backend's atomic coordinator (Spanner, Aurora/MySQL, or POSIX lock), each entry receives an immutable, contiguous 0-based index. **Caveat**: intra-batch index order is not guaranteed unless `batchSize=1` (which trades throughput for strict sequential ordering).
 2. **Integration**: A background worker merges sequenced entries into Merkle hash tiles and entry bundles, writing immutable static tiles to storage. Entry payloads are capped at **64 KB** under `tlog-tiles` (or **256 KB** under `WithCTLayout` for Static CT).
 3. **Publishing**: A periodic background loop (`WithCheckpointInterval`, `WithCheckpointRepublishInterval`) signs a Checkpoint (`WithCheckpointSigner`), queries witnesses in parallel against a C2SP **`TLogPolicy`** (`WithWitnessPolicy`, migrated from legacy `WitnessGroup` in late 2026 PR `#1162`/`#1163`), and publishes the checkpoint only if the witness quorum is satisfied. Interactive personalities that must return an inclusion proof synchronously use `tessera.PublicationAwaiter`.
 
 ### 3. Storage Drivers, Quiescence & Zero-Compute Freezing
-| Backend Driver | Coordinator / Write Path | Read Path | Status (`Dec 2026`) | Notes |
-| --- | --- | --- | --- | --- |
-| **GCP** | Cloud Spanner | Google Cloud Storage (GCS) | Appender / Antispam / GC GA; Migration Beta | `~5,000 entries/s` baseline; TesseraCT staging `1.7k QPS` |
-| **AWS / S3+MySQL** | Aurora / MySQL | Amazon S3 (or S3-compatible) | Appender / Antispam / GC GA; Migration Beta | CI-tested against local MySQL + SeaweedFS (PR `#1321`, Dec 2026) |
-| **POSIX** | Local filesystem + lock | `http.FileServer`, `nginx`, or Caddy | Appender / Antispam / GC GA; Migration Beta | `> 10,000 entries/s` (up to `18,000 leaves/s` at IPng) |
+
+| Backend Driver     | Coordinator / Write Path | Read Path                            | Status (`Dec 2026`)                         | Notes                                                            |
+| ------------------ | ------------------------ | ------------------------------------ | ------------------------------------------- | ---------------------------------------------------------------- |
+| **GCP**            | Cloud Spanner            | Google Cloud Storage (GCS)           | Appender / Antispam / GC GA; Migration Beta | `~5,000 entries/s` baseline; TesseraCT staging `1.7k QPS`        |
+| **AWS / S3+MySQL** | Aurora / MySQL           | Amazon S3 (or S3-compatible)         | Appender / Antispam / GC GA; Migration Beta | CI-tested against local MySQL + SeaweedFS (PR `#1321`, Dec 2026) |
+| **POSIX**          | Local filesystem + lock  | `http.FileServer`, `nginx`, or Caddy | Appender / Antispam / GC GA; Migration Beta | `> 10,000 entries/s` (up to `18,000 leaves/s` at IPng)           |
 
 - **Freezing a log to zero compute**: Once a temporal shard or completed release log disables `Add()` and its next-available sequence number converges with the published checkpoint size (**quiescent** state), operators can **shut down all Tessera binaries and delete the sequencing and antispam databases**, leaving only static object-storage tiles for permanent read-only verification ([Tessera GitHub](https://github.com/transparency-dev/tessera)).
 - **Active late-2026 roadmap**: **Mirrored logs** (`#576`, `WithMirrors` PR `#1077`, `mirror_lifecycle.go` updates through Dec 2026) and **Merkle Tree Certificates** (`#945`) are in active development; multi-shard shared-resource pooling (`#589`) and Trillian v1 -> Tessera migration (`#577`) remain open.
@@ -42,6 +46,7 @@ Tessera separates durability from Merkle tree computation and witness cosigning:
 ## Transparent Keyserver Blueprint (`< 500 LoC` with Tessera + Torchwood)
 
 Filippo Valsorda's production reference (`keyserver.geomys.org`, Dec 19, 2025) shows how to retrofit any centralized directory or registry with public cryptographic accountability in **472 insertions / 9 deletions across 7 files** without changing end-user UX ([Building a Transparent Keyserver](https://words.filippo.io/keyserver-tlog/)):
+
 1. **Base tlog + "Spicy Signatures" (`+259 LoC`)**: Embeds POSIX Tessera (`WithBatching(1)`, `1s` checkpoint interval, `24h` republish, `PublicationAwaiter` polling at `25ms`). On lookup, the server returns a self-contained **`c2sp.org/tlog-proof@v1`** (entry index + inclusion proof + signed checkpoint) that clients verify completely offline via `torchwood.VerifyProof`—behaving like a drop-in "fat signature."
 2. **Email Privacy & Cryptographic Deletion via `c2sp.org/vrf-r255` (`+125 LoC`)**: Logging plaintext emails would enable mass enumeration, and plain hashes allow offline dictionary attacks. Replacing the identifier with a Ristretto255 Verifiable Random Function (`vrf-r255(email)`) and embedding the VRF proof in `tlog-proof` extra data restores online-rate-limited lookup semantics **and** gives users a practical right-to-be-forgotten: stopping VRF issuance for a deleted email makes its historical tlog entries unlinkable without mutating the log.
 3. **Anti-Poisoning with Fixed 96-Byte Leaves (`+93 LoC`)**: Storing arbitrary user-supplied strings in an immutable log invites illicit-content smuggling. Instead, the log stores fixed 96-byte entries `vrf-r255(email) || SHA-256(pubkey)` while persisting the raw public key in SQLite **before** calling `Add()` (critical ordering invariant: losing the raw key after logging is indistinguishable from equivocating to monitors).
@@ -56,7 +61,7 @@ Filippo Valsorda's production reference (`keyserver.geomys.org`, Dec 19, 2025) s
 
 1. **POSIX Antispam BadgerDB OOM**: Tessera's 2-layer antispam (in-memory LRU + persistent hash->index store) is explicitly **best-effort** (not strongly atomic) and compute-heavy. Under heavy write loads on the POSIX driver, BadgerDB can exhaust RAM—operators **must** set `GOMEMLIMIT` (e.g., `GOMEMLIMIT=2GiB`) or disable antispam for non-publicly-writable logs ([Tessera GitHub](https://github.com/transparency-dev/tessera)).
 2. **Witness Quorum Liveness vs. Split-View Safety**: If a configured `TLogPolicy` quorum cannot be satisfied (e.g., witness outage or overly aggressive checkpoint interval), **no checkpoint is published** and `PublicationAwaiter` blocks. Conversely, complex M-of-N witness DAGs (e.g., 3-of-10) require periodically feeding monitors cosignatures from at least `(N - M + 1)` operators (e.g., 8-of-10) to prevent split views ([Building a Transparent Keyserver](https://words.filippo.io/keyserver-tlog/)).
-3. **Full-Log Monitoring & Absence of "Latest-Entry" Proofs**: A plain `tlog-tiles` log forces monitors to download all entries to audit an identity, and an inclusion proof only proves an entry *existed*—not that it is the *most recent* key (revocation/freshness requires **Verifiable Indexes (VI)**, targeted for production in late 2026).
+3. **Full-Log Monitoring & Absence of "Latest-Entry" Proofs**: A plain `tlog-tiles` log forces monitors to download all entries to audit an identity, and an inclusion proof only proves an entry _existed_—not that it is the _most recent_ key (revocation/freshness requires **Verifiable Indexes (VI)**, targeted for production in late 2026).
 4. **Claimant Model & Spam Filtering Belong in the Personality**: Tessera intentionally does not validate entry semantics; personalities must enforce schema, size, rate-limit, and issuer/root filters before calling `Add()` ([Transparency.dev Summit 2025 Tessera Slides](https://transparency.dev/pdfs/summit2025/tessera.pdf)).
 5. **Cross-Platform / Wasm / Android Implications**: Because verification (`torchwood.VerifyProof` / `c2sp.org/tlog-proof@v1` + `vrf-r255`) is pure deterministic cryptography over compact static tiles (`~1–2 KB` proofs), thin Rust/Wasm (`id` web/PWA) and Java/JNI (`id` Android Launchpad) clients can verify inclusion and witness cosignatures completely offline without running Go or heavy TLS/X.509 stacks.
 

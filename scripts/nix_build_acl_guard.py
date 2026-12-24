@@ -32,8 +32,12 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"nixbld_members": ["nixbld1"], "store_group": "nixbld",
-          "trusted_users": ["root"], "sandbox": True}
+    ok = {
+        "nixbld_members": ["nixbld1"],
+        "store_group": "nixbld",
+        "trusted_users": ["root"],
+        "sandbox": True,
+    }
     assert evaluate(ok) == []
     assert "nixbld-group-empty" in evaluate(dict(ok, nixbld_members=[]))
     print("nix_build_acl_guard self-check OK")

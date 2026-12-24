@@ -12,6 +12,7 @@ Negative keyUsage constraints:
   on end-entity certs, and keyCertSign/cRLSign are CA-only bits that an
   end-entity Ed cert must not carry.
 """
+
 import sys
 
 ALGORITHMS = {
@@ -68,8 +69,9 @@ def lint(cert):
 def self_check():
     assert lint({"algorithm": "1.3.101.110", "key_usage": ["keyAgreement"]}) == []
     assert lint({"algorithm": "Ed25519", "key_usage": ["digitalSignature"]}) == []
-    assert lint({"algorithm": "X25519",
-                 "key_usage": ["keyAgreement", "keyEncipherment"]})
+    assert lint(
+        {"algorithm": "X25519", "key_usage": ["keyAgreement", "keyEncipherment"]}
+    )
     return True
 
 

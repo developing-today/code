@@ -5,14 +5,20 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from diagnostic_envelope import aggregate, bucket_time, build_envelope
 
-REC = {"operation_category": "sync", "capability_class": "store",
-       "app_version": "1.2.3", "outcome": "ok", "evidence_source": "local"}
+REC = {
+    "operation_category": "sync",
+    "capability_class": "store",
+    "app_version": "1.2.3",
+    "outcome": "ok",
+    "evidence_source": "local",
+}
 
 
 class TestEnvelope(unittest.TestCase):
     def test_allowlist_only_and_dropped_named(self):
         env, dropped = build_envelope(
-            dict(REC, resource_name="doc", payload="x", token="y"))
+            dict(REC, resource_name="doc", payload="x", token="y")
+        )
         self.assertEqual(dropped, ["payload", "resource_name", "token"])
         self.assertNotIn("doc", repr(env))
 

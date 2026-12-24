@@ -5,6 +5,7 @@ Distinct from the env guard: a release must record where it came
 from. Source SHA present, version monotonic, secrets named only
 (never valued), and a rollback version recorded before release.
 """
+
 from __future__ import annotations
 
 
@@ -31,8 +32,14 @@ def evaluate(release: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    ok = {"source_sha": "abc", "version": 3, "previous_version": 2,
-          "rollback_version": 2, "secrets": {"TOKEN": "named-only"}, "event": "release"}
+    ok = {
+        "source_sha": "abc",
+        "version": 3,
+        "previous_version": 2,
+        "rollback_version": 2,
+        "secrets": {"TOKEN": "named-only"},
+        "event": "release",
+    }
     assert evaluate(ok) == []
     assert "release-without-source-sha" in evaluate({})
 

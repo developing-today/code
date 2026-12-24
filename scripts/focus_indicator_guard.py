@@ -33,11 +33,14 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"outline_removed": False, "indicator_contrast": 4.5,
-          "indicator_thickness_px": 2, "max_tabindex": 0}
+    ok = {
+        "outline_removed": False,
+        "indicator_contrast": 4.5,
+        "indicator_thickness_px": 2,
+        "max_tabindex": 0,
+    }
     assert evaluate(ok) == []
-    assert "outline-removed-no-replacement" in evaluate(
-        dict(ok, outline_removed=True))
+    assert "outline-removed-no-replacement" in evaluate(dict(ok, outline_removed=True))
     print("focus_indicator_guard self-check OK")
 
 

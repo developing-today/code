@@ -7,8 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from rls_app_role_guard import check  # noqa: E402
 
 OK = {
-    "app_role": {"name": "fleet_app", "bypassrls": False,
-                 "is_table_owner": False},
+    "app_role": {"name": "fleet_app", "bypassrls": False, "is_table_owner": False},
     "rls_enabled_tables": ["agent.tasks"],
     "policies": {"agent.tasks": ["fleet_app_tenant_rw"]},
     "service_role_paths": ["migrations"],
@@ -22,23 +21,28 @@ class TestRlsAppRole(unittest.TestCase):
         self.assertEqual(check(copy.deepcopy(OK)), [])
 
     def test_no_role(self):
-        r = copy.deepcopy(OK); r["app_role"] = {}
+        r = copy.deepcopy(OK)
+        r["app_role"] = {}
         self.assertTrue(any("no dedicated" in f for f in check(r)))
 
     def test_platform_role(self):
-        r = copy.deepcopy(OK); r["app_role"]["name"] = "service_role"
+        r = copy.deepcopy(OK)
+        r["app_role"]["name"] = "service_role"
         self.assertTrue(any("platform role" in f for f in check(r)))
 
     def test_bypassrls(self):
-        r = copy.deepcopy(OK); r["app_role"]["bypassrls"] = True
+        r = copy.deepcopy(OK)
+        r["app_role"]["bypassrls"] = True
         self.assertTrue(any("BYPASSRLS" in f for f in check(r)))
 
     def test_owner(self):
-        r = copy.deepcopy(OK); r["app_role"]["is_table_owner"] = True
+        r = copy.deepcopy(OK)
+        r["app_role"]["is_table_owner"] = True
         self.assertTrue(any("owns" in f for f in check(r)))
 
     def test_missing_policy(self):
-        r = copy.deepcopy(OK); r["policies"] = {}
+        r = copy.deepcopy(OK)
+        r["policies"] = {}
         self.assertTrue(any("no app-role policy" in f for f in check(r)))
 
     def test_unenumerated_service_role_path(self):

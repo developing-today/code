@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Guard pm-console merge freshness: fresh heartbeat must not mask stale code (#13126)."""
 
+
 def evaluate(s, max_age_s=3600):
     f = []
-    if s.get("host_version") != s.get("main_version") and s.get("version_age_s", 0) > max_age_s:
+    if (
+        s.get("host_version") != s.get("main_version")
+        and s.get("version_age_s", 0) > max_age_s
+    ):
         f.append("console serving stale main beyond age bound")
     if s.get("host_seen_fresh") and s.get("host_version") != s.get("main_version"):
         f.append("fresh hostSeen masks stale deployed version")
@@ -19,9 +23,22 @@ def evaluate(s, max_age_s=3600):
         f.append("unpushed work not preserved on a parked branch")
     return f
 
+
 def self_check():
-    assert evaluate({"host_version": "a", "main_version": "a", "synced": True, "redeployed_after_sync": True}) == []
+    assert (
+        evaluate(
+            {
+                "host_version": "a",
+                "main_version": "a",
+                "synced": True,
+                "redeployed_after_sync": True,
+            }
+        )
+        == []
+    )
     return True
 
+
 if __name__ == "__main__":
-    self_check(); print("pm_console_merge_freshness_guard self-check ok")
+    self_check()
+    print("pm_console_merge_freshness_guard self-check ok")

@@ -9,6 +9,7 @@ Checks the three rules a DoQ client/proxy must not get wrong:
   * when UDP/853 is blocked, per-server fallback backoff grows
     exponentially to a cap instead of hammering or giving up at once.
 """
+
 from __future__ import annotations
 
 import struct
@@ -40,8 +41,7 @@ def check_outbound_message(message: bytes) -> None:
     """An outbound DoQ message must carry Message ID zero."""
     message_id, _ = dns_header(message)
     if message_id != 0:
-        raise DoQError(
-            f"DoQ Message ID must be 0, got {message_id} (RFC 9250 4.2)")
+        raise DoQError(f"DoQ Message ID must be 0, got {message_id} (RFC 9250 4.2)")
 
 
 def check_stream_payload(payload: bytes) -> bytes:
@@ -54,8 +54,7 @@ def check_stream_payload(payload: bytes) -> bytes:
     (declared,) = struct.unpack(">H", payload[:2])
     message = payload[2:]
     if declared != len(message):
-        raise DoQError(
-            f"length prefix {declared} != message length {len(message)}")
+        raise DoQError(f"length prefix {declared} != message length {len(message)}")
     check_outbound_message(message)
     return message
 
@@ -72,7 +71,8 @@ def check_early_data(message: bytes) -> None:
         _, opcode = dns_header(message)
         raise DoQError(
             f"opcode {opcode} must not be sent in 0-RTT early data; "
-            "only QUERY/NOTIFY are replay-safe")
+            "only QUERY/NOTIFY are replay-safe"
+        )
 
 
 @dataclass
@@ -82,6 +82,7 @@ class FallbackBackoff:
     Delay doubles per consecutive failure from ``base`` seconds, capped
     at ``cap``; a success resets the ladder.  Time is injected so the
     policy is testable without sleeping."""
+
     base: float = 1.0
     cap: float = 300.0
     _failures: dict[str, int] = field(default_factory=dict)
@@ -125,11 +126,13 @@ def audit_config(config: dict) -> list[str]:
     if bad:
         findings.append(
             f"early_data_opcodes {bad} are not replay-safe; "
-            "only QUERY(0)/NOTIFY(4) may use 0-RTT")
+            "only QUERY(0)/NOTIFY(4) may use 0-RTT"
+        )
     if config.get("fallback") is None:
         findings.append(
             "no fallback configured for blocked UDP/853; "
-            "per-server backoff to another transport is required")
+            "per-server backoff to another transport is required"
+        )
     return findings
 
 

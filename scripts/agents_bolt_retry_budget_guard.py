@@ -5,6 +5,7 @@ Upstream pm-dispatch 502s plus OIDC token expiry produced retry
 storms. Retries are budgeted: capped attempts, monotonic backoff,
 token re-minted before any retry, and a 401 after re-mint stops.
 """
+
 from __future__ import annotations
 
 MAX_ATTEMPTS = 3
@@ -30,13 +31,20 @@ def evaluate(attempts: list[dict]) -> list[str]:
             findings.append("continued-after-remint-401")
         if a.get("status") in (400, 403, 404, 422) and i + 1 < len(attempts):
             findings.append(f"retried-nonretryable-status:{a.get('status')}")
-    if attempts and attempts[-1].get("status") == 502 and not attempts[-1].get("upstream_tracked"):
+    if (
+        attempts
+        and attempts[-1].get("status") == 502
+        and not attempts[-1].get("upstream_tracked")
+    ):
         findings.append("terminal-502-without-upstream-track")
     return findings
 
 
 def _self_check() -> None:
-    ok = [{"status": 502}, {"status": 502, "token_reminted": True, "delay_s": 5, "upstream_tracked": True}]
+    ok = [
+        {"status": 502},
+        {"status": 502, "token_reminted": True, "delay_s": 5, "upstream_tracked": True},
+    ]
     assert evaluate(ok) == []
     assert "retry-budget-exceeded" in evaluate([{"status": 502}] * 4)
 

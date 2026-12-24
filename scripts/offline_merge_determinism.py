@@ -11,23 +11,36 @@ module lints handler source for the forbidden inputs and models the
 store invariant: deterministic replay order (lamport, actor, op id),
 idempotent re-delivery, and a monotone commit watermark.
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
 _FORBIDDEN = (
-    (re.compile(r"\bSystemTime::now\b|\bInstant::now\b|"
-                r"\bDate\.now\b|\btime\.time\s*\(|"
-                r"\bdatetime\.now\s*\("),
-     "wall-clock read"),
-    (re.compile(r"\bthread_rng\b|\brand::|\bMath\.random\b|"
-                r"\brandom\.\w+\s*\(|\buuid::Uuid::new_v4\b"),
-     "RNG / random id"),
-    (re.compile(r"\bstd::fs\b|\bFile::open\b|\bTcpStream\b|"
-                r"\breqwest\b|\bfetch\s*\(|\bopen\s*\(|"
-                r"\bos\.environ\b|\bstd::env\b"),
-     "I/O or environment read"),
+    (
+        re.compile(
+            r"\bSystemTime::now\b|\bInstant::now\b|"
+            r"\bDate\.now\b|\btime\.time\s*\(|"
+            r"\bdatetime\.now\s*\("
+        ),
+        "wall-clock read",
+    ),
+    (
+        re.compile(
+            r"\bthread_rng\b|\brand::|\bMath\.random\b|"
+            r"\brandom\.\w+\s*\(|\buuid::Uuid::new_v4\b"
+        ),
+        "RNG / random id",
+    ),
+    (
+        re.compile(
+            r"\bstd::fs\b|\bFile::open\b|\bTcpStream\b|"
+            r"\breqwest\b|\bfetch\s*\(|\bopen\s*\(|"
+            r"\bos\.environ\b|\bstd::env\b"
+        ),
+        "I/O or environment read",
+    ),
 )
 
 
@@ -44,7 +57,8 @@ def lint_handler_source(source: str) -> list[str]:
                 findings.append(
                     f"line {lineno}: {label} in merge/replay "
                     "handler; handlers must be pure functions of "
-                    "persisted state and payload")
+                    "persisted state and payload"
+                )
     return findings
 
 
@@ -76,15 +90,19 @@ class OfflineStore:
     def apply(self, op: Op) -> bool:
         """Idempotent: re-delivery of the same op is a no-op, and a
         conflicting payload under a known op id is refused."""
-        if isinstance(op.lamport, bool) or not isinstance(op.lamport, int) \
-                or op.lamport < 0:
+        if (
+            isinstance(op.lamport, bool)
+            or not isinstance(op.lamport, int)
+            or op.lamport < 0
+        ):
             raise DeterminismError(f"bad lamport clock {op.lamport!r}")
         existing = self._ops.get(op.op_id)
         if existing is not None:
             if existing != op:
                 raise DeterminismError(
                     f"op id {op.op_id!r} re-delivered with a "
-                    "different payload; ids must be content-stable")
+                    "different payload; ids must be content-stable"
+                )
             return False
         self._ops[op.op_id] = op
         return True
@@ -94,19 +112,22 @@ class OfflineStore:
         if op is None:
             raise DeterminismError(
                 f"cannot commit unknown op {op_id!r}; the watermark "
-                "may only cover persisted ops")
+                "may only cover persisted ops"
+            )
         key = op.order_key()
         if self._watermark is not None and key < self._watermark:
             raise DeterminismError(
                 "commit watermark must not regress; committed state "
-                "would become tentative again")
+                "would become tentative again"
+            )
         self._watermark = key
 
     def _view(self, *, committed_only: bool) -> dict[str, str]:
         state: dict[str, str] = {}
         for op in sorted(self._ops.values(), key=Op.order_key):
-            if committed_only and (self._watermark is None
-                                   or op.order_key() > self._watermark):
+            if committed_only and (
+                self._watermark is None or op.order_key() > self._watermark
+            ):
                 continue
             state[op.key] = op.value
         return state
@@ -118,10 +139,11 @@ class OfflineStore:
         return self._view(committed_only=False)
 
     def tentative_op_ids(self) -> list[str]:
-        return [op.op_id for op in
-                sorted(self._ops.values(), key=Op.order_key)
-                if self._watermark is None
-                or op.order_key() > self._watermark]
+        return [
+            op.op_id
+            for op in sorted(self._ops.values(), key=Op.order_key)
+            if self._watermark is None or op.order_key() > self._watermark
+        ]
 
 
 def _self_check() -> None:

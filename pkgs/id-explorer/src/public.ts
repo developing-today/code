@@ -1443,10 +1443,7 @@ export default {
               if (/(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(content)) {
                 localOnly = true;
                 if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
-                  el.setAttribute(
-                    "content",
-                    content.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
-                  );
+                  el.setAttribute("content", content.replace(/connect-src\s+'none'/i, "connect-src 'self'"));
               }
             }
           },
@@ -1654,7 +1651,7 @@ export default {
           rewrite.on(discussionHost, {
             element(el) {
               el.append(
-                '<a data-discuss-app' +
+                "<a data-discuss-app" +
                   (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
                   ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +

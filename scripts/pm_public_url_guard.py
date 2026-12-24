@@ -7,6 +7,7 @@ the aggregator stays loopback+tailnet only; pm-service workers.dev
 is health-only, non-health paths rejected before tenant-store
 access; loopback/tailnet break-glass stays unaffected.
 """
+
 from __future__ import annotations
 
 PUBLIC_HOST = "pm.security.cab"
@@ -17,8 +18,15 @@ class GuardError(ValueError):
     pass
 
 
-def decide(*, host, path, access_identity=None, owner=None,
-           via_tailnet=False, via_loopback=False):
+def decide(
+    *,
+    host,
+    path,
+    access_identity=None,
+    owner=None,
+    via_tailnet=False,
+    via_loopback=False,
+):
     """Return (allow, reason). Deny is decided before tenant access."""
     if not host or not path.startswith("/"):
         raise GuardError("host and absolute path required")
@@ -40,8 +48,11 @@ def audit(routes):
     findings = []
     for r in routes:
         allow, reason = decide(**r)
-        if allow and r["host"] not in (PUBLIC_HOST, WORKERS_HOST) \
-                and not (r.get("via_tailnet") or r.get("via_loopback")):
+        if (
+            allow
+            and r["host"] not in (PUBLIC_HOST, WORKERS_HOST)
+            and not (r.get("via_tailnet") or r.get("via_loopback"))
+        ):
             findings.append(f"public bypass: {r['host']}{r['path']}")
         if allow and r["host"] == WORKERS_HOST and r["path"] != "/health":
             findings.append(f"workers.dev non-health allowed: {r['path']}")
@@ -50,6 +61,7 @@ def audit(routes):
 
 if __name__ == "__main__":
     assert decide(host=WORKERS_HOST, path="/api")[0] is False
-    assert decide(host=PUBLIC_HOST, path="/today",
-                  access_identity="drew", owner="drew")[0]
+    assert decide(
+        host=PUBLIC_HOST, path="/today", access_identity="drew", owner="drew"
+    )[0]
     print("pm_public_url_guard self-check ok")

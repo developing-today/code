@@ -10,6 +10,7 @@ content samples; shadow-first (source keeps serving until cutover) with
 rollback = point the consumer back; retire drops are archive-then-drop and
 listed before execution.
 """
+
 from __future__ import annotations
 
 CLASSES = ("keep", "turso", "d1_pilot", "retire")
@@ -23,7 +24,8 @@ def check(record: dict) -> list[str]:
         for table in classification.get(cls, []):
             if table in seen:
                 findings.append(
-                    f"table {table} classified twice: {seen[table]} and {cls}")
+                    f"table {table} classified twice: {seen[table]} and {cls}"
+                )
             seen[table] = cls
     for table in record.get("wave_tables", []):
         cls = seen.get(table)
@@ -59,16 +61,30 @@ def check(record: dict) -> list[str]:
 
 def _self_check() -> None:
     ok = {
-        "classification": {"keep": ["agent.tasks"], "turso": ["public.notes"],
-                           "d1_pilot": ["public.decision_log"],
-                           "retire": ["mirror_history_x"]},
+        "classification": {
+            "keep": ["agent.tasks"],
+            "turso": ["public.notes"],
+            "d1_pilot": ["public.decision_log"],
+            "retire": ["mirror_history_x"],
+        },
         "wave_tables": ["public.notes"],
-        "parity": {"public.notes": {"count_match": True, "sum_id_match": True,
-                                    "content_samples": True}},
-        "cutover_tables": ["public.notes"], "shadow_first": True,
+        "parity": {
+            "public.notes": {
+                "count_match": True,
+                "sum_id_match": True,
+                "content_samples": True,
+            }
+        },
+        "cutover_tables": ["public.notes"],
+        "shadow_first": True,
         "rollback_point_back": True,
-        "retire_drops": [{"table": "mirror_history_x", "archived": True,
-                          "listed_before_execution": True}],
+        "retire_drops": [
+            {
+                "table": "mirror_history_x",
+                "archived": True,
+                "listed_before_execution": True,
+            }
+        ],
     }
     assert check(ok) == [], check(ok)
     print("supabase_turso_wave_guard self-check ok")

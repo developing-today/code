@@ -36,18 +36,20 @@ def apply_gate(worker):
     and the failure is visible, never silent."""
     promote, findings = decide_promotion(worker)
     if promote:
-        return {"serving": worker["deployed_commit"], "promoted": True,
-                "failure": None}
-    return {"serving": worker.get("prior_serving"), "promoted": False,
-            "failure": findings}
+        return {"serving": worker["deployed_commit"], "promoted": True, "failure": None}
+    return {
+        "serving": worker.get("prior_serving"),
+        "promoted": False,
+        "failure": findings,
+    }
 
 
 def check_manual_retirement(worker):
-    if worker.get("manual_deploy_retired") and not worker.get(
-            "pipeline_proven"):
+    if worker.get("manual_deploy_retired") and not worker.get("pipeline_proven"):
         raise PromotionError(
             "manual deploy instructions retire only after the "
-            "repository pipeline proves itself")
+            "repository pipeline proves itself"
+        )
     return True
 
 
@@ -66,9 +68,14 @@ def drift_census(workers, main_commit):
 
 
 def _self_check():
-    good = {"name": "w", "builds_from_main": True,
-            "deployed_commit": "abc", "merge_commit": "abc",
-            "health_ok": True, "prior_serving": "old"}
+    good = {
+        "name": "w",
+        "builds_from_main": True,
+        "deployed_commit": "abc",
+        "merge_commit": "abc",
+        "health_ok": True,
+        "prior_serving": "old",
+    }
     assert apply_gate(good)["promoted"]
     bad = dict(good, health_ok=False)
     result = apply_gate(bad)

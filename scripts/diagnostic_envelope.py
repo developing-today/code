@@ -18,13 +18,20 @@ allowlist never enter general telemetry. Pure policy core:
   suppression below a floor so rare events cannot single out a user.
 Host wiring (export transport, consent) remains on #22119.
 """
+
 import re
 import sys
 
-ALLOWLIST = ("operation_category", "capability_class", "app_version",
-             "outcome", "evidence_source")
-CATEGORIES = frozenset({"sync", "share", "auth", "storage", "render",
-                        "network", "update", "other"})
+ALLOWLIST = (
+    "operation_category",
+    "capability_class",
+    "app_version",
+    "outcome",
+    "evidence_source",
+)
+CATEGORIES = frozenset(
+    {"sync", "share", "auth", "storage", "render", "network", "update", "other"}
+)
 OUTCOMES = frozenset({"ok", "refused", "error", "timeout", "cancelled"})
 SOURCES = frozenset({"local", "peer", "server", "self-test"})
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -41,8 +48,7 @@ def bucket_time(epoch_seconds):
 def build_envelope(record):
     if not isinstance(record, dict):
         raise ValueError("record must be a dict")
-    dropped = sorted(k for k in record
-                     if k not in ALLOWLIST and k != "timestamp")
+    dropped = sorted(k for k in record if k not in ALLOWLIST and k != "timestamp")
     env = {}
     for field in ALLOWLIST:
         if field not in record:
@@ -75,10 +81,16 @@ def aggregate(envelopes, floor=SMALL_CELL_FLOOR):
 
 
 def self_check():
-    rec = {"operation_category": "sync", "capability_class": "store",
-           "app_version": "1.2.3", "outcome": "ok",
-           "evidence_source": "local", "timestamp": 3600 + 59,
-           "resource_name": "secret-doc", "payload": "..."}
+    rec = {
+        "operation_category": "sync",
+        "capability_class": "store",
+        "app_version": "1.2.3",
+        "outcome": "ok",
+        "evidence_source": "local",
+        "timestamp": 3600 + 59,
+        "resource_name": "secret-doc",
+        "payload": "...",
+    }
     env, dropped = build_envelope(rec)
     assert env["time_bucket"] == 3600
     assert dropped == ["payload", "resource_name"]

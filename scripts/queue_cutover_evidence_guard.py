@@ -8,6 +8,7 @@ contract: stale evidence never reads as current, a missing secret is
 named (never valued), and a success conclusion needs fresh evidence
 on every leg.
 """
+
 import sys
 
 LEGS = {"legacy", "d1"}
@@ -27,7 +28,11 @@ def findings(record):
         out.append(f"evidence_age_seconds {age!r} is not a non-negative number")
         age = None
     max_age = record.get("max_age_seconds", DEFAULT_MAX_AGE_SECONDS)
-    if not isinstance(max_age, (int, float)) or isinstance(max_age, bool) or max_age <= 0:
+    if (
+        not isinstance(max_age, (int, float))
+        or isinstance(max_age, bool)
+        or max_age <= 0
+    ):
         out.append(f"max_age_seconds {max_age!r} is not a positive bound")
         max_age = None
     stale = age is not None and max_age is not None and age > max_age
@@ -39,7 +44,9 @@ def findings(record):
     secret = record.get("secret_name")
     if record.get("secret_present") is not True:
         label = secret if isinstance(secret, str) and secret else "unnamed secret"
-        out.append(f"{leg} leg is blocked on missing {label} (named only, never valued)")
+        out.append(
+            f"{leg} leg is blocked on missing {label} (named only, never valued)"
+        )
     if record.get("conclusion") == "success" and out:
         out.append("leg concluded success despite stale or blocked evidence")
     return out

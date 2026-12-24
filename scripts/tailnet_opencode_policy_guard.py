@@ -5,6 +5,7 @@ Only the muse sandbox device and Drew's own devices may reach the opencode
 serve endpoint; enrolled codex-environment nodes may not. Narrowing must
 not break other amd-6 consumers (e.g. the aggregator route on :4870).
 """
+
 from __future__ import annotations
 
 ALLOWED_CLASSES = {"muse-sandbox", "drew-devices"}
@@ -19,7 +20,8 @@ def evaluate(record: dict) -> list[str]:
             extra = set(grant.get("src_classes") or []) - ALLOWED_CLASSES
             if extra:
                 findings.append(
-                    f"{ENDPOINT} reachable by extra classes: {sorted(extra)}")
+                    f"{ENDPOINT} reachable by extra classes: {sorted(extra)}"
+                )
     if not any(g.get("dst") == ENDPOINT for g in grants):
         findings.append(f"no grant names {ENDPOINT} explicitly")
     if record.get("codex_env_nodes_can_connect"):

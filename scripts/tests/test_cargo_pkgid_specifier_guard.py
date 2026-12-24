@@ -11,9 +11,12 @@ class PkgidSpecifierGuardTest(unittest.TestCase):
         self.assertEqual(check_specifier("serde@1.0.219"), [])
 
     def test_url_fragment_pin_ok(self):
-        self.assertEqual(check_specifier(
-            "registry+https://github.com/rust-lang/crates.io-index"
-            "#serde@1.0.219"), [])
+        self.assertEqual(
+            check_specifier(
+                "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.219"
+            ),
+            [],
+        )
 
     def test_bare_name_ambiguous(self):
         self.assertEqual(len(check_specifier("serde")), 1)

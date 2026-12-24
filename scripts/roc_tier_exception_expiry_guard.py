@@ -70,10 +70,16 @@ def check_exceptions(packages, exceptions, now_day):
 
 
 def _self_check():
-    pkgs = {"cards": {"tier": "pure",
-                      "imports": [{"name": "net", "tier": "host"}]}}
-    exc = [{"package": "cards", "import": "net", "owner": "felix",
-            "reason": "bridge", "expires_day": 200}]
+    pkgs = {"cards": {"tier": "pure", "imports": [{"name": "net", "tier": "host"}]}}
+    exc = [
+        {
+            "package": "cards",
+            "import": "net",
+            "owner": "felix",
+            "reason": "bridge",
+            "expires_day": 200,
+        }
+    ]
     assert check_exceptions(pkgs, exc, 100) == []
     assert "expired-exception:cards:net" in check_exceptions(pkgs, exc, 300)
     assert "tier-violation:cards:net" in check_exceptions(pkgs, [], 100)

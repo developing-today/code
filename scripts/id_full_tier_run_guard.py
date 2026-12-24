@@ -5,6 +5,7 @@ The full-tier `id` workflow is slow; stale pending runs and success
 claims against old heads have repeatedly masked the real state.
 Findings are named, never silently accepted.
 """
+
 from __future__ import annotations
 
 MAX_PENDING_AGE_S = 6 * 3600
@@ -39,9 +40,21 @@ def evaluate(runs: list[dict], now: float) -> list[str]:
 
 def _self_check() -> None:
     now = 1_000_000.0
-    assert evaluate([{"id": 1, "conclusion": "success", "created_at": now - 60}], now) == []
+    assert (
+        evaluate([{"id": 1, "conclusion": "success", "created_at": now - 60}], now)
+        == []
+    )
     assert "stale-pending-run:2" in evaluate(
-        [{"id": 2, "status": "in_progress", "created_at": now - MAX_PENDING_AGE_S - 1, "head_sha": "abc"}], now)
+        [
+            {
+                "id": 2,
+                "status": "in_progress",
+                "created_at": now - MAX_PENDING_AGE_S - 1,
+                "head_sha": "abc",
+            }
+        ],
+        now,
+    )
 
 
 if __name__ == "__main__":

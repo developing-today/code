@@ -8,10 +8,16 @@ crate-level allow silencing pedantic/nursery/cargo/all, -D warnings stays);
 mechanical (clippy --fix, hand-reviewed) and judgment classes are tracked
 separately; every landed tranche names its PR and verification run.
 """
+
 from __future__ import annotations
 
-SILENCING_ALLOWS = {"clippy::pedantic", "clippy::nursery", "clippy::cargo",
-                    "clippy::all", "warnings"}
+SILENCING_ALLOWS = {
+    "clippy::pedantic",
+    "clippy::nursery",
+    "clippy::cargo",
+    "clippy::all",
+    "warnings",
+}
 
 
 def check(record: dict) -> list[str]:
@@ -49,13 +55,23 @@ def check(record: dict) -> list[str]:
 
 def _self_check() -> None:
     ok = {
-        "baseline_count": 983, "previous_count": 983, "current_count": 820,
-        "deny_warnings_gate": True, "crate_level_allows": [],
-        "classes": {"mechanical": ["clippy::use_self"],
-                    "judgment": ["clippy::map_err_ignore"]},
-        "landed_tranches": [{"pr": 30141, "kind": "mechanical",
-                             "hand_reviewed": True,
-                             "verification_run": "51650082853"}],
+        "baseline_count": 983,
+        "previous_count": 983,
+        "current_count": 820,
+        "deny_warnings_gate": True,
+        "crate_level_allows": [],
+        "classes": {
+            "mechanical": ["clippy::use_self"],
+            "judgment": ["clippy::map_err_ignore"],
+        },
+        "landed_tranches": [
+            {
+                "pr": 30141,
+                "kind": "mechanical",
+                "hand_reviewed": True,
+                "verification_run": "51650082853",
+            }
+        ],
     }
     assert check(ok) == [], check(ok)
     print("clippy_campaign_guard self-check ok")

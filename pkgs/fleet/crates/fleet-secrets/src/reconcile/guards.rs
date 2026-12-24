@@ -888,6 +888,9 @@ mod tests {
             )
             .expect_err("must reject inconsistent acceptance");
         assert_eq!(err, LedgerError::NoOpenIntent);
-        assert_eq!(ledger.entry(&key).expect("entry").state, LedgerState::Intent);
+        assert_eq!(
+            ledger.entry(&key).expect("entry").state,
+            LedgerState::Intent
+        );
     }
 }

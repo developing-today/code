@@ -6,6 +6,7 @@ flip to hosted writer, one hosted reconcile cycle, rollback to the
 laptop writer, one laptop cycle, evidence linked from the parent.
 A lane pickup or a flip without rollback evidence never counts.
 """
+
 from __future__ import annotations
 
 SEQUENCE = ("verify_only", "flip", "hosted_cycle", "rollback", "laptop_cycle")
@@ -41,13 +42,20 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"board": "satellite-1", "actor": "operator", "runbook_followed": True,
-            "evidence_posted": True, "parent_linked": True,
-            "steps": [{"name": "verify_only", "mode": "verify", "lease_value": "laptop"},
-                      {"name": "flip"},
-                      {"name": "hosted_cycle", "lease_header_evidence": "hosted"},
-                      {"name": "rollback"},
-                      {"name": "laptop_cycle", "lease_header_evidence": "laptop"}]}
+    good = {
+        "board": "satellite-1",
+        "actor": "operator",
+        "runbook_followed": True,
+        "evidence_posted": True,
+        "parent_linked": True,
+        "steps": [
+            {"name": "verify_only", "mode": "verify", "lease_value": "laptop"},
+            {"name": "flip"},
+            {"name": "hosted_cycle", "lease_header_evidence": "hosted"},
+            {"name": "rollback"},
+            {"name": "laptop_cycle", "lease_header_evidence": "laptop"},
+        ],
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("satellite_writer_flip_guard self-check OK")

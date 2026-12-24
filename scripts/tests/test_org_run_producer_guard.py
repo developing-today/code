@@ -11,19 +11,27 @@ class OrgRunProducerGuardTest(unittest.TestCase):
         self.assertEqual(findings(GOOD), [])
 
     def test_unset_producer_flagged(self):
-        self.assertTrue(any("unattributable" in f for f in findings({**GOOD, "producer": None})))
+        self.assertTrue(
+            any("unattributable" in f for f in findings({**GOOD, "producer": None}))
+        )
 
     def test_empty_command_refused(self):
         self.assertTrue(any("empty" in f for f in findings({**GOOD, "command": ""})))
 
     def test_whitespace_command_refused(self):
-        self.assertTrue(any("empty" in f for f in findings({**GOOD, "command": " \n\t"})))
+        self.assertTrue(
+            any("empty" in f for f in findings({**GOOD, "command": " \n\t"}))
+        )
 
     def test_reserved_producer_flagged(self):
-        self.assertTrue(any("reserved" in f for f in findings({**GOOD, "producer": "unknown"})))
+        self.assertTrue(
+            any("reserved" in f for f in findings({**GOOD, "producer": "unknown"}))
+        )
 
     def test_non_slug_producer_flagged(self):
-        self.assertTrue(any("slug" in f for f in findings({**GOOD, "producer": "Lane LG!"})))
+        self.assertTrue(
+            any("slug" in f for f in findings({**GOOD, "producer": "Lane LG!"}))
+        )
 
     def test_missing_target_flagged(self):
         out = findings({**GOOD, "repo": "", "ref": None})

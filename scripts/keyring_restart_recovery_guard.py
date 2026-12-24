@@ -9,6 +9,7 @@ restart must re-unlock automatically (never from a plaintext file, never
 manual-only), a consumer probe must run after the unlock, and a locked
 probe must raise an alert instead of failing silently.
 """
+
 from __future__ import annotations
 
 
@@ -46,8 +47,12 @@ def evaluate(events):
             unlocked = True
             if event.get("mode") == "auto":
                 auto_unlocked = True
-            elif (event.get("mode") == "manual" and restart is not None
-                  and not auto_unlocked and not manual_flagged):
+            elif (
+                event.get("mode") == "manual"
+                and restart is not None
+                and not auto_unlocked
+                and not manual_flagged
+            ):
                 findings.append({"code": "manual-unlock-only-recovery"})
                 manual_flagged = True
         elif kind == "probe":
@@ -57,8 +62,12 @@ def evaluate(events):
                 # probe needs no explicit unlock event before it; only
                 # an out-of-session restart must re-unlock first.
                 if not unlocked and not restart.get("in_session"):
-                    findings.append({"code": "probe-before-unlock",
-                                     "consumer": event.get("consumer")})
+                    findings.append(
+                        {
+                            "code": "probe-before-unlock",
+                            "consumer": event.get("consumer"),
+                        }
+                    )
                 if event.get("result") == "locked":
                     locked_probe = True
         elif kind == "alert":
@@ -80,8 +89,11 @@ def _self_check():
         {"kind": "probe", "at": 10, "consumer": "agy", "result": "locked"},
     ]
     codes = {f["code"] for f in evaluate(silent)}
-    assert codes == {"probe-before-unlock", "restart-without-reunlock",
-                     "locked-probe-unalerted"}, codes
+    assert codes == {
+        "probe-before-unlock",
+        "restart-without-reunlock",
+        "locked-probe-unalerted",
+    }, codes
     print("keyring_restart_recovery_guard self-check PASS")
 
 

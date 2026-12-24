@@ -13,6 +13,7 @@ both spread and hot-partition risk:
   refill_rate * burst_seconds, and a bucket that can admit more than
   the partition's sustained budget just moves the overload downstream.
 """
+
 from __future__ import annotations
 
 import json
@@ -25,9 +26,16 @@ MIN_CARDINALITY_PER_PARTITION = 10
 
 def analyze_keys(keys: list, *, partitions: int) -> dict:
     if not keys:
-        return {"cardinality": 0, "findings": [{
-            "severity": "error", "code": "no-samples",
-            "message": "no partition-key samples supplied"}]}
+        return {
+            "cardinality": 0,
+            "findings": [
+                {
+                    "severity": "error",
+                    "code": "no-samples",
+                    "message": "no partition-key samples supplied",
+                }
+            ],
+        }
     counts = Counter(keys)
     cardinality = len(counts)
     total = len(keys)
@@ -35,28 +43,43 @@ def analyze_keys(keys: list, *, partitions: int) -> dict:
     hot_share = hot_count / total
     findings: list[dict] = []
     if cardinality < partitions * MIN_CARDINALITY_PER_PARTITION:
-        findings.append({
-            "severity": "warning", "code": "low-cardinality",
-            "message": f"cardinality {cardinality} < "
-                       f"{MIN_CARDINALITY_PER_PARTITION}x partitions "
-                       f"({partitions}); spread will be uneven"})
+        findings.append(
+            {
+                "severity": "warning",
+                "code": "low-cardinality",
+                "message": f"cardinality {cardinality} < "
+                f"{MIN_CARDINALITY_PER_PARTITION}x partitions "
+                f"({partitions}); spread will be uneven",
+            }
+        )
     if hot_share > HOT_KEY_SHARE:
-        findings.append({
-            "severity": "error", "code": "hot-partition-key",
-            "message": f"key {hottest!r} takes {hot_share:.1%} of "
-                       "traffic; write-shard or salt this key"})
+        findings.append(
+            {
+                "severity": "error",
+                "code": "hot-partition-key",
+                "message": f"key {hottest!r} takes {hot_share:.1%} of "
+                "traffic; write-shard or salt this key",
+            }
+        )
     # Effective cardinality (inverse Simpson): 1/sum(p^2).  Far below
     # raw cardinality means skew dominates.
     effective = 1.0 / sum((c / total) ** 2 for c in counts.values())
     if effective < cardinality / 4:
-        findings.append({
-            "severity": "warning", "code": "skewed-distribution",
-            "message": f"effective cardinality {effective:.1f} << raw "
-                       f"{cardinality}; distribution is heavily skewed"})
-    return {"cardinality": cardinality,
-            "effective_cardinality": round(effective, 2),
-            "hottest_key": hottest, "hot_share": round(hot_share, 4),
-            "findings": findings}
+        findings.append(
+            {
+                "severity": "warning",
+                "code": "skewed-distribution",
+                "message": f"effective cardinality {effective:.1f} << raw "
+                f"{cardinality}; distribution is heavily skewed",
+            }
+        )
+    return {
+        "cardinality": cardinality,
+        "effective_cardinality": round(effective, 2),
+        "hottest_key": hottest,
+        "hot_share": round(hot_share, 4),
+        "findings": findings,
+    }
 
 
 class TokenBucket:
@@ -80,20 +103,32 @@ class TokenBucket:
         return False
 
 
-def check_bucket(*, refill_per_second: float, burst_seconds: float,
-                 partition_budget_per_second: float) -> list[dict]:
+def check_bucket(
+    *,
+    refill_per_second: float,
+    burst_seconds: float,
+    partition_budget_per_second: float,
+) -> list[dict]:
     findings = []
     if refill_per_second > partition_budget_per_second:
-        findings.append({
-            "severity": "error", "code": "bucket-exceeds-partition-budget",
-            "message": f"refill {refill_per_second}/s exceeds partition "
-                       f"budget {partition_budget_per_second}/s; the "
-                       "bucket admits sustained overload"})
+        findings.append(
+            {
+                "severity": "error",
+                "code": "bucket-exceeds-partition-budget",
+                "message": f"refill {refill_per_second}/s exceeds partition "
+                f"budget {partition_budget_per_second}/s; the "
+                "bucket admits sustained overload",
+            }
+        )
     if burst_seconds > 60:
-        findings.append({
-            "severity": "warning", "code": "burst-window-long",
-            "message": f"burst window {burst_seconds}s banks over a "
-                       "minute of traffic; downstream must absorb it"})
+        findings.append(
+            {
+                "severity": "warning",
+                "code": "burst-window-long",
+                "message": f"burst window {burst_seconds}s banks over a "
+                "minute of traffic; downstream must absorb it",
+            }
+        )
     return findings
 
 

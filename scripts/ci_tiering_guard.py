@@ -4,6 +4,7 @@
 Bounded slice only: validates a declared tiering design. Parent programme
 decisions (#5685) are not re-decided here; forks must be recorded explicitly.
 """
+
 TIERS = ("smoke", "scheduled", "soak")
 
 
@@ -29,7 +30,9 @@ def audit(design):
     if len(budgets) == 3 and budgets != sorted(budgets):
         f.append("time budgets must increase smoke <= scheduled <= soak")
     if not design.get("shared_machinery"):
-        f.append("adversarial and benchmark suites must share one load/measurement machinery")
+        f.append(
+            "adversarial and benchmark suites must share one load/measurement machinery"
+        )
     if design.get("forks_parent_decision") and not design.get("fork_recorded"):
         f.append("a fork of a parent decision must be recorded explicitly, not silent")
     rec = design.get("decision_record") or {}
@@ -42,9 +45,21 @@ def audit(design):
 def good():
     return {
         "tiers": {
-            "smoke": {"time_budget_s": 300, "environment_guards": ["no-network"], "suites": ["adversarial-smoke"]},
-            "scheduled": {"time_budget_s": 3600, "environment_guards": ["pinned-runner"], "suites": ["adversarial", "benchmark"]},
-            "soak": {"time_budget_s": 21600, "environment_guards": ["isolated-host"], "suites": ["adversarial", "benchmark"]},
+            "smoke": {
+                "time_budget_s": 300,
+                "environment_guards": ["no-network"],
+                "suites": ["adversarial-smoke"],
+            },
+            "scheduled": {
+                "time_budget_s": 3600,
+                "environment_guards": ["pinned-runner"],
+                "suites": ["adversarial", "benchmark"],
+            },
+            "soak": {
+                "time_budget_s": 21600,
+                "environment_guards": ["isolated-host"],
+                "suites": ["adversarial", "benchmark"],
+            },
         },
         "shared_machinery": True,
         "decision_record": {

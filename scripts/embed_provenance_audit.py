@@ -7,6 +7,7 @@ source-system mark `system@machine@date`. Classifies each record into
 a defect class and produces counts plus a repair-ordered defect list.
 The corpus scan itself is host work; this is the judging core.
 """
+
 from __future__ import annotations
 
 import re
@@ -14,7 +15,9 @@ from collections import Counter
 from dataclasses import dataclass
 
 GIT_MARK_RE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{7,40}):(.+)$")
-SYSTEM_MARK_RE = re.compile(r"^([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)@(\d{4}-\d{2}-\d{2})$")
+SYSTEM_MARK_RE = re.compile(
+    r"^([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)@(\d{4}-\d{2}-\d{2})$"
+)
 
 OK_GIT = "ok-git"
 OK_SYSTEM = "ok-system"

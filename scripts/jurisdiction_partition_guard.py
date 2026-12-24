@@ -8,6 +8,7 @@ jurisdictions fail closed, migration re-partitions explicitly, and
 any divergence from the design is filed as an amendment, never
 silently shipped.
 """
+
 import sys
 
 
@@ -34,14 +35,23 @@ def check(item):
 
 
 def _self_check():
-    good = {"jurisdiction": "us", "known_jurisdictions": ["us", "eu"],
-            "world_jurisdiction": "us", "blob_jurisdiction": "us",
-            "blob_key_jurisdiction_prefixed": True}
+    good = {
+        "jurisdiction": "us",
+        "known_jurisdictions": ["us", "eu"],
+        "world_jurisdiction": "us",
+        "blob_jurisdiction": "us",
+        "blob_key_jurisdiction_prefixed": True,
+    }
     assert check(good) == [], check(good)
     assert check(dict(good, cross_partition_access_allowed=True)) != []
-    assert check(dict(good, jurisdiction="xx",
-                      world_jurisdiction="xx",
-                      blob_jurisdiction="xx")) != []
+    assert (
+        check(
+            dict(
+                good, jurisdiction="xx", world_jurisdiction="xx", blob_jurisdiction="xx"
+            )
+        )
+        != []
+    )
     print("jurisdiction_partition_guard self-check ok")
 
 

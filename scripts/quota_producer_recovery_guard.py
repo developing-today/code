@@ -5,6 +5,7 @@ A failing quota producer with unknown cause must not auto-close on a
 single success: recovery needs consecutive successes, unknown cause
 escalates, and stale readings are labelled, never presented as fresh.
 """
+
 import sys
 
 MIN_CONSECUTIVE_SUCCESSES = 3
@@ -20,7 +21,8 @@ def evaluate(record):
         succ = record.get("consecutive_successes", 0)
         if succ < MIN_CONSECUTIVE_SUCCESSES:
             findings.append(
-                f"incident closed after {succ} successes (< {MIN_CONSECUTIVE_SUCCESSES})")
+                f"incident closed after {succ} successes (< {MIN_CONSECUTIVE_SUCCESSES})"
+            )
     age = record.get("reading_age_s")
     if age is not None and age > MAX_READING_AGE_S and not record.get("labelled_stale"):
         findings.append(f"quota reading {age}s old presented as fresh")

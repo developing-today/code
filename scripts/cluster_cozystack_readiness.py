@@ -10,6 +10,7 @@ health checks with evidence, tunnel/Tailscale-only access, and a
 written pin/upgrade policy with backup, staging, and rollback before
 the first upgrade is needed.
 """
+
 import copy
 import re
 import sys
@@ -57,8 +58,7 @@ def validate_cozystack_plan(plan, action="install"):
         findings.append("hand-built state is banned; bootstrap from config")
     if plan.get("config_committed") is not True:
         findings.append("Cozystack config must be committed")
-    if not isinstance(plan.get("config_path"), str) \
-            or not plan["config_path"].strip():
+    if not isinstance(plan.get("config_path"), str) or not plan["config_path"].strip():
         findings.append("config_path is required")
 
     target = _version(plan.get("version_pin"))
@@ -90,9 +90,11 @@ def validate_cozystack_plan(plan, action="install"):
     else:
         for check in REQUIRED_HEALTH:
             result = health.get(check)
-            if not isinstance(result, dict) \
-                    or result.get("status") != "passed" \
-                    or not str(result.get("evidence", "")).strip():
+            if (
+                not isinstance(result, dict)
+                or result.get("status") != "passed"
+                or not str(result.get("evidence", "")).strip()
+            ):
                 findings.append(f"health check {check} must pass with evidence")
 
     access = plan.get("access") or {}
@@ -127,8 +129,7 @@ def validate_cozystack_plan(plan, action="install"):
         elif target is not None:
             if target <= current:
                 findings.append("upgrade target must be newer than current")
-            if target[0] != current[0] \
-                    or target[1] - current[1] > (max_skew or 0):
+            if target[0] != current[0] or target[1] - current[1] > (max_skew or 0):
                 findings.append("upgrade exceeds the pinned version skew")
     return not findings, findings
 
@@ -143,15 +144,21 @@ def example_plan():
         "config_path": "planning/cluster/cozystack.yaml",
         "version_pin": "1.6.4",
         "current_version": "1.6.3",
-        "nodes": [{"name": "node-1", "healthy": True},
-                  {"name": "node-2", "healthy": True},
-                  {"name": "node-3", "healthy": True}],
+        "nodes": [
+            {"name": "node-1", "healthy": True},
+            {"name": "node-2", "healthy": True},
+            {"name": "node-3", "healthy": True},
+        ],
         "health_checks": {
             name: {"status": "passed", "evidence": f"{name} probe ok"}
             for name in REQUIRED_HEALTH
         },
-        "access": {"tailscale": True, "cloudflare_tunnel": True,
-                   "public_dashboard": False, "api_auth_required": True},
+        "access": {
+            "tailscale": True,
+            "cloudflare_tunnel": True,
+            "public_dashboard": False,
+            "api_auth_required": True,
+        },
         "upgrade_policy": {
             "pin_policy_documented": True,
             "backup_before_upgrade": True,

@@ -6,6 +6,7 @@ Names: a store with no schema version, a reader refusing the prior version
 downgrade attempt, and an unknown future version silently accepted instead
 of refused.
 """
+
 from __future__ import annotations
 
 
@@ -17,16 +18,21 @@ def evaluate(store: dict, reader_version: int) -> list[str]:
         return findings
     if version > reader_version and not store.get("future_version_refused"):
         findings.append(
-            f"store schema v{version} newer than reader v{reader_version} not refused")
+            f"store schema v{version} newer than reader v{reader_version} not refused"
+        )
     if version < reader_version:
         if not store.get("migration_backup"):
             findings.append(f"migration v{version}->v{reader_version} has no backup")
         if not store.get("migration_rollback"):
-            findings.append(f"migration v{version}->v{reader_version} has no rollback path")
+            findings.append(
+                f"migration v{version}->v{reader_version} has no rollback path"
+            )
     if store.get("downgrade_attempted"):
         findings.append("metadata store downgrade attempted")
     if not store.get("prior_version_readable", True):
-        findings.append("reader cannot read prior schema version (rolling deploy breaks)")
+        findings.append(
+            "reader cannot read prior schema version (rolling deploy breaks)"
+        )
     return findings
 
 

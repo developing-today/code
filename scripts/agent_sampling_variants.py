@@ -10,6 +10,7 @@ identical profiles onto one variant, proves V1 behavior is
 unchanged, and gates the live load test on observed request
 temperatures matching intent.
 """
+
 from __future__ import annotations
 
 import copy
@@ -58,10 +59,14 @@ def build_variants(agents=None, models=ROUTE_MODELS):
     variants, selection = {}, {}
     for agent, spec in agents.items():
         name = variant_name(spec)
-        variants.setdefault(name, {
-            "temperature": float(spec["temperature"]),
-            "maxTokens": spec.get("max_tokens"),
-            "models": list(models)})
+        variants.setdefault(
+            name,
+            {
+                "temperature": float(spec["temperature"]),
+                "maxTokens": spec.get("max_tokens"),
+                "models": list(models),
+            },
+        )
         selection[agent] = name
     return {"variants": variants, "agent_variant": selection}
 
@@ -70,8 +75,9 @@ def check_v1_unchanged(before, after):
     """V1 config must be byte-for-byte the same object content; the
     variant migration is additive for V2 only."""
     if copy.deepcopy(before) != copy.deepcopy(after):
-        raise SamplingError("V1 behavior changed; variant migration "
-                            "must leave V1 config untouched")
+        raise SamplingError(
+            "V1 behavior changed; variant migration must leave V1 config untouched"
+        )
     return {"v1_unchanged": True}
 
 
@@ -84,9 +90,13 @@ def cli_config_plan(hosts, cli_json):
             raise SamplingError(f"cli.json missing {key!r}")
     plan = []
     for h in hosts:
-        plan.append({"host": h["name"],
-                     "install_global_cli_json": bool(h.get("v2_client")),
-                     "source": "repo .opencode/cli.json"})
+        plan.append(
+            {
+                "host": h["name"],
+                "install_global_cli_json": bool(h.get("v2_client")),
+                "source": "repo .opencode/cli.json",
+            }
+        )
     return plan
 
 
@@ -103,7 +113,8 @@ def load_test_gate(observed, agents=None):
         elif float(seen) != float(spec["temperature"]):
             findings.append(
                 f"{agent}: observed temperature {seen} != intended "
-                f"{spec['temperature']}")
+                f"{spec['temperature']}"
+            )
     return {"pass": not findings, "findings": findings}
 
 
@@ -111,8 +122,9 @@ def _self_check():
     built = build_variants()
     assert built["agent_variant"]["coder"] == "temp-0p2"
     assert built["variants"]["temp-0-cap-256"]["maxTokens"] == 256
-    assert load_test_gate({"classifier": 0, "classifier-complex": 0,
-                           "reasoner": 0, "coder": 0.2})["pass"]
+    assert load_test_gate(
+        {"classifier": 0, "classifier-complex": 0, "reasoner": 0, "coder": 0.2}
+    )["pass"]
     print("agent_sampling_variants self-check ok")
 
 

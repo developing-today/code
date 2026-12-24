@@ -11,34 +11,53 @@ listing (``-l``) is not a restore, selective restore needs ``-L``,
 and a runbook is not done until post-restore ANALYZE runs (freshly
 restored tables have no planner statistics).
 """
+
 from __future__ import annotations
 
 import re
 import shlex
 
 SECTIONS = ("pre-data", "data", "post-data")
-FORMATS = {"c": "custom", "custom": "custom", "d": "directory",
-           "directory": "directory", "t": "tar", "tar": "tar",
-           "p": "plain", "plain": "plain"}
+FORMATS = {
+    "c": "custom",
+    "custom": "custom",
+    "d": "directory",
+    "directory": "directory",
+    "t": "tar",
+    "tar": "tar",
+    "p": "plain",
+    "plain": "plain",
+}
 
 
 def _parse(argv):
     """Normalize a pg_restore argv (list or shell string) to options."""
     if isinstance(argv, str):
         argv = shlex.split(argv)
-    opts = {"jobs": None, "single_transaction": False,
-            "exit_on_error": False, "sections": [], "format": None,
-            "list": False, "use_list": None, "dbname": None,
-            "clean": False, "create": False, "positional": []}
+    opts = {
+        "jobs": None,
+        "single_transaction": False,
+        "exit_on_error": False,
+        "sections": [],
+        "format": None,
+        "list": False,
+        "use_list": None,
+        "dbname": None,
+        "clean": False,
+        "create": False,
+        "positional": [],
+    }
     i = 0
     while i < len(argv):
         a = argv[i]
+
         def val(inline=None):
             nonlocal i
             if inline is not None:
                 return inline
             i += 1
             return argv[i] if i < len(argv) else None
+
         if a in ("-j", "--jobs"):
             opts["jobs"] = val()
         elif a.startswith("--jobs="):
@@ -93,46 +112,82 @@ def check_command(argv):
             if jobs < 1:
                 f.append(("error", f"-j {jobs} must be at least 1"))
             elif jobs > 64:
-                f.append(("warning",
-                          f"-j {jobs} is far past useful parallelism; "
-                          "cap jobs near the host core count"))
+                f.append(
+                    (
+                        "warning",
+                        f"-j {jobs} is far past useful parallelism; "
+                        "cap jobs near the host core count",
+                    )
+                )
     fmt = FORMATS.get(str(o["format"]).lower()) if o["format"] else None
     if o["format"] and fmt is None:
-        f.append(("error", f"unknown --format {o['format']!r}; "
-                           "expected custom, directory, tar, or plain"))
+        f.append(
+            (
+                "error",
+                f"unknown --format {o['format']!r}; "
+                "expected custom, directory, tar, or plain",
+            )
+        )
     if jobs and jobs > 1 and o["single_transaction"]:
-        f.append(("error",
-                  "-j and --single-transaction are mutually exclusive; "
-                  "pick parallel jobs or one atomic transaction"))
+        f.append(
+            (
+                "error",
+                "-j and --single-transaction are mutually exclusive; "
+                "pick parallel jobs or one atomic transaction",
+            )
+        )
     if jobs and jobs > 1 and fmt == "plain":
-        f.append(("error",
-                  "-j needs a seekable archive (custom/directory/tar); "
-                  "plain-format dumps cannot restore in parallel"))
+        f.append(
+            (
+                "error",
+                "-j needs a seekable archive (custom/directory/tar); "
+                "plain-format dumps cannot restore in parallel",
+            )
+        )
     for s in o["sections"]:
         if s not in SECTIONS:
-            f.append(("error",
-                      f"--section={s!r} is invalid; expected one of "
-                      "pre-data, data, post-data"))
-    if o["sections"] and "data" in o["sections"] \
-            and "pre-data" not in o["sections"]:
-        f.append(("warning",
-                  "--section=data without pre-data assumes the schema "
-                  "already exists; document that precondition"))
+            f.append(
+                (
+                    "error",
+                    f"--section={s!r} is invalid; expected one of "
+                    "pre-data, data, post-data",
+                )
+            )
+    if o["sections"] and "data" in o["sections"] and "pre-data" not in o["sections"]:
+        f.append(
+            (
+                "warning",
+                "--section=data without pre-data assumes the schema "
+                "already exists; document that precondition",
+            )
+        )
     if o["list"] and o["dbname"]:
-        f.append(("error",
-                  "-l lists the table of contents and restores nothing; "
-                  "combining it with -d in a runbook step is a no-op "
-                  "restore"))
+        f.append(
+            (
+                "error",
+                "-l lists the table of contents and restores nothing; "
+                "combining it with -d in a runbook step is a no-op "
+                "restore",
+            )
+        )
     if not o["list"] and not o["exit_on_error"]:
-        f.append(("error",
-                  "--exit-on-error is required: without it pg_restore "
-                  "continues past errors and can exit having left a "
-                  "partially restored database"))
+        f.append(
+            (
+                "error",
+                "--exit-on-error is required: without it pg_restore "
+                "continues past errors and can exit having left a "
+                "partially restored database",
+            )
+        )
     if o["clean"] and o["create"]:
-        f.append(("warning",
-                  "--clean is redundant with --create (the database is "
-                  "dropped and recreated); drop one so the runbook "
-                  "says what it does"))
+        f.append(
+            (
+                "warning",
+                "--clean is redundant with --create (the database is "
+                "dropped and recreated); drop one so the runbook "
+                "says what it does",
+            )
+        )
     return f
 
 
@@ -144,28 +199,39 @@ def check_runbook(text):
         if "pg_restore" in stripped and not stripped.startswith("#"):
             f.extend(check_command(stripped))
     if "pg_restore" in text and not re.search(
-            r"\b(ANALYZE|vacuumdb\s+[^|;&]*--analyze)\b", text, re.I):
-        f.append(("error",
-                  "runbook has no post-restore ANALYZE step; restored "
-                  "tables have no planner statistics until analyzed"))
-    if re.search(r"--section[= ]data\b", text) \
-            and "pg_restore" in text and "-l" not in text \
-            and "--list" not in text and "-L" not in text:
-        f.append(("warning",
-                  "selective/section restore without a TOC (-l/-L) "
-                  "step; list the archive contents before restoring "
-                  "a subset"))
+        r"\b(ANALYZE|vacuumdb\s+[^|;&]*--analyze)\b", text, re.I
+    ):
+        f.append(
+            (
+                "error",
+                "runbook has no post-restore ANALYZE step; restored "
+                "tables have no planner statistics until analyzed",
+            )
+        )
+    if (
+        re.search(r"--section[= ]data\b", text)
+        and "pg_restore" in text
+        and "-l" not in text
+        and "--list" not in text
+        and "-L" not in text
+    ):
+        f.append(
+            (
+                "warning",
+                "selective/section restore without a TOC (-l/-L) "
+                "step; list the archive contents before restoring "
+                "a subset",
+            )
+        )
     return f
 
 
 def _self_check():
-    good = ("pg_restore -j 4 --exit-on-error -F custom "
-            "-d appdb app.dump")
+    good = "pg_restore -j 4 --exit-on-error -F custom -d appdb app.dump"
     assert check_command(good) == [], check_command(good)
     assert check_command("pg_restore -j 4 -1 --exit-on-error x.dump")
     assert check_command("pg_restore -d appdb x.dump")  # no exit-on-error
-    assert check_command(
-        "pg_restore -l -d appdb x.dump --exit-on-error")
+    assert check_command("pg_restore -l -d appdb x.dump --exit-on-error")
     book = good + "\npsql -c 'ANALYZE;'\n"
     assert check_runbook(book) == [], check_runbook(book)
     assert check_runbook(good + "\n")

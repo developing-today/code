@@ -12,6 +12,7 @@
 Define a concrete deployment split for `Fleet` and homelab networking between **Cloudflare Mesh** (headless `warp-cli` bidirectional L3/L4 with HA CIDR routes) and a hardened self-hosted **Envoy HTTP/3 `CONNECT-UDP`** egress proxy for Iroh/QUIC fallback behind restrictive firewalls.
 
 ## Open Questions & Next Steps
+
 - [ ] Test headless `warp-cli` HA CIDR failover between two homelab Linux nodes under Cloudflare Mesh.
 - [ ] Codify the 5-control Envoy `CONNECT-UDP` config (mTLS/Bearer auth, proxy-side DNS + metadata/RFC1918 denylist, `50` tunnel / `50k` dgram/s caps, `30s` idle / `3600s` max reaper, SIEM reflection alert).
 - [ ] Compare latency and NAT-migration recovery of Iroh direct QUIC vs. Envoy MASQUE `CONNECT-UDP` on mobile cellular handoffs.

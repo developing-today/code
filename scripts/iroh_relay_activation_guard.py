@@ -13,26 +13,26 @@ the pilot defaults to it, and every NodeId it serves is
 registry-bound.  Pure decision core; host activation stays
 with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-PLACEHOLDER_MARKERS = ("example.", "placeholder", "localhost",
-                       "127.0.0.1", "[::1]")
+PLACEHOLDER_MARKERS = ("example.", "placeholder", "localhost", "127.0.0.1", "[::1]")
 
 
 @dataclass(frozen=True)
 class Endpoint:
-    kind: str                   # "relay" | "discovery"
-    origin: str                 # public origin / zone name
+    kind: str  # "relay" | "discovery"
+    origin: str  # public origin / zone name
     loopback_only: bool = False
     reachable: bool = False
 
 
 @dataclass(frozen=True)
 class Activation:
-    endpoints: tuple            # Endpoint set
-    fleet_zones: tuple          # zones we own
+    endpoints: tuple  # Endpoint set
+    fleet_zones: tuple  # zones we own
     pilot_defaults_to_self_hosted: bool = False
     node_ids_registry_bound: bool = False
     decommission_revokes_node_id: bool = False
@@ -54,16 +54,14 @@ def validate_activation(act: Activation) -> list:
             continue
         if _is_placeholder(e.origin):
             findings.append(
-                f"{e.kind} origin {e.origin} is a placeholder; "
-                f"activation refused")
-        elif not any(e.origin == z or e.origin.endswith("." + z)
-                     for z in act.fleet_zones):
-            findings.append(
-                f"{e.kind} origin {e.origin} is not under a "
-                f"fleet zone")
+                f"{e.kind} origin {e.origin} is a placeholder; activation refused"
+            )
+        elif not any(
+            e.origin == z or e.origin.endswith("." + z) for z in act.fleet_zones
+        ):
+            findings.append(f"{e.kind} origin {e.origin} is not under a fleet zone")
         if e.loopback_only:
-            findings.append(
-                f"{e.kind} is loopback-only; not activated")
+            findings.append(f"{e.kind} is loopback-only; not activated")
         if not e.reachable:
             findings.append(f"{e.kind} not reachable")
     if not act.pilot_defaults_to_self_hosted:
@@ -72,8 +70,8 @@ def validate_activation(act: Activation) -> list:
         findings.append("NodeIds not bound to registry identities")
     if not act.decommission_revokes_node_id:
         findings.append(
-            "decommissioning a host must revoke its NodeId "
-            "(one revocation)")
+            "decommissioning a host must revoke its NodeId (one revocation)"
+        )
     return findings
 
 
@@ -89,20 +87,19 @@ def activated(act: Activation) -> tuple:
 def _self_check() -> None:
     good = Activation(
         endpoints=(
-            Endpoint("relay", "relay.fleet.internal",
-                     reachable=True),
-            Endpoint("discovery", "dns.fleet.internal",
-                     reachable=True),
+            Endpoint("relay", "relay.fleet.internal", reachable=True),
+            Endpoint("discovery", "dns.fleet.internal", reachable=True),
         ),
         fleet_zones=("fleet.internal",),
         pilot_defaults_to_self_hosted=True,
         node_ids_registry_bound=True,
-        decommission_revokes_node_id=True)
+        decommission_revokes_node_id=True,
+    )
     assert activated(good)[0]
     bad = Activation(
-        endpoints=(Endpoint("relay", "127.0.0.1:3340",
-                            loopback_only=True),),
-        fleet_zones=("fleet.internal",))
+        endpoints=(Endpoint("relay", "127.0.0.1:3340", loopback_only=True),),
+        fleet_zones=("fleet.internal",),
+    )
     assert not activated(bad)[0]
     print("iroh_relay_activation_guard self-check ok")
 

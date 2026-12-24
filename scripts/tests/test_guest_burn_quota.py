@@ -43,8 +43,7 @@ class GuestBurnQuotaTest(unittest.TestCase):
 
     def test_many_guests_cannot_exceed_account_budget(self):
         led = QuotaLedger(budget=100, window=60)
-        admitted = sum(
-            led.admit("a", f"g{i}", "gr", 50, now=0)[0] for i in range(10))
+        admitted = sum(led.admit("a", f"g{i}", "gr", 50, now=0)[0] for i in range(10))
         self.assertEqual(admitted, 2)
         self.assertEqual(led.remaining(0), 0)
 

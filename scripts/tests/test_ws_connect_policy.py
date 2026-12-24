@@ -8,28 +8,30 @@ import ws_connect_policy as ws
 
 class WsConnectPolicyTest(unittest.TestCase):
     def test_wss_allowlisted_admitted(self):
-        self.assertTrue(ws.admit("example.com", 443, "wss",
-                                 ["example.com"])["admit"])
+        self.assertTrue(ws.admit("example.com", 443, "wss", ["example.com"])["admit"])
 
     def test_subdomain_not_implied(self):
-        self.assertFalse(ws.admit("api.example.com", 443, "wss",
-                                  ["example.com"])["admit"])
+        self.assertFalse(
+            ws.admit("api.example.com", 443, "wss", ["example.com"])["admit"]
+        )
 
     def test_plain_ws_needs_plain_entry(self):
-        self.assertFalse(ws.admit("example.com", 80, "ws",
-                                  ["example.com"])["admit"])
-        self.assertTrue(ws.admit("example.com", 80, "ws",
-                                 ["example.com!plain"])["admit"])
+        self.assertFalse(ws.admit("example.com", 80, "ws", ["example.com"])["admit"])
+        self.assertTrue(
+            ws.admit("example.com", 80, "ws", ["example.com!plain"])["admit"]
+        )
 
     def test_wildcard_allowlist_refused(self):
         with self.assertRaises(ValueError):
             ws.parse_allowlist(["*.example.com"])
 
     def test_port_pinned_entry(self):
-        self.assertFalse(ws.admit("example.com", 443, "wss",
-                                  ["example.com:8443"])["admit"])
-        self.assertTrue(ws.admit("example.com", 8443, "wss",
-                                 ["example.com:8443"])["admit"])
+        self.assertFalse(
+            ws.admit("example.com", 443, "wss", ["example.com:8443"])["admit"]
+        )
+        self.assertTrue(
+            ws.admit("example.com", 8443, "wss", ["example.com:8443"])["admit"]
+        )
 
     def test_subprotocol_negotiation(self):
         self.assertEqual(ws.negotiate_subprotocol(["a", "b"], ["b"]), "b")

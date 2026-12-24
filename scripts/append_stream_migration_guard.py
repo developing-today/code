@@ -5,7 +5,9 @@ Only genuinely append-only streams move; consumers must be audited
 (heaviest-read table), dual-write must preserve order, jsonb payloads
 need an explicit target plan, deletes need a tombstone story.
 """
+
 import json, sys
+
 
 def evaluate(cfg):
     f = []
@@ -34,13 +36,29 @@ def evaluate(cfg):
         f.append("cutover-without-rollback")
     return sorted(set(f))
 
+
 def main():
-    if "--self-check" in sys.argv or len(sys.argv)==1:
-        ok = {"streams": [{"name": "agent.events", "inserts": 159546, "updates": 0, "deletes": 3,
-                           "consumers_audited": True, "dual_write": True, "ordering_key": "id",
-                           "partition": "day"}]}
+    if "--self-check" in sys.argv or len(sys.argv) == 1:
+        ok = {
+            "streams": [
+                {
+                    "name": "agent.events",
+                    "inserts": 159546,
+                    "updates": 0,
+                    "deletes": 3,
+                    "consumers_audited": True,
+                    "dual_write": True,
+                    "ordering_key": "id",
+                    "partition": "day",
+                }
+            ]
+        }
         assert evaluate(ok) == [], evaluate(ok)
-        print("append_stream_migration_guard self-check ok"); return 0
-    print(json.dumps(evaluate(json.load(sys.stdin)))); return 0
+        print("append_stream_migration_guard self-check ok")
+        return 0
+    print(json.dumps(evaluate(json.load(sys.stdin))))
+    return 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

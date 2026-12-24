@@ -15,16 +15,17 @@ def judge_shadow(existing, proposed, mutated=False):
     (outcome, findings list)."""
     findings = []
     if mutated:
-        findings.append("shadow report mutated queue state; "
-                        "it is read-only by construction")
+        findings.append(
+            "shadow report mutated queue state; it is read-only by construction"
+        )
     for key in sorted(set(existing) | set(proposed)):
         old, new = existing.get(key), proposed.get(key)
         if old is None and new is not None:
-            findings.append("%s: missing existing value silently "
-                            "reinterpreted as %r" % (key, new))
+            findings.append(
+                "%s: missing existing value silently reinterpreted as %r" % (key, new)
+            )
         elif old is not None and new is None:
-            findings.append("%s: existing %r dropped by proposal"
-                            % (key, old))
+            findings.append("%s: existing %r dropped by proposal" % (key, old))
         elif old != new:
             findings.append("%s: divergence %r -> %r" % (key, old, new))
     if mutated:

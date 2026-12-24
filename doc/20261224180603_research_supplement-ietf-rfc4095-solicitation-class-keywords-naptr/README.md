@@ -4,8 +4,8 @@
 - **Track / Cells**: Track E (`E850-E852`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - C. Malamud, *Attaching Meaning to Solicitation Class Keywords*, IETF Proposed Standard, May 2005 (DOI: `10.17487/RFC4095`): https://www.rfc-editor.org/info/rfc4095/
-  - Companion SMTP extension: RFC 3865 (*A No Soliciting SMTP Service Extension*, September 2004): https://www.rfc-editor.org/info/rfc3865/
+  - C. Malamud, _Attaching Meaning to Solicitation Class Keywords_, IETF Proposed Standard, May 2005 (DOI: `10.17487/RFC4095`): https://www.rfc-editor.org/info/rfc4095/
+  - Companion SMTP extension: RFC 3865 (_A No Soliciting SMTP Service Extension_, September 2004): https://www.rfc-editor.org/info/rfc3865/
 
 ## Overview
 

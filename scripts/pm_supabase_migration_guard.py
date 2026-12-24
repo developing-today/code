@@ -45,10 +45,20 @@ def evaluate(plan):
 
 GOOD_PLAN = {
     "stores": [
-        {"name": "orchestration-state", "migrated": True, "schema": "automation",
-         "local_role": "export", "only_copy_is_local_file": False},
-        {"name": "aggregator-actions", "migrated": True, "schema": "pm",
-         "local_role": "cache", "only_copy_is_local_file": False},
+        {
+            "name": "orchestration-state",
+            "migrated": True,
+            "schema": "automation",
+            "local_role": "export",
+            "only_copy_is_local_file": False,
+        },
+        {
+            "name": "aggregator-actions",
+            "migrated": True,
+            "schema": "pm",
+            "local_role": "cache",
+            "only_copy_is_local_file": False,
+        },
     ],
     "orchestration_json_generated_export": True,
     "dashboard_contract_preserved": True,

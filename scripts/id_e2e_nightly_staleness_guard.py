@@ -7,6 +7,7 @@ workflow can be red for days while push-triggered CI stays green.
 This guard pins when a scheduled failure must have an open track and
 an escalation, so nightly redness cannot age silently.
 """
+
 import sys
 
 MAX_SUCCESS_AGE_HOURS = 48
@@ -29,12 +30,20 @@ def findings(record):
     if not isinstance(failures, int) or isinstance(failures, bool) or failures < 0:
         out.append(f"consecutive_failures {failures!r} is not a non-negative integer")
         failures = None
-    if age is not None and age > MAX_SUCCESS_AGE_HOURS and record.get("track_open") is not True:
+    if (
+        age is not None
+        and age > MAX_SUCCESS_AGE_HOURS
+        and record.get("track_open") is not True
+    ):
         out.append(
             f"no success in {age}h (bound {MAX_SUCCESS_AGE_HOURS}h) and no open track: "
             "nightly redness is ageing silently"
         )
-    if failures is not None and failures >= ESCALATE_AFTER_FAILURES and record.get("escalated") is not True:
+    if (
+        failures is not None
+        and failures >= ESCALATE_AFTER_FAILURES
+        and record.get("escalated") is not True
+    ):
         out.append(
             f"{failures} consecutive scheduled failures without escalation "
             f"(escalate at {ESCALATE_AFTER_FAILURES})"
@@ -61,8 +70,17 @@ GOOD = {
 
 def self_check():
     assert findings(GOOD) == []
-    assert findings({**GOOD, "last_success_age_hours": 96, "conclusion": "failure", "healthy": False})
-    assert findings({**GOOD, "consecutive_failures": 4, "conclusion": "failure", "healthy": False})
+    assert findings(
+        {
+            **GOOD,
+            "last_success_age_hours": 96,
+            "conclusion": "failure",
+            "healthy": False,
+        }
+    )
+    assert findings(
+        {**GOOD, "consecutive_failures": 4, "conclusion": "failure", "healthy": False}
+    )
     assert findings({**GOOD, "consecutive_failures": 1, "conclusion": "success"})
     print("id_e2e_nightly_staleness_guard self-check PASS")
 

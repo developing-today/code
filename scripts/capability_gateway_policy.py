@@ -13,6 +13,7 @@ to DPoP before it may act — a bearer fragment alone never
 authorizes.  ActivityPub bridge traffic is read-only.
 Pure decision core; route wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ PROOFS = ("rfc9421", "dpop")
 @dataclass(frozen=True)
 class Request:
     route: str
-    proof: str                  # rfc9421 | dpop | bearer-fragment | none
+    proof: str  # rfc9421 | dpop | bearer-fragment | none
     binding_depth: int = 1
     session_spent: int = 0
     session_budget: int = 0
@@ -44,8 +45,9 @@ def authorize(req: Request) -> tuple:
     if req.route not in ROUTES:
         return False, f"unknown gateway route: {req.route}"
     if req.proof == "bearer-fragment":
-        return False, ("fragment must upgrade to DPoP before "
-                       "acting; bearer alone never authorizes")
+        return False, (
+            "fragment must upgrade to DPoP before acting; bearer alone never authorizes"
+        )
     if req.proof not in PROOFS:
         return False, f"sender-constrained proof required, got {req.proof}"
     if req.binding_depth != 1:
@@ -76,17 +78,28 @@ def audit_link(prev_hash: str, record_hash: str) -> tuple:
 
 
 def _self_check() -> None:
-    ok = Request("/v1/graph/query", "dpop", session_budget=10,
-                 audit_prev_hash="abc")
+    ok = Request("/v1/graph/query", "dpop", session_budget=10, audit_prev_hash="abc")
     assert authorize(ok)[0]
-    frag = Request("/v1/graph/query", "bearer-fragment",
-                   session_budget=10, audit_prev_hash="abc")
+    frag = Request(
+        "/v1/graph/query", "bearer-fragment", session_budget=10, audit_prev_hash="abc"
+    )
     assert not authorize(frag)[0]
-    deep = Request("/v1/graph/query", "rfc9421", binding_depth=2,
-                   session_budget=10, audit_prev_hash="abc")
+    deep = Request(
+        "/v1/graph/query",
+        "rfc9421",
+        binding_depth=2,
+        session_budget=10,
+        audit_prev_hash="abc",
+    )
     assert not authorize(deep)[0]
-    over = Request("/v1/graph/records", "dpop", session_spent=9,
-                   session_budget=10, cost=2, audit_prev_hash="abc")
+    over = Request(
+        "/v1/graph/records",
+        "dpop",
+        session_spent=9,
+        session_budget=10,
+        cost=2,
+        audit_prev_hash="abc",
+    )
     assert not authorize(over)[0]
     assert audit_link("a", "b")[0]
     assert not audit_link("a", "a")[0]

@@ -10,6 +10,7 @@ has satisfied only the first factor holds a pending-authentication
 state (no tokens) until the second distinct factor is satisfied.
 Pure decision core; store/session wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ class Factor:
 @dataclass
 class Policy:
     enabled: bool = False
-    required_paths: tuple = ()   # exactly two distinct paths when enabled
+    required_paths: tuple = ()  # exactly two distinct paths when enabled
     audit: list = field(default_factory=list)
 
 
@@ -50,8 +51,14 @@ def configure(policy: Policy, held, required_paths, *, actor: str, now: int) -> 
         raise ValueError(f"required paths not held/active: {missing}")
     policy.enabled = True
     policy.required_paths = tuple(paths)
-    policy.audit.append({"at": now, "actor": actor, "change": "enable",
-                         "paths": [list(p) for p in paths]})
+    policy.audit.append(
+        {
+            "at": now,
+            "actor": actor,
+            "change": "enable",
+            "paths": [list(p) for p in paths],
+        }
+    )
     return policy
 
 
@@ -90,11 +97,18 @@ def tokens_may_issue(policy: Policy, signin: SignIn) -> bool:
 
 
 def _self_check() -> None:
-    held = [Factor("sso", "github"), Factor("passkey", "key-1"),
-            Factor("passkey", "key-2")]
-    policy = configure(Policy(), held,
-                       [("passkey", "key-1"), ("passkey", "key-2")],
-                       actor="account", now=1)
+    held = [
+        Factor("sso", "github"),
+        Factor("passkey", "key-1"),
+        Factor("passkey", "key-2"),
+    ]
+    policy = configure(
+        Policy(),
+        held,
+        [("passkey", "key-1"), ("passkey", "key-2")],
+        actor="account",
+        now=1,
+    )
     s = SignIn()
     assert s.satisfy(policy, held[1]) == "pending-second-factor"
     assert not tokens_may_issue(policy, s)

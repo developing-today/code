@@ -11,6 +11,7 @@ Canonical case (RFC 5646 section 2.1.1): language lowercase, script
 titlecase, region uppercase, variants/extensions/private-use lowercase.
 Grandfathered tags canonicalize to their Preferred-Value where one exists.
 """
+
 from __future__ import annotations
 
 import re
@@ -34,22 +35,95 @@ GRANDFATHERED_PREFERRED = {
     "zh-xiang": "hsn",
 }
 GRANDFATHERED_IRREGULAR = {
-    "en-gb-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak",
-    "i-lux", "i-mingo", "i-navajo", "i-klingon", "sgn-be-fr", "sgn-be-nl",
+    "en-gb-oed",
+    "i-ami",
+    "i-bnn",
+    "i-default",
+    "i-enochian",
+    "i-hak",
+    "i-lux",
+    "i-mingo",
+    "i-navajo",
+    "i-klingon",
+    "sgn-be-fr",
+    "sgn-be-nl",
     "sgn-ch-de",
 }
 
 # Deliberately small registry subset for "valid" mode; extend as needed.
-KNOWN_LANGUAGES = {"en", "de", "fr", "es", "pt", "zh", "ja", "ko", "ar",
-                   "hi", "ru", "it", "nl", "sv", "nb", "nn", "tlh", "cmn",
-                   "nan", "hak", "hsn", "jbo", "xtg", "pwn", "tao", "tay",
-                   "tsu"}
-KNOWN_SCRIPTS = {"Latn", "Cyrl", "Arab", "Hans", "Hant", "Deva", "Hebr",
-                 "Grek", "Jpan", "Kore"}
-KNOWN_REGIONS = {"US", "GB", "DE", "FR", "ES", "PT", "CN", "TW", "JP", "KR",
-                 "BR", "CA", "AU", "IN", "RU", "IT", "NL", "SE", "NO", "419"}
-KNOWN_VARIANTS = {"1901", "1996", "rozaj", "biske", "valencia", "pinyin",
-                  "wadegile", "oxendict"}
+KNOWN_LANGUAGES = {
+    "en",
+    "de",
+    "fr",
+    "es",
+    "pt",
+    "zh",
+    "ja",
+    "ko",
+    "ar",
+    "hi",
+    "ru",
+    "it",
+    "nl",
+    "sv",
+    "nb",
+    "nn",
+    "tlh",
+    "cmn",
+    "nan",
+    "hak",
+    "hsn",
+    "jbo",
+    "xtg",
+    "pwn",
+    "tao",
+    "tay",
+    "tsu",
+}
+KNOWN_SCRIPTS = {
+    "Latn",
+    "Cyrl",
+    "Arab",
+    "Hans",
+    "Hant",
+    "Deva",
+    "Hebr",
+    "Grek",
+    "Jpan",
+    "Kore",
+}
+KNOWN_REGIONS = {
+    "US",
+    "GB",
+    "DE",
+    "FR",
+    "ES",
+    "PT",
+    "CN",
+    "TW",
+    "JP",
+    "KR",
+    "BR",
+    "CA",
+    "AU",
+    "IN",
+    "RU",
+    "IT",
+    "NL",
+    "SE",
+    "NO",
+    "419",
+}
+KNOWN_VARIANTS = {
+    "1901",
+    "1996",
+    "rozaj",
+    "biske",
+    "valencia",
+    "pinyin",
+    "wadegile",
+    "oxendict",
+}
 
 _ALPHA = re.compile(r"^[A-Za-z]+$")
 _ALNUM = re.compile(r"^[A-Za-z0-9]+$")
@@ -91,23 +165,31 @@ def parse(tag: str, *, mode: str = "well-formed") -> LanguageTag:
     if lowered in GRANDFATHERED_PREFERRED:
         return parse(GRANDFATHERED_PREFERRED[lowered], mode=mode)
     if lowered in GRANDFATHERED_IRREGULAR:
-        raise ValueError(f"irregular grandfathered tag {tag!r} has no "
-                         "canonical form; refuse rather than guess")
+        raise ValueError(
+            f"irregular grandfathered tag {tag!r} has no "
+            "canonical form; refuse rather than guess"
+        )
     subtags = tag.split("-")
     if any(not (1 <= len(s) <= 8) or not _ALNUM.match(s) for s in subtags):
         raise ValueError(f"malformed subtag in {tag!r}")
     if subtags[0].lower() == "x":
         if len(subtags) < 2:
             raise ValueError("private-use tag needs at least one subtag")
-        return LanguageTag(language="x",
-                           private_use=tuple(s.lower() for s in subtags[1:]))
+        return LanguageTag(
+            language="x", private_use=tuple(s.lower() for s in subtags[1:])
+        )
     language = subtags[0]
     if not (2 <= len(language) <= 8 and _ALPHA.match(language)):
         raise ValueError(f"malformed language subtag {language!r}")
     i = 1
     extlang: list[str] = []
-    while i < len(subtags) and len(extlang) < 3 and len(subtags[i]) == 3 \
-            and _ALPHA.match(subtags[i]) and len(language) <= 3:
+    while (
+        i < len(subtags)
+        and len(extlang) < 3
+        and len(subtags[i]) == 3
+        and _ALPHA.match(subtags[i])
+        and len(language) <= 3
+    ):
         extlang.append(subtags[i].lower())
         i += 1
     script = None
@@ -115,22 +197,24 @@ def parse(tag: str, *, mode: str = "well-formed") -> LanguageTag:
         script = subtags[i].title()
         i += 1
     region = None
-    if i < len(subtags) and ((len(subtags[i]) == 2 and _ALPHA.match(subtags[i]))
-                             or (len(subtags[i]) == 3 and subtags[i].isdigit())):
+    if i < len(subtags) and (
+        (len(subtags[i]) == 2 and _ALPHA.match(subtags[i]))
+        or (len(subtags[i]) == 3 and subtags[i].isdigit())
+    ):
         region = subtags[i].upper()
         i += 1
     variants: list[str] = []
-    while i < len(subtags) and ((5 <= len(subtags[i]) <= 8)
-                                or (len(subtags[i]) == 4
-                                    and subtags[i][0].isdigit())):
+    while i < len(subtags) and (
+        (5 <= len(subtags[i]) <= 8)
+        or (len(subtags[i]) == 4 and subtags[i][0].isdigit())
+    ):
         if subtags[i].lower() in variants:
             raise ValueError(f"duplicate variant {subtags[i]!r}")
         variants.append(subtags[i].lower())
         i += 1
     extensions: list[tuple[str, tuple[str, ...]]] = []
     seen_singletons: set[str] = set()
-    while i < len(subtags) and len(subtags[i]) == 1 \
-            and subtags[i].lower() != "x":
+    while i < len(subtags) and len(subtags[i]) == 1 and subtags[i].lower() != "x":
         singleton = subtags[i].lower()
         if singleton in seen_singletons:
             raise ValueError(f"duplicate extension singleton {singleton!r}")
@@ -152,8 +236,15 @@ def parse(tag: str, *, mode: str = "well-formed") -> LanguageTag:
         i = len(subtags)
     if i != len(subtags):
         raise ValueError(f"unparsed trailing subtags in {tag!r}")
-    result = LanguageTag(language.lower(), tuple(extlang), script, region,
-                         tuple(variants), tuple(extensions), private_use)
+    result = LanguageTag(
+        language.lower(),
+        tuple(extlang),
+        script,
+        region,
+        tuple(variants),
+        tuple(extensions),
+        private_use,
+    )
     if mode == "valid":
         _validate_registry(result)
     return result

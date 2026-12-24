@@ -28,8 +28,9 @@ def evaluate(snap):
             findings.append("snapshot-path-missing")
             break
     keep = snap.get("keep_policy") or {}
-    if not any(keep.get(k) for k in
-               ("keep_daily", "keep_weekly", "keep_monthly", "keep_last")):
+    if not any(
+        keep.get(k) for k in ("keep_daily", "keep_weekly", "keep_monthly", "keep_last")
+    ):
         findings.append("keep-policy-missing")
     check_age = snap.get("check_age_hours")
     check_bound = snap.get("max_check_age_hours") or 24 * 7
@@ -43,14 +44,19 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"latest_snapshot_age_hours": 5, "max_snapshot_age_hours": 48,
-          "snapshot_host": "amd-6", "expected_host": "amd-6",
-          "snapshot_paths": ["/db"], "expected_paths": ["/db"],
-          "keep_policy": {"keep_daily": 7},
-          "check_age_hours": 24, "last_check_ok": True}
+    ok = {
+        "latest_snapshot_age_hours": 5,
+        "max_snapshot_age_hours": 48,
+        "snapshot_host": "amd-6",
+        "expected_host": "amd-6",
+        "snapshot_paths": ["/db"],
+        "expected_paths": ["/db"],
+        "keep_policy": {"keep_daily": 7},
+        "check_age_hours": 24,
+        "last_check_ok": True,
+    }
     assert evaluate(ok) == []
-    assert "snapshot-stale" in evaluate(
-        dict(ok, latest_snapshot_age_hours=100))
+    assert "snapshot-stale" in evaluate(dict(ok, latest_snapshot_age_hours=100))
     print("restic_snapshot_freshness_guard self-check OK")
 
 

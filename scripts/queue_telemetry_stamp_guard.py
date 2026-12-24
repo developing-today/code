@@ -23,8 +23,7 @@ def event_findings(event):
     for field in STAMP_FIELDS:
         value = event.get(field)
         if not isinstance(value, str) or not value.strip():
-            findings.append(
-                "%s event missing %s stamp" % (event.get("kind"), field))
+            findings.append("%s event missing %s stamp" % (event.get("kind"), field))
     return findings
 
 
@@ -34,8 +33,9 @@ def adoption_share(events):
     Share is None when there are no completions: an empty window is
     unmeasurable, not 100% adopted.
     """
-    completions = [e for e in events
-                   if isinstance(e, dict) and e.get("kind") == "completed"]
+    completions = [
+        e for e in events if isinstance(e, dict) and e.get("kind") == "completed"
+    ]
     stamped = [e for e in completions if not event_findings(e)]
     if not completions:
         return 0, 0, None
@@ -52,10 +52,20 @@ def audit(events):
 
 
 def _self_check():
-    good = {"kind": "completed", "provider": "p", "model": "m",
-            "variant": "v", "session_id": "s"}
-    bad = {"kind": "completed", "provider": None, "model": None,
-           "variant": None, "session_id": None}
+    good = {
+        "kind": "completed",
+        "provider": "p",
+        "model": "m",
+        "variant": "v",
+        "session_id": "s",
+    }
+    bad = {
+        "kind": "completed",
+        "provider": None,
+        "model": None,
+        "variant": None,
+        "session_id": None,
+    }
     assert event_findings(good) == []
     assert len(event_findings(bad)) == 4
     assert adoption_share([good, bad]) == (1, 2, 0.5)

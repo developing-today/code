@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guard pool expiry ordering while preserving a protected final reserve (#18656)."""
 
+
 def evaluate(chain):
     findings, notes = [], []
     names = [p.get("name") for p in chain]
@@ -19,15 +20,27 @@ def evaluate(chain):
             continue
         if ea > eb:
             if b.get("reserve"):
-                notes.append(f"policy override: reserve {b.get('name')} kept last despite earlier expiry")
+                notes.append(
+                    f"policy override: reserve {b.get('name')} kept last despite earlier expiry"
+                )
             else:
-                findings.append(f"{b.get('name')} expires before {a.get('name')} but is tried after it")
+                findings.append(
+                    f"{b.get('name')} expires before {a.get('name')} but is tried after it"
+                )
     return {"findings": findings, "notes": notes}
 
+
 def self_check():
-    r = evaluate([{"name": "a", "expires_at": 10}, {"name": "sol", "expires_at": 5, "reserve": True}])
+    r = evaluate(
+        [
+            {"name": "a", "expires_at": 10},
+            {"name": "sol", "expires_at": 5, "reserve": True},
+        ]
+    )
     assert not r["findings"] and r["notes"]
     return True
 
+
 if __name__ == "__main__":
-    self_check(); print("pool_expiry_reserve_guard self-check ok")
+    self_check()
+    print("pool_expiry_reserve_guard self-check ok")

@@ -12,10 +12,15 @@ updated in the same pass, and the two post-retirement check-ins show
 no triage gap (carry lists still produced, reconcile still applied, no
 duty from the residue map unowned).
 """
+
 from __future__ import annotations
 
-OPERATIONAL_RESIDUE = {"cross-queue-priority", "stuck-work-escalation",
-                       "needs-drew-list", "needs-orchestrator-list"}
+OPERATIONAL_RESIDUE = {
+    "cross-queue-priority",
+    "stuck-work-escalation",
+    "needs-drew-list",
+    "needs-orchestrator-list",
+}
 MACRO_RESIDUE = {"goal-measurement-rollup", "project-reconcile"}
 
 
@@ -24,16 +29,27 @@ def evaluate(record):
     owners = record.get("residue_owners") or {}
     for duty in sorted(OPERATIONAL_RESIDUE):
         if owners.get(duty) != "stewardship-cycle":
-            findings.append({"code": "retire-operational-residue-unowned",
-                             "duty": duty, "owner": owners.get(duty)})
+            findings.append(
+                {
+                    "code": "retire-operational-residue-unowned",
+                    "duty": duty,
+                    "owner": owners.get(duty),
+                }
+            )
     for duty in sorted(MACRO_RESIDUE):
         if owners.get(duty) != "program-tending":
-            findings.append({"code": "retire-macro-residue-unowned",
-                             "duty": duty, "owner": owners.get(duty)})
+            findings.append(
+                {
+                    "code": "retire-macro-residue-unowned",
+                    "duty": duty,
+                    "owner": owners.get(duty),
+                }
+            )
     # The reconcile duty only moves if program-tending can actually read
     # the board through the same access path.
-    if owners.get("project-reconcile") == "program-tending" \
-            and not record.get("project_reconcile_access_verified"):
+    if owners.get("project-reconcile") == "program-tending" and not record.get(
+        "project_reconcile_access_verified"
+    ):
         findings.append({"code": "retire-reconcile-access-unverified"})
     evidence = record.get("evidence_runs") or {}
     for job in ("stewardship-cycle", "program-tending"):
@@ -50,19 +66,26 @@ def evaluate(record):
             findings.append({"code": "retire-watchdog-roster-stale"})
         check_ins = record.get("post_retirement_check_ins") or []
         if len(check_ins) < 2:
-            findings.append({"code": "retire-check-ins-incomplete",
-                             "count": len(check_ins)})
+            findings.append(
+                {"code": "retire-check-ins-incomplete", "count": len(check_ins)}
+            )
         for index, check_in in enumerate(check_ins):
             if not check_in.get("carry_lists_produced"):
-                findings.append({"code": "retire-carry-lists-missing",
-                                 "check_in": index})
+                findings.append(
+                    {"code": "retire-carry-lists-missing", "check_in": index}
+                )
             if not check_in.get("project_reconcile_applied"):
-                findings.append({"code": "retire-reconcile-not-applied",
-                                 "check_in": index})
+                findings.append(
+                    {"code": "retire-reconcile-not-applied", "check_in": index}
+                )
             if check_in.get("unowned_duties"):
-                findings.append({"code": "retire-unowned-duties",
-                                 "check_in": index,
-                                 "duties": list(check_in["unowned_duties"])})
+                findings.append(
+                    {
+                        "code": "retire-unowned-duties",
+                        "check_in": index,
+                        "duties": list(check_in["unowned_duties"]),
+                    }
+                )
     elif state not in ("enabled", None):
         findings.append({"code": "retire-unknown-state", "state": state})
     return findings
@@ -74,15 +97,21 @@ def self_check():
     good = {
         "residue_owners": owners,
         "project_reconcile_access_verified": True,
-        "evidence_runs": {"stewardship-cycle": "run-1",
-                          "program-tending": "run-2"},
+        "evidence_runs": {"stewardship-cycle": "run-1", "program-tending": "run-2"},
         "orchestration_pass_state": "disabled",
         "watchdog_roster_updated": True,
         "post_retirement_check_ins": [
-            {"carry_lists_produced": True,
-             "project_reconcile_applied": True, "unowned_duties": []},
-            {"carry_lists_produced": True,
-             "project_reconcile_applied": True, "unowned_duties": []}],
+            {
+                "carry_lists_produced": True,
+                "project_reconcile_applied": True,
+                "unowned_duties": [],
+            },
+            {
+                "carry_lists_produced": True,
+                "project_reconcile_applied": True,
+                "unowned_duties": [],
+            },
+        ],
     }
     assert evaluate(good) == []
     assert evaluate({}) != []

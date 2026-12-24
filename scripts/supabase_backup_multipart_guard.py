@@ -48,13 +48,18 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"multipart_uploads": [{"id": "u1", "state": "completed",
-                                  "parts": 3, "age_hours": 1}],
-          "abort_after_hours": 24,
-          "staging_objects": ["a"], "manifest_objects": ["a"]}
+    ok = {
+        "multipart_uploads": [
+            {"id": "u1", "state": "completed", "parts": 3, "age_hours": 1}
+        ],
+        "abort_after_hours": 24,
+        "staging_objects": ["a"],
+        "manifest_objects": ["a"],
+    }
     assert evaluate(ok) == []
-    stale = dict(ok, multipart_uploads=[
-        {"id": "u2", "state": "incomplete", "age_hours": 72}])
+    stale = dict(
+        ok, multipart_uploads=[{"id": "u2", "state": "incomplete", "age_hours": 72}]
+    )
     assert "multipart-upload-stale" in evaluate(stale)
     print("supabase_backup_multipart_guard self-check OK")
 

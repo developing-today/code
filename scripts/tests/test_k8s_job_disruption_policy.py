@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import k8s_job_disruption_policy as policy
 
@@ -23,9 +21,7 @@ def job(rules=None):
 
 class JobTest(unittest.TestCase):
     def test_recommended_rule_passes(self):
-        self.assertEqual(
-            policy.validate_job(job([policy.recommended_rule()])), []
-        )
+        self.assertEqual(policy.validate_job(job([policy.recommended_rule()])), [])
 
     def test_missing_policy_flagged(self):
         self.assertTrue(policy.validate_job(job()))

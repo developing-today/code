@@ -8,6 +8,7 @@ is never executed against real production endpoints without
 clearing the #9155 production gate.  Pure decision core;
 live publication stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -34,43 +35,43 @@ def validate(actions) -> list:
     findings = []
     for a in actions:
         if a.verb not in VERBS:
-            findings.append(
-                f"{a.action_id}: unknown publish verb "
-                f"{a.verb!r}")
+            findings.append(f"{a.action_id}: unknown publish verb {a.verb!r}")
             continue
         if a.bundle_kind not in BUNDLE_KINDS:
             findings.append(
                 f"{a.action_id}: only root/issuer bundles "
-                f"are published, not {a.bundle_kind!r}")
+                f"are published, not {a.bundle_kind!r}"
+            )
         if not a.distribution_point_declared:
             findings.append(
                 f"{a.action_id}: distribution point must "
-                f"be a declared section 3.5 point")
+                f"be a declared section 3.5 point"
+            )
         if a.verb in READ_ONLY_VERBS and a.mutates:
             findings.append(
-                f"{a.action_id}: publish {a.verb} is "
-                f"read-only and must not mutate")
+                f"{a.action_id}: publish {a.verb} is read-only and must not mutate"
+            )
         if a.verb == "apply":
             if a.production_target and not a.gate_cleared:
                 findings.append(
                     f"{a.action_id}: apply against real "
                     f"production endpoints needs the "
-                    f"#9155 gate cleared first")
+                    f"#9155 gate cleared first"
+                )
             if not a.matches_plan:
                 findings.append(
-                    f"{a.action_id}: apply publishes "
-                    f"exactly as planned, no drift")
+                    f"{a.action_id}: apply publishes exactly as planned, no drift"
+                )
             if not a.staging_matches:
                 findings.append(
-                    f"{a.action_id}: staging behaviour "
-                    f"must match the reviewed slice")
+                    f"{a.action_id}: staging behaviour must match the reviewed slice"
+                )
     return findings
 
 
 def _self_check() -> None:
     assert validate([PublishAction("a1", "plan")]) == []
-    assert validate([PublishAction(
-        "a2", "apply", production_target=True)])
+    assert validate([PublishAction("a2", "apply", production_target=True)])
     print("cert_publish_gate_guard self-check OK")
 
 
