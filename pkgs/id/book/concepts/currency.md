@@ -30,15 +30,21 @@ A toy example, with invented data only: a registry operator registers a currency
 
 ## Metering: the server budgets
 
-Metering that does ship, and that every operator meets, is the `id serve` budget family in the server configuration TOML (`[budgets]`, in `crates/id-cli/src/server_config/`). Budgets bound inbound traffic per application, per peer and per IP. The surveyed defaults are:
+Metering that does ship, and that every operator meets, is the `id serve` budget family in the server configuration TOML (`[budgets]`, in `crates/id-cli/src/server_config/`). Budgets bound inbound and outbound traffic per application, per peer, per world, and per IP. The defaults from `BudgetPolicy::default` in `crates/id-core/src/abuse.rs` (all nine scalar keys documented in `crates/id-cli/src/server_config/mod.rs`, resolving former disagreement WEB-14) are:
 
-| Key                          | Default                                |
-| ---------------------------- | -------------------------------------- |
-| `app_inbound_bytes_per_hour` | 20 GiB per hour (21,474,836,480 bytes) |
-| `per_peer_bytes_per_hour`    | 100 MiB per hour (104,857,600 bytes)   |
-| `per_ip_bytes_per_hour`      | 250 MiB per hour (262,144,000 bytes)   |
+| Key                                | Default                                |
+| ---------------------------------- | -------------------------------------- |
+| `app_inbound_bytes_per_second`     | 32 MiB per second (33,554,432 bytes)   |
+| `app_inbound_bytes_per_hour`       | 20 GiB per hour (21,474,836,480 bytes) |
+| `app_outbound_bytes_per_second`    | 64 MiB per second (67,108,864 bytes)   |
+| `app_outbound_bytes_per_hour`      | 40 GiB per hour (42,949,672,960 bytes) |
+| `per_peer_bytes_per_hour`          | 100 MiB per hour (104,857,600 bytes)   |
+| `per_peer_burst_bytes_per_minute`  | 8 MiB per minute (8,388,608 bytes)     |
+| `per_world_bytes_per_hour`         | 100 MiB per hour (104,857,600 bytes)   |
+| `per_world_burst_bytes_per_minute` | 8 MiB per minute (8,388,608 bytes)     |
+| `per_ip_bytes_per_hour`            | 250 MiB per hour (262,144,000 bytes)   |
 
-Two further keys are implemented in the parser (`parse.rs`) but missing from the module's own doc table — survey disagreement WEB-14: `app_inbound_bytes_per_second`, default 33,554,432 (32 MiB, 1-second window), and `per_peer_burst_bytes_per_minute`, default 8,388,608 (8 MiB, 60-second window), both from `BudgetPolicy::default` in `crates/id-core/src/abuse.rs` (verified in the source for this book; the reference chapter on configuration is their home). A per-counterparty override table, `[[budgets.counterparty]]` with `peer`, `bytes_per_window`, `window_seconds` and optional `messages_per_window`, replaces — it does not stack on — the per-peer limits for that peer.
+The reference chapter on configuration is their full home. A per-counterparty override table, `[[budgets.counterparty]]` with `peer`, `bytes_per_window`, `window_seconds` and optional `messages_per_window`, replaces — it does not stack on — the per-peer limits for that peer.
 
 World execution is metered separately, at the guest boundary: the sandbox runs guests under fuel budgets, worlds carry per-account charge configuration (`id-worlds` `account_charge`, with `WorldChargeConfig`, `WorldAccountRegistry` and `ChargeMode`), and guest burn budgets are their own module (`guest_burn`). The two-level metering design — a burst bucket plus a hard per-tick ceiling, per function — is a design record (2026-11-10), not a shipped mechanism this chapter can point to in the budget table.
 
