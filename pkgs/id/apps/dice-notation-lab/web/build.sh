@@ -16,3 +16,5 @@ mv dice-notation-lab-web.wasm.opt dice-notation-lab-web.wasm
 $WASM_TOOLS strip dice-notation-lab-web.wasm -o dice-notation-lab-web.wasm.stripped
 mv dice-notation-lab-web.wasm.stripped dice-notation-lab-web.wasm
 $WASM_TOOLS validate dice-notation-lab-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget dice-notation-lab dice-notation-lab-web.wasm

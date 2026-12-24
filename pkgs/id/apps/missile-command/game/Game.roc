@@ -103,8 +103,6 @@ lifetime = |kind| if kind == 0 { 4 } else { 2 }
 
 
 
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 index_of : List(I64), I64 -> U64
 index_of = |xs, v| List.fold_with_index(xs, 99, |acc, x, i| if acc == 99 and x == v { i } else { acc })
@@ -171,7 +169,7 @@ fire = |m, i| {
         sy = ground - 1
         reach = (cheb(sx, sy, m.cx, m.cy) + 1) // 2
         shot = { sx, sy, tx: m.cx, ty: m.cy, t: 0, n: if reach < 1 { 1 } else { reach } }
-        { ..m, ammo: put_at(m.ammo, i, left - 1), shots: List.append(m.shots, shot) }
+        { ..m, ammo: RocList.replace_at(m.ammo, i, left - 1), shots: List.append(m.shots, shot) }
     }
 }
 
@@ -192,8 +190,8 @@ strike : Model, I64 -> Model
 strike = |m, tx| {
     c = index_of(city_xs, tx)
     s = index_of(silo_xs, tx)
-    hit = if c < 99 { { ..m, cities: put_at(m.cities, c, Bool.False) } } else { m }
-    if s < 99 { { ..hit, silos: put_at(hit.silos, s, Bool.False), ammo: put_at(hit.ammo, s, 0) } } else { hit }
+    hit = if c < 99 { { ..m, cities: RocList.replace_at(m.cities, c, Bool.False) } } else { m }
+    if s < 99 { { ..hit, silos: RocList.replace_at(hit.silos, s, Bool.False), ammo: RocList.replace_at(hit.ammo, s, 0) } } else { hit }
 }
 
 fly_shots : Model -> Model
