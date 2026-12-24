@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-restore/pg-basebackup/pg-archive-cleanup/otel-round-robin tests (#27278 #27216 #27134 #27133 lane-IT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_basebackup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_archive_cleanup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_round_robin_guard.py' -v
+          python3 scripts/pg_restore_guard.py
+          python3 scripts/pg_basebackup_guard.py
+          python3 scripts/pg_archive_cleanup_guard.py
+          python3 scripts/otel_round_robin_guard.py
       - name: Run zstd-backup/embed-provenance/unowned-pr/pool-candidate guard tests (#14515 #6029 #7297 #6254 lane-IN)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_zstd_backup_leg_policy.py' -v
