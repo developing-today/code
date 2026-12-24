@@ -100,7 +100,7 @@ impl RemoteFeedStatus {
 
 /// A request from the presenter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     /// Join: the presenter's v1 device manifest, in wire form.
     Hello {
@@ -141,7 +141,7 @@ impl Request {
 
 /// The host's reply to one request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reply", rename_all = "snake_case")]
+#[serde(tag = "reply", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     /// The manifest was accepted; these providers are granted.
     Welcome {
