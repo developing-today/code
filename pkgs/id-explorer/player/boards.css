@@ -1779,3 +1779,58 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The inputs above a tool's result (touch/tool-form.mjs). */
+.tool-form {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.tool-form .tool-jobs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tool-form .tool-jobs button {
+  min-height: 40px;
+  padding: 4px 12px;
+}
+.tool-form .tool-jobs button[aria-pressed="true"] {
+  color: #06241f;
+  background: var(--accent, #79f7d7);
+}
+.tool-form form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  align-items: end;
+  gap: 10px;
+}
+.tool-form label {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+.tool-form label:is(.wide, :only-of-type),
+.tool-form form > button {
+  grid-column: 1 / -1;
+}
+.tool-form :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  font-size: 16px;
+}
+.tool-form form > button {
+  min-height: 46px;
+}
+body[data-cabinet="play"] .tool-form {
+  display: none;
+}
+
+/* Break a table's words only where a word cannot fit at all. */
+#surface table :is(th, td) {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
