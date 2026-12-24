@@ -16,3 +16,15 @@ Pure turn-based 5-floor roguelike built for `roc-world`, `roc-web-wasm`, and `ro
 - `f` (or `scroll`): Read a scroll to reveal the full floor and blink to safety if surrounded.
 - `v` (or `difficulty 1|2|3`): Cycle difficulty before turn 1.
 - `reset`: Restart on the current seed.
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `rogue-fov-dungeon` (web adapter route `/rogue-fov-dungeon`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/rogue-fov-dungeon-web.wasm`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `{}` (no host subscriptions or requests).
+
+Build each target from `pkgs/id` using `bash apps/rogue-fov-dungeon/program/build.sh`, `bash apps/rogue-fov-dungeon/web/build.sh`, and `bash apps/rogue-fov-dungeon/stdio/build.sh`.

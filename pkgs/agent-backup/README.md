@@ -12,9 +12,10 @@ Turso is the store: everything here lands in the Turso DB `muse-mirror`
 
 ## Files
 
-- `JOB-BODY.md` — the exact cron job body (self-contained: every query,
-  loader spec, watermark rule). The stored cron body is character-identical
-  to this file (verified by diff against the cron projection).
+- `JOB-BODY.md` _(runtime cron workspace only — not checked into this directory)_ —
+  the self-contained cron job body stored on the Muse sandbox
+  (`/home/hatch/workspace/cron.d/hourly/runtime-db-export__interval@6h.md`,
+  inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 - `load_rows.py` — the landing loader (spec JSON on stdin; upserts, history
   archiving, epoch→date/hour conversion pinned to UTC; drops `_`-prefixed
   columns). Writes to Turso via `turso_client.py`.
@@ -35,10 +36,22 @@ Turso is the store: everything here lands in the Turso DB `muse-mirror`
   `agent_mirror_export_state`.
 - `spec_m1..m8.json`, `spec_r1.json`, `spec_r2.json`, `spec_s5.json` —
   loader specs for the saved-output flow.
-- `state.json` — per-unit watermarks/status (mirrored in muse-mirror).
-- `progress/` — backfill logs per unit (build record).
+- `prune_m1.sql`, `prune_m4.sql` — SQL prune scripts executed via `run_sql.py`.
+- `state.json` _(runtime state file — not checked into this directory)_ —
+  per-unit watermarks/status (mirrored in `agent_mirror_export_state`).
+- `progress/` — backfill loader helper (`load_and_log.py`).
 - `merge_s5.py` — S5 merge helper from the build (superseded by the JOB-BODY
   inline merge; kept for reference).
+- `test_turso_client.py` — hermetic Python regression suite for `turso_client.py` (`#17802`).
+
+## Local credential snapshots & CI
+
+This directory also holds the laptop credential-snapshot scripts (separate from the `runtime-db-export` Turso mirror above):
+
+- `backup.sh` — inlined into the `agent-backup` systemd user service (`home/common/default.nix`) to snapshot small agent credential/config files under `~/.local/share/agent-backups/YYYY-mm-ddTHH-MM-SS/` on change.
+- `bws-backup-secrets.sh` — backs up on-disk secrets into Bitwarden Secrets Manager (`bws`).
+- `test-backup.sh` — offline regression suite for `backup.sh` (`#3340`, `#4602`, `#6178`).
+- CI workflow: [`.github/workflows/agent-backup-tests.yml`](../../.github/workflows/agent-backup-tests.yml) runs `test-backup.sh` and `test_turso_client.py` nightly (`17 7 * * *`, 07:17 UTC) and on `workflow_dispatch` (inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 
 ## Landing tables (28, all in Turso `muse-mirror` as `agent_mirror_*`)
 

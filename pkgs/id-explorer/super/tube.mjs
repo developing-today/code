@@ -540,8 +540,7 @@ export function warehouse(api) {
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
-  function registered() {
-    const remote=api.freight?.()
+  function registered(remote=api.freight?.()) {
     if(!remote)return prefs.entries
     if(remote!==lastStops){
       // Existing v1 keys are already scoped to a Launchpad profile. Never
@@ -639,13 +638,17 @@ export function warehouse(api) {
   function signal(phase) {
     api.transit?.({phase,source:trip.from.station,target:trip.to.station,returning:trip.from.kind==='iris'})
   }
-  function begin(o,target) {
+  function begin(o,target,history) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
     let plan
     if(returning){
       let stops
-      try{stops=registered()}catch{api.say('Maintenance');return}
+      try{
+        const current=api.freight?.()??null
+        if(history&&current!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history?history.stops:registered(current)
+      }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
       if(!plan.length) return
     } else {
@@ -670,7 +673,13 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    const confirmed=registered()
+    let recent,snapshot
+    try{
+      const current=api.freight?.()??null
+      recent=registered(current)
+      snapshot=back&&api.stationPage?current:null
+    }catch{api.say('Maintenance');return true}
+    let confirmed=recent,history=null
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
@@ -781,6 +790,32 @@ export function warehouse(api) {
       b.onclick=fn
       list.append(b)
     }
+    // Hold one private page at a time. Historical rows never become local
+    // discoveries or entitlements, and the server rechecks the selected trip.
+    let cursor=snapshot?.nextCursor,loading=false,closed=false
+    if(snapshot)api.onClose(()=>{closed=true})
+    async function older(){
+      if(loading||closed)return
+      loading=true
+      status.textContent='Loading older stops…'
+      try{
+        const page=await api.stationPage(cursor)
+        if(closed)return
+        if(!snapshot||api.freight?.()!==snapshot||page?.actor!==snapshot.actor||
+           !Array.isArray(page.entries)||page.entries.length>128||
+           !page.entries.every(p=>validPt(p)&&entry(p))||
+           (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
+          throw Error('Invalid station page')
+        confirmed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])confirmed['0,0']=recent['0,0']
+        history={snapshot,stops:confirmed}
+        cursor=page.hasMore?page.nextCursor:null
+        pages=16
+        refresh()
+        status.textContent='Older stops'
+      }catch{if(!closed)status.textContent='Could not load stops. Reopen the map or retry.'}
+      finally{loading=false}
+    }
     function refresh() {
       list.replaceChildren()
       const needle=search.value
@@ -828,6 +863,13 @@ export function warehouse(api) {
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })
+      if(cursor)button('Older stops',older)
+      if(history)button('Recent stops',()=>{
+        if(loading)return
+        history=null;confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        refresh()
+        status.textContent='Recent stops'
+      })
     }
     mark.hidden=!full
     mark.onclick=()=>{
@@ -875,7 +917,7 @@ export function warehouse(api) {
         if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
-      begin(o,p)
+      begin(o,p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
@@ -886,12 +928,17 @@ export function warehouse(api) {
       if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
-        api.registerStation(s,undefined,receipt=>{
+        const receive=receipt=>{
           if(closed)return
           try{registered()}catch{status.textContent='MAINTENANCE';return}
-          if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message)status.textContent=receipt.greeting
-        })
+          if(receipt?.error){status.textContent=receipt.error;return}
+          if(status.textContent===message)status.textContent=receipt?.greeting||'MAINTENANCE'
+        }
+        // The socket can close between reading the registry and sending.
+        // Keep the map usable, without implying that the host recorded it.
+        try{
+          if(api.registerStation(s,undefined,receive)===false)status.textContent='MAINTENANCE'
+        }catch{status.textContent='MAINTENANCE'}
       }
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
@@ -903,7 +950,8 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
       if(Object.keys(confirmed).length) map(o,'return')

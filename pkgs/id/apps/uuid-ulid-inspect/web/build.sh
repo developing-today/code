@@ -16,3 +16,5 @@ mv uuid-ulid-inspect-web.wasm.opt uuid-ulid-inspect-web.wasm
 $WASM_TOOLS strip uuid-ulid-inspect-web.wasm -o uuid-ulid-inspect-web.wasm.stripped
 mv uuid-ulid-inspect-web.wasm.stripped uuid-ulid-inspect-web.wasm
 $WASM_TOOLS validate uuid-ulid-inspect-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget uuid-ulid-inspect uuid-ulid-inspect-web.wasm

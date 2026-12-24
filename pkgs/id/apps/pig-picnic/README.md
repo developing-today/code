@@ -88,3 +88,22 @@ For a quick Hungry Pig bust, start at seed `2453` and press `x` twice. To see **
 Seed values repeat every `6,000` starting states using a deterministic full-period LCG (`(61 * rng + 1723) % 6000`). `layout` adapts the ledger height automatically (`4` lines compact, `8` lines when terminal height >= `22`).
 
 Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical path>` (up to `246` bytes). `restore` validates the `P2` header, strict 4-digit seed range, and exact replay match against the saved text, falling back to `init(0)` on any legacy, malformed, or tampered save.
+
+## Platforms, Manifest, and Build
+
+Declared in `app.toml` (`id = "pig-picnic"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` (no host subscriptions or requests).
+
+| Platform | Entrypoint | Build script |
+| --- | --- | --- |
+| `roc-world` | `program/main.roc` | `bash program/build.sh` |
+| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` |
+| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` |
+
+All three build scripts delegate to `../../scripts/build-midway.sh`. Run unit tests from this app's directory with:
+
+```sh
+(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+```

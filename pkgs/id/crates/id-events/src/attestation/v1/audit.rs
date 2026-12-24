@@ -231,7 +231,18 @@ impl AuditReport {
                 AuditScope::Sampled { intervals },
                 AuditVerdict::PartiallyVerified { intervals: checked },
             ) if intervals != checked => Err(AuditReportError::IntervalsDiffer),
-            (_, AuditVerdict::ReplayDiverges { interval }) => {
+            (AuditScope::Sampled { intervals }, AuditVerdict::ReplayDiverges { interval }) => {
+                check_intervals(std::slice::from_ref(interval))?;
+                let covered = intervals
+                    .iter()
+                    .any(|s| s.first <= interval.first && interval.last <= s.last);
+                if covered {
+                    Ok(())
+                } else {
+                    Err(AuditReportError::IntervalsDiffer)
+                }
+            }
+            (AuditScope::FullHistory, AuditVerdict::ReplayDiverges { interval }) => {
                 check_intervals(std::slice::from_ref(interval))
             }
             _ => Ok(()),
@@ -538,5 +549,44 @@ mod tests {
         let error = AuditReport::from_body(&repeated).unwrap_err();
         assert!(error.to_string().contains(r#""runtime""#), "{error}");
         assert_eq!(report.dependencies().len(), 3);
+    }
+
+    #[test]
+    fn sampled_divergence_outside_sampled_intervals_is_refused() {
+        let bad = report(
+            AuditScope::Sampled {
+                intervals: vec![interval(0, 9), interval(20, 29)],
+            },
+            AuditVerdict::ReplayDiverges {
+                interval: interval(30, 39),
+            },
+        );
+        assert_eq!(bad.validate(), Err(AuditReportError::IntervalsDiffer));
+
+        let straddling = report(
+            AuditScope::Sampled {
+                intervals: vec![interval(0, 9)],
+            },
+            AuditVerdict::ReplayDiverges {
+                interval: interval(5, 12),
+            },
+        );
+        assert_eq!(
+            straddling.validate(),
+            Err(AuditReportError::IntervalsDiffer)
+        );
+    }
+
+    #[test]
+    fn sampled_divergence_within_sampled_interval_is_accepted() {
+        let ok = report(
+            AuditScope::Sampled {
+                intervals: vec![interval(0, 9), interval(20, 29)],
+            },
+            AuditVerdict::ReplayDiverges {
+                interval: interval(22, 25),
+            },
+        );
+        assert_eq!(ok.validate(), Ok(()));
     }
 }

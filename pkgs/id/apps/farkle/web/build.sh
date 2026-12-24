@@ -16,3 +16,5 @@ mv farkle-web.wasm.opt farkle-web.wasm
 $WASM_TOOLS strip farkle-web.wasm -o farkle-web.wasm.stripped
 mv farkle-web.wasm.stripped farkle-web.wasm
 $WASM_TOOLS validate farkle-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget farkle farkle-web.wasm

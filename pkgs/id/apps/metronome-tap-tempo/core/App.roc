@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocList
 
 App := {}.{
     State : Model
@@ -216,7 +217,7 @@ accent = |model, args| {
             refuse(model, "Name accented beats from 1 to ${model.beats.to_str()}, or accent none.")
         } else {
             wanted = List.map(parsed, |r| r ?? 0)
-            chosen = List.keep_if(range(1, model.beats + 1), |n| List.any(wanted, |w| w == n))
+            chosen = List.keep_if(RocList.range(1, model.beats + 1), |n| List.any(wanted, |w| w == n))
             settle({ ..model, accents: chosen })
         }
     }
@@ -287,7 +288,7 @@ lines : Model -> List(Str)
 lines = |model| {
     beat = start_of(model.bpm, 1)
     bar = start_of(model.bpm, model.beats)
-    pattern = Str.join_with(List.map(range(1, model.beats + 1), |n| if is_accent(model, n) { ">" } else { "." }), " ")
+    pattern = Str.join_with(List.map(RocList.range(1, model.beats + 1), |n| if is_accent(model, n) { ">" } else { "." }), " ")
     base = [
         "Tempo: ${bpm_text(model.bpm)} BPM",
         "Time signature: ${model.beats.to_str()}/${model.unit.to_str()}",
@@ -305,7 +306,7 @@ lines = |model| {
     } else {
         base
     }
-    List.concat(with_taps, List.map(range(0, model.show), |k| beat_line(model, k)))
+    List.concat(with_taps, List.map(RocList.range(0, model.show), |k| beat_line(model, k)))
 }
 
 beat_line : Model, U64 -> Str
@@ -340,9 +341,6 @@ bpm_text = |bpm| hundredths(bpm)
 
 ms_text : U64 -> Str
 ms_text = |value| hundredths(value)
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 csv : List(U64) -> Str
 csv = |values| if List.is_empty(values) { "-" } else { Str.join_with(List.map(values, |v| v.to_str()), ",") }

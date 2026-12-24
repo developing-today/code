@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -95,7 +96,7 @@ div_round : U64, U64 -> U64
 div_round = |n, d| (n * 2 + d) / (d * 2)
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 three : U64 -> Str
 three = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }

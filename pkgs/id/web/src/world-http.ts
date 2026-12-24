@@ -442,14 +442,28 @@ export async function resolveCurrentWorldRelease(
   fetcher: typeof fetch = fetch,
   options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
-  if (!capability) throw new Error("Release unavailable: a join capability is required");
-  const timeoutMs = options.timeoutMs ?? WORLD_REQUEST_TIMEOUT_MS;
+  if (!capability.trim()) throw new Error("Release unavailable: a join capability is required");
+  const rawTimeout = options.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? rawTimeout
+      : WORLD_REQUEST_TIMEOUT_MS;
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetchWorldGet(fetcher, `/api/world/current-release?${query}`, { headers, cache: "no-store" }, timeoutMs);
+  const proofResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release?${query}`,
+    { headers, cache: "no-store" },
+    timeoutMs,
+  );
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
-  const proof = (await proofResponse.json()) as unknown;
+  let proof: unknown;
+  try {
+    proof = (await proofResponse.json()) as unknown;
+  } catch {
+    throw new Error("Release unavailable: current release response is not valid JSON");
+  }
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
     throw new Error("Release unavailable: current release response is malformed");
   }
@@ -464,10 +478,15 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetchWorldGet(fetcher, `/api/world/current-release/module?${moduleQuery}`, {
-    headers,
-    cache: "no-store",
-  }, timeoutMs);
+  const moduleResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release/module?${moduleQuery}`,
+    {
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs,
+  );
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }
@@ -571,7 +590,7 @@ export function parseWorldInviteResponse(payload: unknown): WorldInviteResponse 
     throw new Error("Invite failed: malformed /api/world/invite response (expected an object)");
   }
   const { capability, display_name } = payload;
-  if (typeof capability !== "string" || capability.length === 0) {
+  if (typeof capability !== "string" || capability.trim().length === 0) {
     throw new Error("Invite failed: malformed /api/world/invite response (capability must be a non-empty string)");
   }
   return {

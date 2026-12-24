@@ -53,12 +53,25 @@ semicolons, for example
 `contrast #000000 #FFFFFF;save;palette #336699`. Restore replays it and
 accepts only that canonical form.
 
+## Manifest and platforms
+
+`app.toml` declares `id = "color-contrast-palette"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/color-contrast-palette`.
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web bundle:** `web/color-contrast-palette-web.wasm`
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:56` returns `wants = |_model| "{}"`)
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/color-contrast-palette/program/main.roc
+roc test apps/color-contrast-palette/core/main.roc
+bash apps/color-contrast-palette/program/build.sh
 bash apps/color-contrast-palette/web/build.sh
+bash apps/color-contrast-palette/stdio/build.sh
 node apps/color-contrast-palette/test-web.mjs
 ```
+
+`core/App.roc` contains 35 `expect` checks.

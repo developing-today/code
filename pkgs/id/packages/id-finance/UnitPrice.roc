@@ -117,6 +117,41 @@ UnitPrice := {}.{
         Ok(pick) => Ok(pick.offer)
         Err(reason) => Err(reason)
     }
+
+    ## Return True when an offer has a positive quantity.
+    is_valid : Offer -> Bool
+    is_valid = |offer| offer.quantity > 0
+
+    ## Return the first highest-priced offer and its zero-based input index.
+    ## Invalid quantities refuse the full list, even after finding a winner.
+    priciest_indexed : List(Offer) -> Try(Pick, [EmptyOffers, ZeroQuantity])
+    priciest_indexed = |offers| List.fold_with_index(offers, Err(EmptyOffers), |acc, candidate, index| match acc {
+        Err(ZeroQuantity) => Err(ZeroQuantity)
+        Err(EmptyOffers) =>
+            if candidate.quantity == 0 { Err(ZeroQuantity) }
+            else { Ok({ offer: candidate, index }) }
+        Ok(best) => match compare_offers(best.offer, candidate) {
+            Err(ZeroQuantity) => Err(ZeroQuantity)
+            Ok(Less) => Ok({ offer: candidate, index })
+            Ok(Greater) => Ok(best)
+            Ok(Equal) => Ok(best)
+        }
+    })
+
+    ## Return the first offer with the highest unit price in a non-empty list.
+    priciest : List(Offer) -> Try(Offer, [EmptyOffers, ZeroQuantity])
+    priciest = |offers| match priciest_indexed(offers) {
+        Ok(pick) => Ok(pick.offer)
+        Err(reason) => Err(reason)
+    }
+
+    ## Return the extra units bought when rounding up to whole packages for
+    ## one offer. Returns 0 when required is 0 or an exact multiple of pack size.
+    surplus_units : Offer, U64 -> Try(U64, PurchaseFailure)
+    surplus_units = |offer, required| match whole_pack_cost(offer, required) {
+        Ok(purchase) => Ok(purchase.units - required)
+        Err(reason) => Err(reason)
+    }
 }
 
 compare_offers : UnitPrice.Offer, UnitPrice.Offer -> Try([Less, Equal, Greater], [ZeroQuantity])

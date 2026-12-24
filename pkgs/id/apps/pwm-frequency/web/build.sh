@@ -16,3 +16,5 @@ mv pwm-frequency-web.wasm.opt pwm-frequency-web.wasm
 $WASM_TOOLS strip pwm-frequency-web.wasm -o pwm-frequency-web.wasm.stripped
 mv pwm-frequency-web.wasm.stripped pwm-frequency-web.wasm
 $WASM_TOOLS validate pwm-frequency-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pwm-frequency pwm-frequency-web.wasm

@@ -83,7 +83,21 @@ export class ExportProductionError extends Error {
   }
 }
 
-const DEFAULT_BLOB_FETCH_CONCURRENCY = 8;
+export const DEFAULT_BLOB_FETCH_CONCURRENCY = 8;
+export const DEFAULT_EVENT_HASH_CONCURRENCY = 32;
+
+export interface ExportOptions {
+  concurrency?: number;
+  eventConcurrency?: number;
+}
+
+export interface ExportSetsStats {
+  objectCount: number;
+  blobCount: number;
+  totalObjectBytes: number;
+  totalBlobBytes: number;
+  totalBytes: number;
+}
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -98,9 +112,35 @@ function hexNibble(code: number): number {
 }
 
 function writeHexInto(hex: string, target: Uint8Array, offset: number): void {
+  if (hex.length !== 64) {
+    throw new ExportProductionError(hex, `expected 64-char hex digest, got length ${hex.length}`);
+  }
   for (let j = 0; j < 32; j++) {
     target[offset + j] = (hexNibble(hex.charCodeAt(j * 2)) << 4) | hexNibble(hex.charCodeAt(j * 2 + 1));
   }
+}
+
+function bytesToNumberArray(bytes: Uint8Array): number[] {
+  const out = new Array<number>(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    out[i] = bytes[i]!;
+  }
+  return out;
+}
+
+/** Single-pass byte-size and count summary for export observability and budgeting. */
+export function exportSetsStats(sets: ExportSets): ExportSetsStats {
+  let totalObjectBytes = 0;
+  for (const o of sets.objects) totalObjectBytes += o.bytes.byteLength;
+  let totalBlobBytes = 0;
+  for (const b of sets.blobs) totalBlobBytes += b.bytes.byteLength;
+  return {
+    objectCount: sets.objects.length,
+    blobCount: sets.blobs.length,
+    totalObjectBytes,
+    totalBlobBytes,
+    totalBytes: totalObjectBytes + totalBlobBytes,
+  };
 }
 
 function mapGet(map: CborValue, key: string): CborValue | undefined {
@@ -146,7 +186,7 @@ export async function produceExportSets(
   events: HeldEvent[],
   blobRefs: { hash: string }[],
   fetchBlob: (hash: string) => Promise<Uint8Array | null>,
-  options?: { concurrency?: number },
+  options?: ExportOptions,
 ): Promise<ExportSets> {
   // Deduplicate blob references while preserving order, then fetch and
   // verify with bounded concurrency so large tenant exports do not stall
@@ -169,34 +209,55 @@ export async function produceExportSets(
   const blobsBySha = new Map<string, ExportBlobSet>();
   const shaByContent = new Map<string, string>();
   let nextIndex = 0;
+  let aborted = false;
   const workerCount = Math.min(concurrency, uniqueHashes.length);
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (nextIndex < uniqueHashes.length) {
-        const hash = uniqueHashes[nextIndex++]!;
-        const bytes = await fetchBlob(hash);
-        if (bytes === null) {
-          throw new ExportProductionError(
-            hash,
-            `blob ${hash} is referenced by this store but R2 cannot produce it`,
-          );
+      try {
+        while (!aborted && nextIndex < uniqueHashes.length) {
+          const hash = uniqueHashes[nextIndex++]!;
+          const bytes = await fetchBlob(hash);
+          if (bytes === null) {
+            throw new ExportProductionError(
+              hash,
+              `blob ${hash} is referenced by this store but R2 cannot produce it`,
+            );
+          }
+          const actual = await sha256Hex(bytes);
+          if (actual !== hash) {
+            throw new ExportProductionError(
+              hash,
+              `blob bytes fetched for ${hash} hash to ${actual}; the stored blob is corrupt`,
+            );
+          }
+          blobsBySha.set(hash, { hash, bytes });
+          shaByContent.set(bytesToHex(blake3(bytes)), hash);
         }
-        const actual = await sha256Hex(bytes);
-        if (actual !== hash) {
-          throw new ExportProductionError(
-            hash,
-            `blob bytes fetched for ${hash} hash to ${actual}; the stored blob is corrupt`,
-          );
-        }
-        blobsBySha.set(hash, { hash, bytes });
-        shaByContent.set(bytesToHex(blake3(bytes)), hash);
+      } catch (error) {
+        aborted = true;
+        throw error;
       }
     }),
   );
 
-  // Compute event SHA-256 digests concurrently before assembling the
-  // canonical object list.
-  const eventDigests = await Promise.all(events.map((held) => sha256Hex(held.bytes)));
+  // Compute event SHA-256 digests with bounded concurrency so large
+  // tenant exports do not flood the Worker isolate's microtask queue.
+  const rawEventConcurrency = options?.eventConcurrency;
+  const eventConcurrency =
+    typeof rawEventConcurrency === "number" && Number.isFinite(rawEventConcurrency) && rawEventConcurrency >= 1
+      ? Math.floor(rawEventConcurrency)
+      : DEFAULT_EVENT_HASH_CONCURRENCY;
+  const eventDigests = new Array<string>(events.length);
+  let nextEventIndex = 0;
+  const eventWorkerCount = Math.min(eventConcurrency, events.length);
+  await Promise.all(
+    Array.from({ length: eventWorkerCount }, async () => {
+      while (nextEventIndex < events.length) {
+        const idx = nextEventIndex++;
+        eventDigests[idx] = await sha256Hex(events[idx]!.bytes);
+      }
+    }),
+  );
 
   const objects: ExportObjectSet[] = [];
   const citedShas = new Set<string>();
@@ -292,6 +353,7 @@ export async function produceTwoSourceExport(
   stateWatermark: number,
   blobRefs: { hash: string }[],
   fetchBlob: (hash: string) => Promise<Uint8Array | null>,
+  options?: ExportOptions,
 ): Promise<ExportSets & { watermarks: ExportWatermarks }> {
   if (source.residency !== "do" && source.residency !== "d1") {
     throw new ExportProductionError("", `unknown event-log residency ${JSON.stringify(source.residency)}`);
@@ -300,7 +362,7 @@ export async function produceTwoSourceExport(
     throw new ExportProductionError("", "the DO state watermark must be a non-negative integer");
   }
   const events = await source.appliedEvents();
-  const sets = await produceExportSets(events, blobRefs, fetchBlob);
+  const sets = await produceExportSets(events, blobRefs, fetchBlob, options);
   return {
     ...sets,
     watermarks: {
@@ -327,9 +389,9 @@ export function exportSetsToWire(sets: ExportSets): {
       signer: o.signer,
       signature: o.signature,
       blob_refs: o.blob_refs,
-      bytes: [...o.bytes],
+      bytes: bytesToNumberArray(o.bytes),
     })),
-    blobs: sets.blobs.map((b) => ({ hash: b.hash, bytes: [...b.bytes] })),
+    blobs: sets.blobs.map((b) => ({ hash: b.hash, bytes: bytesToNumberArray(b.bytes) })),
     object_count: sets.object_count,
     blob_count: sets.blob_count,
     objects_digest: sets.objects_digest,

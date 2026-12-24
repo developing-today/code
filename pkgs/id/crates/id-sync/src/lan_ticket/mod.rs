@@ -555,6 +555,10 @@ impl LanGameDirectory {
 
     /// Records a live path upgrade or fallback for an existing entry without
     /// mutating the entry's signed [`Shape2Ticket`].
+    ///
+    /// Expired ticket entries fail closed: both the entry and its path tracker
+    /// are evicted and `false` is returned so path-upgrade telemetry cannot
+    /// refresh `last_seen_ms` or keep an expired ticket alive in the directory.
     pub fn record_path_upgrade(
         &mut self,
         world_id: &str,
@@ -565,6 +569,15 @@ impl LanGameDirectory {
         now_ms: u64,
     ) -> bool {
         let key = (world_id.to_owned(), instance_id.to_owned());
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.ticket.is_expired(now_ms))
+        {
+            self.trackers.remove(&key);
+            self.entries.remove(&key);
+            return false;
+        }
         let Some(entry) = self.entries.get_mut(&key) else {
             return false;
         };

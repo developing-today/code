@@ -85,4 +85,36 @@ public class AudioPreferencesTest {
         assertEquals(AudioPreferences.DEFAULT.captions, parsed.captions);
         assertEquals(AudioPreferences.DEFAULT.reducedMotion, parsed.reducedMotion);
     }
+
+    @Test public void audibilityAndChannelTogglesReflectEffectiveGains() {
+        assertTrue(AudioPreferences.DEFAULT.isAudible());
+        assertFalse(AudioPreferences.DEFAULT.isSilent());
+
+        AudioPreferences muted = AudioPreferences.DEFAULT.withMuted(true);
+        assertFalse(muted.isAudible());
+        assertTrue(muted.isSilent());
+
+        AudioPreferences reenabledSfx = muted.withSfx(true);
+        assertFalse(reenabledSfx.muted);
+        assertTrue(reenabledSfx.sfx);
+        assertTrue(reenabledSfx.isAudible());
+
+        AudioPreferences reenabledMusic = muted.withMusic(true);
+        assertFalse(reenabledMusic.muted);
+        assertTrue(reenabledMusic.music);
+        assertTrue(reenabledMusic.isAudible());
+
+        AudioPreferences reducedMotionNoSfx = AudioPreferences.DEFAULT
+                .withSfx(false)
+                .withReducedMotion(true);
+        assertFalse(reducedMotionNoSfx.isAudible());
+        assertTrue(reducedMotionNoSfx.isSilent());
+    }
+
+    @Test public void valueEqualityMatchesNormalizedPreferences() {
+        AudioPreferences copy = AudioPreferences.normalize(false, true, true, 72, 42, true, false, false);
+        assertEquals(AudioPreferences.DEFAULT, copy);
+        assertEquals(AudioPreferences.DEFAULT.hashCode(), copy.hashCode());
+        assertNotEquals(AudioPreferences.DEFAULT, AudioPreferences.DEFAULT.withCaptions(true));
+    }
 }

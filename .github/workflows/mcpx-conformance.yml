@@ -46,7 +46,7 @@ env:
   # The suite commit these results are measured against. Bump deliberately: a new suite commit can
   # add checks, which moves every number.
   CONFORMANCE_REPO: modelcontextprotocol/conformance
-  CONFORMANCE_REF: 7169291ec0b68eb370fddcd9947313ab0d5e4156
+  CONFORMANCE_REF: 42652fa94e5797dab97380c765564ecb2d4ccbbe
 
 jobs:
   leg:

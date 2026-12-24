@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.Screen
+import rng.Rng
 
 # CHIP-8 Bytecode VM & Debugger (pure Roc, zero floats, zero traps).
 #
@@ -300,7 +301,7 @@ exec_opcode = |m, op| {
         { ..m, pc: (nnn + v0) % mem_size }
     } else if top == 0xC {
         # CXNN: RND Vx, byte
-        r = xorshift(m.rng)
+        r = Rng.step(m.rng)
         val = U64.bitwise_and(r % 256, nn).to_u8_wrap()
         { ..m, rng: r, v: set_u8(m.v, x, val) }
     } else if top == 0xD {
@@ -585,7 +586,7 @@ restore = |text|
                     keys: raw_keys,
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
-                    halted: bool_field(doc, "halted", Bool.False),
+                    halted: RocJson.get_bool_or(doc, "halted", Bool.False),
                     error: string_field(doc, "error"),
                     rng: u64_field(doc, "rng", 2685821657736338717),
                 }
@@ -711,14 +712,6 @@ bytes_to_str = |bytes|
         Err(_) => ""
     }
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
@@ -741,13 +734,6 @@ array_field = |value, key|
     match RocJson.as_array(field(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 parse_u64 : RocJson, U64 -> U64

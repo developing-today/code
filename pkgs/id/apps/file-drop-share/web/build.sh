@@ -16,3 +16,5 @@ mv file-drop-share-web.wasm.opt file-drop-share-web.wasm
 $WASM_TOOLS strip file-drop-share-web.wasm -o file-drop-share-web.wasm.stripped
 mv file-drop-share-web.wasm.stripped file-drop-share-web.wasm
 $WASM_TOOLS validate file-drop-share-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget file-drop-share file-drop-share-web.wasm

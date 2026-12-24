@@ -33,3 +33,17 @@ Each item's volume is its outer width × depth × height. Furniture sizes are ty
 Past 28 m³ it gives the number of 7.5-tonne truck loads. Load spaces vary by model, so check the hire company's figure before booking. The checklist counts one roll of tape per 8 boxes.
 
 All arithmetic is in whole cubic centimetres. Cubic metres are shown to two decimals and cubic feet to one, each rounded half up from the exact figure; a cubic foot is 28316.846592 cm³. Up to 12 rooms, 40 different items and 999 of any item in a room keep the panel readable. Invalid input explains itself and leaves the list as it was. It makes no network requests.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/moving-load-estimator` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

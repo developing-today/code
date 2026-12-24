@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocText
 
 ## UART frame timing.
 ##
@@ -93,7 +94,7 @@ example : Model -> Model
 example = |model| apply(model, ["uart", "9600", "8", "n", "1", "16000000"])
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 ## Hundredths shown as a decimal with two places.
 hundredths : U64 -> Str

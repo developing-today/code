@@ -84,15 +84,19 @@ export async function roomResponse(request, seats, actor, admit, config, read = 
   if (!actor || actor.guest || !/^u-[0-9a-f]{64}$/.test(actor.id)) return fail(401);
   if (request.headers.get("origin") !== origin ||
       request.headers.get("content-type") !== "application/json") return fail(403);
-  if (!admit(actor.id, 12)) return fail(429);
   let data;
   try { data = await bounded(request, 512); } catch { return fail(400); }
   if (!valid(data?.code, game)) return fail(400);
   const current = seats.get(actor.id);
-  if (data.action === "withdraw") {
-    if (current?.code === data.code) seats.delete(actor.id);
+  // A host can always take down their own exact listing, even after a
+  // renewal exhausts their posting quota. Stale withdrawals are harmless.
+  if (data.action === "withdraw" && current?.code === data.code &&
+      current.game === game && current.version === version) {
+    seats.delete(actor.id);
     return json({ removed: true });
   }
+  if (!admit(actor.id, 12)) return fail(429);
+  if (data.action === "withdraw") return json({ removed: false });
   if (data.action !== "publish" || data.public !== true) return fail(400);
   if (current && current.code !== data.code) return fail(409);
   if (!current && seats.size >= 500) return fail(503);

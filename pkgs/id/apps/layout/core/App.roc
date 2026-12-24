@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import layout.Layout
+import lib.RocText
 
 ## Pure Embed-Only Recursive Layout Meta-App.
 ##
@@ -110,14 +111,14 @@ update = |model, _pid, raw_ev| {
     } else if Str.starts_with(clean, "assign:") {
         rest = drop_prefix_bytes(clean, 7)
         parts = split_char_bytes(Str.to_utf8(rest), 58)
-        slot_id = bytes_to_str(List.get(parts, 0) ?? [])
-        app_id = bytes_to_str(List.get(parts, 1) ?? [])
+        slot_id = RocText.text_of(List.get(parts, 0) ?? [])
+        app_id = RocText.text_of(List.get(parts, 1) ?? [])
         apply_assign(model, slot_id, app_id)
     } else if Str.starts_with(clean, "nest:") {
         rest = drop_prefix_bytes(clean, 5)
         parts = split_char_bytes(Str.to_utf8(rest), 58)
-        slot_id = bytes_to_str(List.get(parts, 0) ?? [])
-        preset_nm = bytes_to_str(List.get(parts, 1) ?? [])
+        slot_id = RocText.text_of(List.get(parts, 0) ?? [])
+        preset_nm = RocText.text_of(List.get(parts, 1) ?? [])
         apply_nest(model, slot_id, preset_nm)
     } else {
         cmd = Line.parse_line(clean)
@@ -161,7 +162,7 @@ update = |model, _pid, raw_ev| {
             }
             "page" => {
                 idx_str = Line.arg(cmd, 0) ?? "0"
-                idx = parse_u64_or(idx_str, 0)
+                idx = RocText.digits_u64_or(idx_str, 19, 0)
                 apply_page(model, idx)
             }
             "next_page" => apply_page(model, model.active_page + 1)
@@ -309,7 +310,7 @@ apply_assign = |model, slot_id, app_id| {
         sid = if existing_sid == "" { "sess_${slot_id}_${app_id}" } else { existing_sid }
         updated_tree = match RocJson.decode(model.tree_json) {
             Ok(jval) => {
-                rewritten = encode_json_safe(json_rewrite_leaf_app(jval, slot_id, app_id, sid, 0))
+                rewritten = RocJson.encode_or(json_rewrite_leaf_app(jval, slot_id, app_id, sid, 0), "{}")
                 match Layout.decode(rewritten) {
                     Ok(valid_node) => Layout.encode(valid_node)
                     Err(_) => model.tree_json
@@ -358,7 +359,7 @@ apply_nest = |model, slot_id, preset_nm| {
             match (RocJson.decode(model.tree_json), RocJson.decode(sub_json_str)) {
                 (Ok(root_j), Ok(sub_j)) => {
                     prefixed_j = json_prefix_slots(sub_j, slot_id, 0)
-                    replaced_str = encode_json_safe(json_replace_leaf(root_j, slot_id, prefixed_j, 0))
+                    replaced_str = RocJson.encode_or(json_replace_leaf(root_j, slot_id, prefixed_j, 0), "{}")
                     match Layout.decode(replaced_str) {
                         Err(_) => model
                         Ok(next_root) => {
@@ -534,7 +535,7 @@ records = |model| {
         ])
     })
     pages_json = List.map(pages, |p| RocJson.String(p.id))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("layout") },
             { key: "purity", value: RocJson.String("pure") },
@@ -550,7 +551,7 @@ records = |model| {
             { key: "sessions", value: RocJson.Array(sessions_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -564,7 +565,7 @@ snapshot = |model| {
             { key: "status", value: RocJson.String(s.status) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "preset_name", value: RocJson.String(model.preset_name) },
@@ -576,7 +577,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -584,19 +585,19 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            preset_name = json_str_or(obj, "preset_name", "")
-            tree_json = json_str_or(obj, "tree_json", "")
+            preset_name = RocJson.get_string_or(obj, "preset_name", "")
+            tree_json = RocJson.get_string_or(obj, "tree_json", "")
             if preset_name == "" or tree_json == "" {
                 init(0)
             } else {
                 match Layout.decode(tree_json) {
                     Err(_) => init(0)
                     Ok(_) => {
-                        breakpoint = normalize_bp(json_str_or(obj, "breakpoint", "xl"))
+                        breakpoint = normalize_bp(RocJson.get_string_or(obj, "breakpoint", "xl"))
                         active_page = json_u64_or(obj, "active_page", 0)
-                        focused_slot = json_str_or(obj, "focused_slot", "main")
+                        focused_slot = RocJson.get_string_or(obj, "focused_slot", "main")
                         steps = json_u64_or(obj, "steps", 0)
-                        last_msg = json_str_or(obj, "last_msg", "RESTORED")
+                        last_msg = RocJson.get_string_or(obj, "last_msg", "RESTORED")
                         sessions = decode_sessions(obj)
                         {
                             preset_name: preset_name,
@@ -629,8 +630,8 @@ json_rewrite_leaf_app = |jval, target_slot, app_id, session_id, depth| {
     } else {
         match jval {
             Object(fields) => {
-                kind = json_str_or(jval, "kind", "")
-                slot = json_str_or(jval, "slot_id", "")
+                kind = RocJson.get_string_or(jval, "kind", "")
+                slot = RocJson.get_string_or(jval, "slot_id", "")
                 if kind == "leaf" and slot == target_slot {
                     updated = List.map(fields, |f| {
                         if f.key == "app_id" {
@@ -664,8 +665,8 @@ json_replace_leaf = |jval, target_slot, replacement, depth| {
     } else {
         match jval {
             Object(fields) => {
-                kind = json_str_or(jval, "kind", "")
-                slot = json_str_or(jval, "slot_id", "")
+                kind = RocJson.get_string_or(jval, "kind", "")
+                slot = RocJson.get_string_or(jval, "slot_id", "")
                 if kind == "leaf" and slot == target_slot {
                     replacement
                 } else {
@@ -688,7 +689,7 @@ json_prefix_slots = |jval, prefix, depth| {
     } else {
         match jval {
             Object(fields) => {
-                kind = json_str_or(jval, "kind", "")
+                kind = RocJson.get_string_or(jval, "kind", "")
                 mapped = List.map(fields, |f| {
                     if kind == "leaf" and f.key == "slot_id" {
                         old_s = match f.value {
@@ -814,11 +815,11 @@ decode_sessions : RocJson -> List(SessionEntry)
 decode_sessions = |obj| match RocJson.get(obj, "sessions") {
     Ok(arr_val) => match RocJson.as_array(arr_val) {
         Ok(items) => List.map(items, |it| {
-            slot_id: json_str_or(it, "slot_id", "main"),
-            app_id: json_str_or(it, "app_id", "empty"),
-            session_id: json_str_or(it, "session_id", "sess_main"),
-            title: json_str_or(it, "title", "Main"),
-            status: json_str_or(it, "status", "foreground"),
+            slot_id: RocJson.get_string_or(it, "slot_id", "main"),
+            app_id: RocJson.get_string_or(it, "app_id", "empty"),
+            session_id: RocJson.get_string_or(it, "session_id", "sess_main"),
+            title: RocJson.get_string_or(it, "title", "Main"),
+            status: RocJson.get_string_or(it, "status", "foreground"),
         })
         Err(_) => []
     }
@@ -827,35 +828,14 @@ decode_sessions = |obj| match RocJson.get(obj, "sessions") {
 
 # --- Wasm32-safe helpers ---
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if n >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: n, len: len - n })) }
+    if n >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: n, len: len - n })) }
 }
 
 split_char_bytes : List(U8), U8 -> List(List(U8))
@@ -875,44 +855,13 @@ split_char_loop = |bytes, delim, idx, len, cur, acc| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = List.get(bytes, idx) ?? 0
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
-
 parse_u32_or : Str, U32 -> U32
-parse_u32_or = |s, fallback| parse_u64_or(s, fallback.to_u64()).to_u32_wrap()
+parse_u32_or = |s, fallback| RocText.digits_u64_or(s, 19, fallback.to_u64()).to_u32_wrap()
 
 lowercase_ascii : Str -> Str
 lowercase_ascii = |s| {
     bytes = Str.to_utf8(s)
-    bytes_to_str(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    RocText.text_of(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 }
 
 # --- Inline expect tests ---

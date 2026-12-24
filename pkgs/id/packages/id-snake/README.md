@@ -1,0 +1,57 @@
+# id-snake
+
+Zero-dependency Snake arcade rules, text renderer, and transcript codec for `id`.
+
+`package.roc` exports three modules: `Snake`, `SnakeText`, and `Transcript`.
+
+## Modules
+
+### `Snake` (`Snake.roc`)
+
+Pure deterministic Snake core where the caller supplies each tick and optional steering input, and seeded food spawning is independent of wall time, frame rate, and host RNG.
+
+- **Nominal types**:
+  - `Position := { x : I64, y : I64 }.{}`
+  - `Direction := [North, East, South, West].{}`
+  - `Turn := [Keep, Steer(Direction)].{}`
+  - `Status := [Running, Wall, SelfCollision, Won].{}`
+  - `Food := [At(Position), None].{}`
+  - `Failure := [BoardOutOfRange, InvalidSeed, Finished].{}`
+  - `ReplayFailure := [InvalidStart(Failure), RejectedTick(U64)].{}`
+  - `State := { width : I64, height : I64, body : List(Position), facing : Direction, food : Food, rng : U64, ticks : U64, status : Status }.{}`
+  - `Tick := { state : State, ate : Bool }.{}`
+- **Functions**:
+  - `start : I64, I64, U64 -> Try(State, Failure)` — `width` and `height` each in `4..32`; `seed` in `1..2147483646`.
+  - `step : State, Turn -> Try(Tick, Failure)` — Advance one tick; terminal states return `Err(Failure.Finished)`.
+  - `replay : I64, I64, U64, List(Turn) -> Try(State, ReplayFailure)`
+
+### `SnakeText` (`SnakeText.roc`)
+
+Deterministic exact lowercase ASCII command interface (`"north"`, `"east"`, `"south"`, `"west"`, `"keep"`) and ASCII board renderer (`H` = head, `o` = body, `*` = food, `.` = empty).
+
+- **Nominal types**:
+  - `InputFailure := [UnknownCommand].{}`
+  - `Failure := [Input(InputFailure), Rejected(Snake.Failure)].{}`
+  - `ReplayFailure := [InvalidStart(Snake.Failure), TooManyCommands, RejectedInput({ ordinal : U64, reason : Failure })].{}`
+- **Functions**:
+  - `parse : Str -> Try(Snake.Turn, InputFailure)`
+  - `step : Snake.State, Str -> Try(Snake.Tick, Failure)`
+  - `replay : I64, I64, U64, List(Str) -> Try(Snake.State, ReplayFailure)` — Up to 256 commands per batch; first bad command reports a 1-based ordinal.
+  - `resume : Snake.State, List(Str) -> Try(Snake.State, ReplayFailure)` — Continue from a trusted state with the same 256-command cap.
+  - `render : Snake.State -> Str`
+
+### `Transcript` (`Transcript.roc`)
+
+Canonical portable local replay codec: `snake-v1|WIDTH|HEIGHT|SEED|COMMANDS` (unsigned unpadded decimal fields, comma-separated lowercase `SnakeText` commands, `"-"` for an empty command list; max wire length 1600 UTF-8 bytes).
+
+- **Nominal types**:
+  - `Trace := { width : I64, height : I64, seed : U64, commands : List(Str) }.{}`
+  - `Decoded := { trace : Trace, state : Snake.State }.{}`
+  - `Failure := [TooLong, BadFrame, UnknownVersion, BadDecimal(U64), ReplayRefused(SnakeText.ReplayFailure)].{}`
+- **Functions**:
+  - `export : Trace -> Try(Str, Failure)`
+  - `decode : Str -> Try(Decoded, Failure)`
+
+## Verification
+
+Consumer tests live under `tests/` (`Consumer.roc`, `package.roc`).

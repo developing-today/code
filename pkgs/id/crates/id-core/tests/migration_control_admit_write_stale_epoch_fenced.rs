@@ -28,8 +28,14 @@ fn admit_write_fences_any_non_current_routing_epoch() {
         })
     );
 
-    rec.apply(Transition::RequestFreeze, &TransitionId(String::from("f1")), 0, tok, 1_100)
-        .unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId(String::from("f1")),
+        0,
+        tok,
+        1_100,
+    )
+    .unwrap();
     for side in [WriteSide::Source, WriteSide::Target] {
         assert_eq!(
             rec.admit_write(side, 0),

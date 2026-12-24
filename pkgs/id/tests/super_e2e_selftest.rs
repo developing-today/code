@@ -25,7 +25,10 @@ fn selftest_content_id_oracle_passes_truth_and_rejects_1bit_tamper() {
         bad_tracker.assert_content_id(&tampered, &valid_cid);
         bad_tracker.finish();
     }));
-    assert!(res.is_err(), "1-bit tampered payload MUST fail assert_content_id");
+    assert!(
+        res.is_err(),
+        "1-bit tampered payload MUST fail assert_content_id"
+    );
 
     // Mutant: uppercase CID hex MUST fail canonical lowercase check
     let upper_cid = format!(
@@ -37,7 +40,10 @@ fn selftest_content_id_oracle_passes_truth_and_rejects_1bit_tamper() {
         bad_tracker.assert_content_id(payload, &upper_cid);
         bad_tracker.finish();
     }));
-    assert!(upper_res.is_err(), "uppercase CID hex MUST fail assert_content_id");
+    assert!(
+        upper_res.is_err(),
+        "uppercase CID hex MUST fail assert_content_id"
+    );
 }
 
 #[test]
@@ -230,7 +236,10 @@ fn selftest_cursor_rejection_requires_matching_error_substring() {
         m.assert_cursor_rejected(&io_err, "CursorMismatch", "epoch bump");
         m.finish();
     }));
-    assert!(wrong.is_err(), "unrelated error MUST fail assert_cursor_rejected");
+    assert!(
+        wrong.is_err(),
+        "unrelated error MUST fail assert_cursor_rejected"
+    );
 }
 
 #[test]
@@ -239,12 +248,18 @@ fn selftest_vacuous_zero_assertion_tracker_fails_loudly() {
         let tracker = OracleTracker::new("SELFTEST-VACUOUS", OracleId::OraPortCap);
         tracker.finish();
     }));
-    assert!(res.is_err(), "0-assertion OracleTracker::finish() MUST panic");
+    assert!(
+        res.is_err(),
+        "0-assertion OracleTracker::finish() MUST panic"
+    );
 
     let drop_res = catch_unwind(AssertUnwindSafe(|| {
         let _tracker = OracleTracker::new("SELFTEST-VACUOUS-DROP", OracleId::OraPortCap);
     }));
-    assert!(drop_res.is_err(), "0-assertion OracleTracker Drop MUST panic");
+    assert!(
+        drop_res.is_err(),
+        "0-assertion OracleTracker Drop MUST panic"
+    );
 
     let unfin_res = catch_unwind(AssertUnwindSafe(|| {
         let mut tracker = OracleTracker::new("SELFTEST-UNFINISHED-DROP", OracleId::OraPortCap);
@@ -290,13 +305,19 @@ fn selftest_issue_ref_rejects_zero_overflow_foreign_repo_and_traversal() {
         "https://github.com/developing-today/code/issues/18446744073709551616",
         "https://github.com/developing-today/code/issues/99999999999999999999999999999",
     ] {
-        assert!(!is_valid_issue_ref(bad), "expected invalid issue ref rejected: {bad}");
+        assert!(
+            !is_valid_issue_ref(bad),
+            "expected invalid issue ref rejected: {bad}"
+        );
         let res = catch_unwind(AssertUnwindSafe(|| {
             let mut m = OracleTracker::new("SELFTEST-LAT-M1", OracleId::OraScaleLat);
             m.assert_latency_sla(&[120_000], 200_000, Some(bad));
             m.finish();
         }));
-        assert!(res.is_err(), "assert_latency_sla accepted invalid issue ref: {bad}");
+        assert!(
+            res.is_err(),
+            "assert_latency_sla accepted invalid issue ref: {bad}"
+        );
     }
 }
 
@@ -341,7 +362,13 @@ fn selftest_resolve_id_binary_with_fails_closed_on_explicit_invalid_env() {
         }
 
         let ok = resolve_id_binary_with(
-            |k| if k == key { Some(valid_bin.as_os_str().to_owned()) } else { None },
+            |k| {
+                if k == key {
+                    Some(valid_bin.as_os_str().to_owned())
+                } else {
+                    None
+                }
+            },
             &[],
         )
         .unwrap();
@@ -362,7 +389,10 @@ fn selftest_empty_expected_substring_and_empty_latency_samples_panic() {
             m.assert_cursor_rejected(&err, empty_sub, "empty substring");
             m.finish();
         }));
-        assert!(res.is_err(), "empty expected_substring '{empty_sub}' MUST panic");
+        assert!(
+            res.is_err(),
+            "empty expected_substring '{empty_sub}' MUST panic"
+        );
     }
 
     let empty_samples = catch_unwind(AssertUnwindSafe(|| {

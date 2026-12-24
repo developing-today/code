@@ -19,3 +19,5 @@ mv calc-units-fx-web.wasm.opt calc-units-fx-web.wasm
 mv calc-units-fx-web.wasm.s calc-units-fx-web.wasm
 "$WASM_TOOLS" validate calc-units-fx-web.wasm
 echo "Built calc-units-fx-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget calc-units-fx calc-units-fx-web.wasm

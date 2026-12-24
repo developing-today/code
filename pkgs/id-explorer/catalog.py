@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     result = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
     if args.write:
         out.write_text(result)
-    elif result != out.read_text():
+    elif json.loads(out.read_text(encoding="utf-8")) != rows:
         raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
     print(
         f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)"
