@@ -23,14 +23,15 @@ Google Highway (`google/highway`, dual-licensed **Apache-2.0 OR BSD-3-Clause**) 
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Google Highway (`1.4.0`, C++) | Rust `pulp` / `wide` / `faer` | OpenBLAS (`0.3.33`) |
-| :--- | :--- | :--- | :--- |
-| Scope | General-purpose portable SIMD kernels + math + `vqsort` | Pure-Rust SIMD dispatch / linear algebra | Dense BLAS/LAPACK GEMM/solvers |
-| Language & FFI | C++ headers + `libhwy` (needs C ABI shim for Rust/Zig/Roc) | Zero-FFI Rust crates | C/Fortran ABI |
-| Binary size & compile time | Multi-target `foreach_target.h` multiplies compile time & `.text` size per ISA | Lighter compile footprint; narrower ISA matrix (no RVV/s390x/POWER parity) | Large `DYNAMIC_ARCH` binary |
-| Floating-point bit identity | SIMD `Exp` (1 ULP) / `Log` (4 ULP) / SIMD reduction order can differ in last bits from scalar `libm` | Same IEEE-754 reassociation caveat | Same |
+| Dimension                   | Google Highway (`1.4.0`, C++)                                                                        | Rust `pulp` / `wide` / `faer`                                              | OpenBLAS (`0.3.33`)            |
+| :-------------------------- | :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------- | :----------------------------- |
+| Scope                       | General-purpose portable SIMD kernels + math + `vqsort`                                              | Pure-Rust SIMD dispatch / linear algebra                                   | Dense BLAS/LAPACK GEMM/solvers |
+| Language & FFI              | C++ headers + `libhwy` (needs C ABI shim for Rust/Zig/Roc)                                           | Zero-FFI Rust crates                                                       | C/Fortran ABI                  |
+| Binary size & compile time  | Multi-target `foreach_target.h` multiplies compile time & `.text` size per ISA                       | Lighter compile footprint; narrower ISA matrix (no RVV/s390x/POWER parity) | Large `DYNAMIC_ARCH` binary    |
+| Floating-point bit identity | SIMD `Exp` (1 ULP) / `Log` (4 ULP) / SIMD reduction order can differ in last bits from scalar `libm` | Same IEEE-754 reassociation caveat                                         | Same                           |
 
 ### Key Failure Modes
+
 - **Floating-Point Reassociation & Determinism**: Vectorized reductions (`hwy_demo_sum`) and transcendental approximations (`1–4 ULP`) can differ in the last bits from scalar `libm` or extended-precision x87 paths ([CRAN Highway 1.4.0 Manual](https://cran.rstudio.com/web/packages/highway/refman/highway.html))—unsuitable for bit-exact lockstep/rollback game simulation (`GGRS`), though ideal for audio/image/ML/embedding workloads.
 - **Compile-Time & Code-Size Bloat**: Compiling every kernel across SSE4, AVX2, AVX-512, and SVE multiplies object size unless target masks are pruned for the deployment fleet.
 - **C++ ABI Boundary**: Calling Highway kernels from Rust, Zig, or Roc requires exposing a thin `extern "C"` boundary around the `HWY_DYNAMIC_DISPATCH` entry points.

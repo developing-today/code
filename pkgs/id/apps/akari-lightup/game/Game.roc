@@ -1,5 +1,7 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
+import midway.HistorySave
 
 # Akari (Light Up): a seeded 7x7 lighting puzzle. The seed scatters walls in a
 # symmetric pattern, lights the board with bulbs placed in a shuffled order and
@@ -154,7 +156,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
+        { order: RocList.replace_at(RocList.replace_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -164,7 +166,7 @@ make_puzzle : U64 -> Puzzle
 make_puzzle = |number| {
     walls = List.fold(List.map_with_index(List.repeat(0, 25), |_zero, i| i), { black: List.repeat(Bool.False, cell_count), r: U64.bitwise_xor(number, 7046029254386353131) }, |acc, c| {
         r = Rng.step(acc.r)
-        if r % 4 == 0 { { black: set_at(set_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
+        if r % 4 == 0 { { black: RocList.replace_at(RocList.replace_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
     })
     black = walls.black
     rays = List.map(all_cells, |c| if List.get(black, c) ?? Bool.True { [] } else { rays_from(black, c) })
@@ -172,8 +174,8 @@ make_puzzle = |number| {
     lighting = List.fold(order.order, { bulbs: List.repeat(Bool.False, cell_count), lit: List.repeat(Bool.False, cell_count) }, |acc, c| {
         dark = !(List.get(black, c) ?? Bool.True) and !(List.get(acc.lit, c) ?? Bool.True)
         if dark {
-            shone = List.fold(List.get(rays, c) ?? [], set_at(acc.lit, c, Bool.True), |lit, k| set_at(lit, k, Bool.True))
-            { bulbs: set_at(acc.bulbs, c, Bool.True), lit: shone }
+            shone = List.fold(List.get(rays, c) ?? [], RocList.replace_at(acc.lit, c, Bool.True), |lit, k| RocList.replace_at(lit, k, Bool.True))
+            { bulbs: RocList.replace_at(acc.bulbs, c, Bool.True), lit: shone }
         } else {
             acc
         }
@@ -212,10 +214,10 @@ count_from = |made, white, state, i, found| {
                     if seen {
                         found
                     } else {
-                        lit_state = set_at(state, c, 1)
+                        lit_state = RocList.replace_at(state, c, 1)
                         if feasible(made, white, lit_state, i + 1) { count_from(made, white, lit_state, i + 1, found) } else { found }
                     }
-                empty_state = set_at(state, c, 2)
+                empty_state = RocList.replace_at(state, c, 2)
                 if feasible(made, white, empty_state, i + 1) { count_from(made, white, empty_state, i + 1, with_bulb) } else { with_bulb }
             }
         }
@@ -321,7 +323,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
+                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -338,7 +340,7 @@ set_mark = |model, cell, mark| {
     if model.won or is_wall(model, cell) or old == mark {
         model
     } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
@@ -370,7 +372,6 @@ canonical = |next, command| match command {
 ## clear, bulb or mark as 0, 1 or 2, and 3 for any other word.
 mark_code : Str -> U8
 mark_code = |word| if word == "clear" { 0 } else if word == "bulb" { 1 } else if word == "mark" { 2 } else { 3 }
-
 
 cell_char : Model, U64 -> Str
 cell_char = |model, c| {
@@ -445,7 +446,6 @@ records = |model| {
         ]) },
     ]))
 }
-
 
 cell_name : U64 -> Str
 cell_name = |cell| {
@@ -524,39 +524,18 @@ grid_lines = |model| {
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |line| RocJson.String(line))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, line| {
-            next = update(acc.model, 0, line)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
-
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
@@ -564,10 +543,8 @@ has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False
 }
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -581,10 +558,7 @@ solve_commands = |model| List.map(List.keep_if(all_cells, |c| List.get(model.bul
 answer_text : Model -> Str
 answer_text = |model| Str.join_with(List.map(model.bulbs, |b| if b { "@" } else { "." }), "")
 
-
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

@@ -7,7 +7,7 @@
 - **Parent Epic**: `Refs #20785`
 - **Related**:
   - [Viewstamped Replication Revisited (VRR) vs. Raft & Paxos (Starter)](./viewstamped-replication-revisited-vs-raft-starter.md)
-  - [FoundationDB 7.3–8.0 DST & Sharded RocksDB](./foundationdb-73-to-80-dst-ptree-sharded-rocksdb-2026.md) *(in b041)*
+  - [FoundationDB 7.3–8.0 DST & Sharded RocksDB](./foundationdb-73-to-80-dst-ptree-sharded-rocksdb-2026.md) _(in b041)_
 
 ## 1. Executive Summary & Scope
 
@@ -39,13 +39,13 @@ TigerBeetle is an open-source (Apache 2.0, no CLAs), distributed financial/OLTP 
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Fixed Double-Entry Schema** | Eliminates lock-manager/SQL-planner overhead; guarantees conservation of balances | Cannot store arbitrary strings, JSON metadata, or ad-hoc relational joins; requires a companion OLGP DB (e.g., PostgreSQL/SQLite) |
-| **Indefinite Client Retries** | Prevents callers from mishandling ambiguous network timeouts (`indefinite failure`) | Callers must enforce their own outer deadline/circuit-breaker; Jepsen explicitly criticized lack of first-class timeout errors |
-| **Strict Upgrade Matrix** | Explicit wire compatibility (`0.18.1` supports clients `>= 0.16.4`, replicas `>= 0.17.7`) | Clients **cannot** be newer than cluster replicas; schema-change bugs (like `0.17.5`–`0.17.7` `#3808`) require careful rolling upgrades |
-| **Linux Client `epoll` Shift** | Avoids container seccomp/Docker `io_uring` restrictions in client apps | `0.18.0` had an initial `epoll` TCP-buffer registration regression fixed in `0.18.1`; server replicas still require `io_uring` on Linux |
-| **Single-Cluster Scale** | Predictable sub-100ms tail latency under 90% hot-account contention | Not a horizontally auto-sharded multi-petabyte SQL store; multi-cluster sharding must be partitioned at the application layer |
+| Dimension                      | Strength                                                                                  | Trade-Off / Failure Mode                                                                                                                |
+| :----------------------------- | :---------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fixed Double-Entry Schema**  | Eliminates lock-manager/SQL-planner overhead; guarantees conservation of balances         | Cannot store arbitrary strings, JSON metadata, or ad-hoc relational joins; requires a companion OLGP DB (e.g., PostgreSQL/SQLite)       |
+| **Indefinite Client Retries**  | Prevents callers from mishandling ambiguous network timeouts (`indefinite failure`)       | Callers must enforce their own outer deadline/circuit-breaker; Jepsen explicitly criticized lack of first-class timeout errors          |
+| **Strict Upgrade Matrix**      | Explicit wire compatibility (`0.18.1` supports clients `>= 0.16.4`, replicas `>= 0.17.7`) | Clients **cannot** be newer than cluster replicas; schema-change bugs (like `0.17.5`–`0.17.7` `#3808`) require careful rolling upgrades |
+| **Linux Client `epoll` Shift** | Avoids container seccomp/Docker `io_uring` restrictions in client apps                    | `0.18.0` had an initial `epoll` TCP-buffer registration regression fixed in `0.18.1`; server replicas still require `io_uring` on Linux |
+| **Single-Cluster Scale**       | Predictable sub-100ms tail latency under 90% hot-account contention                       | Not a horizontally auto-sharded multi-petabyte SQL store; multi-cluster sharding must be partitioned at the application layer           |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

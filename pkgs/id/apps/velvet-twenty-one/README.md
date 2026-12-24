@@ -15,7 +15,7 @@ All chips are fictional, local to the run and have no monetary value. There are 
 Declared in `app.toml`:
 
 - Route: `/velvet-twenty-one` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/velvet-twenty-one-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)

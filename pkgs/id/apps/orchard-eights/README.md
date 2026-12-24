@@ -7,3 +7,16 @@ Use `a` and `d` to move, then `x` to play a card of the same rank or active suit
 No reshuffle occurs. When both sides are blocked, fewer cards wins and a tie is a draw. A win earns 100 plus ten per fox card and one per undrawn card. `reset` replays the same deal.
 
 The low six seed bits choose a teaching deal or a shuffled pack. Seed zero takes `xxxxx` to win on turn five with 123 points. The fox retains one card. The hidden opposing hand and stock belong to the local simulation. This is solo play. The E2 save journals accepted plays, draws and passes. At most 23 cards can be played, 13 drawn and one final mutual pass recorded. A player pass before a fox play consumes one of those plays. Cursor and wild selection cost no journal space.
+
+## Platforms and build
+
+`app.toml` declares `id = "orchard-eights"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/orchard-eights`, all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 13 inline `expect` tests).
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

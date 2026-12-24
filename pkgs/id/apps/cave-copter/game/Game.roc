@@ -3,6 +3,9 @@ import replay.Overlay
 import graph.Graph
 import kit.Tape
 import rng.Rng
+import lib.RocList
+import json.JsonText
+import kit.Record
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -70,9 +73,6 @@ max_path = 600
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 
@@ -80,10 +80,7 @@ total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 narrowest : U64 -> U64
 narrowest = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 4 } else { 3 }
@@ -99,7 +96,7 @@ gap = |difficulty, col| {
 
 cave : U64, U64 -> List(U64)
 cave = |seed, difficulty| {
-    built = List.fold(indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
+    built = List.fold(RocList.indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
         drift = if col % 2 == 0 and col >= 8 {
             pick = sample(acc.rng, 3)
             raised = if acc.top + pick.index == 0 { 0 } else { acc.top + pick.index - 1 }
@@ -237,7 +234,7 @@ retry_run = |m| {
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 tick : Model -> Model
 tick = |m| {
@@ -262,7 +259,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -305,7 +302,7 @@ square = |m, row, col| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(cave_rows), |row| Str.join_with(List.map(indices(screen), |col| square(m, row, col)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(cave_rows), |row| Str.join_with(List.map(RocList.indices(screen), |col| square(m, row, col)), "")), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
@@ -334,33 +331,11 @@ view = |m| {
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
     summary = "Cave Copter ${m.phase} on ${level(m)}, ${pts} points"
-    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
+    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
@@ -453,4 +428,4 @@ expect {
         Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
         Str.contains(rec, "\"graph_records\":{\"operations\":[")
 }
-expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""

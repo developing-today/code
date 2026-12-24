@@ -20,17 +20,17 @@ The puzzle's own digits are never shown. Views and records carry the shape, the 
 
 ## Commands
 
-| Command                       | Effect                                       |
-| ----------------------------- | -------------------------------------------- |
-| `as p1\|spectator`            | Choose the viewer                            |
-| `set <row> <col> <digit>`     | Fill a white cell with 1 to 9                |
-| `clear <row> <col>`           | Empty a white cell                           |
-| `mark <row> <col> <digits>`   | Toggle pencil marks, such as `mark 1 2 357`  |
-| `check`                       | Count right runs and name the broken ones    |
-| `hint`                        | Fill the first empty or wrong cell           |
-| `next`                        | Deal the next puzzle once this one is solved |
-| `new <seed>`                  | Start a new match                            |
-| `help`, `quit`                | Show the commands, or end the session        |
+| Command                     | Effect                                       |
+| --------------------------- | -------------------------------------------- |
+| `as p1\|spectator`          | Choose the viewer                            |
+| `set <row> <col> <digit>`   | Fill a white cell with 1 to 9                |
+| `clear <row> <col>`         | Empty a white cell                           |
+| `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
+| `check`                     | Count right runs and name the broken ones    |
+| `hint`                      | Fill the first empty or wrong cell           |
+| `next`                      | Deal the next puzzle once this one is solved |
+| `new <seed>`                | Start a new match                            |
+| `help`, `quit`              | Show the commands, or end the session        |
 
 ## Build and test
 

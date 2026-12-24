@@ -38,13 +38,13 @@ Longhorn's `v1.13.1` release notes document severe real-world failure modes in e
 
 ## 4. Trade-offs vs. LINSTOR/DRBD 9.3 & OpenEBS Mayastor
 
-| Attribute | Longhorn V1 (`v1.13.1`) | Longhorn V2 SPDK (`v1.13.1`) | LINSTOR / DRBD `9.3` | OpenEBS Mayastor (`2.12`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Data Plane** | Go/C + `open-iscsi` on ext4/XFS | User-space SPDK NVMe-oF / UBLK | Kernel DRBD on LVM/ZFS | User-space SPDK NVMe-TCP |
-| **Idle CPU Burn** | Low | Reduced via **Full Interrupt Mode** (min 2 cores: 1 admin + I/O) | Minimal (kernel interrupt-driven) | High (pinned polling cores, no CFS throttling) |
-| **Built-in UI & S3/R2 Backups** | Yes (incremental change-block S3/NFSv4) | Yes (same control plane; periodic backups strongly advised) | Separate (`linstor-backup-shipping` / CLI) | External (Velero / CSI snapshots) |
-| **Talos Friction** | Low (`iscsi-tools` + `util-linux-tools`) | Medium (HugePages + IOMMU group isolation) | Medium (DRBD kernel module extension) | Medium (HugePages + `iova-mode=pa` + drain) |
-| **2-Node + Tiebreaker** | 3-node minimum recommended | 3-node minimum recommended | Native 2 data nodes + diskless tiebreaker | 3-node minimum recommended |
+| Attribute                       | Longhorn V1 (`v1.13.1`)                  | Longhorn V2 SPDK (`v1.13.1`)                                     | LINSTOR / DRBD `9.3`                       | OpenEBS Mayastor (`2.12`)                      |
+| :------------------------------ | :--------------------------------------- | :--------------------------------------------------------------- | :----------------------------------------- | :--------------------------------------------- |
+| **Data Plane**                  | Go/C + `open-iscsi` on ext4/XFS          | User-space SPDK NVMe-oF / UBLK                                   | Kernel DRBD on LVM/ZFS                     | User-space SPDK NVMe-TCP                       |
+| **Idle CPU Burn**               | Low                                      | Reduced via **Full Interrupt Mode** (min 2 cores: 1 admin + I/O) | Minimal (kernel interrupt-driven)          | High (pinned polling cores, no CFS throttling) |
+| **Built-in UI & S3/R2 Backups** | Yes (incremental change-block S3/NFSv4)  | Yes (same control plane; periodic backups strongly advised)      | Separate (`linstor-backup-shipping` / CLI) | External (Velero / CSI snapshots)              |
+| **Talos Friction**              | Low (`iscsi-tools` + `util-linux-tools`) | Medium (HugePages + IOMMU group isolation)                       | Medium (DRBD kernel module extension)      | Medium (HugePages + `iova-mode=pa` + drain)    |
+| **2-Node + Tiebreaker**         | 3-node minimum recommended               | 3-node minimum recommended                                       | Native 2 data nodes + diskless tiebreaker  | 3-node minimum recommended                     |
 
 ## 5. Cross-Platform, Edge & Homelab Implications
 

@@ -1,71 +1,300 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Toolroom · Lending Desk</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;padding:clamp(16px,5vw,72px);background:#f3f1e9;color:#1d332e;font:16px/1.45 system-ui,sans-serif}
-main{max-width:930px;margin:auto}
-header,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-header{border-bottom:2px solid #1d332e;padding-bottom:18px}
-.mark{background:#d4fb65;border:2px solid;border-radius:9px;width:39px;height:39px;display:grid;place-items:center;transform:rotate(-7deg)}
-.small,code{font:700 12px ui-monospace,monospace;letter-spacing:.07em}
-h1{font-size:clamp(40px,8vw,86px);line-height:1;margin:30px 0 14px;letter-spacing:-.064em}
-h2{font-size:23px;letter-spacing:-.03em;margin:8px 0}
-p{margin:0}
-.bar{margin:28px 0 18px}
-button,select,input[type=search]{font:inherit;font-weight:640;border-radius:9px;padding:11px 16px;border:1px solid #375349;background:transparent;color:inherit;min-height:48px;cursor:pointer}
-select{margin-left:8px;background:#fffef9}
-.search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
-input[type=search]{background:#fffef9;cursor:text;min-width:0;max-width:100%;width:16rem}
-#load-desk{font:inherit;min-width:0;max-width:100%}
-button:focus-visible,select:focus-visible,input[type=search]:focus-visible{outline:3px solid #0868ce;outline-offset:3px}
-button:hover{background:#e4efcc}
-#list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr));gap:14px}
-article{padding:19px;background:#fffef9;border:1px solid #d5d5c9;border-radius:17px;display:flex;flex-direction:column;gap:10px}
-article button{width:100%;margin-top:auto;background:#1d4035;color:white}
-article button:hover{background:#305f48}
-article button:disabled{background:#e2e2da;color:#4c574e;cursor:default}
-.badge{font-size:13px;font-weight:670;border-radius:24px;padding:5px 10px;background:#dff5cf;color:#214b30}
-.out{background:#ffe4c5;color:#763908}
-#status{margin:18px 0 26px;min-height:26px;overflow-wrap:anywhere;font-size:15px}
-footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14px}
-@media(max-width:560px){article{padding:16px;gap:6px}h2{margin:2px 0}.bar{margin-top:18px}header{padding-bottom:12px}article p{font-size:14px}}
-</style>
-<main>
-<header><div class="bar" style="margin:0"><b class="mark">ID</b><b>Workshop</b></div><span class="small">LOCAL DEMO</span></header>
-<h1>Toolroom</h1>
-<p id="summary" aria-live="polite">Opening the lending desk…</p>
-<div class="bar"><label>Member<select id="person"><option value="BORROWER-ALICE">Alice</option><option value="BORROWER-BOB">Bob</option></select></label>
-<label>Show<select id="availability"><option value="all">All equipment</option><option value="available">Available now</option><option value="loaned">On loan</option><option value="mine">Selected member’s loans</option></select></label>
-<label class="search">Find equipment<input id="equipment-query" type="search" maxlength="80" placeholder="Name or code" aria-describedby="equipment-query-help"></label>
-<button id="save" disabled>Save availability ↓</button></div>
-<p id="equipment-query-help">Type an exact equipment code and press Enter to jump to its card. This does not change any loan.</p>
-<p id="filter-count" role="status"></p>
-<section id="list" aria-label="Equipment"></section>
-<div class="bar">
-  <button id="save-desk" disabled>Save private desk file</button>
-  <label for="load-desk">Review private desk file</label>
-  <input id="load-desk" type="file" accept=".json,application/json" aria-describedby="private-file-note" disabled>
-</div>
-<div class="bar">
-  <label><input id="remember-desk" type="checkbox" aria-describedby="browser-copy-note" disabled> Remember this private desk in this browser</label>
-  <button id="forget-desk" type="button" disabled>Delete browser copy</button>
-</div>
-<p id="browser-copy-note">Off by default. A browser copy includes borrower codes. Do not enable this on a shared browser.</p>
-<p id="browser-copy-status" role="status"></p>
-<p id="private-file-note">Private desk files include sample borrower codes. Share only the availability card.</p>
-<section id="desk-review" aria-labelledby="desk-review-title" hidden>
-  <h2 id="desk-review-title">Review desk replacement</h2>
-  <p>Replace desk uses the selected file exactly. Add loans only keeps your current loans and will not resolve a borrower conflict.</p>
-  <p id="add-desk-note"></p>
-  <ul id="desk-changes"></ul>
-  <button id="apply-desk" type="button">Replace desk</button>
-  <button id="add-desk" type="button" aria-describedby="add-desk-note" disabled>Add loans only</button>
-  <button id="cancel-desk" type="button">Keep current loans</button>
-</section>
-<p id="status" role="status"></p>
-<footer><p>Reload clears the desk unless you explicitly remember it in this browser.</p><p>Saved cards show availability only.</p></footer>
-</main>
-<script id="module" type="application/octet-stream">WASM_DATA</script>
-<script type="module">/* APP */</script></html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>Toolroom · Lending Desk</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: clamp(16px, 5vw, 72px);
+      background: #f3f1e9;
+      color: #1d332e;
+      font:
+        16px/1.45 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 930px;
+      margin: auto;
+    }
+    header,
+    footer,
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      border-bottom: 2px solid #1d332e;
+      padding-bottom: 18px;
+    }
+    .mark {
+      background: #d4fb65;
+      border: 2px solid;
+      border-radius: 9px;
+      width: 39px;
+      height: 39px;
+      display: grid;
+      place-items: center;
+      transform: rotate(-7deg);
+    }
+    .small,
+    code {
+      font:
+        700 12px ui-monospace,
+        monospace;
+      letter-spacing: 0.07em;
+    }
+    h1 {
+      font-size: clamp(40px, 8vw, 86px);
+      line-height: 1;
+      margin: 30px 0 14px;
+      letter-spacing: -0.064em;
+    }
+    h2 {
+      font-size: 23px;
+      letter-spacing: -0.03em;
+      margin: 8px 0;
+    }
+    p {
+      margin: 0;
+    }
+    .bar {
+      margin: 28px 0 18px;
+    }
+    button,
+    select,
+    input[type="search"] {
+      font: inherit;
+      font-weight: 640;
+      border-radius: 9px;
+      padding: 11px 16px;
+      border: 1px solid #375349;
+      background: transparent;
+      color: inherit;
+      min-height: 48px;
+      cursor: pointer;
+    }
+    select {
+      margin-left: 8px;
+      background: #fffef9;
+    }
+    .search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+    input[type="search"] {
+      background: #fffef9;
+      cursor: text;
+      min-width: 0;
+      max-width: 100%;
+      width: 16rem;
+    }
+    #load-desk {
+      font: inherit;
+      min-width: 0;
+      max-width: 100%;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    input[type="search"]:focus-visible {
+      outline: 3px solid #0868ce;
+      outline-offset: 3px;
+    }
+    button:hover {
+      background: #e4efcc;
+    }
+    #list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(232px, 100%), 1fr));
+      gap: 14px;
+    }
+    article {
+      padding: 19px;
+      background: #fffef9;
+      border: 1px solid #d5d5c9;
+      border-radius: 17px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    article button {
+      width: 100%;
+      margin-top: auto;
+      background: #1d4035;
+      color: white;
+    }
+    article button:hover {
+      background: #305f48;
+    }
+    article button:disabled {
+      background: #e2e2da;
+      color: #4c574e;
+      cursor: default;
+    }
+    .badge {
+      font-size: 13px;
+      font-weight: 670;
+      border-radius: 24px;
+      padding: 5px 10px;
+      background: #dff5cf;
+      color: #214b30;
+    }
+    .out {
+      background: #ffe4c5;
+      color: #763908;
+    }
+    #status {
+      margin: 18px 0 26px;
+      min-height: 26px;
+      overflow-wrap: anywhere;
+      font-size: 15px;
+    }
+    footer {
+      border-top: 1px solid #a3aa9f;
+      padding-top: 20px;
+      color: #536359;
+      font-size: 14px;
+    }
+    @media (max-width: 560px) {
+      article {
+        padding: 16px;
+        gap: 6px;
+      }
+      h2 {
+        margin: 2px 0;
+      }
+      .bar {
+        margin-top: 18px;
+      }
+      header {
+        padding-bottom: 12px;
+      }
+      article p {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="bar" style="margin: 0">
+        <b class="mark">ID</b><b>Workshop</b>
+      </div>
+      <span class="small">LOCAL DEMO</span>
+    </header>
+    <h1>Toolroom</h1>
+    <p id="summary" aria-live="polite">Opening the lending desk…</p>
+    <div class="bar">
+      <label
+        >Member<select id="person">
+          <option value="BORROWER-ALICE">Alice</option>
+          <option value="BORROWER-BOB">Bob</option>
+        </select></label
+      >
+      <label
+        >Show<select id="availability">
+          <option value="all">All equipment</option>
+          <option value="available">Available now</option>
+          <option value="loaned">On loan</option>
+          <option value="mine">Selected member’s loans</option>
+        </select></label
+      >
+      <label class="search"
+        >Find equipment<input
+          id="equipment-query"
+          type="search"
+          maxlength="80"
+          placeholder="Name or code"
+          aria-describedby="equipment-query-help"
+      /></label>
+      <button id="save" disabled>Save availability ↓</button>
+    </div>
+    <p id="equipment-query-help">
+      Type an exact equipment code and press Enter to jump to its card. This
+      does not change any loan.
+    </p>
+    <p id="filter-count" role="status"></p>
+    <section id="list" aria-label="Equipment"></section>
+    <div class="bar">
+      <button id="save-desk" disabled>Save private desk file</button>
+      <label for="load-desk">Review private desk file</label>
+      <input
+        id="load-desk"
+        type="file"
+        accept=".json,application/json"
+        aria-describedby="private-file-note"
+        disabled
+      />
+    </div>
+    <div class="bar">
+      <label
+        ><input
+          id="remember-desk"
+          type="checkbox"
+          aria-describedby="browser-copy-note"
+          disabled
+        />
+        Remember this private desk in this browser</label
+      >
+      <button id="forget-desk" type="button" disabled>
+        Delete browser copy
+      </button>
+    </div>
+    <p id="browser-copy-note">
+      Off by default. A browser copy includes borrower codes. Do not enable this
+      on a shared browser.
+    </p>
+    <p id="browser-copy-status" role="status"></p>
+    <p id="private-file-note">
+      Private desk files include sample borrower codes. Share only the
+      availability card.
+    </p>
+    <section id="desk-review" aria-labelledby="desk-review-title" hidden>
+      <h2 id="desk-review-title">Review desk replacement</h2>
+      <p>
+        Replace desk uses the selected file exactly. Add loans only keeps your
+        current loans and will not resolve a borrower conflict.
+      </p>
+      <p id="add-desk-note"></p>
+      <ul id="desk-changes"></ul>
+      <button id="apply-desk" type="button">Replace desk</button>
+      <button
+        id="add-desk"
+        type="button"
+        aria-describedby="add-desk-note"
+        disabled
+      >
+        Add loans only
+      </button>
+      <button id="cancel-desk" type="button">Keep current loans</button>
+    </section>
+    <p id="status" role="status"></p>
+    <footer>
+      <p>
+        Reload clears the desk unless you explicitly remember it in this
+        browser.
+      </p>
+      <p>Saved cards show availability only.</p>
+    </footer>
+  </main>
+  <script id="module" type="application/octet-stream">
+    WASM_DATA
+  </script>
+  <script type="module">
+    /* APP */
+  </script>
+</html>

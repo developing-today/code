@@ -69,7 +69,7 @@ Declared in `app.toml`:
 - **App ID / Route**: `canasta` (`version = "0.1.0"`, `[program] kind = "roc-world"`,
   `source = "program/"`, web adapter route `/canasta`,
   `wasm_bundle = "web/canasta-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 

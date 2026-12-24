@@ -71,7 +71,11 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
   - request-scoped offline working-set readiness projection
     (`src/offline_working_set.rs`, `tests/offline_working_set.rs`);
   - local-only Ollama tag suggestion boundary (`src/tag_suggestions.rs`,
-    invoked via `--suggest-tags <one-file>`).
+    `tests/tag_suggestions_contract.rs`, invoked via
+    `--suggest-tags <one-file>`);
+  - module contract integration suites (`tests/audio_contract.rs`,
+    `tests/directory_contract.rs`, `tests/events_contract.rs`,
+    `tests/render_contract.rs`, `tests/scene_contract.rs`).
 
 ## Recorded shells v1 capability statements
 

@@ -2,6 +2,10 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## spider-solitaire: Spider solitaire with two decks.
 ##
@@ -175,8 +179,8 @@ help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { norm_seed(model.seed + 1) } else { parse_u64_or(arg(args, 0), 0) }
-    suits = if List.len(args) >= 2 { parse_u64_or(arg(args, 1), 0) } else { model.suits }
+    seed = if List.is_empty(args) { norm_seed(model.seed + 1) } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
+    suits = if List.len(args) >= 2 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { model.suits }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if suits != 1 and suits != 2 and suits != 4 {
@@ -196,10 +200,10 @@ restarted = |model| {
 ## moves exactly four cards.
 handle_move : Model, List(Str) -> Model
 handle_move = |model, args| {
-    from = parse_u64_or(arg(args, 0), 0)
-    to = parse_u64_or(arg(args, 1), 0)
+    from = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    to = RocText.digits_u64_or(arg(args, 1), 12, 0)
     count_text = arg(args, 2)
-    count = if count_text == "" { 0 } else { parse_u64_or(count_text, 999) }
+    count = if count_text == "" { 0 } else { RocText.digits_u64_or(count_text, 12, 999) }
     if arg(args, 0) == "" or arg(args, 1) == "" {
         { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
     } else if from == 0 or from > pile_count {
@@ -295,8 +299,8 @@ place = |model, from, to, n| {
     src = list_at(model.piles, from)
     keep = List.len(src) - n
     moving = List.drop_first(src, keep)
-    lifted = { ..model, piles: put_at(model.piles, from, List.take_first(src, keep)) }
-    dropped = { ..lifted, piles: put_at(lifted.piles, to, List.concat(list_at(lifted.piles, to), moving)) }
+    lifted = { ..model, piles: RocList.replace_at(model.piles, from, List.take_first(src, keep)) }
+    dropped = { ..lifted, piles: RocList.replace_at(lifted.piles, to, List.concat(list_at(lifted.piles, to), moving)) }
     turned = turn_up(dropped, from)
     counted = { ..turned, moves: turned.moves + 1, score: if turned.score > 0 { turned.score - 1 } else { 0 } }
     logged = log(counted, "${U64.to_str(counted.moves)}. ${deck_text(moving)} from pile ${U64.to_str(from + 1)} to pile ${U64.to_str(to + 1)}")
@@ -309,9 +313,9 @@ turn_up = |model, i| {
     len = List.len(list_at(model.piles, i))
     d = at(model.down, i)
     if len == 0 {
-        { ..model, down: put_at(model.down, i, 0) }
+        { ..model, down: RocList.replace_at(model.down, i, 0) }
     } else if d >= len {
-        { ..model, down: put_at(model.down, i, len - 1) }
+        { ..model, down: RocList.replace_at(model.down, i, len - 1) }
     } else {
         model
     }
@@ -324,7 +328,7 @@ collect = |model, i| {
     len = List.len(pile)
     top = List.last(pile) ?? no_card
     if top != no_card and rank(top) == 0 and movable(model, i) >= 13 {
-        cleared = { ..model, piles: put_at(model.piles, i, List.take_first(pile, len - 13)), done: List.append(model.done, suit(top)), score: model.score + 100 }
+        cleared = { ..model, piles: RocList.replace_at(model.piles, i, List.take_first(pile, len - 13)), done: List.append(model.done, suit(top)), score: model.score + 100 }
         turned = turn_up(cleared, i)
         log(turned, "run of ${suit_word(suit(top))} finished from pile ${U64.to_str(i + 1)}, ${U64.to_str(List.len(turned.done))} of 8")
     } else {
@@ -434,10 +438,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 
@@ -493,13 +494,13 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "SPIDER1" {
+        if RocJson.get_string_or(obj, "v", "") != "SPIDER1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             suits = RocJson.get_u64_or(obj, "suits", 0)
             pile_texts = List.map(RocJson.get_array_or(obj, "piles", []), json_as_str)
-            stock_text = json_str_or(obj, "stock", "")
+            stock_text = RocJson.get_string_or(obj, "stock", "")
             piles = List.map(pile_texts, cards_in)
             stock = cards_in(stock_text)
             down = List.map(RocJson.get_array_or(obj, "down", []), json_num)
@@ -525,7 +526,7 @@ restore = |raw| match RocJson.decode(raw) {
                     score: score,
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY spider-solitaire")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spider-solitaire")),
                 }
             }
         }
@@ -568,29 +569,18 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDHS")
 
 card_name : U64 -> Str
-card_name = |card| if card >= 52 { "none" } else { bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63]) }
+card_name = |card| if card >= 52 { "none" } else { Cards.name_in(card, rank_chars, suit_chars) }
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
 
 ## `QS`, `10h`, `ah`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
-parse_card = |text| {
-    bytes = List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
-    len = List.len(bytes)
-    suit_byte = List.last(bytes) ?? 0
-    rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
-    st = index_of(suit_chars, suit_byte)
-    rk = if rank_bytes == [49, 48] { 9 } else if List.len(rank_bytes) == 1 { index_of(rank_chars, List.first(rank_bytes) ?? 0) } else { 13 }
-    if st < 4 and rk < 13 { st * 13 + rk } else { no_card }
-}
+parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? no_card
 
 ## The cards named in `text`, skipping anything that is not a card.
 cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
-
-index_of : List(U8), U8 -> U64
-index_of = |bytes, b| List.fold(seq(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
 
 distinct : List(U64) -> U64
 distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
@@ -601,8 +591,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -615,62 +603,17 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
 
@@ -829,7 +772,7 @@ expect {
     m = run(init(7), ["new 7 4"])
     first = list_at(m.piles, 0)
     hidden = at(first, 0)
-    swapped = { ..m, piles: put_at(m.piles, 0, put_at(first, 0, at(m.stock, 0))), stock: put_at(m.stock, 0, hidden) }
+    swapped = { ..m, piles: RocList.replace_at(m.piles, 0, RocList.replace_at(first, 0, at(m.stock, 0))), stock: RocList.replace_at(m.stock, 0, hidden) }
     reordered = { ..m, stock: List.concat(List.drop_first(m.stock, 1), List.take_first(m.stock, 1)) }
     records(swapped) == records(m)
     and records(reordered) == records(m)
@@ -856,11 +799,11 @@ expect {
 # refuses a table that is not the game's cards.
 expect {
     played = wander(run(init(3), ["new 3 2"]), 5, 400)
-    bent = { ..played, stock: put_at(played.stock, 0, (at(played.stock, 0) + 1) % 52) }
+    bent = { ..played, stock: RocList.replace_at(played.stock, 0, (at(played.stock, 0) + 1) % 52) }
     same_cards(all_cards(played), full_deck(2))
     and played.moves > 0
     and restore(snapshot(played)) == played
-    and restore(snapshot({ ..played, down: put_at(played.down, 0, 99) })) == init(0)
+    and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
 }

@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import util.WorkspaceCommands
 
 App := {}.{
     State : Model
@@ -67,14 +68,7 @@ signed1 : U64, U64 -> Str
 signed1 = |a, b| if a >= b { "+${decimal1(a - b)}" } else { "-${decimal1(b - a)}" }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 300 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Compare tyre sizes. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Compare tyre sizes. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),
@@ -274,13 +268,7 @@ handle_history = |model, words| {
 }
 
 active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
@@ -320,10 +308,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, _words| {
@@ -360,62 +345,13 @@ compare_slot_deltas = |input_a, input_b| {
 }
 
 handle_undo : Model, List(Str) -> Model
-handle_undo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use undo with no arguments." }
-    } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to undo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Undid to empty state." } else { "Undid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
 
 handle_redo : Model, List(Str) -> Model
-handle_redo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use redo with no arguments." }
-    } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to redo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Redid to empty state." } else { "Redid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-    } else {
-        match arg(words, 1) {
-            "csv" => {
-                out = Workspace.to_csv(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as CSV." }
-            }
-            "md" => {
-                out = Workspace.to_markdown(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as Markdown." }
-            }
-            "json" => {
-                out = Workspace.to_json(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as JSON." }
-            }
-            "graph" => {
-                out = Workspace.to_graph_records(model.workspace, app_id)
-                rows = if out == "" { ["(no graph records)"] } else { Str.split_on(out, "\n") }
-                { ..model, ok: Bool.True, extra_lines: rows, message: "Exported workspace as ID-graph records." }
-            }
-            _ => { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-        }
-    }
-}
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 tyre_ok : List(Str), U64 -> Bool
 tyre_ok = |words, base| num_ok(arg(words, base), 100, 400) and num_ok(arg(words, base + 1), 20, 90) and num_ok(arg(words, base + 2), 10, 30)

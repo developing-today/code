@@ -3,6 +3,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 #
@@ -84,17 +85,11 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
@@ -111,7 +106,7 @@ set_flag = |flags, at, value| List.map_with_index(flags, |f, i| if i == at { val
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    grown = List.fold(indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
+    grown = List.fold(RocList.indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
         row = i / cols
         if row >= 1 and row <= rows - 2 and i != player_start {
             d = sample(acc.rng, 8)
@@ -122,7 +117,7 @@ start = |seed, difficulty| {
     })
     {
         seed: s, difficulty, rng: grown.rng, hp: grown.hp, poison: List.repeat(Bool.False, cell_count),
-        segs: List.map(indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
+        segs: List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
         at: player_start, alive: Bool.True, bullet: gone, flea: gone, spider: gone,
         spider_right: Bool.True, spider_down: Bool.True, scorpion: gone, beats: 0, score: 0,
         kills: 0, intent: "", phase: "in_progress", path: "",
@@ -180,7 +175,7 @@ strike = |m, cell| {
 
 shoot : Model -> Model
 shoot = |m| {
-    flown = List.fold(indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
+    flown = List.fold(RocList.indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
         if !(acc.on) {
             acc
         } else if acc.b < cols {
@@ -327,7 +322,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -344,7 +339,7 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 mushroom : Model, U64 -> U8
 mushroom = |m, i| {
@@ -375,7 +370,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.map(RocList.indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))
