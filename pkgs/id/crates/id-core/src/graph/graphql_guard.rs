@@ -45,7 +45,7 @@ pub struct GqlField {
     /// [`LIST_FACTOR`] times as much.
     pub list: bool,
     /// Selection set below this field.
-    pub children: Vec<GqlField>,
+    pub children: Vec<Self>,
     /// Names of fragments spread at this point of the selection set.
     pub spreads: Vec<String>,
 }
