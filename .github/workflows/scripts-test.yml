@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OP priority/normal tranche 37 guards (#18142 #18632 #21470 #22003)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_reranker_bakeoff_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_search_latency_bench_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_distributed_lease_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_group_commit_journal_guard.py' -v
+          python3 scripts/atlas_reranker_bakeoff_guard.py
+          python3 scripts/atlas_search_latency_bench_guard.py
+          python3 scripts/id_distributed_lease_guard.py
+          python3 scripts/id_group_commit_journal_guard.py
+          echo LANE-OP-VERIFY-PASS
       - name: lane-PD oldest normal tranche 24 guards (#10405 #13794 #13894 #13929)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_middle_road_fleet_mcp_guard.py' -v
