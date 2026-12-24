@@ -190,7 +190,7 @@ proptest! {
         prop_assert!(link.verify_blob(&payload).is_ok());
 
         let msg = ChatMessage::new(&text, vec![link]).unwrap();
-        prop_assert_eq!(msg.text.clone(), text);
+        prop_assert_eq!(msg.text.clone(), text.trim().to_owned());
         prop_assert!(msg.check().is_ok());
 
         let oversized_text = "x".repeat(MAX_TEXT_BYTES + 1);

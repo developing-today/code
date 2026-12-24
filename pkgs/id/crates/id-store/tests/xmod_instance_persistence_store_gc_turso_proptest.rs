@@ -150,7 +150,7 @@ proptest! {
         // it only rewrites libsql:// to https:// (turso.rs HttpTransport::with_limits).
         let https_url = format!("https://{host}");
         prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok());
-        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_ok());
+        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_ok(), "assertion failed");
         prop_assert!(HttpTransport::new("", token).is_ok());
 
         // Statement construction preserves SQL and typed arguments.

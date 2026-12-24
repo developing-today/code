@@ -12,6 +12,7 @@ use id_store::graph_index::{
     decode_type_time, decode_willow_3d, retraction_key, row_key, type_time_key, willow_3d_key,
     willow_3d_value,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use id_store::replay_graph::{ReplayGraph, Trust, check_id};
 use p2panda_core::Hash;
 use proptest::prelude::*;
@@ -168,8 +169,10 @@ proptest! {
 
         let dir = tempdir()?;
         let store = ReplayGraph::open(dir.path(), &[]).unwrap();
+        // inspect() requires the payload to be standard-alphabet base64.
+        let payload_b64 = STANDARD.encode(payload_text.as_bytes());
         let raw = format!(
-            r#"{{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"{payload_text}","signature":null}}"#
+            r#"{{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"{payload_b64}","signature":null}}"#
         );
         let ev = store.put(raw.as_bytes(), None).unwrap();
         prop_assert_eq!(ev.trust, Trust::Unsigned);
