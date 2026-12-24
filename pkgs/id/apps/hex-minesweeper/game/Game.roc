@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Hex Minesweeper: clear a hexagonal board of side `radius + 1` without
 ## revealing a mine. Every cell has up to six neighbours, and a revealed
@@ -135,14 +136,6 @@ neighbour_indices = |cells, radius, cell| {
 
 ## ---- seeded mines ----------------------------------------------------------------
 
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |items, state| {
     n = List.len(items)
@@ -151,7 +144,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             x = List.get(acc.items, i) ?? 0
             y = List.get(acc.items, j) ?? 0
@@ -167,7 +160,7 @@ place_mines = |model, first| {
     n = List.len(model.cells)
     keep_clear = List.append(List.get(model.adj, first) ?? [], first)
     allowed = List.keep_if(RocList.range(0, n), |i| !(List.contains(keep_clear, i)))
-    order = shuffle(allowed, rng_next(U64.bitwise_xor(U64.bitwise_xor(model.seed, 11400714819323198485), first + 1)))
+    order = shuffle(allowed, Rng.step(U64.bitwise_xor(U64.bitwise_xor(model.seed, 11400714819323198485), first + 1)))
     chosen = List.take_first(order, mine_count(model.radius))
     mines = List.map(RocList.range(0, n), |i| List.contains(chosen, i))
     counts = List.map(model.adj, |near| List.len(List.keep_if(near, |j| List.get(mines, j) ?? Bool.False)))

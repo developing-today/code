@@ -168,7 +168,7 @@ apply_line_cmd = |model, raw_line| {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "join" => {
-            target = first_word_of(tail_after_first_space(cmd.raw))
+            target = first_word_of(RocText.split_first_word(cmd.raw).rest)
             if target == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_channel" }
             } else {
@@ -178,7 +178,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "say" => {
-            body = tail_after_first_space(cmd.raw)
+            body = RocText.split_first_word(cmd.raw).rest
             if body == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: empty_message" }
             } else {
@@ -187,7 +187,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "msg" => {
-            rest = tail_after_first_space(cmd.raw)
+            rest = RocText.split_first_word(cmd.raw).rest
             sp = RocText.split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage /msg <channel> <text>" }
@@ -198,7 +198,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "nick" => {
-            next_nick = first_word_of(tail_after_first_space(cmd.raw))
+            next_nick = first_word_of(RocText.split_first_word(cmd.raw).rest)
             if next_nick == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_nick" }
             } else {
@@ -206,7 +206,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "me" => {
-            act = tail_after_first_space(cmd.raw)
+            act = RocText.split_first_word(cmd.raw).rest
             if act == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: empty_action" }
             } else {
@@ -215,7 +215,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "topic" => {
-            t = tail_after_first_space(cmd.raw)
+            t = RocText.split_first_word(cmd.raw).rest
             chans = List.map(model.channels, |c| if c.name == model.active_channel { { ..c, topic: t } } else { c })
             { ..model, channels: chans, outcome: "topic", stdio_reply: "TOPIC ${model.active_channel} ${t}" }
         }
@@ -231,7 +231,7 @@ apply_line_cmd = |model, raw_line| {
             { ..model, outcome: "history", stdio_reply: "HIST count=${U64.to_str(List.len(chan_msgs))}" }
         }
         "reply" => {
-            rest = tail_after_first_space(cmd.raw)
+            rest = RocText.split_first_word(cmd.raw).rest
             sp = RocText.split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage /reply <target_id> <text>" }
@@ -458,30 +458,8 @@ as_str_or_empty = |val| match RocJson.as_string(val) {
     Err(_) => ""
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first
-
-skip_spaces : List(U8), U64, U64 -> U64
-skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|

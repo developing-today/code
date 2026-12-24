@@ -19,6 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "rng_next": (
+        "rng_next : U64 -> U64\nrng_next = |state| {\n    s = if state == 0 { 88172645463325252 } else { state }\n    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))\n    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))\n    U64.bitwise_xor(b, U64.shl_wrap(b, 17))\n}\n",
+        "Rng.step",
+    ),
+    "tail_after_first_space": (
+        'tail_after_first_space : Str -> Str\ntail_after_first_space = |s| {\n    bytes = Str.to_utf8(s)\n    len = List.len(bytes)\n    i0 = skip_spaces(bytes, 0, len)\n    i1 = skip_non_spaces(bytes, i0, len)\n    i2 = skip_spaces(bytes, i1, len)\n    if i2 >= len {\n        ""\n    } else {\n        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))\n    }\n}\n',
+        "RocText.split_first_word(text).rest",
+    ),
     "string_field": (
         'string_field : RocJson, Str -> Str\nstring_field = |value, name|\n    match RocJson.as_string(field(value, name)) {\n        Ok(text) => text\n        Err(_) => ""\n    }\n',
         'RocJson.get_string_or(value, key, "")',

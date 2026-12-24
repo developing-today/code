@@ -170,7 +170,7 @@ update = |model, _pid, raw_ev| {
 
 handle_date : Model, Line.Command -> Model
 handle_date = |model, cmd| {
-    d = trim_str(Line.format_line(tail_after_first_space(cmd.raw)))
+    d = trim_str(Line.format_line(RocText.split_first_word(cmd.raw).rest))
     if d == "" {
         {
             ..model,
@@ -238,7 +238,7 @@ date_part = |digits| List.fold(digits, 0.U64, |acc, b| acc * 10 + (b - 48).to_u6
 
 handle_submit : Model, Line.Command -> Model
 handle_submit = |model, cmd| {
-    body = trim_str(tail_after_first_space(cmd.raw))
+    body = trim_str(RocText.split_first_word(cmd.raw).rest)
     if body == "" {
         {
             ..model,
@@ -272,7 +272,7 @@ handle_submit = |model, cmd| {
 
 handle_add : Model, Line.Command -> Model
 handle_add = |model, cmd| {
-    text = trim_str(tail_after_first_space(cmd.raw))
+    text = trim_str(RocText.split_first_word(cmd.raw).rest)
     if text == "" {
         {
             ..model,
@@ -646,27 +646,9 @@ find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_str : Str -> Str
 trim_str = |s| RocText.text_of(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
