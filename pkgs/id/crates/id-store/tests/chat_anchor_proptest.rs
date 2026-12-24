@@ -46,10 +46,19 @@ fn arb_nfc_identifier() -> impl Strategy<Value = String> {
     )
     .prop_map(|chars| {
         let s: String = chars.into_iter().collect::<String>().nfc().collect();
-        if s.len() > MAX_IDENTIFIER_BYTES {
+        let s = if s.len() > MAX_IDENTIFIER_BYTES {
             s.chars().take(16).collect()
         } else {
             s
+        };
+        // check_identifier rejects identifiers that begin or end with '~':
+        // the v1 fragment grammar cannot represent edge tildes (#30164).
+        // Interior tildes stay in the generated set.
+        let trimmed = s.trim_matches('~');
+        if trimmed.is_empty() {
+            "a".to_owned()
+        } else {
+            trimmed.to_owned()
         }
     })
 }
@@ -102,9 +111,11 @@ fn arb_part_anchor() -> impl Strategy<Value = PartAnchor> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Every valid `PartSelector` and `PartAnchor` (including `~`, `%`, spaces,
-    /// and multi-byte NFC UTF-8) round-trips losslessly through `encode_v1` /
-    /// `parse_v1`, and canonical encodings never emit `%7E` or `%7e`.
+    /// Every valid `PartSelector` and `PartAnchor` (including interior `~`,
+    /// `%`, spaces, and multi-byte NFC UTF-8) round-trips losslessly through
+    /// `encode_v1` / `parse_v1`, and canonical encodings never emit `%7E` or
+    /// `%7e`. Identifiers with edge tildes are outside the representable set
+    /// (#30164) and are not generated.
     #[test]
     fn part_selector_and_anchor_v1_roundtrip(
         anchor in arb_part_anchor(),
