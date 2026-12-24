@@ -188,8 +188,9 @@ async function driveRootListings(env, ctx) {
   const headers = { Authorization: `Bearer ${env.DRIVE_DOOR_TOKEN}` };
   const rootsBody = await driveFetchJson(env, "/v1/roots", headers);
   const roots = rootsBody?.roots ?? [];
-  const listings = [];
-  for (const root of roots) {
+  // A cold request can list several large roots; fetch/cache them together
+  // so latency follows the slowest root instead of the sum of all roots.
+  return Promise.all(roots.map(async (root) => {
     const cacheKey = new Request(`https://pm-search-door.internal/drive-children/${root.id}`);
     const cache = caches.default;
     let files = null;
@@ -208,9 +209,8 @@ async function driveRootListings(env, ctx) {
         )
       );
     }
-    listings.push({ root, files });
-  }
-  return listings;
+    return { root, files };
+  }));
 }
 
 async function searchDrive(env, query, perSource, ctx) {
