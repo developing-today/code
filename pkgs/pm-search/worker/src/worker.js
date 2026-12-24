@@ -24,8 +24,9 @@
 //                 publisher stopped then; revival is in flight as a
 //                 separate fix); the group note says so, always.
 //   drive   The Drive patch exchange via the drive-door Worker. The
-//           door has no search route, so listings of its four roots
-//           are name-matched here and cached for 600 s.
+//           door has no search route, so root listings are
+//           name-matched here over a KV snapshot of the roots
+//           (refreshed in the background + on a schedule; #30686).
 //   github  Issue + code search over developing-today/code.
 //   idgraph Not wired: no HTTP query surface exists yet. Returned as
 //           an explicit not_wired group, never silently empty.
@@ -184,33 +185,67 @@ async function driveFetchJson(env, path, headers, timeoutMs = SOURCE_TIMEOUT_MS)
   return fetchJson(`${DRIVE_DOOR}${path}`, { headers }, timeoutMs);
 }
 
-async function driveRootListings(env, ctx) {
+// --- Drive listings snapshot (KV) ----------------------------------------
+// #30686: listings used to be cached in the Cache API, which is
+// per-colo — a phone caller met a cold cache essentially every search,
+// and the sequential root listings on a miss (published root alone:
+// ~18 s, 12k+ children) summed past the app's read timeout, so search
+// failed from the app while seat-side calls (warm colo) looked fine.
+// The snapshot now lives in KV, which is globally replicated: reads
+// are fast in every colo. A stale snapshot is served while a refresh
+// runs in the background (stale-while-revalidate), a cron trigger
+// keeps it fresh, and only the first-ever build happens on a request
+// path — with the roots fetched in parallel. Only the fields the
+// name matcher needs are stored.
+const DRIVE_SNAPSHOT_KEY = "drive-listings-v1";
+
+function slimFile(f) {
+  return {
+    id: f.id,
+    name: f.name ?? "",
+    mimeType: f.mimeType ?? "",
+    modifiedTime: f.modifiedTime ?? null,
+    trashed: Boolean(f.trashed),
+  };
+}
+
+async function buildDriveListings(env) {
   const headers = { Authorization: `Bearer ${env.DRIVE_DOOR_TOKEN}` };
   const rootsBody = await driveFetchJson(env, "/v1/roots", headers);
   const roots = rootsBody?.roots ?? [];
-  // A cold request can list several large roots; fetch/cache them together
-  // so latency follows the slowest root instead of the sum of all roots.
-  return Promise.all(roots.map(async (root) => {
-    const cacheKey = new Request(`https://pm-search-door.internal/drive-children/${root.id}`);
-    const cache = caches.default;
-    let files = null;
-    const hit = await cache.match(cacheKey);
-    if (hit) {
-      files = (await hit.json()).files;
-    } else {
-      const body = await driveFetchJson(env, `/v1/folders/${root.id}/children`, headers, 20000);
-      files = body?.files ?? [];
-      ctx.waitUntil(
-        cache.put(
-          cacheKey,
-          new Response(JSON.stringify({ files }), {
-            headers: { "content-type": "application/json", "Cache-Control": `max-age=${DRIVE_CACHE_TTL_S}` },
-          })
-        )
-      );
-    }
-    return { root, files };
-  }));
+  return Promise.all(
+    roots.map(async (root) => {
+      const body = await driveFetchJson(env, `/v1/folders/${root.id}/children`, headers, 30000);
+      return { root: { id: root.id, key: root.key }, files: (body?.files ?? []).map(slimFile) };
+    })
+  );
+}
+
+async function refreshDriveSnapshot(env) {
+  const listings = await buildDriveListings(env);
+  await env.DRIVE_LISTINGS_KV.put(DRIVE_SNAPSHOT_KEY, JSON.stringify({ builtAt: Date.now(), listings }));
+  return listings;
+}
+
+async function driveRootListings(env, ctx) {
+  if (!env.DRIVE_LISTINGS_KV) {
+    // Binding absent (local dev): build live, roots in parallel.
+    return buildDriveListings(env);
+  }
+  const raw = await env.DRIVE_LISTINGS_KV.get(DRIVE_SNAPSHOT_KEY);
+  if (raw) {
+    try {
+      const snap = JSON.parse(raw);
+      if (Array.isArray(snap?.listings)) {
+        if (Date.now() - (snap.builtAt ?? 0) > DRIVE_CACHE_TTL_S * 1000) {
+          ctx.waitUntil(refreshDriveSnapshot(env).catch(() => {}));
+        }
+        return snap.listings;
+      }
+    } catch { /* fall through to a rebuild */ }
+  }
+  // No snapshot yet: build it in this request (parallel roots), store.
+  return refreshDriveSnapshot(env);
 }
 
 async function searchDrive(env, query, perSource, ctx) {
@@ -372,6 +407,7 @@ export default {
           atlasLive: Boolean(env.ATLAS_GATE_TOKEN),
           atlasLedger: Boolean(env.CF_API_TOKEN),
           drive: Boolean(env.DRIVE_DOOR_TOKEN),
+          driveKv: Boolean(env.DRIVE_LISTINGS_KV),
           github: Boolean(env.GITHUB_TOKEN),
           callerTable: Boolean(env.CALLER_TOKEN_SHA256),
         },
@@ -386,5 +422,12 @@ export default {
       return handleSearch(env, req, ctx);
     }
     return json({ error: "not found" }, 404);
+  },
+  // Keep the Drive listings snapshot fresh so a user search never has
+  // to build it (#30686). Cadence matches the snapshot TTL.
+  async scheduled(event, env, ctx) {
+    if (env.DRIVE_LISTINGS_KV && env.DRIVE_DOOR_TOKEN) {
+      ctx.waitUntil(refreshDriveSnapshot(env).catch(() => {}));
+    }
   },
 };

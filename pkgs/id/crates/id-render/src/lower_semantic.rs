@@ -511,7 +511,15 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
             }
             "embed-slot" => {
                 let embed_kind = attrs.get("kind").map(String::as_str).unwrap_or("app");
-                let app_id = attrs.get("app").map(String::as_str).unwrap_or("unknown");
+                // A control/BiDi-only app id or fallback renders
+                // empty once escape_html strips it: fall back like
+                // every other accessible name (#22028), never emit
+                // an empty aria-label or blank fallback text.
+                let app_id = attrs
+                    .get("app")
+                    .map(String::as_str)
+                    .filter(|a| has_visible_text(a))
+                    .unwrap_or("unknown");
                 let slot = attrs.get("slot").map(String::as_str).unwrap_or("slot");
                 let mode = attrs.get("mode").map(String::as_str).unwrap_or("embed");
                 let src = attrs
@@ -521,6 +529,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let fallback = attrs
                     .get("fallback")
                     .map(String::as_str)
+                    .filter(|f| has_visible_text(f))
                     .unwrap_or("Interactive app");
                 if embed_kind.eq_ignore_ascii_case("wasm") && opts.wasm_embed_script.is_some() {
                     let _ = write!(
@@ -1989,6 +1998,36 @@ mod tests {
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(html.contains("aria-label=\"Meter\""), "{html}");
         assert!(html.contains("Series: min"), "{html}");
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_embed_slot_invisible_app_and_fallback_fall_back() {
+        // #22028: a control/BiDi-only app id named the noscript
+        // region with an empty aria-label, and a control-only
+        // fallback left it blank.
+        let doc = SemanticDoc {
+            title: "T".into(),
+            root: SemanticDocNode::Element {
+                kind: "section".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![SemanticDocNode::Element {
+                    kind: "embed-slot".into(),
+                    attrs: BTreeMap::from([
+                        ("kind".into(), "wasm".into()),
+                        ("app".into(), "\u{202e}\u{1}".into()),
+                        ("fallback".into(), "\u{2066}".into()),
+                    ]),
+                    text: None,
+                    children: vec![],
+                }],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("aria-label=\"unknown\""), "{html}");
+        assert!(html.contains(">Interactive app</div>"), "{html}");
         assert!(!html.contains("aria-label=\"\""), "{html}");
     }
 
