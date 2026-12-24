@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import kit.Tape
 
 # Sideways momentum is 0 left, 1 still, 2 right. The two paths share a
 # tilt and flipper pulse. Resolve both contacts before charging a round.
@@ -207,8 +208,7 @@ snapshot : Model -> Str
 snapshot = |m| "P1${m.shift.to_str()}${m.pending}${m.tape}"
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, b| tick(queue(m, RocText.text_of([b]))))
+play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 
 restore : Str -> Model
 restore = |text| {

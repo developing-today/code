@@ -1,6 +1,7 @@
 # Summit Dice: push-your-luck alpine ascent with forked routes, seeded weather,
 # base camp checkpoints, stamina/rope management, and an AI rival climber.
 import lib.RocText
+import kit.Tape
 
 
 Route : [Sheltered, Glacier, Ridge]
@@ -737,8 +738,7 @@ number = |bytes, start, len|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 snapshot : Model -> Str
 snapshot = |m| "M1${(m.seed + 1000).to_str()}${m.path}"
