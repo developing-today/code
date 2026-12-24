@@ -17,6 +17,7 @@ for arg in "$@"; do
     exit 0
   fi
 done
+if [[ -n ${FAKE_CURL_ARGS:-} ]]; then printf '%s\n' "$*" >>"$FAKE_CURL_ARGS"; fi
 n=$(($(cat "$FAKE_CURL_STATE" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$FAKE_CURL_STATE"
 key=""
@@ -144,3 +145,17 @@ response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP
   exit 1
 }
 echo "pass: HTTP 401 token-expired retries with a re-minted token"
+
+# Each attempt is time-bounded (#28781): an unbounded curl let one slow
+# 502 hold the step ~110s and expire the OIDC token mid-retry.
+rm -f "$TMP/state" "$TMP/keys" "$TMP/args"
+printf '%s\n' '201|{"task_id":23,"issue_number":29}' >"$TMP/seq"
+response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  FAKE_CURL_KEYS="$TMP/keys" FAKE_CURL_ARGS="$TMP/args" OIDC_TOKEN=test-token \
+  PAYLOAD='{}' IDEMPOTENCY_KEY=run-999-job-dispatch bash "$SCRIPT")"
+grep -Fq -- '--connect-timeout 10 --max-time 60' "$TMP/args" || {
+  echo "post-session curl attempt is not time-bounded" >&2
+  cat "$TMP/args" >&2
+  exit 1
+}
+echo "pass: each pm-dispatch attempt is connect/total time-bounded"
