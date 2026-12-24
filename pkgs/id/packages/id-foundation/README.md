@@ -18,9 +18,12 @@ expect Duration.format(3661) == "1:01:01"
 - **Decimal** stores unsigned fixed-point amounts in a U64. Choose 0–19 places.
   Inputs are 1–64 UTF-8 bytes of ASCII digits with an optional point and digits
   on both sides. Extra places, including trailing zeros, fail with `Precision`.
-  Formatting always writes the requested places, and `scale_factor`,
-  `whole_part`, `fractional_part`, and `rescale` (`InvalidScale` / `Precision`
-  / `Overflow`) manipulate scaled values. Use id-portions for its narrower
+  Formatting always writes the requested places (or use `format_trimmed` to
+  strip trailing fractional zeros), while `scale_factor`, `whole_part`,
+  `fractional_part`, `from_parts` (`InvalidScale` / `Precision` / `Overflow`),
+  `add_checked` (`Overflow`), `sub_checked` (`Underflow`), and `rescale`
+  (`InvalidScale` / `Precision` / `Overflow`) manipulate scaled values. Use
+  id-portions for its narrower
   six-digit input policy and sentinel contract.
 - **Ratio** compares two fractions exactly by Euclidean division, even where a
   cross product would overflow. `reduce` returns coprime terms, `nearest` rounds ties upward, `floor` /
@@ -38,9 +41,11 @@ expect Duration.format(3661) == "1:01:01"
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
   `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
   (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`),
-  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `sum_saturating`,
-  `div_ceil` (`DivideByZero`), `format_human` (concise unit suffixes such as
-  `"0s"` or `"1h 2m 3s"`), and `parse_human` (`InvalidDuration` / `Overflow`).
+  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `to_minutes_ceil`,
+  `to_hours_ceil`, `to_days_ceil`, `remaining`, `progress_permille` (`0..1000`),
+  `sum_saturating`, `div_ceil` (`DivideByZero`), `format_human` (concise unit
+  suffixes such as `"0s"` or `"1h 2m 3s"`), and `parse_human` (`InvalidDuration`
+  / `Overflow`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and
