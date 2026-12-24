@@ -24,7 +24,7 @@ function device(t) {
     originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
     Object.defineProperty(globalThis,k,{value,configurable:true})
   }
-  let session
+  let session,frameAt
   const save=(k,value)=>store.set(k,JSON.stringify(value))
   const local=(k,f)=>store.has(k)?JSON.parse(store.get(k)):f
   const emit=type=>browser.dispatchEvent(new Event(type))
@@ -34,7 +34,7 @@ function device(t) {
     session?.stop()
     const player={...spawn,name:'Cedar',jump:0}
     const tab={player}
-    session=tab.sync=connect({player,owner:()=>owner,local,save,log(){},say(){},onClose(){},
+    session=tab.sync=connect({player,frameTime:()=>frameAt,owner:()=>owner,local,save,log(){},say(){},onClose(){},
       recover(fn){tab.confirm=fn}})
     // Restoration is gated on the same asynchronous digest as socket hello.
     for(let i=0;i<1000&&session.validating();i++)await wait(2)
@@ -68,7 +68,7 @@ function device(t) {
     emit('pagehide')
     return {player,sync}
   }
-  return {cache,save,local,join,walk,start,offline,emit}
+  return {cache,save,local,join,walk,start,offline,emit,frameTime(at){frameAt=at}}
 }
 
 test('Reload oracle • resume a provisional offline tail, extend it and gate writes until exact server acceptance',async t=>{
@@ -353,4 +353,26 @@ test('Durable anchor oracle • legal tabletop support survives rejoin and a sol
   assert.equal(end.x,origin.x+64000)
   assert.equal(end.n,261)
   assert.equal((await run('too-fast',119000)).type,'recover')
+})
+
+test('Sprint oracle • a pose sent late after its frame does not shorten the next step below the speed limit',async t=>{
+  const d=device(t),clock=t.mock.method(performance,'now')
+  const {player,sync}=await d.start()
+  const ws=await d.join()
+  const poses=()=>ws.sent.filter(m=>m.type==='pose'&&m.points.length)
+  // Sprint at 380 px/s. Frames are on time, but the first pose leaves 25 ms
+  // after its frame, as when that frame was slow to draw.
+  const step=(frame,sent,seconds)=>{
+    player.x+=380*seconds
+    d.frameTime(frame)
+    clock.mock.mockImplementation(()=>sent)
+    sync.pose()
+  }
+  const t0=performance.now()+1000
+  step(t0,t0,0.15)
+  step(t0+150,t0+175,0.15)
+  step(t0+300,t0+300,0.15)
+  const points=poses().flatMap(m=>m.points)
+  assert.equal(points.length,3)
+  assert.ok(validateTrace(home,points,5000),'every honest sprint step passes the server check')
 })

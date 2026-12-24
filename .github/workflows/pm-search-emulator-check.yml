@@ -1,0 +1,116 @@
+name: pm search emulator check
+
+# CI tier policy: see .github/ci-policy.md
+#
+# On-demand device-path verification for the PM Android app (#30686):
+# builds and signs the release APK exactly like pm-search-release,
+# installs it on an Android emulator, runs a real search against the
+# live pm-search-door, and asserts the results render. Exists because
+# the #30595 verification only ever called the backend from a seat —
+# the app path itself was never exercised. Manual dispatch only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "Search query to run in the app"
+        type: string
+        default: "provider quota registry"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pm-search-emulator-check
+  cancel-in-progress: false
+
+jobs:
+  emulator-check:
+    name: "PM Android: emulator search check"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      PM_SEARCH_BACKEND_URL: https://pm-search-door.developing-today.workers.dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build unsigned release APK
+        env:
+          PM_SEARCH_APP_TOKEN: ${{ secrets.PM_SEARCH_APP_TOKEN }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+          unzip -qo "$stage/gradle.zip" -d "$stage"
+          (
+            cd pkgs/pm-search/android
+            "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+              :app:assembleRelease
+          )
+          ls -la pkgs/pm-search/android/app/build/outputs/apk/release/
+
+      - name: Sign the APK (PM keystore, same as release)
+        env:
+          PM_ANDROID_KEYSTORE_B64: ${{ secrets.PM_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.PM_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.PM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          work="$(mktemp -d)"
+          printf '%s' "$PM_ANDROID_KEYSTORE_B64" | base64 -d > "$work/pm.p12"
+          unsigned=pkgs/pm-search/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$bt/zipalign" -p 4 "$unsigned" "$work/aligned.apk"
+          "$bt/apksigner" sign \
+            --ks "$work/pm.p12" --ks-type PKCS12 --ks-key-alias pm \
+            --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --out "$GITHUB_WORKSPACE/PM-emulator.apk" "$work/aligned.apk"
+          "$bt/apksigner" verify --verbose "$GITHUB_WORKSPACE/PM-emulator.apk"
+          rm -rf -- "$work"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, search, assert on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -memory 3072
+          # The runner executes this block line-by-line under
+          # /usr/bin/sh: single-line commands only, no heredocs or
+          # other multi-line constructs. The driver logic lives in
+          # pkgs/pm-search/android/emulator_search_check.py.
+          script: |
+            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk" || exit 1
+            adb shell am start -n today.developing.pm/.MainActivity || exit 1
+            sleep 5
+            python3 "$GITHUB_WORKSPACE/pkgs/pm-search/android/emulator_search_check.py" "${{ inputs.query }}"
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pm-emulator-evidence
+          path: |
+            ui-*.xml
+            screenshot-final.png
+          if-no-files-found: warn
