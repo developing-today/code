@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NK oldest normal tranche 20 guards (#5007 #5008 #5674 #6018)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_backlog_derived_view_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_management_surface_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_wire_format_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_ingestion_program_guard.py' -v
+          python3 scripts/pm_backlog_derived_view_guard.py
+          python3 scripts/pm_management_surface_guard.py
+          python3 scripts/id_wire_format_guard.py
+          python3 scripts/atlas_ingestion_program_guard.py
+          echo LANE-NK-VERIFY-PASS
       - name: lane-NB feature tranche 43 guards (#23598 #23600 #23603 #23604)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_midway_arcade_timing_guard.py' -v
