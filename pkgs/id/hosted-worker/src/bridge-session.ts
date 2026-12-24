@@ -294,6 +294,10 @@ async function fetchHeldEventsInChunks(
   events: SyncEventStore,
   ids: readonly string[],
 ): Promise<(HeldEvent | null)[]> {
+  if (events.heldEventsById) {
+    const found = await events.heldEventsById(ids);
+    return ids.map((id) => found.get(id) ?? null);
+  }
   const out: (HeldEvent | null)[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
     const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
@@ -416,6 +420,13 @@ export interface SyncEventStore {
   heads(authors?: string[]): Awaitable<Head[]>;
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
+  /** The ids among `ids` this store holds, in fewer round trips
+   * than one `heldEvent` each. Optional: a store without it is asked
+   * id by id (#29742). */
+  heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
+  /** The events among `ids` this store holds, with their bytes, in
+   * fewer round trips than one `heldEvent` each. Optional (#29745). */
+  heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
@@ -544,6 +555,12 @@ export class BridgeSessionServer {
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
+  /** The sync set's range party, built once per session and rebuilt
+   * only after this session ingests a batch: loading and sorting the
+   * whole set on every flight cost O(n log n) per round. Other writers'
+   * events reach the next session, as they would have if they had
+   * landed a moment later. Not snapshotted: a resumed session rebuilds. */
+  private rangeParty: RangeParty | null = null;
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
@@ -748,8 +765,8 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    const party = new RangeParty(await this.events.syncEntries());
-    const reply = party.respond(flight, this.params, this.learned);
+    this.rangeParty ??= new RangeParty(await this.events.syncEntries());
+    const reply = this.rangeParty.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));
     }
@@ -778,9 +795,10 @@ export class BridgeSessionServer {
     const missing: string[] = [];
     for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
       const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
-      const results = await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
-      for (let j = 0; j < results.length && missing.length < this.limits.maxWantIds; j++) {
-        if (!results[j]) missing.push(chunk[j]);
+      const held = this.events.heldIds ? await this.events.heldIds(chunk) : null;
+      const results = held ? null : await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < chunk.length && missing.length < this.limits.maxWantIds; j++) {
+        if (held ? !held.has(chunk[j]) : !results?.[j]) missing.push(chunk[j]);
       }
     }
     this.send(jsonFrame(TAG.want, missing));
@@ -828,13 +846,12 @@ export class BridgeSessionServer {
             uniqueEvents.push(event);
           }
         }
-        const existing = await fetchHeldEventsInChunks(
-          this.events,
-          uniqueEvents.map((event) => event.id),
-        );
+        const ids = uniqueEvents.map((event) => event.id);
+        const heldIds = this.events.heldIds ? await this.events.heldIds(ids) : null;
+        const existing = heldIds ? null : await fetchHeldEventsInChunks(this.events, ids);
         let newBytes = 0;
         for (let i = 0; i < uniqueEvents.length; i++) {
-          if (!existing[i]) newBytes += uniqueEvents[i].bytes.length;
+          if (heldIds ? !heldIds.has(ids[i]) : !existing?.[i]) newBytes += uniqueEvents[i].bytes.length;
         }
         const verdict = await this.opts.guardBatch(newBytes);
         if (verdict === false) {
@@ -846,6 +863,7 @@ export class BridgeSessionServer {
       afterCommit: this.opts.afterBatchCommit,
     });
     const outcomes = admission.outcomes;
+    this.rangeParty = null;
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),

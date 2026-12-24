@@ -16,7 +16,8 @@ fn chain_log_marker_and_shared_event_store_invariants() {
     assert_eq!(decoded, log);
 
     let dir = tempdir().unwrap();
-    let store = SharedEventStore::new(EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap());
+    let store =
+        SharedEventStore::new(EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap());
     let cloned = store.clone();
     store.check_invariants().unwrap();
     cloned.check_invariants().unwrap();

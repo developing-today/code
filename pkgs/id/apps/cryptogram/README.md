@@ -10,8 +10,9 @@ shown then.
 
 ## Manifest and capabilities
 
-`app.toml` declares `route = "/cryptogram"` (`mode = "adapter"`),
-`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
+`app.toml` declares `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`route = "/cryptogram"` (`mode = "adapter"`),
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/cryptogram-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `game/Game.roc` implements `wants` as `"{}"` (no host

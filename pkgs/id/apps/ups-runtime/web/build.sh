@@ -16,3 +16,5 @@ mv ups-runtime-web.wasm.opt ups-runtime-web.wasm
 $WASM_TOOLS strip ups-runtime-web.wasm -o ups-runtime-web.wasm.stripped
 mv ups-runtime-web.wasm.stripped ups-runtime-web.wasm
 $WASM_TOOLS validate ups-runtime-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget ups-runtime ups-runtime-web.wasm

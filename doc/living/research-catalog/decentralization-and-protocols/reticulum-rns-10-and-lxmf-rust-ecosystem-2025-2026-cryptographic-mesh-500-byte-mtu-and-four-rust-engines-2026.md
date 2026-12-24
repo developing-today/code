@@ -29,12 +29,12 @@ A defining 2025–2026 shift turned Reticulum from a single-implementation Pytho
 - **Dec 2025 – Jan 2026 Inflection (Verified)**: `RNS 1.0.0` shipped in December 2025, followed by creator Mark Qvist's license change and January 2026 "Carrier Switch" (withdrawal from public engagement). As documented at the **FOSDEM 2026 Reticulum Community Meetup**, the license restriction blocks upstream Python `RNS` from Debian, F-Droid, Alpine `main`, and standard open-source grants—while the **protocol specification itself remains public domain** ([FOSDEM 2026 Reticulum Slides](https://archive.fosdem.org/2026/events/attachments/9NCWUR-reticulum_community_meetup_implementations_migration_and_future/slides/267005/reticulum_dimz1j8.pdf)).
 - **Four Independent Rust Implementations (Sep 2026 Survey)**: By late 2026, four distinct Rust engines emerged ([One Protocol, Many Engines — Leo Gaggl, Sep 2026](https://gaggl.com/blogs/2026-09-01-one-protocol-many-engines/); [FreeTAKTeam/LXMF-rs](https://github.com/FreeTAKTeam/LXMF-rs)):
 
-| Implementation | License | Architecture & `no_std` | LXMF & PoW Stamps | Primary Target / Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **`FreeTAKTeam/LXMF-rs`** (`v0.16.1`) | `EPL-2.0` | Modular workspace (`std` + `rns-embedded-core` `no_std`) | Full (`lxmf`, `lxmf-sdk`) + PoW | 22 crates, 1,655/1,655 RNS & 202/202 LXMF Python callable parity; TAK/CoT & Android/HIL tested |
-| **`Leviculum`** | `AGPL-3.0-or-later` | Modular (`no_std + alloc`) | Full (`leviculum-lxmf`) + multithreaded PoW | Protocol-first universal engine; automated CI interop vs Dockerized Python; `leviculum-ffi` |
-| **`rsReticulum` (`Ratspeak`)** | `AGPL-3.0` | Project crates (`rsLXMF`, `rsLXST`, `nomadnet-rs`) | Full + PoW | Consumer MCUs (M5Stack Cardputer, LilyGo T-Deck, `ratkey`); found upstream BZ2 bomb bug |
-| **`Beechat Reticulum-rs`** | `MIT` | Modular (`std`-centric) | Minimal / external; no PoW | Commercial/embedded radio; permissive MIT; Android C bindings |
+| Implementation                        | License             | Architecture & `no_std`                                  | LXMF & PoW Stamps                           | Primary Target / Notes                                                                         |
+| :------------------------------------ | :------------------ | :------------------------------------------------------- | :------------------------------------------ | :--------------------------------------------------------------------------------------------- |
+| **`FreeTAKTeam/LXMF-rs`** (`v0.16.1`) | `EPL-2.0`           | Modular workspace (`std` + `rns-embedded-core` `no_std`) | Full (`lxmf`, `lxmf-sdk`) + PoW             | 22 crates, 1,655/1,655 RNS & 202/202 LXMF Python callable parity; TAK/CoT & Android/HIL tested |
+| **`Leviculum`**                       | `AGPL-3.0-or-later` | Modular (`no_std + alloc`)                               | Full (`leviculum-lxmf`) + multithreaded PoW | Protocol-first universal engine; automated CI interop vs Dockerized Python; `leviculum-ffi`    |
+| **`rsReticulum` (`Ratspeak`)**        | `AGPL-3.0`          | Project crates (`rsLXMF`, `rsLXST`, `nomadnet-rs`)       | Full + PoW                                  | Consumer MCUs (M5Stack Cardputer, LilyGo T-Deck, `ratkey`); found upstream BZ2 bomb bug        |
+| **`Beechat Reticulum-rs`**            | `MIT`               | Modular (`std`-centric)                                  | Minimal / external; no PoW                  | Commercial/embedded radio; permissive MIT; Android C bindings                                  |
 
 ## 3. Measured Benchmarks & Footprint
 

@@ -69,9 +69,15 @@ export function renderWorldDocuments(
         row = makeButton(names[index]);
         row.dataset.documentIndex = String(index);
         Object.assign(row.style, {
-          position: "absolute", top: `${index * ROW_HEIGHT}px`, left: "0",
-          width: "100%", height: `${ROW_HEIGHT}px`, overflow: "hidden",
-          textAlign: "start", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          position: "absolute",
+          top: `${index * ROW_HEIGHT}px`,
+          left: "0",
+          width: "100%",
+          height: `${ROW_HEIGHT}px`,
+          overflow: "hidden",
+          textAlign: "start",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
         });
         rows.set(index, row);
         canvas.insertBefore(row, next);
@@ -89,7 +95,7 @@ export function renderWorldDocuments(
     rows.get(index)?.focus({ preventScroll: true });
     render();
   };
-  root.onkeydown = event => {
+  root.onkeydown = (event) => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let current: number;
     if (event.target === root) {
@@ -105,13 +111,26 @@ export function renderWorldDocuments(
     const pageStep = Math.max(1, Math.floor(viewportHeight() / ROW_HEIGHT));
     let next: number;
     switch (event.key) {
-      case "ArrowUp": next = current - 1; break;
-      case "ArrowDown": next = current + (event.target === root ? 0 : 1); break;
-      case "PageUp": next = current - pageStep; break;
-      case "PageDown": next = current + pageStep; break;
-      case "Home": next = 0; break;
-      case "End": next = names.length - 1; break;
-      default: return;
+      case "ArrowUp":
+        next = current - 1;
+        break;
+      case "ArrowDown":
+        next = current + (event.target === root ? 0 : 1);
+        break;
+      case "PageUp":
+        next = current - pageStep;
+        break;
+      case "PageDown":
+        next = current + pageStep;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = names.length - 1;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     scrollToRow(Math.max(0, Math.min(names.length - 1, next)));

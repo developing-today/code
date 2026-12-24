@@ -7,13 +7,13 @@
     missing_debug_implementations
 )]
 
-use std::io::Write as _;
 use id_core::screen_codec::{
     COMPRESSION_DEFLATE, MAX_SCREEN_FRAME_BYTES, SCREEN_CODEC_VERSION_COMPRESSED, ScreenCodecError,
     decode_view_patch,
 };
 use serde::Serialize;
 use serde_bytes::ByteBuf;
+use std::io::Write as _;
 
 #[derive(Serialize)]
 struct V2Envelope {

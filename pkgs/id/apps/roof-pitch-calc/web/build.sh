@@ -16,3 +16,5 @@ mv roof-pitch-calc-web.wasm.opt roof-pitch-calc-web.wasm
 $WASM_TOOLS strip roof-pitch-calc-web.wasm -o roof-pitch-calc-web.wasm.stripped
 mv roof-pitch-calc-web.wasm.stripped roof-pitch-calc-web.wasm
 $WASM_TOOLS validate roof-pitch-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget roof-pitch-calc roof-pitch-calc-web.wasm

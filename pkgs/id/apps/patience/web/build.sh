@@ -16,3 +16,5 @@ mv patience-web.wasm.opt patience-web.wasm
 $WASM_TOOLS strip patience-web.wasm -o patience-web.wasm.stripped
 mv patience-web.wasm.stripped patience-web.wasm
 $WASM_TOOLS validate patience-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget patience patience-web.wasm

@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `7e2d9072f85f21e54149df2a7d56a0c93e5be69e86636af3ef529febdc8bae85` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `dd3139e06ff2365683f0e29fc66b6ebb499108afff916cc092a174e7f732935d` (sorted paths and manifest contents).
 
-Tracked app manifests: **370**.
+Tracked app manifests: **373**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -103,6 +103,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `defender-scroll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `dice-notation-lab` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `diff-patch-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `diplomacy-at-dawn` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `dipole-antenna` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -163,7 +164,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `heirloom-bazaar` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `hex-minesweeper` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `hitori` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
-| `hnefatafl` | `program/` | roc-world |
+| `hnefatafl` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `holdem` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `honey-run` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `horde-survival` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -221,6 +222,8 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `minesweeper` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mirror-lasers` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `mirror-market` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `missile-command` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mortgage-refinance` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -273,7 +276,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `qotd` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `qr` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `quarry-four` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
-| `quiet-march` | `program/` | roc-world |
+| `quiet-march` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `race-pace-splits` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `rain-diver` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rain-harvest-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

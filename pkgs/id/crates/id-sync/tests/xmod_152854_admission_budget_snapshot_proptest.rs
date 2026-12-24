@@ -183,7 +183,9 @@ proptest! {
             prop_assert!(serving.serve_page(&ctx, &snapshot, 0).is_ok());
         }
         let limited = serving.serve_page(&ctx, &snapshot, 0);
-        prop_assert!(matches!(limited, Err(ServingRefusal::RateLimited { .. })));
+        // Bind first: prop_assert! formats its tokens, and `{ .. }` is a format placeholder.
+        let rate_limited = matches!(limited, Err(ServingRefusal::RateLimited { .. }));
+        prop_assert!(rate_limited);
     }
 
     #[test]

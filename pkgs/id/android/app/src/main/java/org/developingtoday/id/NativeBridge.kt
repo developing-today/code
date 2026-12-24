@@ -32,6 +32,16 @@ class NativeBridge {
 
         /** Returns true when [sessionId] represents an active native session handle. */
         fun isLiveSession(sessionId: Long): Boolean = sessionId > 0L
+
+        // `nativeKey` codes, mirrored by `RemoteKey::from_code` (#29615).
+        const val KEY_ENTER = 0
+        const val KEY_BACKSPACE = 1
+        const val KEY_TAB = 2
+        const val KEY_ESCAPE = 3
+        const val KEY_UP = 4
+        const val KEY_DOWN = 5
+        const val KEY_RIGHT = 6
+        const val KEY_LEFT = 7
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
@@ -57,4 +67,19 @@ class NativeBridge {
      * Native conversion clamps velocity and emits a finite FIFO pan batch.
      */
     external fun nativeFling(sessionId: Long, x: Int, y: Int, vx: Double, vy: Double): Boolean
+
+    /** Send typed text as one `paste` frame; false when refused (the snapshot notice says why). */
+    external fun nativeText(sessionId: Long, text: String): Boolean
+
+    /** Send one `KEY_*` key as terminal input bytes. */
+    external fun nativeKey(sessionId: Long, key: Int): Boolean
+
+    /** Tell the host the surface's cell grid, measured in pixels. */
+    external fun nativeResize(
+        sessionId: Long,
+        widthPx: Double,
+        heightPx: Double,
+        cellWidthPx: Double,
+        cellHeightPx: Double,
+    ): Boolean
 }

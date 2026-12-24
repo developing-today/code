@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_worlds::safety_report::{
-    HostedScope, ReportLog, ReportReason, ReportTarget, SignedReport,
-};
+use id_worlds::safety_report::{HostedScope, ReportLog, ReportReason, ReportTarget, SignedReport};
 use id_worlds::safety_review_queue::{
     ClosureDecision, ClosureLog, Moderators, QueuePolicy, ReviewQueue, SignedClosure,
 };

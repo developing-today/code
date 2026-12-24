@@ -34,7 +34,9 @@ restores a new game.
 
 ## Build and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` registers `farkle` (`primary_genre = "dice"`,
+`genres = ["dice", "push-your-luck"]`) on `/farkle` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
 `permissions = []` (web bundle: `web/farkle-web.wasm`).
 

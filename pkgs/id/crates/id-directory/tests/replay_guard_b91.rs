@@ -28,9 +28,8 @@ fn sign_request_and_verify_signed_succeed_once_then_refuse_replay() {
     let signed = sign_request(&key, "POST", "/api/v1/test", body, now, "nonce-1").expect("sign");
     let mut guard = ReplayGuard::default();
 
-    let verified_key =
-        verify_signed(&mut guard, &signed, "POST", "/api/v1/test", body, now + 100)
-            .expect("first verify succeeds");
+    let verified_key = verify_signed(&mut guard, &signed, "POST", "/api/v1/test", body, now + 100)
+        .expect("first verify succeeds");
     assert_eq!(verified_key, signed.key);
 
     assert!(verify_signed(&mut guard, &signed, "POST", "/api/v1/test", body, now + 200).is_err());
@@ -44,15 +43,17 @@ fn verify_signed_rejects_expired_window_and_body_tampering() {
         sign_request(&key, "GET", "/items", b"orig", now, "nonce-2").expect("sign request");
     let mut guard = ReplayGuard::default();
 
-    assert!(verify_signed(
-        &mut guard,
-        &signed,
-        "GET",
-        "/items",
-        b"orig",
-        now + SIGNED_WINDOW_MS + 1
-    )
-    .is_err());
+    assert!(
+        verify_signed(
+            &mut guard,
+            &signed,
+            "GET",
+            "/items",
+            b"orig",
+            now + SIGNED_WINDOW_MS + 1
+        )
+        .is_err()
+    );
     assert!(verify_signed(&mut guard, &signed, "GET", "/items", b"tampered", now).is_err());
 
     let msg_a = signed_message("GET", "/items", now, "n", b"a");

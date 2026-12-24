@@ -82,7 +82,10 @@ fn sign_envelope(entries: Vec<(Value, Value)>, key: &SigningKey) -> Vec<u8> {
     let preimage = signing_preimage(&body_bytes);
     let sig = key.sign(&preimage).to_bytes();
     let mut full = entries;
-    full.push((Value::Text("signature".to_owned()), Value::Bytes(sig.to_vec())));
+    full.push((
+        Value::Text("signature".to_owned()),
+        Value::Bytes(sig.to_vec()),
+    ));
     encode_canonical(&Value::Map(full)).unwrap()
 }
 

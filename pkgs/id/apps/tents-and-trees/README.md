@@ -15,7 +15,7 @@ Solving scores 500, plus 10 for every `x` or `f` press under twice the number of
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "tents-and-trees"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/tents-and-trees`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "tents-and-trees"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/tents-and-trees`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tents-and-trees-web.wasm"`, `purity = "pure"`, `permissions = []`, all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; 18 inline `expect` tests in `game/Game.roc`):
 
 | Platform | Entrypoint | Build script | Output |
 | --- | --- | --- | --- |

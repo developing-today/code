@@ -6,7 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::cap_class::{CAP_CLASSES, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, resolve_cap_class};
+use id_caps::cap_class::{
+    CAP_CLASSES, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, resolve_cap_class,
+};
 use id_caps::cap_diff;
 use id_caps::cap_notice::{honesty_line_for_policy, notice_for_diff, uncomputable_notice};
 use id_caps::world_caps::PROVIDER_REGISTRY;
@@ -14,9 +16,8 @@ use proptest::prelude::*;
 
 fn arb_known_class_subset() -> impl Strategy<Value = BTreeSet<&'static str>> {
     let n = CAP_CLASSES.len();
-    prop::collection::btree_set(0..n, 0..=5).prop_map(|idxs| {
-        idxs.into_iter().map(|i| CAP_CLASSES[i].id).collect()
-    })
+    prop::collection::btree_set(0..n, 0..=5)
+        .prop_map(|idxs| idxs.into_iter().map(|i| CAP_CLASSES[i].id).collect())
 }
 
 proptest! {

@@ -36,12 +36,12 @@ MAIL FROM:<sender@example.com> SIZE=1048576
 
 RFC 1870 distinguishes permanent policy rejections from transient resource exhaustion:
 
-| Reply Code | Meaning | Client Handling |
-| :--- | :--- | :--- |
-| `250` | Estimated size accepted | Proceed to `RCPT TO` and `DATA` |
-| `452` | Insufficient system storage (transient) | Retain message in queue and retry later |
-| `552` | Message size exceeds fixed maximum message size (permanent) | Do not retry; generate non-delivery notification (DSN) |
-| `501` | Syntax error in `SIZE` parameter value | Fix client formatting; do not retry unchanged |
+| Reply Code | Meaning                                                     | Client Handling                                        |
+| :--------- | :---------------------------------------------------------- | :----------------------------------------------------- |
+| `250`      | Estimated size accepted                                     | Proceed to `RCPT TO` and `DATA`                        |
+| `452`      | Insufficient system storage (transient)                     | Retain message in queue and retry later                |
+| `552`      | Message size exceeds fixed maximum message size (permanent) | Do not retry; generate non-delivery notification (DSN) |
+| `501`      | Syntax error in `SIZE` parameter value                      | Fix client formatting; do not retry unchanged          |
 
 Important enforcement nuance: accepting `MAIL FROM` with a `SIZE=` estimate does not waive enforcement during `DATA`. If the actual transmitted message exceeds the server's fixed limit or exhausts spool storage, the server still rejects after `DATA` with `552` or `452`.
 

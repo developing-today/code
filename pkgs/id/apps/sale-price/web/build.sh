@@ -16,3 +16,5 @@ mv sale-price-web.wasm.opt sale-price-web.wasm
 $WASM_TOOLS strip sale-price-web.wasm -o sale-price-web.wasm.stripped
 mv sale-price-web.wasm.stripped sale-price-web.wasm
 $WASM_TOOLS validate sale-price-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sale-price sale-price-web.wasm

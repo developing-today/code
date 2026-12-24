@@ -16,3 +16,5 @@ mv loan-debt-amortizer-web.wasm.opt loan-debt-amortizer-web.wasm
 $WASM_TOOLS strip loan-debt-amortizer-web.wasm -o loan-debt-amortizer-web.wasm.stripped
 mv loan-debt-amortizer-web.wasm.stripped loan-debt-amortizer-web.wasm
 $WASM_TOOLS validate loan-debt-amortizer-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget loan-debt-amortizer loan-debt-amortizer-web.wasm

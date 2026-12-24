@@ -49,7 +49,13 @@ fn join_and_leave_update_presence_and_audit_events() {
     let agent = [1_u8; 32];
 
     world
-        .join(grant(agent, "arena", "scout"), bridge(), host_key, &mut store, 100)
+        .join(
+            grant(agent, "arena", "scout"),
+            bridge(),
+            host_key,
+            &mut store,
+            100,
+        )
         .unwrap();
     assert_eq!(world.holding("scout"), 1);
     assert_eq!(world.presence().len(), 1);

@@ -16,3 +16,5 @@ mv rain-harvest-calc-web.wasm.opt rain-harvest-calc-web.wasm
 $WASM_TOOLS strip rain-harvest-calc-web.wasm -o rain-harvest-calc-web.wasm.stripped
 mv rain-harvest-calc-web.wasm.stripped rain-harvest-calc-web.wasm
 $WASM_TOOLS validate rain-harvest-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget rain-harvest-calc rain-harvest-calc-web.wasm
