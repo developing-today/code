@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NF priority/low tranche 27 guards (#10185 #22302 #22936 #22354)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_reputation_attribution_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ranking_stats_privacy_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_transclusion_revision_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_float_determinism_guard.py' -v
+          python3 scripts/reputation_attribution_guard.py
+          python3 scripts/ranking_stats_privacy_guard.py
+          python3 scripts/transclusion_revision_guard.py
+          python3 scripts/float_determinism_guard.py
+          echo LANE-NF-VERIFY-PASS
       - name: lane-NK oldest normal tranche 20 guards (#5007 #5008 #5674 #6018)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pm_backlog_derived_view_guard.py' -v
