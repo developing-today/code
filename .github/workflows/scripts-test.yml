@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run noRevAvail/DDR/PSK-importer/metric-identity tests (#26948 #26944 #26412 #27011 lane-EM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_norevavail_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ddr_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_psk_importer_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metric_identity_lint.py' -v
+          python3 scripts/x509_norevavail_policy.py
+          python3 scripts/dns_ddr_policy.py
+          python3 scripts/tls13_psk_importer_audit.py
+          python3 scripts/otel_metric_identity_lint.py
       - name: Run otlp-guard/mdns/rfc8936/pg-dumpall tests (#27339 #27337 #27317 #27314 lane-EI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_otel_otlp_exporter_guard.py' -v
