@@ -287,10 +287,7 @@ export function richTerminalBytesForKey(event: KeyEventLike): Uint8Array | null 
 }
 
 /** Dispatch a browser key event through the requested keyboard encoding profile. */
-export function encodeWorldKey(
-  event: KeyEventLike,
-  profile: KeyboardEncodingProfile = "legacy",
-): Uint8Array | null {
+export function encodeWorldKey(event: KeyEventLike, profile: KeyboardEncodingProfile = "legacy"): Uint8Array | null {
   return profile === "kitty" ? richTerminalBytesForKey(event) : terminalBytesForKey(event);
 }
 

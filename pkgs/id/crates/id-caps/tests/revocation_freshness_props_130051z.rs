@@ -11,7 +11,10 @@ use proptest::prelude::*;
 
 fn rel_frontier(rev_seq: u64, role_seq: u64) -> Frontier {
     Frontier::from_inputs(vec![
-        (InputId::new("revocations"), InputFrontier::relation(rev_seq)),
+        (
+            InputId::new("revocations"),
+            InputFrontier::relation(rev_seq),
+        ),
         (InputId::new("roles"), InputFrontier::relation(role_seq)),
     ])
 }

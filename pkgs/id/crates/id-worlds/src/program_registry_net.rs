@@ -354,7 +354,9 @@ impl RegistryProtocol {
             RegistryRequest::Tombstones { offset, limit } => {
                 let _ = recv.stop(0_u32.into());
                 let offset = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
-                let limit = limit.unwrap_or(MAX_TOMBSTONES_PAGE).min(MAX_TOMBSTONES_PAGE);
+                let limit = limit
+                    .unwrap_or(MAX_TOMBSTONES_PAGE)
+                    .min(MAX_TOMBSTONES_PAGE);
                 let (total, entries) = {
                     let gallery = self.read()?;
                     let set = gallery.tombstones();
@@ -672,13 +674,17 @@ pub async fn tombstones_page(
     let count = usize::try_from(count)
         .ok()
         .filter(|&count| count <= MAX_TOMBSTONES_PAGE)
-        .ok_or_else(|| RegistryNetError::Invalid(format!("{count} tombstones exceeds page limit")))?;
+        .ok_or_else(|| {
+            RegistryNetError::Invalid(format!("{count} tombstones exceeds page limit"))
+        })?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         let frame = tokio::time::timeout(FRAME_TIMEOUT, read_frame(&mut recv))
             .await
             .context("timed out reading a tombstone")??
-            .ok_or_else(|| RegistryNetError::Invalid("the tombstone list ended early".to_owned()))?;
+            .ok_or_else(|| {
+                RegistryNetError::Invalid("the tombstone list ended early".to_owned())
+            })?;
         let signed: SignedProgramTombstone =
             id_core::json_unique::from_slice_without_duplicate_keys(&frame)
                 .map_err(|e| RegistryNetError::Invalid(format!("tombstone: {e}")))?;

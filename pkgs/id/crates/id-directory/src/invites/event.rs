@@ -577,9 +577,7 @@ impl InviteBody {
                 Some(child_cap) => bail!(
                     "a re-invite's use cap ({child_cap}) cannot exceed the parent invite's use cap ({parent_cap})"
                 ),
-                None => bail!(
-                    "a re-invite cannot drop the parent invite's use cap ({parent_cap})"
-                ),
+                None => bail!("a re-invite cannot drop the parent invite's use cap ({parent_cap})"),
             }
         }
         Ok(InviteTerms {

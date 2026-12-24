@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
 set -euo pipefail
-if (( $# )); then echo "Unexpected argument $1" >&2; exit 2; fi
+if (($#)); then
+  echo "Unexpected argument $1" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
@@ -18,3 +21,5 @@ $WASM_TOOLS strip pacifism-web.wasm -o pacifism-web.wasm.stripped
 mv pacifism-web.wasm.stripped pacifism-web.wasm
 $WASM_TOOLS validate pacifism-web.wasm
 echo "Built pacifism-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pacifism pacifism-web.wasm

@@ -126,6 +126,25 @@ pub enum CapacityLevel {
     AtCap,
 }
 
+impl CapacityLevel {
+    /// The level's stable wire name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Watch => "watch",
+            Self::Warn => "warn",
+            Self::AtCap => "at_cap",
+        }
+    }
+
+    /// Whether this level warrants operator attention (`Watch`, `Warn`, or `AtCap`).
+    #[must_use]
+    pub const fn requires_attention(self) -> bool {
+        !matches!(self, Self::Ok)
+    }
+}
+
 /// Why a dimension's level was raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +261,21 @@ impl DimensionForecast {
             ForecastStatus::Unavailable { .. } => None,
         }
     }
+
+    /// Whether this dimension produced a measured forecast rather than an unavailability gap.
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        matches!(self.status, ForecastStatus::Measured(_))
+    }
+
+    /// Borrow the measured forecast details when available.
+    #[must_use]
+    pub const fn measured(&self) -> Option<&MeasuredForecast> {
+        match &self.status {
+            ForecastStatus::Measured(measured) => Some(measured),
+            ForecastStatus::Unavailable { .. } => None,
+        }
+    }
 }
 
 /// The operator's capacity report.
@@ -283,6 +317,26 @@ impl CapacityReport {
         self.dimensions
             .iter()
             .filter(|dimension| dimension.level().is_none())
+    }
+
+    /// Highest urgency level across all measured dimensions, if any.
+    #[must_use]
+    pub fn highest_level(&self) -> Option<CapacityLevel> {
+        self.most_urgent().and_then(DimensionForecast::level)
+    }
+
+    /// Whether any dimension in this report could not be measured.
+    #[must_use]
+    pub fn has_unavailable(&self) -> bool {
+        self.unavailable().next().is_some()
+    }
+
+    /// Look up one dimension's forecast by [`CapacityDimension`].
+    #[must_use]
+    pub fn dimension(&self, dimension: CapacityDimension) -> Option<&DimensionForecast> {
+        self.dimensions
+            .iter()
+            .find(|entry| entry.dimension == dimension)
     }
 }
 
@@ -726,6 +780,52 @@ mod tests {
         let report = capacity_report(&[], NOW, &HonestyThresholds::default());
         assert!(report.most_urgent().is_none());
         assert_eq!(report.unavailable().count(), 0);
+        assert_eq!(report.highest_level(), None);
+        assert!(!report.has_unavailable());
+        assert!(report.dimension(CapacityDimension::Members).is_none());
+    }
+
+    #[test]
+    fn capacity_level_and_report_query_helpers() {
+        assert_eq!(CapacityLevel::Ok.as_str(), "ok");
+        assert!(!CapacityLevel::Ok.requires_attention());
+        assert_eq!(CapacityLevel::Watch.as_str(), "watch");
+        assert!(CapacityLevel::Watch.requires_attention());
+        assert_eq!(CapacityLevel::Warn.as_str(), "warn");
+        assert!(CapacityLevel::Warn.requires_attention());
+        assert_eq!(CapacityLevel::AtCap.as_str(), "at_cap");
+        assert!(CapacityLevel::AtCap.requires_attention());
+
+        let thresholds = HonestyThresholds::default();
+        let report = capacity_report(
+            &[
+                CapacityCurve {
+                    dimension: CapacityDimension::Members,
+                    cap: 100,
+                    samples: vec![CapacitySample {
+                        at_unix: NOW - 60,
+                        value: 95,
+                    }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::StorageBytes,
+                    cap: 1_000,
+                    samples: Vec::new(),
+                },
+            ],
+            NOW,
+            &thresholds,
+        );
+        assert_eq!(report.highest_level(), Some(CapacityLevel::Warn));
+        assert!(report.has_unavailable());
+
+        let members = report.dimension(CapacityDimension::Members).unwrap();
+        assert!(members.is_available());
+        assert_eq!(members.measured().unwrap().current, 95);
+
+        let storage = report.dimension(CapacityDimension::StorageBytes).unwrap();
+        assert!(!storage.is_available());
+        assert!(storage.measured().is_none());
     }
 }
 

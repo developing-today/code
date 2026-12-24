@@ -25,11 +25,23 @@ fn declaration_refusal_is_always_consistent() {
 #[test]
 fn missing_boundary_on_either_side_is_not_a_contradiction() {
     assert_eq!(
-        judge(Some(true), None, &verdict(Some(false)), AccessKind::New, None),
+        judge(
+            Some(true),
+            None,
+            &verdict(Some(false)),
+            AccessKind::New,
+            None
+        ),
         Ok(IpOutcome::Consistent)
     );
     assert_eq!(
-        judge(Some(true), Some(true), &verdict(None), AccessKind::New, None),
+        judge(
+            Some(true),
+            Some(true),
+            &verdict(None),
+            AccessKind::New,
+            None
+        ),
         Ok(IpOutcome::Consistent)
     );
 }

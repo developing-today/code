@@ -12,7 +12,7 @@ information in this first slice.
 Inputs are ASCII-trimmed before matching:
 
 - Choose `0` (`soup`/`Soup`), `1` (`stew`/`Stew`), or `2` (`tart`/`Tart`) for the active cook.
-- `tab`, `next`, or `p` swaps the active cook. A cook can lock only once per round.
+- `tab`, `next`, or `p` swaps the active cook until one of them locks a dish; then the other cook chooses. A cook can lock only once per round.
 - Explicit cook claims are accepted as `a 0`, `a 1`, `a 2`, `a soup`/`A soup`, `a stew`/`A stew`, `a tart`/`A tart`, and the matching `b`/`B` forms.
 - On touch, a primary pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":0..2,"y":2}`) selects Soup (`0`), Stew (`1`), or Tart (`2`) for the active cook. Press, drag, secondary clicks, and off-row taps are ignored.
 - At widths below 48 layout columns (`layout(model, width, height)`), the compact view keeps the ticket and all three recipe targets on short, stable rows for phone screens.
@@ -30,9 +30,9 @@ Inputs are ASCII-trimmed before matching:
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `galley-rush` (`version = "0.1.0"`, web adapter route `/galley-rush`, `wasm_bundle = "web/galley-rush-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **App ID / Route**: `galley-rush` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/galley-rush`, `wasm_bundle = "web/galley-rush-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
 
 Build and test commands:
 

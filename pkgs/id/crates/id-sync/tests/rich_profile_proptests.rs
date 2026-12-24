@@ -6,8 +6,8 @@
 use id_sync::profile_negotiation::SyncState;
 use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_ASSET_BYTES, MAX_EXTRAPOLATION_MS,
-    MAX_JITTER_BUFFER_FRAMES, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint,
-    RICH_MAX_HZ, RICH_MAX_PAYLOAD_BYTES, RICH_MIN_HZ, RichProfileError, RichReplicaEnvelope,
+    MAX_JITTER_BUFFER_FRAMES, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint, RICH_MAX_HZ,
+    RICH_MAX_PAYLOAD_BYTES, RICH_MIN_HZ, RichProfileError, RichReplicaEnvelope,
 };
 use proptest::prelude::*;
 

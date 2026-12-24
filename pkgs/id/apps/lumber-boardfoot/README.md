@@ -7,7 +7,8 @@ Work out board feet and cost for lumber, and how many deck boards cover a width.
 From `app.toml`:
 
 - **App ID / Route:** `lumber-boardfoot` at `/lumber-boardfoot`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web WASM bundle:** `web/lumber-boardfoot-web.wasm`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **Purity / Permissions:** `pure`, `permissions = []` (no network or filesystem access; `wants` returns `"{}"`)
 

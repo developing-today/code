@@ -2,6 +2,8 @@
 //!
 //! Producer batch `20261223-124739z` (Refs #4403, Refs #25105).
 
+#![expect(clippy::expect_used)]
+
 use std::collections::{BTreeSet, HashMap};
 
 use id_caps::fuel_budget::{
@@ -58,7 +60,13 @@ fn sens_from_u8(v: u8) -> QuerySensitivity {
     }
 }
 
-fn make_grant(id: &str, parent: Option<&str>, payer: &str, executor: Option<&str>, expires: u64) -> BudgetGrant {
+fn make_grant(
+    id: &str,
+    parent: Option<&str>,
+    payer: &str,
+    executor: Option<&str>,
+    expires: u64,
+) -> BudgetGrant {
     BudgetGrant {
         grant_id: id.to_owned(),
         parent: parent.map(str::to_owned),

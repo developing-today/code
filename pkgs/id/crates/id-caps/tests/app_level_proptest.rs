@@ -33,20 +33,18 @@ fn classes_strategy() -> impl Strategy<Value = BTreeSet<InputClass>> {
 }
 
 fn app_level_strategy() -> impl Strategy<Value = AppLevel> {
-    (classes_strategy(), any::<bool>(), any::<bool>()).prop_map(
-        |(classes, outward, certified)| AppLevel {
+    (classes_strategy(), any::<bool>(), any::<bool>()).prop_map(|(classes, outward, certified)| {
+        AppLevel {
             classes,
             outward,
             certified,
-        },
-    )
+        }
+    })
 }
 
 fn declared_level_strategy() -> impl Strategy<Value = DeclaredLevel> {
-    (classes_strategy(), any::<bool>()).prop_map(|(classes, outward)| DeclaredLevel {
-        classes,
-        outward,
-    })
+    (classes_strategy(), any::<bool>())
+        .prop_map(|(classes, outward)| DeclaredLevel { classes, outward })
 }
 
 proptest! {

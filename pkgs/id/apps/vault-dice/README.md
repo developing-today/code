@@ -3,14 +3,14 @@
 Each seat completes six turns. Roll up to three times per turn and bank
 a different contract each time. The highest total wins. Tied leaders draw.
 
-| Contract | Payout |
-| --- | --- |
-| Sum | Total of all five dice |
-| Pairs | Twice each distinct face appearing at least twice |
-| Triple | Sum plus 8 for three or more matching dice |
-| Run | 25 for four consecutive faces or 35 for five |
-| House | 30 for a triple and a separate pair |
-| Crown | 40 for four matching dice or 50 for five |
+| Contract | Payout                                            |
+| -------- | ------------------------------------------------- |
+| Sum      | Total of all five dice                            |
+| Pairs    | Twice each distinct face appearing at least twice |
+| Triple   | Sum plus 8 for three or more matching dice        |
+| Run      | 25 for four consecutive faces or 35 for five      |
+| House    | 30 for a triple and a separate pair               |
+| Crown    | 40 for four matching dice or 50 for five          |
 
 Before rolling, **U** cycles 1–4 humans and **V** sets CPU difficulty.
 Roll with **X**. Navigate with **A/D** and toggle holds with **Z** to

@@ -4,9 +4,9 @@ use id_caps::mcp_attach::{
     McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
 };
 use id_caps::mcp_gateway::{
-    alias_for, McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS,
+    McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS, alias_for,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 struct EmptyResolver;
 impl McpPublicationResolver for EmptyResolver {
@@ -68,5 +68,8 @@ fn initialize_negotiates_supported_protocol_version() {
     });
     let resp = gw.handle_line(&req.to_string()).unwrap();
     assert_eq!(resp["id"], json!(1));
-    assert_eq!(resp["result"]["protocolVersion"], json!(PROTOCOL_VERSIONS[0]));
+    assert_eq!(
+        resp["result"]["protocolVersion"],
+        json!(PROTOCOL_VERSIONS[0])
+    );
 }

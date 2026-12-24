@@ -369,7 +369,7 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   assert.match(mainSrc,/sprites=art\(api,wake\)/)
 })
 
-test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',t=>{
+test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',async t=>{
   let clock=1000
   const images=[]
   t.mock.method(Date,'now',()=>clock)
@@ -433,6 +433,10 @@ test('faceImage onload wake oracle • falls back while decoding, wakes once on 
   // 3) Evicted (and same-key replaced) Image with settled===false firing onload later must NOT invoke onReady.
   avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
   const evicted=images[3]
+  // Fill the cache two frames later: a portrait drawn in this frame or the one before is never evicted.
+  await null
+  avatar(make().c,{id:'between-frames',x:0,y:0})
+  await null
   for(let i=0;i<192;i++) avatar(make().c,{id:'filler-'+i,x:0,y:0})
   evicted.complete=true;evicted.naturalWidth=96
   evicted.onload()
@@ -666,4 +670,105 @@ test('Walk oracle • each grounded step advances opposite boots and stops at a 
   const previous=feet.stride()
   feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
   assert.equal(feet.stride(),previous)
+})
+
+function portraitGlobals(t,ImageClass){
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+  globalThis.DOMParser=class{
+    parseFromString(){
+      return {documentElement:{
+        querySelector:()=>({previousElementSibling:{localName:'g',hasAttribute:()=>true}}),
+        replaceChildren(){},setAttribute(){},
+      }}
+    }
+  }
+  globalThis.XMLSerializer=class{serializeToString(){return '<svg></svg>'}}
+  globalThis.Image=ImageClass
+  return {decodePortrait:()=>null,portraitFor:()=>({}),portraitSVG:()=>'<svg></svg>'}
+}
+
+test('#27938 crowd oracle • 197 visible actors decode once and settle instead of re-decoding every frame',async t=>{
+  const images=[]
+  const profiles=portraitGlobals(t,class{complete=false;naturalWidth=0;src='';onerror=null;onload=null;constructor(){images.push(this)}})
+  let wakes=0
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true},()=>{wakes++})
+  const crowd=Array.from({length:197},(_,i)=>({id:'u-'+i,hue:i%360,palette:'soft',x:i,y:0}))
+  const draw=()=>{for(const p of crowd) avatar(recorder().c,p)}
+  draw()
+  assert.equal(images.length,197,'each visible actor decodes once')
+  for(const img of images){img.complete=true;img.naturalWidth=96;img.onload()}
+  assert.equal(wakes,197)
+  for(let frame=0;frame<3;frame++){await null;draw()}
+  assert.equal(images.length,197,'later frames reuse every decoded face')
+  assert.equal(wakes,197,'no further wakes once the crowd is decoded')
+  // A newcomer while the crowd is still on screen evicts none of it.
+  await null
+  for(let i=0;i<10;i++) avatar(recorder().c,{id:'late-'+i,x:0,y:0})
+  await null
+  let before=images.length
+  draw()
+  assert.equal(images.length,before,'faces drawn in the previous frame are never evicted')
+  // After the crowd is gone for two frames, newcomers shrink the cache back to
+  // its cap. A returning crowd decodes again once, then settles.
+  for(let frame=0;frame<2;frame++){await null;avatar(recorder().c,{id:'late-0',x:0,y:0})}
+  await null
+  for(let i=0;i<30;i++) avatar(recorder().c,{id:'new-'+i,x:0,y:0})
+  await null
+  draw()
+  assert.ok(images.length>before,'a crowd that left is decoded again when it returns')
+  for(let frame=0;frame<3;frame++){
+    await null
+    before=images.length
+    draw()
+    assert.equal(images.length,before,'then the returning crowd settles')
+  }
+})
+
+test('#27938 key oracle • a separator inside an id or variant cannot alias another portrait',t=>{
+  const images=[]
+  const profiles=portraitGlobals(t,class{complete=true;naturalWidth=96;src='';constructor(){images.push(this)}})
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true})
+  avatar(recorder().c,{id:'u|p2:a',avatar:'p2:b',x:0,y:0})
+  avatar(recorder().c,{id:'u',avatar:'p2:a|p2:b',x:0,y:0})
+  assert.equal(images.length,2)
+})
+
+test('#27938 decode oracle • an empty load fails and retries; a backwards clock still retries; handlers precede src',t=>{
+  let clock=10000
+  t.mock.method(Date,'now',()=>clock)
+  const images=[]
+  let failSync=false
+  const profiles=portraitGlobals(t,class{
+    complete=false;naturalWidth=0;onerror=null;onload=null;_src=''
+    constructor(){images.push(this)}
+    get src(){return this._src}
+    set src(v){this._src=v;if(failSync&&this.onerror)this.onerror()}
+  })
+  let wakes=0
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true},()=>{wakes++})
+  // A load with no decoded pixels counts as a failure: no wake, a retry after the delay.
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  images[0].complete=true
+  images[0].onload()
+  assert.equal(wakes,0,'an empty decode must not wake the scheduler')
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,1,'no retry before the delay')
+  clock+=1000
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,2,'retry once the delay has passed')
+  // The clock moves back an hour after a failure: the retry still happens.
+  images[1].onerror()
+  clock-=3600000
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,3,'a backwards clock must not postpone the retry for an hour')
+  assert.ok(images[2].src.startsWith('data:image/svg+xml'),'src is set')
+  // A browser that fails synchronously when src is set still reaches onerror.
+  failSync=true
+  avatar(recorder().c,{id:'u-sync',x:0,y:0})
+  const sync=images[3]
+  clock+=1000
+  avatar(recorder().c,{id:'u-sync',x:0,y:0})
+  assert.notEqual(images[4],undefined,'the synchronous error was recorded and retried')
+  assert.notEqual(images[4],sync)
 })

@@ -28,13 +28,18 @@ fn world_cache_stores_hits_and_invalidates_by_compiler() {
     let artifact = b"\0asm\x01\0\0\0cached-module";
     let hash = artifact_hash(artifact);
     assert_eq!(
-        cache.store(&key, "author-a", CacheScope::Author, artifact, "roc-0.1").unwrap(),
+        cache
+            .store(&key, "author-a", CacheScope::Author, artifact, "roc-0.1")
+            .unwrap(),
         StoreOutcome::Stored
     );
     assert_eq!(cache.entry_count(), 1);
 
     match cache.lookup(&key, "author-a").unwrap() {
-        Lookup::Hit { artifact: got, entry } => {
+        Lookup::Hit {
+            artifact: got,
+            entry,
+        } => {
             assert_eq!(got, artifact);
             assert_eq!(entry.artifact_hash, hash);
         }

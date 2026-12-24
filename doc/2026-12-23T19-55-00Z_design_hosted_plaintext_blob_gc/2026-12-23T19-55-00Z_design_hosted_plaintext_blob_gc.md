@@ -86,3 +86,26 @@ Plaintext references created before the ledger exists have no holder rows. A swe
 - A shard refuses a hash from another shard or jurisdiction.
 - A failed `release` leaves the bytes in place, and the next reconcile releases it.
 - After slice 5, a live dry-run report from each jurisdiction lists the candidate count and bytes, matched against an R2 listing of bare-hash keys.
+
+---
+
+## 2026-12-23T21-10-00Z Update: slices 1 to 3 landed
+
+- Slice 1 (#29542): `BlobHolderLedger`, `BareHashBlobAdapter`, the dry-run gate (`recordBackfill`, two dry sweeps, `promote`).
+- Slice 2 (#29548): `BlobHolderDO` named `<jurisdiction>:<shard>` in a restricted `BLOB_HOLDERS` namespace; UserDO admits before reusing or writing plaintext bytes, re-puts on `restage`, and releases last on delete. Without the binding nothing changes.
+- Slice 3 (#29555): internal `POST /v1/blob-holders/sync` on UserDO (paged admission of the binding's plaintext hashes, retry of releases that failed on delete); the front door strips the internal header.
+
+---
+
+## 2026-12-23T21-10-00Z Discovery: tenant Worker scripts serve blobs too
+
+Tenants with an activated per-tenant D1 database are served by their own Workers for Platforms script (`tenant-worker-binding.ts`), which runs the same UserDO code with the same jurisdiction `BLOBS_<j>` bucket. Their plaintext uploads share bare-hash keys with everyone else's, so a live sweep is only safe once those scripts admit and release holders too. Otherwise a tenant-Worker reference to a hash that another user releases would look unreferenced.
+
+Two changes follow:
+
+- Tenant Worker uploads gain a `BLOB_HOLDERS` binding that points at the hosted worker's `BlobHolderDO` class (a cross-script Durable Object binding), added in `tenantWorkerBindings`. Existing tenant scripts pick it up on their next upload.
+- The backfill driver must reach tenant-Worker tenants through the dispatch namespace, as the front door does, and the dry-run gate's `recordBackfill` is sent only after every active binding, on either path, synced without error. A binding whose route cannot be resolved counts as a failure, so the ledger stays dry.
+
+## 2026-12-23T21-10-00Z Decision: the backfill runs from the cron, a page at a time
+
+A Worker invocation has a bounded number of subrequests, so the backfill cannot walk every binding at once. The scheduled handler advances it: each tick syncs a bounded page of active bindings (`binding_id` order from `TENANCY_DB`) and stores its cursor and error count in `TENANCY_DB.meta` (`blob_holder_backfill`). When a full pass ends with no errors, it records the backfill epoch on every shard of every bound jurisdiction, again in bounded pages across ticks. No operator credential is needed.

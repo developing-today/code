@@ -70,9 +70,9 @@ Declared in `app.toml`:
 - **App ID / Route**: `shogi` (`version = "0.1.0"`,
   `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
   `/shogi`, `wasm_bundle = "web/shogi-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
 
 From the repository root (remote CI is the supported verification path):
 

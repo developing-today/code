@@ -154,7 +154,7 @@ No secret value lives in this repo. Custody (design §4):
 
 ## Scheduling, CI & production release
 
-- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat (`doc/fleet-schedule-registry.md` Surface 6; edge DO alarm queued for Surface 7 backfill).
+- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat (`doc/fleet-schedule-registry.md` Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm).
 - **Production release (`.github/workflows/pm-notify-deploy.yml`):** Triggers on pushes to `main` touching `pm-stack/notify-relay/**` or `.github/workflows/pm-notify-deploy.yml` (and `workflow_dispatch`), delegating to `.github/workflows/cf-worker-versions-release.yml` (`worker: pm-notify`). The gate verifies `/version` and `/status` before recording the promoted commit in `pm-stack/platform/workers.json`.
 - **Secrets (one-time / rotation via wrangler):**
 

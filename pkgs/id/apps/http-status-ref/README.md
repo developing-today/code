@@ -7,7 +7,8 @@ Look up HTTP status codes and common headers without a network connection. `stat
 From `app.toml`:
 
 - **App ID / Route:** `http-status-ref` at `/http-status-ref`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web WASM bundle:** `web/http-status-ref-web.wasm`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **Purity / Permissions:** `pure`, `permissions = []` (no network or filesystem access; `wants` returns `"{}"`)
 

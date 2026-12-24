@@ -490,13 +490,20 @@ proptest! {
 fn file_locators_are_not_id_addresses() {
     use id_core::id_uri_v2::{IdUriV2, IdUriV2Error};
 
-    for uri in ["file:///notes/checklist.txt", "file://localhost/notes/checklist.txt"] {
+    for uri in [
+        "file:///notes/checklist.txt",
+        "file://localhost/notes/checklist.txt",
+    ] {
         assert_eq!(
             parse(uri).unwrap_err(),
             UriParseError::InvalidSchemeOrMissingAuthority,
             "{uri}"
         );
-        assert_eq!(IdUriV2::parse(uri).unwrap_err(), IdUriV2Error::InvalidScheme, "{uri}");
+        assert_eq!(
+            IdUriV2::parse(uri).unwrap_err(),
+            IdUriV2Error::InvalidScheme,
+            "{uri}"
+        );
     }
 }
 

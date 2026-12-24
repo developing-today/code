@@ -37,7 +37,7 @@ Check your local code before you wire anything; this is a planning aid.
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "semantic"`, `line_mode = true`, web route `/awg-wire-drop`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"`).
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, web route `/awg-wire-drop`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"`).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 

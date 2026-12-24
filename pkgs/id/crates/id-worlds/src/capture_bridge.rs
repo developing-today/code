@@ -1186,7 +1186,10 @@ mod tests {
             prev_state: [0; 32],
             state: [0; 32],
         };
-        assert_eq!(decompress_body(&valid, &commit, true).unwrap().frames, frames);
+        assert_eq!(
+            decompress_body(&valid, &commit, true).unwrap().frames,
+            frames
+        );
 
         let mut bad_fcheck = valid.clone();
         bad_fcheck[1] ^= 1;
@@ -1208,7 +1211,9 @@ mod tests {
         fdict.extend_from_slice(&valid[2..]);
 
         let mut bad_adler = valid.clone();
-        *bad_adler.last_mut().expect("zlib stream has an Adler-32 trailer") ^= 1;
+        *bad_adler
+            .last_mut()
+            .expect("zlib stream has an Adler-32 trailer") ^= 1;
 
         for (name, bytes) in [
             ("bad FCHECK", bad_fcheck),
@@ -1217,7 +1222,10 @@ mod tests {
             ("Adler-32 mismatch", bad_adler),
         ] {
             assert!(
-                matches!(decompress_body(&bytes, &commit, true), Err(CaptureError::Mismatch(_))),
+                matches!(
+                    decompress_body(&bytes, &commit, true),
+                    Err(CaptureError::Mismatch(_))
+                ),
                 "decoder accepted invalid zlib framing: {name}"
             );
         }

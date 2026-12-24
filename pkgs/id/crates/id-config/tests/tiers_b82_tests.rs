@@ -42,13 +42,17 @@ fn resolved_tier_parses_day_retention_and_serde_policy() {
     assert_eq!(tier.retention_days(), Some(30));
 
     let mut map = BTreeMap::new();
-    map.insert(DEFAULT_TIER.to_owned(), ResolvedTiers::default().default_tier().clone());
+    map.insert(
+        DEFAULT_TIER.to_owned(),
+        ResolvedTiers::default().default_tier().clone(),
+    );
     map.insert("archive".to_owned(), tier);
     let tiers = ResolvedTiers(map);
     assert!(!tiers.is_default());
     assert_eq!(tiers.lookup("archive").policy().retention_days(), Some(30));
 
-    let policy: TierPolicy = serde_json::from_str(r#"{"placement":"local","retention":"7d"}"#).unwrap();
+    let policy: TierPolicy =
+        serde_json::from_str(r#"{"placement":"local","retention":"7d"}"#).unwrap();
     assert_eq!(policy.placement, Some(Placement::Local));
     assert_eq!(policy.retention.as_deref(), Some("7d"));
 }
