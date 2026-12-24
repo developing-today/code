@@ -17,3 +17,5 @@ $WASM_TOOLS strip lights-out-web.wasm -o lights-out-web.wasm.stripped
 mv lights-out-web.wasm.stripped lights-out-web.wasm
 $WASM_TOOLS validate lights-out-web.wasm
 echo "Built lights-out-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget lights-out lights-out-web.wasm

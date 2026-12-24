@@ -83,4 +83,12 @@ public class OfflineAssetsTest {
         assertFalse(OfflineAssets.isValidId("../chess"));
         assertFalse(OfflineAssets.isValidId("a".repeat(81)));
     }
+
+    @Test public void localOriginHelperMatchesOnlyAppAssetsOrigin() {
+        assertTrue(OfflineAssets.isLocalOrigin(OfflineAssets.page("chess")));
+        assertTrue(OfflineAssets.isLocalOrigin("https://appassets.androidplatform.net/try/community/target.mjs"));
+        assertFalse(OfflineAssets.isLocalOrigin("https://example.org/try/player/"));
+        assertFalse(OfflineAssets.isLocalOrigin(""));
+        assertFalse(OfflineAssets.isLocalOrigin(null));
+    }
 }

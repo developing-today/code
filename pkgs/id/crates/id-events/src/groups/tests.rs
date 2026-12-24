@@ -573,7 +573,12 @@ fn test_delegated_manage_adds_and_removes_without_promoting_the_signer() {
     // but does not change the grantee's membership role or grant Admin policy rights.
     let g = id("g");
     let p = project(&[
-        custom("g", 1, &[(2, Role::Read), (3, Role::Read)], Policy::default()),
+        custom(
+            "g",
+            1,
+            &[(2, Role::Read), (3, Role::Read)],
+            Policy::default(),
+        ),
         delegate("d0", 1, g, 2, Role::Manage, false, &["g"]),
         add("a0", 2, g, 4, Role::Write, &["d0"]),
         remove("r0", 2, g, 3, &["a0"]),
@@ -581,7 +586,10 @@ fn test_delegated_manage_adds_and_removes_without_promoting_the_signer() {
     assert_eq!(outcome(&p, "a0"), Outcome::Applied);
     assert_eq!(outcome(&p, "r0"), Outcome::Applied);
     assert_eq!(p.group(&g).unwrap().members.get(&key(2)), Some(&Role::Read));
-    assert_eq!(p.group(&g).unwrap().members.get(&key(4)), Some(&Role::Write));
+    assert_eq!(
+        p.group(&g).unwrap().members.get(&key(4)),
+        Some(&Role::Write)
+    );
     assert!(!p.group(&g).unwrap().members.contains_key(&key(3)));
 }
 

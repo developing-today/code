@@ -26,6 +26,26 @@ mod socket_tests;
 // Re-exported so `execution::DeliveryOutcome` paths keep working (#16255 slice 8).
 pub(in crate::world::actor) use delivery::DeliveryOutcome;
 
+/// Publish replicated journal lines only when at least one subscriber is
+/// attached, avoiding unconditional JSON encoding on the write path
+/// (#28258 item 2).
+pub(super) fn publish_replication_appends(
+    replication_sender: &broadcast::Sender<ReplicationUpdate>,
+    header_version: u32,
+    entries: &[JournalEntry],
+    mut encode: impl FnMut(&JournalEntry) -> Vec<u8>,
+) {
+    if replication_sender.receiver_count() == 0 {
+        return;
+    }
+    for entry in entries {
+        let _ = replication_sender.send(ReplicationUpdate::Append {
+            header_version,
+            entry: encode(entry),
+        });
+    }
+}
+
 impl WorldActor {
     /// Recheck a participant's authority after program preparation and
     /// immediately before a retained event reaches the journal.
@@ -140,14 +160,17 @@ impl WorldActor {
             // Every mutation append carries the append funnel's stamp
             // (#13938 item 1): writer, epoch and operation ID from the
             // write lease in force, journaled immediately ahead of the
-            // entry it covers. A crash between the two appends leaves
-            // a trailing stamp, which replay tolerates; a failed entry
-            // append fails the world read-only exactly as before, and
-            // the stamp sequence is only advanced once both appends
-            // are durable, so a retry after restart re-derives the
-            // same sequence from the journal.
+            // entry it covers. Passing both in one `append_batch` call
+            // avoids a second sequential `sync_data` (#28258 item 1);
+            // on per-entry fallback or a crash mid-write a trailing
+            // stamp is still tolerated by replay. A failed batch fails
+            // the world read-only exactly as before, and the stamp
+            // sequence is only advanced once the batch is durable, so a
+            // retry after restart re-derives the same sequence from the
+            // journal.
             let stamp = self.core.append_stamp();
-            if let Err(error) = journal.append(&stamp).and_then(|()| journal.append(&entry)) {
+            let stamped = [stamp, entry];
+            if let Err(error) = journal.append_batch(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -155,12 +178,13 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
-            self.core.note_append_stamp(&stamp);
+            let [stamp, entry] = &stamped;
+            self.core.note_append_stamp(stamp);
             self.metrics.record_journal_append(started.elapsed());
             // Write locality (#2275): an entity-addressed input is a
             // region-scoped write, so it lands in the locality table
             // under its entity reference.
-            if let JournalEntry::Committed { event } | JournalEntry::System { event } = &entry {
+            if let JournalEntry::Committed { event } | JournalEntry::System { event } = entry {
                 if let WorldEventKind::EntityInput { entity_ref, .. } = &event.kind {
                     self.metrics.record_write_locality(entity_ref);
                 }
@@ -178,14 +202,12 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    let _ = replication_sender.send(ReplicationUpdate::Append {
+                    publish_replication_appends(
+                        &replication_sender,
                         header_version,
-                        entry: journal_entry_line(&stamp),
-                    });
-                    let _ = replication_sender.send(ReplicationUpdate::Append {
-                        header_version,
-                        entry: journal_entry_line(&entry),
-                    });
+                        &stamped,
+                        journal_entry_line,
+                    );
                 }
             }
         }
@@ -236,12 +258,12 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    for entry in &stamped {
-                        let _ = replication_sender.send(ReplicationUpdate::Append {
-                            header_version,
-                            entry: journal_entry_line(entry),
-                        });
-                    }
+                    publish_replication_appends(
+                        &replication_sender,
+                        header_version,
+                        &stamped,
+                        journal_entry_line,
+                    );
                 }
             }
         }

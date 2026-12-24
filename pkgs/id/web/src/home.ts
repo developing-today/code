@@ -162,12 +162,7 @@ function readRecentlyOpened(): RecentlyOpenedEntry[] {
     if (!Array.isArray(parsed)) return [];
     const byName = new Map<string, number>();
     for (const item of parsed) {
-      if (
-        isRecord(item) &&
-        typeof item.name === "string" &&
-        item.name.length > 0 &&
-        isFiniteNumber(item.openedAt)
-      ) {
+      if (isRecord(item) && typeof item.name === "string" && item.name.length > 0 && isFiniteNumber(item.openedAt)) {
         const prev = byName.get(item.name);
         if (prev === undefined || item.openedAt > prev) {
           byName.set(item.name, item.openedAt);

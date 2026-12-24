@@ -70,16 +70,98 @@ Contrast := {}.{
             Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
                 Selection.Chosen(_) => selected
                 Selection.NoMatch => {
-                    report = evaluate(front, background)
-                    allowed = match target {
-                        Target.AaNormal => report.aa_normal
-                        Target.AaLarge => report.aa_large
-                        Target.AaaNormal => report.aaa_normal
-                        Target.AaaLarge => report.aaa_large
-                    }
-                    if allowed { Selection.Chosen(front) } else { Selection.NoMatch }
+                    if meets_target(front, background, target) { Selection.Chosen(front) } else { Selection.NoMatch }
                 }
             }))
+        }
+    }
+
+    SurfacePaletteFailure := [EmptyBackgrounds, TooManyBackgrounds, TooManyCandidates].{}
+
+    ## Pick the first preferred foreground that passes on every background.
+    ## Accept 1–16 backgrounds and up to 64 preferred foregrounds.
+    first_meeting_all : List(Color), List(Color), Target -> Try(Selection, SurfacePaletteFailure)
+    first_meeting_all = |backgrounds, candidates, target| {
+        if List.is_empty(backgrounds) { Err(SurfacePaletteFailure.EmptyBackgrounds) }
+        else if List.len(backgrounds) > 16 { Err(SurfacePaletteFailure.TooManyBackgrounds) }
+        else if List.len(candidates) > 64 { Err(SurfacePaletteFailure.TooManyCandidates) }
+        else {
+            Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
+                Selection.Chosen(_) => selected
+                Selection.NoMatch =>
+                    if List.all(backgrounds, |back| meets_target(front, back, target)) {
+                        Selection.Chosen(front)
+                    } else { Selection.NoMatch }
+            }))
+        }
+    }
+
+    ## Pick the candidate with the highest WCAG contrast against `background`.
+    ## Ties keep the earliest candidate; empty palettes return NoMatch.
+    ## At most 64 opaque colors are accepted.
+    highest_contrast : Color, List(Color) -> Try(Selection, PaletteFailure)
+    highest_contrast = |background, candidates| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, score: 0.U64 }, |acc, front| {
+                score = contrast_score(front, background)
+                match acc.chosen {
+                    Selection.NoMatch => { chosen: Selection.Chosen(front), score }
+                    Selection.Chosen(_) => if score > acc.score {
+                        { chosen: Selection.Chosen(front), score }
+                    } else {
+                        acc
+                    }
+                }
+            })
+            Ok(best.chosen)
+        }
+    }
+
+    ## Pick the highest-contrast candidate that also meets `target` on `background`.
+    ## Uses exact unrounded threshold checks; ties keep the earliest candidate.
+    ## Empty or non-qualifying palettes return NoMatch; at most 64 candidates accepted.
+    best_meeting : Color, List(Color), Target -> Try(Selection, PaletteFailure)
+    best_meeting = |background, candidates, target| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, score: 0.U64 }, |acc, front| {
+                if !meets_target(front, background, target) {
+                    acc
+                } else {
+                    score = contrast_score(front, background)
+                    match acc.chosen {
+                        Selection.NoMatch => { chosen: Selection.Chosen(front), score }
+                        Selection.Chosen(_) => if score > acc.score {
+                            { chosen: Selection.Chosen(front), score }
+                        } else {
+                            acc
+                        }
+                    }
+                }
+            })
+            Ok(best.chosen)
+        }
+    }
+
+    contrast_score : Color, Color -> U64
+    contrast_score = |foreground, background| {
+        front = luminance_scaled(foreground) + 5000000000000
+        back = luminance_scaled(background) + 5000000000000
+        (hi, lo) = if front >= back { (front, back) } else { (back, front) }
+        (hi * 100000) / lo
+    }
+
+    meets_target : Color, Color, Target -> Bool
+    meets_target = |foreground, background, target| {
+        report = evaluate(foreground, background)
+        match target {
+            Target.AaNormal => report.aa_normal
+            Target.AaLarge => report.aa_large
+            Target.AaaNormal => report.aaa_normal
+            Target.AaaLarge => report.aaa_large
         }
     }
 
@@ -128,6 +210,50 @@ Contrast := {}.{
                 (Ok(r), Ok(g), Ok(b)) => Ok({ r, g, b })
                 _ => Err(InvalidHex)
             }
+        }
+    }
+
+    ## Opaque black (`#000000`).
+    black : Color
+    black = { r: 0, g: 0, b: 0 }
+
+    ## Opaque white (`#ffffff`).
+    white : Color
+    white = { r: 255, g: 255, b: 255 }
+
+    ## Construct an opaque sRGB color from 8-bit channel values.
+    rgb : U8, U8, U8 -> Color
+    rgb = |r, g, b| { r, g, b }
+
+    ## Complement of `is_light`: true when white text contrasts better than black.
+    is_dark : Color -> Bool
+    is_dark = |c| !is_light(c)
+
+    ## Check whether an evaluated report satisfies a named WCAG `Target`.
+    ## (`meets_target` takes the two colours instead.)
+    report_meets_target : Report, Target -> Bool
+    report_meets_target = |report, target| match target {
+        Target.AaNormal => report.aa_normal
+        Target.AaLarge => report.aa_large
+        Target.AaaNormal => report.aaa_normal
+        Target.AaaLarge => report.aaa_large
+    }
+
+    ## Pick the candidate with the highest contrast ratio against `background`,
+    ## preserving preference order on ties. Enforces the 64-candidate palette cap.
+    best_contrast : Color, List(Color) -> Try(Selection, PaletteFailure)
+    best_contrast = |background, candidates| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, ratio: 0.U64 }, |acc, front| {
+                ratio = evaluate(front, background).ratio_hundredths
+                match acc.chosen {
+                    Selection.NoMatch => { chosen: Selection.Chosen(front), ratio }
+                    Selection.Chosen(_) => if ratio > acc.ratio { { chosen: Selection.Chosen(front), ratio } } else { acc }
+                }
+            })
+            Ok(best.chosen)
         }
     }
 }
@@ -194,3 +320,19 @@ linear = [
     8713671192, 8796223969, 8879231179, 8962693534, 9046611744, 9130986518, 9215818563, 9301108584,
     9386857285, 9473065367, 9559733532, 9646862479, 9734452904, 9822505503, 9911020971, 10000000000,
 ]
+
+expect Contrast.to_hex(Contrast.black) == "#000000"
+expect Contrast.to_hex(Contrast.white) == "#ffffff"
+expect Contrast.is_dark(Contrast.black) == Bool.True
+expect Contrast.is_dark(Contrast.white) == Bool.False
+expect Contrast.report_meets_target(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.meets_target(Contrast.black, Contrast.white, Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.ratio_str(Contrast.evaluate(Contrast.black, Contrast.white)) == "21.00:1"
+expect match Contrast.best_contrast(Contrast.white, [Contrast.rgb(128, 128, 128), Contrast.black, Contrast.white]) {
+    Ok(Contrast.Selection.Chosen(c)) => Contrast.to_hex(c) == "#000000"
+    _ => Bool.False
+}
+expect match Contrast.best_contrast(Contrast.white, []) {
+    Ok(Contrast.Selection.NoMatch) => Bool.True
+    _ => Bool.False
+}

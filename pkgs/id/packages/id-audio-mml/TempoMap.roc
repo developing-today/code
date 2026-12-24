@@ -35,6 +35,27 @@ TempoMap := {}.{
             Ok(active)
         }
     }
+    Span := { start : U64, stop : U64, bpm : U64 }.{}
+
+    ## Clip the tempo map's nonempty intervals to a half-open tick range.
+    ## Keep exact boundaries, even for adjacent equal-tempo directives.
+    spans : List(Change), U64, U64 -> Try(List(Span), Failure)
+    spans = |changes, start, stop| {
+        if start > stop { Err(Failure.Reversed) }
+        else if stop > 12288 { Err(Failure.Outside) }
+        else if !valid(changes) { Err(Failure.InvalidMap) }
+        else {
+            Ok(List.fold_with_index(changes, [], |result, current, index| {
+                lo = if current.tick < start { start } else { current.tick }
+                hi = match List.get(changes, index + 1) {
+                    Ok(next) => if next.tick < stop { next.tick } else { stop }
+                    Err(_) => stop
+                }
+                if lo < hi { List.append(result, { start: lo, stop: hi, bpm: current.bpm }) } else { result }
+            }))
+        }
+    }
+
     ## Greatest tick no later than the given elapsed microseconds.
     ## Reject elapsed values past the caller's inclusive end boundary.
     tick_at : List(Change), U64, U64 -> Try(U64, Failure)

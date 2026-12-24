@@ -3,6 +3,8 @@ id = "case-slug-convert"
 name = "Text Case & Slug Converter"
 version = "0.1.0"
 description = "Convert text between cases, URL slugs and identifier-safe forms."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -1,6 +1,6 @@
 # Sheets (Excel-but-Python)
 
-Multi-platform reactive spreadsheet built in pure Roc (`roc-world`, `roc-web-wasm`, `roc-stdio`, plus semantic adapters).
+Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) targeting all 8 platforms declared in `app.toml`: `roc-world`, `roc-web-wasm` (`web/sheets-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`). In `app.toml`, `[platforms]` currently declares `purity = "impure"` and `permissions = ["exec.python"]` (reflecting the optional host Python helper `core/eval_py.py`, though `core/App.roc` currently emits `wants = |_model| "{}"`).
 
 ## Features
 

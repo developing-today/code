@@ -38,7 +38,7 @@ during sanitization, so use `read` for pasted input.
 
 ## Results
 
-`Panel.render` accepts a custom action list. `Panel.with_actions` appends app-specific actions after the standard example/reset controls, and `Panel.has_results` reports whether `lines` is non-empty. `Panel.standard` supplies example
+`Panel.render` accepts a custom action list. `Panel.with_actions` appends app-specific actions after the standard example/reset controls, `Panel.ok_data` and `Panel.error_data` construct success/error payloads, and `Panel.has_results`, `Panel.is_error`, and `Panel.line_count` inspect panel state. `Panel.standard` supplies example
 and reset. `Panel.with_help` starts with those two actions and adds **How to
 use** when there are results or an error. Handle its `help` action via
 `Commands.read`.
@@ -59,9 +59,9 @@ Run `roc test tests/package.roc` from the package folder with the pinned compile
 
 ## Settings and RunEnvelope
 
-- `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects.
-- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`), applies JSON or `key=value` patches, and computes normalized `compute_cohort` keys excluding cosmetic fields.
-- `RunEnvelope` encodes `id.run/v1` metadata, `app_result` (gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions, and total `id.snapshot/v1` envelopes.
+- `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects, with classification and wire-name helpers `is_known_control`, `is_step_control`, `is_lifecycle_control`, and `control_name`.
+- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`): `defaults` builds initial entries, `has_field`, `cohort_keys`, and `affects_cohort` query schema metadata, `apply_patch` applies JSON or `key=value` patches (returning `InvalidSettings`, `UnknownField(Str)`, or `InvalidValue(Str)`), `reset_field` restores a single key (or `UnknownField(Str)`) and `reset_all` resets all fields to defaults, `get_bool` / `get_int` / `get_str` read typed values with fallbacks, `dirty_keys`, `dirty_count`, and `is_default` inspect overrides, `compute_cohort` builds normalized cohort keys excluding cosmetic fields, and `encode_schema_json` / `encode_settings_json` / `encode_delta_json` emit canonical JSON.
+- `RunEnvelope` encodes `id.run/v1` metadata (`solo_run`, `advance_tick`, `with_paused`, `with_offline`, `with_adjusted`, `provenance_label`, `result_kind_label`, `is_excluded_app`), `app_result` (`solo_points`, `gated_result`, `is_ranked`, `score_plan`, `encode_app_result`, `encode_run_records`, `starter_records`; gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions (`wants_none`, `wants_with_tick`, `has_any_wants`, `encode_wants`), and total `id.snapshot/v1` envelopes (`snapshot_from_meta`, `is_snapshot_for`, `encode_snapshot`, `decode_snapshot`, and `decode_snapshot_for` returning `InvalidSnapshot` on malformed or mismatched-app input).
 
 ## Pure games with optional live services
 

@@ -2,6 +2,9 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="$SCRIPT_DIR/test-platform-pure.sh"
+# ABI reference: tests CLI/preflight guards of `./test-platform-pure.sh`, which
+# builds and validates `./platform-pure.roc` against `./ABI.md` (Plaza ABI v1,
+# `plaza_abi_version() -> 1`, 16 `plaza_*` exports + linear `memory`).
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

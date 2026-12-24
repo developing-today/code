@@ -46,7 +46,9 @@
       "globs": [
         ".github/scripts/release-gate.sh",
         ".github/scripts/delivery/**",
-        ".github/workflows/fleet-delivery*.yml"
+        ".github/workflows/fleet-delivery*.yml",
+        "scripts/check_live_workers_drift.py",
+        "scripts/test_check_live_workers_drift.py"
       ],
       "explain": "Shared release gate and delivery orchestration tooling.",
       "affects": "all"
@@ -1436,7 +1438,7 @@
       "live_resources": [
         {
           "type": "cf-worker",
-          "id": "id-mail",
+          "id": "mail",
           "iac": "unmanaged"
         }
       ]
@@ -1508,6 +1510,7 @@
       "paths": [
         "infra/github-backup/**",
         "infra/fleet-queue-backup/**",
+        "infra/fleet-converge/**",
         "infra/laptop-db-backup/**",
         "infra/turso-mesh-backup/**",
         "infra/worktree-janitor/**",
@@ -3562,6 +3565,18 @@
   ],
   "exclusions": [
     {
+      "id": "cold-store-reaper",
+      "reason": "Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "fleet-gh-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
       "id": "id-roc-kit-room-poc",
       "reason": "Example wrangler project; not deployed.",
       "paths": ["pkgs/id/examples/roc-kit-live/room/**"],
@@ -3580,6 +3595,12 @@
       "review_by": "2027-03-01"
     },
     {
+      "id": "nix-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
       "id": "pm-console-edge-init",
       "reason": "Initialization helper wrangler config; not a standalone deployed Worker.",
       "paths": ["pm-stack/console/edge/init/**"],
@@ -3589,6 +3610,12 @@
       "id": "private-laptop-bridge-smoke",
       "reason": "Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.",
       "paths": ["pm-stack/private-laptop-bridge/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "queue-transport-alert",
+      "reason": "Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196).",
+      "paths": [],
       "review_by": "2027-03-01"
     },
     {

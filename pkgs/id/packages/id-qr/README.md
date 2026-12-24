@@ -2,7 +2,11 @@
 
 Encode QR payloads and decode a QR module matrix in Roc. The decoder expects identified, square, row-major modules, not a camera image or PNG. The caller owns scanning, presentation and any network use.
 
-- `Qr`: produce a matrix from supported data, encode portable D1 references, and decode a matrix to text. Compare the normalised text for D1 references; an alphanumeric object URI can be uppercased by the encoder.
+- `Qr`: ISO/IEC 18004 Versions 1–10 (`21x21`..`57x57`, `Qr.max_version == 10`, `Qr.quiet_zone == 4`) encoder, renderer, and matrix decoder.
+  - **Types**: `EcLevel` (`L`, `M`, `Q`, `H`), `Mode` (`Auto`, `Alphanumeric`, `Byte`), `QrMatrix` (`{ version, size, ec, mask, mode, modules }`), and `QrError` (`DataTooLong`, `InvalidAlphanumeric`, `NonPortableUri`, `InvalidMatrixSize`, `InvalidFormatInfo`, `ReedSolomonError`, `UnsupportedMode`, `InvalidPayload`).
+  - **Encoding**: `Qr.encode(text, ec)` (automatic `Alphanumeric`/`Byte` selection), `Qr.encode_with_mode(text, ec, mode)`, and `Qr.encode_d1_uri(uri)` (strips `?query` and `#fragment`, requires `id://any/graph/v2/`, encodes at `EcLevel` `M`, uppercasing when alphanumeric-safe so callers should compare normalised text).
+  - **Inspection & rendering**: `Qr.to_matrix`, `Qr.module_at(qr, x, y)`, `Qr.version_size(version)` (`17 + 4 * version`), `Qr.module_count(qr)`, `Qr.dark_module_count(qr)`, `Qr.total_size_with_quiet(qr)` (`qr.size + 2 * Qr.quiet_zone`), `Qr.is_alphanumeric_text(text)` (non-empty ISO/IEC 18004 45-character set check), `Qr.renderable_shape(qr)`, `Qr.to_svg(qr)` (matching `id-core/src/qr.rs` with 4-module quiet zone), `Qr.to_halfblock(qr)` (Unicode half-blocks, 4-module quiet zone, no ANSI escapes), `Qr.to_halfblock_with_quiet(qr, qz)` (custom quiet zone), and `Qr.to_ascii(qr)` (`##`/`  ` with 4-module quiet zone); all three standard renderers return `""` if `renderable_shape` is false.
+  - **Decoding**: `Qr.decode_matrix(modules, size)` validates size (`21..=57`), decodes 15-bit BCH format info (Hamming distance `<= 3`), unmasks and de-interleaves blocks, verifies GF(256) Reed-Solomon syndromes, and decodes `Alphanumeric`/`Byte` payloads.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 

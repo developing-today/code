@@ -17,3 +17,5 @@ $WASM_TOOLS strip sudoku-web.wasm -o sudoku-web.wasm.stripped
 mv sudoku-web.wasm.stripped sudoku-web.wasm
 $WASM_TOOLS validate sudoku-web.wasm
 echo "Built sudoku-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sudoku sudoku-web.wasm

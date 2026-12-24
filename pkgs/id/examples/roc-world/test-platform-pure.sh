@@ -15,6 +15,11 @@
 #      `Layout`, `Qr`, and `Pdf` end-to-end (proving zero wasm32 memory corruption)
 # 2. Negative test 1: importing `pf.RocCap` fails `roc check` (`pf.RocCap`, `does not exist`)
 # 3. Negative test 2: adding `wants` to `program` fails `roc check` (closed-record mismatch)
+#
+# ABI reference: `./ABI.md` (reduced 7-callback pure Plaza ABI v1 omitting
+# `plaza_wants`, paired `plaza_abi_version`/`plaza_compiler_dialect_version`/
+# `plaza_state_codec_version` getters, and `plaza_out_len` shared output slot),
+# `./platform-pure.roc`, and `./build-host.sh`.
 
 set -euo pipefail
 if [ "$#" -gt 0 ]; then

@@ -165,7 +165,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
   assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
-  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "serve"]);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("bill-split").surface, "semantic");
@@ -285,7 +285,7 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
           listing: {
             namespace: actor.id, name, title: `Title ${name}`,
             description: "MBT release", platforms: ["Web"], version: `1.0.${step}`,
-            kind: "app", topology: "local",
+            kind: "app", topology: "local", primaryGenre: "arcade",
           },
           filename: "release.html",
           base64: "YWJj",
@@ -387,14 +387,14 @@ test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned sh
   ]) {
     assert.throws(() => manifest({
       namespace: "g-test", description: "Pool", kind: "app",
-      platforms: ["Web"], version: "1", topology: "local",
+      platforms: ["Web"], version: "1", topology: "local", primaryGenre: "arcade",
       ...badPool,
     }), { status: 400 });
   }
 
   const stripped = manifest({
     namespace: "g-test", name: "pool-chemistry", description: "Pool Chem", kind: "app",
-    platforms: ["Web"], version: "1", topology: "local",
+    platforms: ["Web"], version: "1", topology: "local", primaryGenre: "simulation",
     leaderboardSupport: { excluded: true }, hosts: { forged: true },
   });
   assert.equal(stripped.leaderboardSupport, undefined);
@@ -516,8 +516,9 @@ const helperStart = storeUiSource.indexOf("// BEGIN_DISCOVERY_HELPERS");
 const helperEnd = storeUiSource.indexOf("// END_DISCOVERY_HELPERS", helperStart);
 assert.ok(helperStart >= 0 && helperEnd > helperStart, "missing discovery helper markers in store/store.mjs");
 const helperCode = storeUiSource.slice(helperStart, helperEnd) +
-  "\nexport { MOOD_CHIPS, becauseYouPlayed, dailyFeaturedChallenge, isReplayCapable, isSuperHosted, matchesMood, pickRandomApp, replayOverlayURL, superDeepLink, utcDateKey };";
+  "\nexport { MOOD_CHIPS, becauseYouPlayed, dailyFeaturedChallenge, isReplayCapable, isSuperHosted, isVerifiedListing, matchesMood, pickRandomApp, replayOverlayURL, superDeepLink, utcDateKey };";
 const discovery = await import("data:text/javascript;base64," + Buffer.from(helperCode).toString("base64"));
+const collections = await import("../store/collections.mjs");
 
 test("oracle: dailyFeaturedChallenge is deterministic per UTC date and invariant to input order", () => {
   const catalog = [
@@ -605,6 +606,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
     discovery.superDeepLink({ id: "sky-courier", namespace: "id", kind: "app", launch: "/try/haven/" }),
     "/try/super/?goto=sky-courier",
   );
+  assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
   assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");
@@ -628,13 +630,119 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
   }
 });
 
+test("oracle: collections CRUD, share fragment round-trip, strict validation, __proto__ poisoning rejection, and portable saves", () => {
+  assert.equal(collections.MAX_COLLECTION_ITEMS, 64);
+
+  const created = collections.createCollection({
+    id: "weekend-picks",
+    title: "Weekend Picks",
+    description: "Short arcade & puzzle favorites",
+    items: ["sokoban", "driftline", "SOKOBAN"],
+    owner: "local",
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  });
+  assert.equal(created.schema, "id.store.collection/v1");
+  assert.deepEqual(created.items, ["sokoban", "driftline"]);
+
+  // Immutable add/remove with dedupe
+  const added = collections.addToCollection(created, "asteroids");
+  assert.deepEqual(created.items, ["sokoban", "driftline"]);
+  assert.deepEqual(added.items, ["sokoban", "driftline", "asteroids"]);
+  assert.equal(collections.addToCollection(added, "asteroids").items.length, 3);
+  const removed = collections.removeFromCollection(added, "driftline");
+  assert.deepEqual(removed.items, ["sokoban", "asteroids"]);
+
+  // Cap at MAX_COLLECTION_ITEMS = 64
+  let full = collections.createCollection({ id: "cap-test", title: "Cap Test" });
+  for (let i = 0; i < 64; i++) full = collections.addToCollection(full, `app-${i}`);
+  assert.equal(full.items.length, 64);
+  assert.throws(() => collections.addToCollection(full, "app-64"), /64/);
+
+  // Encode/decode object and URL-safe base64 share fragment round-trip
+  const encodedObj = collections.encodeCollectionObject(removed);
+  assert.equal(encodedObj.schema, "id.store.collection/v1");
+  assert.deepEqual(collections.decodeCollectionObject(encodedObj), removed);
+
+  const frag = collections.encodeCollectionShareFragment(removed);
+  assert.ok(frag.startsWith("#collection="));
+  assert.ok(/^[A-Za-z0-9_-]+$/.test(frag.slice("#collection=".length)));
+  assert.deepEqual(collections.decodeCollectionShareFragment(frag), removed);
+  assert.deepEqual(collections.decodeCollectionShareFragment("https://id.test/try/store/" + frag), removed);
+
+  // Reject __proto__, constructor, prototype poisoning (object & JSON fragment)
+  const protoObj = JSON.parse('{"schema":"id.store.collection/v1","id":"bad","title":"Bad","items":[],"__proto__":{"polluted":true}}');
+  assert.throws(() => collections.decodeCollectionObject(protoObj), /__proto__/);
+  assert.throws(() => collections.decodeCollectionObject({ ...encodedObj, constructor: {} }), /constructor/);
+  assert.throws(() => collections.decodeCollectionObject({ ...encodedObj, prototype: {} }), /prototype/);
+  assert.throws(() => collections.createCollection({ id: "__proto__", title: "Bad" }), /Forbidden/);
+  assert.throws(() => collections.createCollection({ id: "constructor", title: "Bad" }), /Forbidden/);
+  assert.throws(() => collections.addToCollection(created, "prototype"), /Forbidden/);
+  const poisonedFrag = "#collection=" + Buffer.from(
+    '{"schema":"id.store.collection/v1","id":"bad","title":"Bad","items":[],"__proto__":{"admin":true}}',
+    "utf8",
+  ).toString("base64url");
+  assert.throws(() => collections.decodeCollectionShareFragment(poisonedFrag), /__proto__/);
+  assert.equal(({}).admin, undefined);
+
+  // Reject pool-excluded and malformed IDs, bad schemas, extra keys, and unbounded text
+  for (const poolId of ["pool", "super-backroom-pool", "POOL", "backroom-pool-table"]) {
+    assert.throws(() => collections.addToCollection(created, poolId), /pool/i);
+  }
+  for (const badId of ["../../etc/passwd", "bad space", "-lead", "trail-", "a--b", "a..b", "a\0b", ""]) {
+    assert.throws(() => collections.addToCollection(created, badId));
+  }
+  assert.throws(() => collections.createCollection({ title: "x".repeat(81) }), /80/);
+  assert.throws(() => collections.createCollection({ title: "ok", description: "y".repeat(281) }), /280/);
+  assert.throws(() => collections.createCollection({ title: "bad\ntitle" }), /control/);
+  assert.throws(() => collections.decodeCollectionObject({ ...encodedObj, schema: "evil/v9" }), /schema/);
+  assert.throws(() => collections.decodeCollectionObject({ ...encodedObj, extra: 1 }), /Unexpected key/);
+  assert.throws(() => collections.decodeCollectionShareFragment("#collection=%%%bad%%%"), /base64url/);
+
+  // Portable saves export/import round-trip & validation
+  const bundle = collections.exportPortableSaves({
+    collections: [removed],
+    recentIds: ["sokoban", "asteroids", "sokoban"],
+  });
+  assert.equal(bundle.schema, "id.store.portable-saves/v1");
+  assert.deepEqual(bundle.recentIds, ["sokoban", "asteroids"]);
+  const imported = collections.importPortableSaves(JSON.stringify(bundle));
+  assert.equal(imported.schema, "id.store.portable-saves/v1");
+  assert.deepEqual(imported.collections, [removed]);
+  assert.deepEqual(imported.recentIds, ["sokoban", "asteroids"]);
+  assert.throws(() => collections.importPortableSaves('{"schema":"wrong/v1","collections":[],"recentIds":[]}'), /schema/);
+  assert.throws(() => collections.importPortableSaves(JSON.stringify({ ...bundle, recentIds: ["pool"] })), /pool/i);
+  assert.throws(() => collections.importPortableSaves('{"schema":"id.store.portable-saves/v1","collections":[],"recentIds":[],"__proto__":{"x":1}}'), /__proto__/);
+});
+
+test("oracle: Verified badge helper strictly honors census/verified metadata and store.css includes visual polish classes", () => {
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", verified: true }), true);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", censusStatus: "verified" }), true);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", censusStatus: "audited" }), true);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", census: { status: "pass" } }), true);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", census: { verified: true } }), true);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", featured: true }), false);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", verified: true, censusStatus: "failed" }), false);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", verified: false, censusStatus: "verified" }), false);
+  assert.equal(discovery.isVerifiedListing({ id: "driftline", verified: true, hidden: true }), false);
+  assert.equal(discovery.isVerifiedListing({ id: "pool", verified: true }), false);
+
+  const css = readFileSync(resolve(here, "../store/store.css"), "utf8");
+  assert.ok(css.includes(".verified-badge"));
+  assert.ok(css.includes(".featured-card .preview-strip"));
+  assert.ok(css.includes("prefers-reduced-motion: reduce"));
+  assert.ok(css.includes(".collections-panel"));
+});
+
 test("oracle: zero inline <style> tags or runtime <style> injection across store/ and super/", () => {
   const checked = [
     "../store/index.html",
     "../store/store.mjs",
+    "../store/collections.mjs",
     "../super/index.html",
     "../super/main.mjs",
     "../super/cabinet.mjs",
+    "../super/shop-server.mjs",
   ];
   for (const rel of checked) {
     const content = readFileSync(resolve(here, rel), "utf8");
@@ -642,4 +750,5 @@ test("oracle: zero inline <style> tags or runtime <style> injection across store
     assert.equal(/createElement\s*\(\s*['"`]style['"`]\s*\)/i.test(content), false, `runtime <style> injection found in ${rel}`);
   }
 });
+
 

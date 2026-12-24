@@ -16,3 +16,5 @@ mv subnet-cidr-web.wasm.opt subnet-cidr-web.wasm
 $WASM_TOOLS strip subnet-cidr-web.wasm -o subnet-cidr-web.wasm.stripped
 mv subnet-cidr-web.wasm.stripped subnet-cidr-web.wasm
 $WASM_TOOLS validate subnet-cidr-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget subnet-cidr subnet-cidr-web.wasm

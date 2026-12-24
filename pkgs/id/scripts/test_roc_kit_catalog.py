@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -15,7 +16,7 @@ TOOL = ROOT / "scripts/roc-kit.py"
 
 from roc_kit_catalog import (
     MATRIX_HOSTS, _inspect_roc_support, fixture_package_aliases, host_compatibility_matrix,
-    manifest_exports, package_alias,
+    manifest_exports, package_alias, package_inventory,
 )
 
 
@@ -260,6 +261,19 @@ package [Consumer] {
                         ("--consumer-manifest", fixture, "--without-consumers")):
             invalid = run(*options)
             self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
+    def test_package_inventory_enforces_required_sdk_purity(self):
+        for rows, message in (
+            ([], "id-sim-sdk: required zero-dependency package is missing"),
+            ([("id-sim-sdk", "unclassified", [])],
+             "id-sim-sdk: expected zero-dependency classification, found unclassified"),
+        ):
+            with (
+                self.subTest(rows=rows),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                package_inventory(ROOT)
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],

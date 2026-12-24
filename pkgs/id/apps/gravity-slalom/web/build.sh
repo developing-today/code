@@ -17,3 +17,5 @@ $WASM_TOOLS strip gravity-slalom-web.wasm -o gravity-slalom-web.wasm.stripped
 mv gravity-slalom-web.wasm.stripped gravity-slalom-web.wasm
 $WASM_TOOLS validate gravity-slalom-web.wasm
 echo "Built gravity-slalom-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gravity-slalom gravity-slalom-web.wasm

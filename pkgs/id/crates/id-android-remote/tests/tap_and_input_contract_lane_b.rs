@@ -158,7 +158,10 @@ fn input_queue_rejects_pan_in_push_touch_and_sorts_overflow_cancels() -> Result<
 
     let tail = &drained[MAX_INPUT_SAMPLES..];
     match tail {
-        [TouchInput::Cancel { pointer_id: 2 }, TouchInput::Cancel { pointer_id: 9 }] => {}
+        [
+            TouchInput::Cancel { pointer_id: 2 },
+            TouchInput::Cancel { pointer_id: 9 },
+        ] => {}
         other => {
             return Err(format!(
                 "expected sorted overflow cancels [2, 9], got {other:?}"

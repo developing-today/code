@@ -156,7 +156,7 @@ function fixture() {
       // Use short pages to force cursors between children, including deleted names.
       const rows=[...tombstones.values(),...[...files.values()].map(f=>f.item)]
         .filter(i=>i.name>cursor).sort((a,b)=>a.name<b.name?-1:1)
-      return {items:rows.slice(0,2),cursor:rows.length>2?rows[1].name:null}
+      return {items:rows.slice(0,2),cursor:rows.length>2?rows[1].name:null,serverTime:Date.now()}
     }
     const old=files.get(name),current=old?.item??tombstones.get(name)
     if(op==='read'){
@@ -388,4 +388,57 @@ test('Pool exclusion oracle • verifyRun keeps replay valid but disables scorin
   assert.equal(chemChecked.candidate,true)
   assert.equal(Object.hasOwn(chemChecked,'leaderboard'),false)
   assert.equal((await assessScore(chemGame,chemRun.export(),async()=>true)).eligible,true)
+})
+
+test('#27784 recovery clock oracle • preserve active reservations regardless of client skew',async()=>{
+  const f=fixture(),small=session()
+  await f.archive.save(game,small)
+  let down=false
+  const writer=store(f,async(id,c,b)=>{
+    if(down)throw Error('Offline')
+    if(c.op==='write'&&child(c)&&c.name.endsWith('/1')){
+      down=true
+      throw Error('Disconnected')
+    }
+    return f.transport(id,c,b)
+  })
+  await assert.rejects(writer.save(game,split()),/Offline|Disconnected/)
+  const pending=[...f.files.values()].find(({item})=>head(item)&&item.size>7000)
+  const stamp=1000000
+  pending.item.updated=stamp
+  let now
+  const client=store(f,async(id,c,b)=>{
+    const result=await f.transport(id,c,b)
+    if(c.op==='list'&&c.cursor.startsWith('super/r1/')){
+      assert.equal(c.includeServerTime,true)
+      result.serverTime=now
+    }
+    return result
+  })
+  for(const value of [undefined,null,NaN,'9000000',stamp-1,stamp,stamp+1800000]){
+    now=value
+    assert.equal(await client.recover(game),0)
+    assert.ok(f.files.has(pending.item.name))
+  }
+  // The server's lease can expire even when a client is years behind.
+  pending.item.updated=Date.now()+10*365*86400000
+  now=pending.item.updated+1800001
+  assert.equal(await client.recover(game),1)
+  assert.equal(f.files.size,1)
+  assert.deepEqual(await f.archive.latest(game),small)
+})
+
+test('#27784 recovery bound oracle • stop after 32 distinct pages and refuse repeated cursors',async()=>{
+  for(const repeated of [false,true]){
+    const f=fixture()
+    let reads=0
+    const client=store(f,async(id,c)=>{
+      assert.equal(id,f.owner)
+      assert.equal(c.op,'list')
+      reads++
+      return {items:[],cursor:repeated?c.cursor:c.cursor+'x'}
+    })
+    await assert.rejects(client.recover(game),repeated?/Repeated page/:/compaction/)
+    assert.equal(reads,repeated?1:32)
+  }
 })

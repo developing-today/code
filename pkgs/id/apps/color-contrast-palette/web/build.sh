@@ -16,3 +16,5 @@ mv color-contrast-palette-web.wasm.opt color-contrast-palette-web.wasm
 $WASM_TOOLS strip color-contrast-palette-web.wasm -o color-contrast-palette-web.wasm.stripped
 mv color-contrast-palette-web.wasm.stripped color-contrast-palette-web.wasm
 $WASM_TOOLS validate color-contrast-palette-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget color-contrast-palette color-contrast-palette-web.wasm
