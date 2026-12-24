@@ -17,12 +17,12 @@ shorthands (`n`, `s`, `e`, `w`) are accepted alongside full words.
   Restore the abandoned harbor signal bell. Expects pre-trimmed, normalized
   lowercase lines. Commands: `look` (`l`), `inventory` (`i`), `hint`, `help`,
   `north`, `south`, `east`, `west`, `take lantern`, `take oil`, `light
-  lantern`, `ring bell`.
+lantern`, `ring bell`.
 - **Chapter 2 — `Harbor` (3 rooms: `Pier`, `Shed`, `Tower`)**: Recover a
   fogbound pilot boat after the first signal has been heard. Expects
   pre-trimmed, normalized lowercase lines. Commands: `look` (`l`), `inventory`
   (`i`), `hint`, `help`, `east`, `west`, `north`, `south`, `read log`, `take
-  line`, `aim east`, `aim west`, `throw line`.
+line`, `aim east`, `aim west`, `throw line`.
 - **Chapter 3 — `Floodgate` (4 rooms: `Quay`, `Store`, `Pump`, `Gate`)**: The
   Floodgate Watch — restore the pump, lower the water, open the gate, and
   escort the keeper while guarding each prerequisite (including repeat

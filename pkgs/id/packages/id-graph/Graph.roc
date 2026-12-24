@@ -50,6 +50,18 @@ Graph := {}.{
     pages_frame_count : List(GraphPage) -> U64
     pages_frame_count = |pages| List.fold(pages, 0, |total, page| total + List.len(page.frames))
 
+    ## Total payload byte cost across a list of pages without running any row decoder.
+    pages_payload_bytes : List(GraphPage) -> U64
+    pages_payload_bytes = |pages| List.fold(pages, 0, |total, page| total + batch_payload_bytes(page.frames))
+
+    ## Return Bool.True when any page in `pages` contains a Reset frame.
+    pages_has_reset : List(GraphPage) -> Bool
+    pages_has_reset = |pages| List.any(pages, |page| batch_has_reset(page.frames))
+
+    ## Return Bool.True when `page` carries no frames (e.g. a filtered empty interval).
+    is_empty_page : GraphPage -> Bool
+    is_empty_page = |page| List.is_empty(page.frames)
+
     ## A reset anywhere invalidates the entire batch; no decoded row
     ## from this batch should be applied to the caller's former view.
     decode_batch : GraphQuery(row), List(GraphFrame) -> Try(GraphBatch(row), [InvalidRow])
@@ -384,3 +396,9 @@ expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }],
 expect Graph.remaining_payload_budget([RowRemoved("abc"), Reset], 3) == Ok(0)
 expect Graph.plan_with_budget([], 16) == Err(RequestTooLarge)
 expect Graph.plan_with_budget([], 17) == Ok("{\"operations\":[]}")
+expect Graph.pages_payload_bytes([{ prior: 0, through: 1, frames: [RowAdded([1, 2]), Reset] }, { prior: 1, through: 2, frames: [RowRemoved("abc")] }]) == 5
+expect Graph.pages_payload_bytes([]) == 0
+expect Graph.pages_has_reset([{ prior: 0, through: 1, frames: [RowRemoved("a")] }, { prior: 1, through: 2, frames: [Reset] }]) == Bool.True
+expect Graph.pages_has_reset([{ prior: 0, through: 1, frames: [RowRemoved("a")] }]) == Bool.False
+expect Graph.is_empty_page({ prior: 0, through: 1, frames: [] }) == Bool.True
+expect Graph.is_empty_page({ prior: 0, through: 1, frames: [Reset] }) == Bool.False

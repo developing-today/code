@@ -6,11 +6,11 @@ The [December 12 census](ordered-pickup.md#reconcile-source-before-pickup) flagg
 
 The [64-row review](evidence/proposal-review-2026-12-12.csv) gives both source keys as batch/item. There are 61 distinct title items and 49 distinct filed items. The last column records explicit references in the title item. A blank means no explicit IDEA tag was identified. The [inventory](idea-inventory.toml) contains all 55 distinct referenced IDs.
 
-| Comparison | Issues | What to do |
-| --- | ---: | --- |
-| copy | 52 | The pasted proposal also occurs under the issue in the body-heading column. Read the title source and compare work already delivered before changing scope. |
-| chain | 8 | The other issue also has different text. Return to the original title item for #22922, #22931, #22946, #22965, #22966, #22973, #23120 and #23136. Following a succession of issue links can lead to an unrelated feature. |
-| same | 4 | These have the expected body but share a title with another filing. Check both histories before selecting one. |
+| Comparison | Issues | What to do                                                                                                                                                                                                                |
+| ---------- | -----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| copy       |     52 | The pasted proposal also occurs under the issue in the body-heading column. Read the title source and compare work already delivered before changing scope.                                                               |
+| chain      |      8 | The other issue also has different text. Return to the original title item for #22922, #22931, #22946, #22965, #22966, #22973, #23120 and #23136. Following a succession of issue links can lead to an unrelated feature. |
+| same       |      4 | These have the expected body but share a title with another filing. Check both histories before selecting one.                                                                                                            |
 
 Use the review to decide scope. The initial December 12 review left 60 mismatched issues and three title pairs for individual disposition; it changed no live issue, claim, queue entry or existing comment. On December 13, the seed reconciliation corrected one body, closed four duplicate filings, resolved all three title pairs, and left 56 mismatched filings for follow-up. See the [row-by-row reconciliation](evidence/proposal-reconciliation-2026-12-13.csv); the December 12 census remains unchanged as a historical snapshot.
 
@@ -25,8 +25,8 @@ Use [proposal_readback.py](../../scripts/proposal_readback.py) with Python 3.11 
 
 ```json
 [
-  {"batch":"20788-b7","item":5,"title":"Measure a simulation","proposal":"Compare two fixed seeds."},
-  {"batch":"21513-b7","item":5,"title":"Restore a draft","proposal":"Reopen a saved date."}
+  { "batch": "20788-b7", "item": 5, "title": "Measure a simulation", "proposal": "Compare two fixed seeds." },
+  { "batch": "21513-b7", "item": 5, "title": "Restore a draft", "proposal": "Reopen a saved date." }
 ]
 ```
 

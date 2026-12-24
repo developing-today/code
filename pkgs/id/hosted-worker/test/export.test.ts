@@ -532,8 +532,9 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(kvRows[0].key, "prefs.theme");
   assert.equal(kvRows[0].value, "dark");
 
-  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
-    .results.map((row) => row.name);
+  const d1Tables = (
+    await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()
+  ).results.map((row) => row.name);
   assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
   for (const table of ["kv", "meta", "usage", "exports"]) {
     assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);
@@ -678,4 +679,59 @@ test("a cited blob whose bytes no longer match its recorded BLAKE3 fails the exp
   res = await callExport(doA, key);
   assert.equal(res.status, 502);
   assert.match(((await res.json()) as { message: string }).message, /no longer has the BLAKE3/);
+});
+
+async function exportCall(doA: UserDO, key: IdKey, path: string): Promise<Response> {
+  const nonce = await challenge(doA, key.publicHex);
+  const headers = await proofHeaders(key, nonce, "export", new Uint8Array(0));
+  return doA.fetch(routed(path, key.publicHex, { headers }));
+}
+
+test("a paged export assembles to exactly the one-shot export (#29830)", async () => {
+  const { doA, key } = await seedStore();
+  const whole = (await (await callExport(doA, key)).json()) as ExportBody;
+  for (const limit of [1, 3, 256]) {
+    const objects: WireSets["objects"] = [];
+    let after: string | null = null;
+    let watermark: number | null = null;
+    let pages = 0;
+    for (;;) {
+      const q = `limit=${limit}${after ? `&after=${after}` : ""}`;
+      const res = await exportCall(doA, key, `/v1/bridge/export/objects?${q}`);
+      assert.equal(res.status, 200);
+      const page = (await res.json()) as {
+        objects: WireSets["objects"];
+        next: string | null;
+        watermarks: { events: { watermark: number } };
+      };
+      pages += 1;
+      assert.ok(page.objects.length <= limit);
+      watermark ??= page.watermarks.events.watermark;
+      assert.equal(page.watermarks.events.watermark, watermark, "one snapshot across pages");
+      objects.push(...page.objects);
+      if (page.next === null) break;
+      after = page.next;
+    }
+    assert.equal(pages, Math.ceil(4 / limit));
+    assert.equal(watermark, objects.length);
+    objects.sort((a, b) => (a.hash < b.hash ? -1 : 1));
+    assert.deepEqual(objects, whole.objects, `limit ${limit}`);
+  }
+  // Each cited blob, read apart, is the one-shot export's blob.
+  for (const blob of whole.blobs) {
+    const res = await exportCall(doA, key, `/v1/bridge/export/blob/${blob.hash}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], blob.bytes);
+  }
+});
+
+test("a paged export refuses a bad cursor, a bad limit and a blob the store does not hold (#29830)", async () => {
+  const { doA, key } = await seedStore();
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?after=nope")).status, 400);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=0")).status, 400);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=5000")).status, 400);
+  assert.equal((await exportCall(doA, key, `/v1/bridge/export/blob/${"ab".repeat(32)}`)).status, 404);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/blob/xyz")).status, 400);
+  // No proof, no page.
+  assert.equal((await doA.fetch(routed("/v1/bridge/export/objects", key.publicHex))).status, 401);
 });

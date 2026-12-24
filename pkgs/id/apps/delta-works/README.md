@@ -4,12 +4,12 @@ A turn-based irrigation puzzle for one engineer or a group sharing the same curs
 
 ## Play
 
-| Command | Effect |
-| --- | --- |
-| `w` `a` `s` `d` | Move the survey cursor north, west, south or east for free. The cursor crosses any tile. |
-| `x` | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn. |
-| `z` | Wait one turn without spending a job. |
-| `reset` | Start again with the same valley. |
+| Command         | Effect                                                                                        |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Move the survey cursor north, west, south or east for free. The cursor crosses any tile.      |
+| `x`             | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn. |
+| `z`             | Wait one turn without spending a job.                                                         |
+| `reset`         | Start again with the same valley.                                                             |
 
 The survey cursor `@` covers one tile. The line below the map shows what is underneath and what you can do there. Rock `#` is permanent. Soil `:` and banks `=` hold back water until dug into dry channels `.`. Only dry ground can be changed. Rejected orders cost nothing.
 
@@ -23,13 +23,13 @@ Reach both ponds `O` by turn eighteen. Water reaching the village `V` ends the r
 
 The low two seed bits mirror the valley east to west and north to south. Seed zero has a dam on the left. Send each character below as a separate input.
 
-| Through turn | Inputs for this stretch | Result |
-| --- | --- | --- |
-| 1 | `x` | Open the upper branch. |
-| 2 | `sssdx` | Close the main channel before the village spur. |
-| 3 | `aassx` | Open the lower branch as the dam breaks. |
-| 4 | `ddddsx` | Cut the last gap before the lower pond. |
-| 15 | `zzzzzzzzzzz` | Both ponds fill. The village stays dry. Score 780. |
+| Through turn | Inputs for this stretch | Result                                             |
+| ------------ | ----------------------- | -------------------------------------------------- |
+| 1            | `x`                     | Open the upper branch.                             |
+| 2            | `sssdx`                 | Close the main channel before the village spur.    |
+| 3            | `aassx`                 | Open the lower branch as the dam breaks.           |
+| 4            | `ddddsx`                | Cut the last gap before the lower pond.            |
+| 15           | `zzzzzzzzzzz`           | Both ponds fill. The village stays dry. Score 780. |
 
 All players act as one engineer in host input order. No clock, platform services or pointer are required. The program publishes turn, jobs spent, ponds filled and a stable state hash alongside a completion result. Outcomes are `in_progress`, `irrigated`, `flooded` and `drought`.
 

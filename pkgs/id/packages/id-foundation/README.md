@@ -24,8 +24,11 @@ expect Duration.format(3661) == "1:01:01"
   six-digit input policy and sentinel contract.
 - **Ratio** compares two fractions exactly by Euclidean division, even where a
   cross product would overflow. `reduce` returns coprime terms, `nearest` rounds ties upward, `floor` /
-  `ceil` round down or up, `is_equal` checks exact equality, and `invert` flips
-  a fraction. A zero denominator returns `ZeroDenominator`.
+  `ceil` round down or up, `is_equal` checks exact equality, `invert` flips
+  a fraction, `is_zero` checks for a zero numerator, `is_whole` checks for
+  exact divisibility, and `min` / `max` select the smaller or larger fraction
+  without overflowing cross products (left wins ties). A zero denominator
+  returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
   `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires

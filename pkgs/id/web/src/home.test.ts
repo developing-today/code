@@ -183,4 +183,38 @@ describe("home feed validation (#7811)", () => {
       else Reflect.deleteProperty(document, "visibilityState");
     }
   });
+
+  it("times out hung /api/home/feed and /api/files requests without retrying", async () => {
+    vi.useFakeTimers();
+    const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    localStorage.setItem("id_recently_opened_v1:anonymous", JSON.stringify([{ name: "hung.md", openedAt: 1 }]));
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      document.body.innerHTML = `
+        <section data-home-app>
+          <ol data-home-recent></ol><ol data-home-popular></ol>
+          <ol data-home-recent-tags></ol><ol data-home-popular-tags></ol>
+          <p data-home-updated></p>
+        </section>`;
+      initHome();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+      expect(urls.some((url) => url.startsWith("/api/files?search="))).toBe(true);
+      expect(urls).toContain("/api/home/feed");
+      expect(document.querySelector("[data-home-updated]")?.textContent).toBe("Feed request timed out.");
+      expect(document.querySelector("[data-home-opened]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
+  });
 });

@@ -69,10 +69,10 @@ prompts before leaving an unsaved notebook.
 
 ### Release and preview installs
 
-| Build | Installed application ID |
-| --- | --- |
-| Release | `today.developing.id.launchpad` |
-| Debug | `today.developing.id.launchpad.debug` |
+| Build                                      | Installed application ID                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| Release                                    | `today.developing.id.launchpad`                     |
+| Debug                                      | `today.developing.id.launchpad.debug`               |
 | Debug with `-PlaunchpadDebugSlot=notebook` | `today.developing.id.launchpad.debug.slot.notebook` |
 
 Slots take 1–16 lowercase ASCII letters or digits starting with a letter.

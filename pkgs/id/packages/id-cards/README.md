@@ -13,7 +13,7 @@ Pure 52-card deck helpers for Roc card games. It depends only on
   caller-supplied rank and suit byte alphabets (`card % 13` into `ranks`,
   `card / 13` into `suits`, falling back to `?` when out of range), such
   as `"23456789TJQKA"` and `"CDSH"`. `Cards.parse_in(written, ranks,
-  suits)` parses a card in those alphabets case-insensitively (accepting
+suits)` parses a card in those alphabets case-insensitively (accepting
   `10` for `T`), returning `Try(U64, [NotACard])`.
 - `Cards.shuffle(state)` is Patience's Fisher–Yates deal: positions 51
   down to 1, one `Rng.step` each, swapping with `next % (i + 1)`. Pass

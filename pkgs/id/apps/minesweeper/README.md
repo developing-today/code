@@ -2,11 +2,11 @@
 
 Open every safe square of a seeded minefield without setting off a mine. Each open square shows how many of its eight neighbours hold mines.
 
-| Level | Board | Mines |
-| ----- | ----- | ----- |
-| Easy | 9 by 9 | 10 |
-| Normal | 16 by 16 | 40 |
-| Hard | 30 by 16 | 99 |
+| Level  | Board    | Mines |
+| ------ | -------- | ----- |
+| Easy   | 9 by 9   | 10    |
+| Normal | 16 by 16 | 40    |
+| Hard   | 30 by 16 | 99    |
 
 WASD moves the cursor (`>`). X opens the square under it. The mines are laid on the first opening, away from that square and its neighbours, so the first opening always clears a patch. A square with no neighbouring mines (`.`) opens all of its neighbours too. X on an open number whose flags already match it opens the rest of its neighbours (chording); a wrong flag there sets off a mine. F cycles a hidden square through flag (`F`), question mark (`?`) and back. Flags stop X and flooding; question marks do not. V before play picks the level.
 

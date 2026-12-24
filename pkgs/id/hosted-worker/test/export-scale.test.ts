@@ -6,11 +6,7 @@ import assert from "node:assert/strict";
 import { bytesToHex, importIdKey } from "../src/ed25519.ts";
 import { signEvent } from "../src/event.ts";
 import type { HeldEvent } from "../src/bridge-store.ts";
-import {
-  exportSetsStats,
-  exportSetsToWire,
-  produceExportSets,
-} from "../src/export.ts";
+import { exportSetsStats, exportSetsToWire, produceExportSets } from "../src/export.ts";
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
