@@ -660,3 +660,19 @@ expect {
         and other.message == "not workspace"
         and WorkspaceModes.active_entry(Workspace.initial(10)) == Err(NoActive)
 }
+
+## pin stores the current calculation; compare lists the slots.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts"), ok: Bool.False, message: "", extra_lines: [] }
+    none = WorkspaceCommands.pin(model, ["pin", "a"], "", "")
+    bad = WorkspaceCommands.pin(model, ["pin", "c"], "12 m", "7 posts")
+    a = WorkspaceCommands.pin(model, ["pin", "a"], "12 m", "7 posts")
+    half = WorkspaceCommands.compare(a, ["compare"])
+    b = WorkspaceCommands.pin(a, ["pin", "b"], "3 m", "2 posts")
+    both = WorkspaceCommands.compare(b, ["compare"])
+    !none.ok and none.message == "Run a calculation before pinning a slot." and bad.message == "Use pin a or pin b."
+        and a.message == "Pinned current calculation to slot A." and half.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: (empty)"]
+        and both.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: #0 3 m -> 2 posts", "Comparison: Different inputs"]
+        and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
+}
