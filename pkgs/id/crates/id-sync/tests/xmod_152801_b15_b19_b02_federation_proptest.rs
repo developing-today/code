@@ -219,11 +219,17 @@ proptest! {
             Err(RevocationError::DisabledPeer)
         );
 
-        // Early record is Flagged; during record is Quarantined.
+        // Early record is Flagged; during record is Quarantined, unless it
+        // was admitted exactly at the exclusive `until` (span == 1), which
+        // leaves it Accepted and untouched.
         let early = reg.find_record("rec-early").expect("early exists");
         let during = reg.find_record("rec-during").expect("during exists");
         prop_assert!(matches!(early.status, RecordStatus::Flagged { .. }), "expected Flagged");
-        prop_assert!(matches!(during.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
+        if span > 1 {
+            prop_assert!(matches!(during.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
+        } else {
+            prop_assert!(matches!(during.status, RecordStatus::Accepted), "expected Accepted");
+        }
 
         // Witness covering early admission clears it.
         reg.revalidate(
