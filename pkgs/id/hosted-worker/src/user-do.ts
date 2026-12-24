@@ -2215,8 +2215,10 @@ export class UserDO {
                 // The storage ceiling is checked after strict whole-batch
                 // decode, still before prepare hooks or any retained write.
                 let newBytes = 0;
+                const held = store.heldIds ? await store.heldIds(events.map((event) => event.id)) : null;
                 for (const event of events) {
-                  if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
+                  const isHeld = held ? held.has(event.id) : (await store.heldEvent(event.id)) !== null;
+                  if (!isHeld) newBytes += event.bytes.length;
                 }
                 await this.admitEventLogWrite(newBytes);
               },

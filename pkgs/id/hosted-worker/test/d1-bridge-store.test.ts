@@ -517,3 +517,34 @@ test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queri
   assert.deepEqual(ready[0].deps, []);
   assert.equal(prepares, 1, "releasable() should fetch all ready waiting rows in one query");
 });
+
+test("heldIds checks a whole batch in one query per 33 ids (#29742)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  await store.appendEvent({ author: AUTHOR, seq: 0, id: eventId(AUTHOR, 0), bytes: EVENT_BYTES });
+  await store.holdEvent({ author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES }, [], false, 11);
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e4".repeat(32), AUTHOR_B, 5, EVENT_BYTES)
+    .run();
+
+  const absent = Array.from({ length: 60 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const asked = [eventId(AUTHOR, 0), ...absent, "e3".repeat(32), "e4".repeat(32), eventId(AUTHOR, 0)];
+  prepares = 0;
+  const held = await store.heldIds(asked);
+  assert.deepEqual([...held].sort(), [eventId(AUTHOR, 0), "e3".repeat(32), "e4".repeat(32)].sort());
+  assert.equal(prepares, 2, "63 distinct ids are two queries, not one per id");
+  for (const id of asked) assert.equal(held.has(id), (await store.heldEvent(id)) !== null, id);
+  assert.equal((await store.heldIds([])).size, 0);
+});

@@ -334,6 +334,10 @@ function anyBeyond(tops: ReadonlyMap<string, number>, positions: ReadonlyMap<str
   return false;
 }
 
+/** Ids one `heldIds` query checks: each id is bound once per table,
+ * and D1 allows at most 100 bound parameters a query. */
+export const HELD_IDS_PER_QUERY = 33;
+
 export class D1BridgeStore {
   private offsetsBackfilled = false;
 
@@ -878,6 +882,30 @@ export class D1BridgeStore {
       .first<{ author: unknown; seq: unknown; bytes: unknown }>();
     if (row === null) return null;
     return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
+  }
+
+  /** The ids among `ids` held in any form (stored, proof header,
+   * waiting), without their bytes. One query answers up to
+   * `HELD_IDS_PER_QUERY` ids, where `heldEvent` would take one query
+   * each (#29742): D1 runs a database's queries one at a time, so a
+   * 64-event push checked event by event waited on 64 round trips. */
+  async heldIds(ids: readonly string[]): Promise<Set<string>> {
+    const held = new Set<string>();
+    const unique = [...new Set(ids)];
+    for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
+      const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
+      const marks = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(
+          `SELECT id FROM bridge_events WHERE id IN (${marks})
+           UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})
+           UNION SELECT id FROM bridge_waiting WHERE id IN (${marks})`,
+        )
+        .bind(...chunk, ...chunk, ...chunk)
+        .all<{ id: unknown }>();
+      for (const row of results) held.add(String(row.id));
+    }
+    return held;
   }
 
   /** Open fork reports, sorted by (author, seq). No branch is

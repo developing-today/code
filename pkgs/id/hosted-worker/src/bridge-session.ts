@@ -416,6 +416,10 @@ export interface SyncEventStore {
   heads(authors?: string[]): Awaitable<Head[]>;
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
+  /** The ids among `ids` this store holds, in fewer round trips
+   * than one `heldEvent` each. Optional: a store without it is asked
+   * id by id (#29742). */
+  heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
@@ -784,9 +788,10 @@ export class BridgeSessionServer {
     const missing: string[] = [];
     for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
       const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
-      const results = await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
-      for (let j = 0; j < results.length && missing.length < this.limits.maxWantIds; j++) {
-        if (!results[j]) missing.push(chunk[j]);
+      const held = this.events.heldIds ? await this.events.heldIds(chunk) : null;
+      const results = held ? null : await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < chunk.length && missing.length < this.limits.maxWantIds; j++) {
+        if (held ? !held.has(chunk[j]) : !results?.[j]) missing.push(chunk[j]);
       }
     }
     this.send(jsonFrame(TAG.want, missing));
