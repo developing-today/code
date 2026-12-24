@@ -424,9 +424,9 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::{CompanionProjection, FocusInput, FocusTarget, FocusTour, FocusTourPlugin};
-    use std::time::Duration;
     use bevy::input::ButtonInput;
     use bevy::prelude::{App, Gamepad, GamepadButton, KeyCode, MinimalPlugins};
+    use std::time::Duration;
 
     #[test]
     fn four_direction_sequence_visits_every_public_control() {
@@ -548,7 +548,10 @@ mod tests {
         let mut projection = CompanionProjection::default();
         assert!(!projection.is_approved());
         assert!(!projection.is_authorised_at(Duration::from_secs(10)));
-        assert_eq!(projection.remaining_approval_at(Duration::from_secs(10)), None);
+        assert_eq!(
+            projection.remaining_approval_at(Duration::from_secs(10)),
+            None
+        );
 
         projection.approve_at(Duration::from_secs(100));
         assert!(projection.is_approved());
@@ -558,7 +561,10 @@ mod tests {
             Some(Duration::from_secs(240))
         );
         assert!(!projection.is_authorised_at(Duration::from_secs(400)));
-        assert_eq!(projection.remaining_approval_at(Duration::from_secs(400)), None);
+        assert_eq!(
+            projection.remaining_approval_at(Duration::from_secs(400)),
+            None
+        );
 
         projection.disconnect();
         assert!(!projection.is_approved());
