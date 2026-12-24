@@ -16,3 +16,5 @@ mv sky-courier-web.wasm.opt sky-courier-web.wasm
 $WASM_TOOLS strip sky-courier-web.wasm -o sky-courier-web.wasm.stripped
 mv sky-courier-web.wasm.stripped sky-courier-web.wasm
 $WASM_TOOLS validate sky-courier-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sky-courier sky-courier-web.wasm

@@ -17,3 +17,5 @@ $WASM_TOOLS strip sokoban-web.wasm -o sokoban-web.wasm.stripped
 mv sokoban-web.wasm.stripped sokoban-web.wasm
 $WASM_TOOLS validate sokoban-web.wasm
 echo "Built sokoban-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sokoban sokoban-web.wasm

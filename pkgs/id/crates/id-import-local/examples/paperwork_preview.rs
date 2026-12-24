@@ -408,10 +408,13 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("id-paperwork-{}-{unique}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("id-paperwork-{}-{unique}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let scratch = Scratch(path);
-        let stale = scratch.0.join(format!(".id-paperwork-{}-0.tmp", std::process::id()));
+        let stale = scratch
+            .0
+            .join(format!(".id-paperwork-{}-0.tmp", std::process::id()));
         let destination = scratch.0.join("report.json");
         fs::write(&stale, b"previous interrupted export").unwrap();
 

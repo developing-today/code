@@ -3,8 +3,10 @@
 Pure multi-platform document viewer built on `pkgs/id/packages/id-pdf` (`Pdf`),
 `Ui`, `Line`, and `RocJson`. Compiles to `roc-world` (`program/docs-viewer.wasm`),
 `roc-web-wasm` (`web/docs-viewer-web.wasm`), and `roc-stdio`
-(`stdio/docs-viewer-stdio`) with zero WASM host imports and zero `0x1B` escape
-bytes on stdio.
+(`stdio/docs-viewer-stdio`) and declares all eight platforms in `app.toml`
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, `roc-ssh`; `default_surface = "semantic"` via `Ui.render_json`),
+with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 
 ## Features
 

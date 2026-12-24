@@ -18,8 +18,8 @@ fn parse_endpoint_addr_accepts_bare_id_compact_ip_and_rejects_malformed() -> Res
         .parse()
         .map_err(|err| format!("parse endpoint id: {err}"))?;
 
-    let bare = parse_endpoint_addr(&id_hex)
-        .map_err(|err| format!("parse bare endpoint id: {err}"))?;
+    let bare =
+        parse_endpoint_addr(&id_hex).map_err(|err| format!("parse bare endpoint id: {err}"))?;
     assert_eq!(bare, EndpointAddr::from(endpoint_id));
 
     let sock: SocketAddr = "127.0.0.1:41234"
@@ -39,15 +39,16 @@ fn parse_endpoint_addr_accepts_bare_id_compact_ip_and_rejects_malformed() -> Res
 }
 
 #[test]
-fn parse_session_update_handles_view_input_refused_and_rejects_invalid_frames() -> Result<(), String> {
+fn parse_session_update_handles_view_input_refused_and_rejects_invalid_frames() -> Result<(), String>
+{
     let view_frame = json!({
         "type": "view",
         "sequence": 42,
         "view_revision": 3,
         "data": "launchpad: ready",
     });
-    let view_update = parse_session_update(&view_frame)
-        .map_err(|err| format!("parse view update: {err}"))?;
+    let view_update =
+        parse_session_update(&view_frame).map_err(|err| format!("parse view update: {err}"))?;
     assert_eq!(
         view_update,
         Some(RemoteSessionUpdate::View(RemoteView {
@@ -87,8 +88,8 @@ fn check_client_frame_accepts_tap_frames_and_rejects_unknown_client_frames() -> 
     assert!(!RECORDED_CAPABILITY_PLACEHOLDER.is_empty());
 
     for frame in tap_pointer_frames(5, 9, 45) {
-        let kind = check_client_frame(&frame)
-            .map_err(|err| format!("tap frame rejected: {err}"))?;
+        let kind =
+            check_client_frame(&frame).map_err(|err| format!("tap frame rejected: {err}"))?;
         assert_eq!(kind, "pointer");
     }
 

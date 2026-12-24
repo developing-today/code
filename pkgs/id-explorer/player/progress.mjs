@@ -134,6 +134,15 @@ export async function progressOwner(refresh=false) {
   } catch { return undefined; }
 }
 
+export function gameBackupEnabled() {
+  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
+}
+
+export async function signedInDevice(owner) {
+  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
+  try { return await account()===owner; } catch { return false; }
+}
+
 export async function deviceOwner(owner) {
   try { return !!owner && !!await privateSaves?.isDeviceOwner(owner); }
   catch { return false; }
@@ -166,7 +175,8 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       !row.copy && enabled() ? "Private backup on" :
       !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
       row.enabled && row.earlier ? "Earlier version · Saved on device" :
-      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ?
+        (meta.id==="abyss-ledger" ? "Backed up to your private graph" : "Backed up") :
       row.enabled && row.unsent ? "Saved on device · Backup pending" :
       previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
     if ($("note").textContent !== note) $("note").textContent = note;

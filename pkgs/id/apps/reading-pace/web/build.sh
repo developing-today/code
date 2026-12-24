@@ -16,3 +16,5 @@ mv reading-pace-web.wasm.opt reading-pace-web.wasm
 $WASM_TOOLS strip reading-pace-web.wasm -o reading-pace-web.wasm.stripped
 mv reading-pace-web.wasm.stripped reading-pace-web.wasm
 $WASM_TOOLS validate reading-pace-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget reading-pace reading-pace-web.wasm

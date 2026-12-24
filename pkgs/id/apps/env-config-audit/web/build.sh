@@ -16,3 +16,5 @@ mv env-config-audit-web.wasm.opt env-config-audit-web.wasm
 $WASM_TOOLS strip env-config-audit-web.wasm -o env-config-audit-web.wasm.stripped
 mv env-config-audit-web.wasm.stripped env-config-audit-web.wasm
 $WASM_TOOLS validate env-config-audit-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget env-config-audit env-config-audit-web.wasm

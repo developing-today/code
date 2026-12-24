@@ -16,3 +16,5 @@ mv tile-grout-calc-web.wasm.opt tile-grout-calc-web.wasm
 $WASM_TOOLS strip tile-grout-calc-web.wasm -o tile-grout-calc-web.wasm.stripped
 mv tile-grout-calc-web.wasm.stripped tile-grout-calc-web.wasm
 $WASM_TOOLS validate tile-grout-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget tile-grout-calc tile-grout-calc-web.wasm

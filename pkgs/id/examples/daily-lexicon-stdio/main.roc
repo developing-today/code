@@ -5,6 +5,11 @@ app [program] {
 
 import lex.Daily
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts at UTC day `0` (ignoring the host `U64` seed/mode code), bounds `DL1`
+## checkpoints to 60 UTF-8 bytes, and emits escape-free plain text from `view`.
+
 Model : { state : Daily.State, reply : Str }
 
 program = { init, update, view }

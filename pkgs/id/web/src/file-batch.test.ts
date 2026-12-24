@@ -140,8 +140,11 @@ describe("batch lifecycle", () => {
   it("shows each file's outcome and reason in a mixed batch and retries only the failed file", async () => {
     const batch = bindFileBatch(vi.fn())!;
     checkAll();
-    const fetch = vi.fn().mockImplementation(async (_url: string, init: { body: string }) =>
-      JSON.parse(init.body).subject === "a" ? ok({ ok: true }) : fail(404));
+    const fetch = vi
+      .fn()
+      .mockImplementation(async (_url: string, init: { body: string }) =>
+        JSON.parse(init.body).subject === "a" ? ok({ ok: true }) : fail(404),
+      );
     vi.stubGlobal("fetch", fetch);
     await batch.run("tag");
     expect(rows().map((row) => [row.textContent, row.dataset.outcome])).toEqual([
@@ -149,7 +152,8 @@ describe("batch lifecycle", () => {
       ["b — File no longer available.", "unconfirmed"],
     ]);
     expect(document.querySelector("#bulk-status")?.textContent).toBe(
-      "Tagged 1 of 2. 1 unconfirmed. Review the remaining selection before retrying.");
+      "Tagged 1 of 2. 1 unconfirmed. Review the remaining selection before retrying.",
+    );
     expect(document.querySelector(".file-select:checked")?.getAttribute("data-name")).toBe("b");
     expect(document.querySelector<HTMLDetailsElement>("#bulk-receipts")!.open).toBe(true);
 
@@ -170,7 +174,8 @@ describe("batch lifecycle", () => {
       ["b — Service unavailable.", "unconfirmed"],
     ]);
     expect(document.querySelector("#bulk-status")?.textContent).toBe(
-      "Tagged 0 of 2. 2 unconfirmed. Review the remaining selection before retrying.");
+      "Tagged 0 of 2. 2 unconfirmed. Review the remaining selection before retrying.",
+    );
     expect(document.querySelectorAll(".file-select:checked")).toHaveLength(2);
     expect(document.querySelector<HTMLDetailsElement>("#bulk-receipts")!.open).toBe(true);
   });

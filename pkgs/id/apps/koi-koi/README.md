@@ -1,6 +1,6 @@
 # Koi-Koi (koi-koi)
 
-Two-seat Koi-Koi on `roc-world`, `roc-web-wasm` and `roc-stdio`, with the 48-card hanafuda deck, month matching, yaku, the koi-koi call and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Two-seat Koi-Koi on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with the 48-card hanafuda deck, month matching, yaku, the koi-koi call and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed> [rounds]`.
 
@@ -65,4 +65,5 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 - `program/` runs on `roc-world`.
 - `web/` builds `web/koi-koi-web.wasm` for `roc-web-wasm`; the page buttons send `koikoi`, `stop`, `new 1` and `help`.
-- `stdio/` reads one command per line and prints the viewer's table after each.
+- `stdio/` reads one command per line and prints the viewer's table after each (`roc-stdio`).
+- With `line_mode = true` and `default_surface = "semantic"` in `app.toml`, the line adapter also serves `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.

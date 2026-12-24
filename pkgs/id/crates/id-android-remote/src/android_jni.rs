@@ -1,6 +1,6 @@
 //! Small JNI surface for the Kotlin Android shell.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, LazyLock, Mutex,
@@ -13,15 +13,19 @@ use jni::JNIEnv;
 use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
+use serde_json::Value;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::styled::{StyledRun, styled_rows};
+use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
-    RemoteSessionUpdate, RemoteView, android_input::AndroidInputQueue, bind_public_client_endpoint,
-    join_world_session, parse_endpoint_addr,
+    RESUME_BACKOFF, RemoteSessionUpdate, RemoteView, RemoteWorldSession,
+    android_input::AndroidInputQueue, bind_public_client_endpoint, is_session_drop,
+    join_world_session, parse_endpoint_addr, resume_with_backoff,
 };
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
@@ -37,6 +41,10 @@ struct SessionSnapshot {
     /// example a second finger), so the shell can say why nothing
     /// happened instead of leaving the user to guess.
     notice: Option<String>,
+    /// The view's `screen` surface as rows of styled runs (#29663), or
+    /// `None` when the view has no well-formed screen; the shell then
+    /// shows the view's text projection.
+    styled: Option<Vec<Vec<StyledRun>>>,
 }
 
 struct SessionControl {
@@ -46,6 +54,10 @@ struct SessionControl {
     /// drained in order by the session worker thread, which owns the
     /// gesture translator and the live session.
     touches: Mutex<AndroidInputQueue>,
+    /// Contract-checked text, key and grid frames queued by the UI
+    /// thread (`nativeText`, `nativeKey`, `nativeResize`, #29615), sent
+    /// in order by the session worker.
+    outgoing: Mutex<VecDeque<Value>>,
     /// The session's monotonic clock origin: `Down` and `Up` samples
     /// and the long-press timer are stamped against it.
     started: Instant,
@@ -105,6 +117,7 @@ fn update(control: &SessionControl, status: &str, view: Option<RemoteView>, erro
     if let Ok(mut snapshot) = control.snapshot.lock() {
         snapshot.status = status.to_owned();
         if let Some(view) = view {
+            snapshot.styled = view.surface.as_ref().and_then(styled_rows);
             snapshot.view = Some(view);
         }
         snapshot.error = error;
@@ -128,9 +141,11 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             view: None,
             error: None,
             notice: None,
+            styled: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
+        outgoing: Mutex::new(VecDeque::new()),
         started: Instant::now(),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
@@ -151,85 +166,73 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                 runtime.block_on(async move {
                     let endpoint = bind_public_client_endpoint().await?;
                     let addr = parse_endpoint_addr(&address)?;
+                    let world_name = (!world.trim().is_empty()).then_some(world.as_str());
                     let joined = tokio::select! {
                         result = join_world_session(
                             &endpoint,
-                            addr,
-                            (!world.trim().is_empty()).then_some(world.as_str()),
+                            addr.clone(),
+                            world_name,
                             capability.as_str(),
                         ) => Some(result),
                         _ = wait_for_cancel(cancel_rx) => None,
                     };
-                    capability.zeroize();
                     let Some(joined) = joined else {
+                        capability.zeroize();
                         endpoint.close().await;
                         return Ok::<(), anyhow::Error>(());
                     };
                     let (mut session, first_view) = joined?;
                     update(&session_control, "connected", Some(first_view), None);
                     let mut cancel_rx = session_control.cancel.subscribe();
-                    if *cancel_rx.borrow() {
-                        endpoint.close().await;
-                        return Ok::<(), anyhow::Error>(());
-                    }
-                    let mut result: anyhow::Result<()> = Ok(());
-                    // #1831 slice S3d: the design's gesture translator
-                    // turns the UI's raw touch samples into pointer
-                    // frames (tap, drag, long press, cancel), so a drag
-                    // or a hold reaches the host as itself instead of
-                    // as a bare release.
-                    let mut gestures = AndroidGestures::new();
-                    loop {
-                        tokio::select! {
-                            changed = cancel_rx.changed() => {
-                                if changed.is_err() || *cancel_rx.borrow() {
-                                    break;
-                                }
-                            }
-                            // Poll the UI touch queue: samples are
-                            // relayed as soon as they land, between host
-                            // views, and the open press's long-press
-                            // timer is advanced on the same tick.
-                            () = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
-                                let queued: Vec<TouchInput> = session_control
-                                    .touches
-                                    .lock()
-                                    .map(|mut touches| touches.drain().collect())
-                                    .unwrap_or_default();
-                                let mut outputs = Vec::new();
-                                for sample in queued {
-                                    outputs.extend(gestures.handle(sample));
-                                }
-                                outputs.extend(gestures.advance_time(session_control.now_ms()));
-                                match session.send_gesture_outputs(outputs).await {
-                                    Ok(refusals) => note_refusals(&session_control, refusals),
-                                    Err(error) => {
-                                        result = Err(error);
-                                        break;
-                                    }
-                                }
-                            }
-                            next = session.next_update() => match next {
-                                Ok(RemoteSessionUpdate::View(view)) => {
-                                    update(&session_control, "connected", Some(view), None);
-                                }
-                                Ok(RemoteSessionUpdate::InputRefused(refusal)) => {
-                                    if let Ok(mut snapshot) = session_control.snapshot.lock() {
-                                        snapshot.notice = Some(refusal.to_string());
-                                    }
-                                }
-                                Err(error) => {
-                                    result = Err(error);
-                                    break;
-                                }
-                            }
+                    // #26044: the join descriptor (address, world and the
+                    // in-memory capability) is kept for the session's
+                    // life, so a relay drop rejoins with backoff instead
+                    // of ending the session. A refusal or contract error
+                    // still ends it: joining again would meet the same
+                    // answer.
+                    let result = loop {
+                        let error =
+                            match drive_session(&mut session, &session_control, &mut cancel_rx)
+                                .await
+                            {
+                                Ok(()) => break Ok(()),
+                                Err(error) => error,
+                            };
+                        if !is_session_drop(&error) || *cancel_rx.borrow() {
+                            break Err(error);
                         }
-                    }
-                    if result.is_ok() {
-                        // A press still open ends with `cancel`, so no
-                        // pressed state outlives the session.
-                        let _ = session.send_gesture_outputs(gestures.disconnect()).await;
-                    }
+                        update(
+                            &session_control,
+                            "resuming",
+                            None,
+                            Some(format!("{error:#}")),
+                        );
+                        let resumed = tokio::select! {
+                            resumed = resume_with_backoff(
+                                &RESUME_BACKOFF,
+                                |attempt| note_resume_attempt(&session_control, attempt),
+                                |_| join_world_session(
+                                    &endpoint,
+                                    addr.clone(),
+                                    world_name,
+                                    capability.as_str(),
+                                ),
+                            ) => Some(resumed),
+                            _ = wait_for_cancel(session_control.cancel.subscribe()) => None,
+                        };
+                        match resumed {
+                            None => break Ok(()),
+                            Some(Ok((resumed_session, view))) => {
+                                session = resumed_session;
+                                update(&session_control, "connected", Some(view), None);
+                                if let Ok(mut snapshot) = session_control.snapshot.lock() {
+                                    snapshot.notice = Some("resumed after a relay drop".to_owned());
+                                }
+                            }
+                            Some(Err(exhausted)) => break Err(anyhow::Error::new(exhausted)),
+                        }
+                    };
+                    capability.zeroize();
                     endpoint.close().await;
                     result
                 })
@@ -256,6 +259,82 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
         );
     }
     id
+}
+
+/// Show which resume attempt is under way (#26044).
+fn note_resume_attempt(control: &SessionControl, attempt: usize) {
+    if let Ok(mut snapshot) = control.snapshot.lock() {
+        snapshot.status = "resuming".to_owned();
+        snapshot.notice = Some(format!(
+            "reconnecting, attempt {attempt} of {}",
+            RESUME_BACKOFF.len()
+        ));
+    }
+}
+
+/// Relay UI touches and host updates on one live session until the
+/// shell cancels (`Ok`) or the session fails (`Err`).
+async fn drive_session(
+    session: &mut RemoteWorldSession,
+    control: &SessionControl,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    if *cancel_rx.borrow() {
+        return Ok(());
+    }
+    // #1831 slice S3d: the design's gesture translator turns the UI's
+    // raw touch samples into pointer frames (tap, drag, long press,
+    // cancel), so a drag or a hold reaches the host as itself instead
+    // of as a bare release. A resumed session starts a fresh
+    // translator: a press open on the dropped stream died with it.
+    let mut gestures = AndroidGestures::new();
+    loop {
+        tokio::select! {
+            changed = cancel_rx.changed() => {
+                if changed.is_err() || *cancel_rx.borrow() {
+                    // A press still open ends with `cancel`, so no
+                    // pressed state outlives the session.
+                    let _ = session.send_gesture_outputs(gestures.disconnect()).await;
+                    return Ok(());
+                }
+            }
+            // Poll the UI touch queue: samples are relayed as soon as
+            // they land, between host views, and the open press's
+            // long-press timer is advanced on the same tick.
+            () = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
+                let queued: Vec<TouchInput> = control
+                    .touches
+                    .lock()
+                    .map(|mut touches| touches.drain().collect())
+                    .unwrap_or_default();
+                let mut outputs = Vec::new();
+                for sample in queued {
+                    outputs.extend(gestures.handle(sample));
+                }
+                outputs.extend(gestures.advance_time(control.now_ms()));
+                let refusals = session.send_gesture_outputs(outputs).await?;
+                note_refusals(control, refusals);
+                let typed: Vec<Value> = control
+                    .outgoing
+                    .lock()
+                    .map(|mut frames| frames.drain(..).collect())
+                    .unwrap_or_default();
+                for frame in &typed {
+                    session.send_text_input_frame(frame).await?;
+                }
+            }
+            next = session.next_update() => match next? {
+                RemoteSessionUpdate::View(view) => {
+                    update(control, "connected", Some(view), None);
+                }
+                RemoteSessionUpdate::InputRefused(refusal) => {
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(refusal.to_string());
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn wait_for_cancel(mut cancel: watch::Receiver<bool>) {
@@ -310,6 +389,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 view: None,
                 error: None,
                 notice: None,
+                styled: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -439,6 +519,104 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFling(
             );
         }
         u8::from(accepted)
+    }))
+    .unwrap_or(0)
+}
+
+/// Most text, key and grid frames waiting for the worker; the UI is told
+/// when the queue is full rather than the frame being dropped.
+const MAX_OUTGOING: usize = 64;
+
+/// Queue one contract-checked frame for session `id`. Returns false, and
+/// shows why, when the frame was refused or the session is gone.
+fn queue_outgoing(id: jlong, frame: anyhow::Result<Value>) -> jboolean {
+    let Some(control) = SESSIONS
+        .lock()
+        .ok()
+        .and_then(|sessions| sessions.get(&id).cloned())
+    else {
+        return 0;
+    };
+    let frame = match frame {
+        Ok(frame) => frame,
+        Err(error) => {
+            if let Ok(mut snapshot) = control.snapshot.lock() {
+                snapshot.notice = Some(format!("not sent: {error:#}"));
+            }
+            return 0;
+        }
+    };
+    let Ok(mut outgoing) = control.outgoing.lock() else {
+        return 0;
+    };
+    if outgoing.len() >= MAX_OUTGOING {
+        drop(outgoing);
+        if let Ok(mut snapshot) = control.snapshot.lock() {
+            snapshot.notice = Some("not sent: too much input is waiting".to_owned());
+        }
+        return 0;
+    }
+    outgoing.push_back(frame);
+    1
+}
+
+/// Send typed text to the live app as one `paste` frame (#29615).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeText<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    text: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(text) = java_string(&mut env, &text) else {
+            return 0;
+        };
+        queue_outgoing(id, text_frame(&text))
+    }))
+    .unwrap_or(0)
+}
+
+/// Send one key (a `KEY_*` code in `NativeBridge.kt`) as an `input` frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeKey<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    code: jint,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let frame = RemoteKey::from_code(code)
+            .ok_or_else(|| anyhow::anyhow!("unknown key code {code}"))
+            .and_then(key_frame);
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
+}
+
+/// Tell the host the surface's measured cell grid as a `resize` frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeResize<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    width_px: jdouble,
+    height_px: jdouble,
+    cell_width_px: jdouble,
+    cell_height_px: jdouble,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        #[allow(clippy::cast_possible_truncation)]
+        let grid = grid_for_surface(
+            width_px as f32,
+            height_px as f32,
+            cell_width_px as f32,
+            cell_height_px as f32,
+        );
+        let Some((columns, rows)) = grid else {
+            return 0;
+        };
+        queue_outgoing(id, resize_frame(columns, rows))
     }))
     .unwrap_or(0)
 }

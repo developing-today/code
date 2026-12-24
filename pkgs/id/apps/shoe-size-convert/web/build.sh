@@ -16,3 +16,5 @@ mv shoe-size-convert-web.wasm.opt shoe-size-convert-web.wasm
 $WASM_TOOLS strip shoe-size-convert-web.wasm -o shoe-size-convert-web.wasm.stripped
 mv shoe-size-convert-web.wasm.stripped shoe-size-convert-web.wasm
 $WASM_TOOLS validate shoe-size-convert-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget shoe-size-convert shoe-size-convert-web.wasm

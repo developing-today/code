@@ -69,3 +69,7 @@ node pkgs/id/apps/data-schema-format/test-web.mjs
 
 `test-web.mjs` compares the browser build with JavaScript's own `JSON.parse`
 and `JSON.stringify` on seeded random documents.
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/data-schema-format` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/data-schema-format-web.wasm"`.

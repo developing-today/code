@@ -1766,6 +1766,8 @@ update_core = |m, raw_line| {
         do_unlock(m, cmd.arg)
     } else if cmd.verb == "inv" or cmd.verb == "i" {
         { ..m, panel: Bag, notice: "Inventory (${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()} wt)." }
+    } else if cmd.verb == "map" {
+        { ..m, panel: Map, notice: "Step onto the stairs to descend." }
     } else if cmd.verb == "shop" {
         { ..m, panel: Shop, notice: "Vespera's wares (rep ${m.npc.reputation.to_str()})." }
     } else if cmd.verb == "quests" or cmd.verb == "q" {
@@ -1775,7 +1777,7 @@ update_core = |m, raw_line| {
         { ..m, panel: Ghosts, notice: "${List.len(gs).to_str()} ghost(s) on F${m.floor.to_str()}." }
     } else if cmd.verb == "ledger" or cmd.verb == "stats" or cmd.verb == "perks" {
         st = RunHistory.compute_stats(m.ledger)
-        { ..m, panel: Ledger, notice: "Ledger: ${st.total_runs.to_str()} runs, ${st.wins.to_str()}W/${st.losses.to_str()}L, ${m.profile.currency.to_str()} shards." }
+        { ..m, panel: Ledger, notice: "Run history: ${st.total_runs.to_str()} runs, ${st.wins.to_str()}W/${st.losses.to_str()}L, ${m.profile.currency.to_str()} shards." }
     } else if cmd.verb == "help" or cmd.verb == "?" {
         { ..m, panel: Help, notice: "Commands listed below." }
     } else if m.phase != "in_progress" {
@@ -1999,7 +2001,7 @@ render_panel = |m| match m.panel {
         } else {
             Str.join_with(List.concat(m.profile.unlocked_perks, m.profile.unlocked_relics), ", ")
         }
-        "LEDGER: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
+        "RUN HISTORY: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
     }
     Help =>
         "WASD/arrows move & attack | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
@@ -2112,6 +2114,13 @@ expect {
         hbad.heat_level == 0 and
         score(h10) >= score(m0) and
         Str.contains(records(h10), "\"score_multiplier_bps\":25000")
+}
+
+# Oracle: browsing a panel and returning to the map never consumes a turn.
+expect {
+    before = init(77)
+    after = run_cmds(before, ["shop", "map"])
+    Str.contains(view(after), "@") and after.total_ticks == before.total_ticks and after.px == before.px and after.py == before.py
 }
 
 # Oracle: map invariants — solid border, player @, stairs >, merchant M, shrine +, enemies present.

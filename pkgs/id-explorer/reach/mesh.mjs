@@ -6,7 +6,7 @@ const uint = (n, max) => Number.isSafeInteger(n) && n >= 0 && n < max;
 
 export function validTicket(value) {
   return typeof value === "string" && value.length === 103 &&
-    /^ar1\.[a-f0-9]{32}\.[a-f0-9]{64}\.[0-3]$/.test(value);
+    /^ar1\.[a-f0-9]{32}\.[a-f0-9]{64}\.[0-4]$/.test(value);
 }
 
 // Rebuild the message. Never forward other fields, like a name or account ID.

@@ -1,6 +1,6 @@
 # Spider Solitaire (spider-solitaire)
 
-Two-deck Spider solitaire for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26273).
+Two-deck Spider solitaire for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26273).
 
 The app is pure: it reads no clock and no random source. Each game's 104 cards are shuffled from its seed, so the same seed and commands give the same game on every platform.
 

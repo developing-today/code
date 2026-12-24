@@ -16,3 +16,5 @@ mv wireguard-planner-web.wasm.opt wireguard-planner-web.wasm
 $WASM_TOOLS strip wireguard-planner-web.wasm -o wireguard-planner-web.wasm.stripped
 mv wireguard-planner-web.wasm.stripped wireguard-planner-web.wasm
 $WASM_TOOLS validate wireguard-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget wireguard-planner wireguard-planner-web.wasm

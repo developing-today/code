@@ -16,3 +16,5 @@ mv metronome-tap-tempo-web.wasm.opt metronome-tap-tempo-web.wasm
 $WASM_TOOLS strip metronome-tap-tempo-web.wasm -o metronome-tap-tempo-web.wasm.stripped
 mv metronome-tap-tempo-web.wasm.stripped metronome-tap-tempo-web.wasm
 $WASM_TOOLS validate metronome-tap-tempo-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget metronome-tap-tempo metronome-tap-tempo-web.wasm

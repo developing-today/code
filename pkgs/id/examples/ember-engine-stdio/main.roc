@@ -7,6 +7,11 @@ app [program] {
 import engine.Engine
 import orders.Orders
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds `EO1`/`EE1` checkpoints
+## to 72 UTF-8 bytes and batch counts to 1..60, and emits plain text from `view`.
+
 Workshop : { state : Engine.State, reply : Str }
 History : { state : Engine.State, progress : Orders.Progress }
 Model : { current : Workshop, previous : List(History), progress : Orders.Progress }

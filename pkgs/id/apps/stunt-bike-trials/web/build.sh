@@ -17,3 +17,5 @@ $WASM_TOOLS strip stunt-bike-trials-web.wasm -o stunt-bike-trials-web.wasm.strip
 mv stunt-bike-trials-web.wasm.stripped stunt-bike-trials-web.wasm
 $WASM_TOOLS validate stunt-bike-trials-web.wasm
 echo "Built stunt-bike-trials-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget stunt-bike-trials stunt-bike-trials-web.wasm
