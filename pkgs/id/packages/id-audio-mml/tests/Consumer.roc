@@ -486,3 +486,60 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    preview_changes = [change(0, 120), change(4, 80), change(8, 80), change(12, 170)]
+    match (
+        TempoMap.spans(preview_changes, 2, 12), TempoMap.spans(preview_changes, 4, 4),
+        TempoMap.spans(preview_changes, 12, 13), TempoMap.spans(preview_changes, 14, 13),
+        TempoMap.spans(preview_changes, 0, 12289), TempoMap.spans([change(0, 120), change(9, 0)], 0, 0),
+    ) {
+        (Ok(rows), Ok([]), Ok(last), Err(TempoMap.Failure.Reversed),
+            Err(TempoMap.Failure.Outside), Err(TempoMap.Failure.InvalidMap)) =>
+                List.map(rows, |row| (row.start, row.stop, row.bpm)) == [(2, 4, 120), (4, 8, 80), (8, 12, 80)]
+                and List.map(last, |row| (row.start, row.stop, row.bpm)) == [(12, 13, 170)]
+        _ => Bool.False
+    }
+}
+
+tempo_preview_partitions : List(TempoMap.Change), U64, U64 -> Bool
+tempo_preview_partitions = |changes, lo, hi| match TempoMap.spans(changes, lo, hi) {
+    Err(_) => Bool.False
+    Ok(rows) => {
+        final = List.fold(rows, { cursor: lo, valid: Bool.True }, |state, row| {
+            if row.stop <= row.start { { ..state, valid: Bool.False } }
+            else {
+                agrees = match (TempoMap.bpm_at(changes, row.start), TempoMap.bpm_at(changes, row.stop - 1)) {
+                    (Ok(first), Ok(last)) => first == row.bpm and last == row.bpm
+                    _ => Bool.False
+                }
+                { cursor: row.stop, valid: state.valid and agrees and row.start == state.cursor }
+            }
+        })
+        final.valid and final.cursor == hi
+    }
+}
+
+expect {
+    partition_maps = [
+        [change(0, 120)],
+        [change(0, 20), change(1, 400)],
+        [change(0, 123), change(4, 240), change(8, 240), change(12, 80)],
+        [change(0, 200), change(12286, 100), change(12287, 20), change(12288, 400)],
+    ]
+    edges = [0.U64, 1, 3, 4, 7, 8, 12, 12286, 12287, 12288]
+    List.all(partition_maps, |changes| List.all(edges, |lo| List.all(edges, |hi|
+        if lo > hi { Bool.True } else { tempo_preview_partitions(changes, lo, hi) })))
+}
+
+## The rational BPM clock and the integer MIDI clock can differ by a microsecond.
+expect {
+    midi_clock = [change(0, 137)]
+    match (Tempo.at(137, 80), TempoMap.at(midi_clock, 80),
+        Tempo.span(137, 64, 80), TempoMap.span(midi_clock, 64, 80),
+        TempoMap.tick_at(midi_clock, 2_189_779, 80),
+        TempoMap.tick_at(midi_clock, 2_189_780, 80)) {
+        (Ok(2_189_781), Ok(2_189_780), Ok(437_957), Ok(437_956), Ok(79), Ok(80)) => Bool.True
+        _ => Bool.False
+    }
+}

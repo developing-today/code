@@ -77,7 +77,13 @@ fn spec_table_body_and_envelope_canonical_key_order_and_optional_omission() {
     // len 10: "payload_id"
     // len 11: "predecessor"
     // len 14: "payload_length"
-    let cases: [(&str, Option<ContentId>, Option<LogicalGraphId>, Option<EnvelopeId>, &[&str]); 5] = [
+    let cases: [(
+        &str,
+        Option<ContentId>,
+        Option<LogicalGraphId>,
+        Option<EnvelopeId>,
+        &[&str],
+    ); 5] = [
         (
             "none_optional_fields_omitted",
             None,

@@ -43,7 +43,9 @@ pub enum OverloadLevel {
 pub enum OverloadSignal {
     /// A signal from the existing sustained per-world hotness window.
     WorldHotness {
+        /// Specific hotness signal that crossed its threshold.
         signal: HotnessSignal,
+        /// Severity band reported for that signal.
         band: HotnessBand,
     },
     /// At least one outbound frame is still awaiting transport completion.
@@ -222,7 +224,9 @@ impl OverloadController {
             target = OverloadLevel::RefusingNewWork;
         }
 
-        if target >= self.level || (hotness.samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog) {
+        if target >= self.level
+            || (hotness.samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog)
+        {
             // Entry follows sustained hotness immediately; recovery waits for a
             // full healthy window with no live outbound backlog.
             self.level = target;
@@ -437,5 +441,171 @@ mod tests {
         assert_eq!(refusing.signal_count(), 2);
         assert_eq!(refusing.level.as_str(), "refusing_new_work");
         assert!(controller.is_refusing_new_work());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::world::{FiredSignal, OutboundSnapshot};
+
+    fn band_strategy() -> impl Strategy<Value = HotnessBand> {
+        prop_oneof![
+            Just(HotnessBand::Healthy),
+            Just(HotnessBand::Warning),
+            Just(HotnessBand::Critical),
+        ]
+    }
+
+    fn signal_strategy() -> impl Strategy<Value = HotnessSignal> {
+        prop_oneof![
+            Just(HotnessSignal::CommandRate),
+            Just(HotnessSignal::QueueGrowth),
+            Just(HotnessSignal::CommandLatency),
+            Just(HotnessSignal::JournalLatency),
+        ]
+    }
+
+    fn level_strategy() -> impl Strategy<Value = OverloadLevel> {
+        prop_oneof![
+            Just(OverloadLevel::Healthy),
+            Just(OverloadLevel::Warning),
+            Just(OverloadLevel::Critical),
+            Just(OverloadLevel::RefusingNewWork),
+        ]
+    }
+
+    fn step_strategy() -> impl Strategy<Value = (HotnessBand, HotnessSignal, usize, u64, u64, u64)>
+    {
+        (
+            band_strategy(),
+            signal_strategy(),
+            0usize..=16,
+            0u64..=3,
+            0u64..=3,
+            0u64..=3,
+        )
+    }
+
+    proptest! {
+        #[test]
+        fn overload_level_actions_are_monotone_with_level_order(
+            a in level_strategy(),
+            b in level_strategy(),
+        ) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let lo_act = lo.actions();
+            let hi_act = hi.actions();
+            prop_assert!(hi_act.coalesce_replaceable_presence >= lo_act.coalesce_replaceable_presence);
+            prop_assert!(hi_act.bound_history >= lo_act.bound_history);
+            prop_assert!(hi_act.refuse_new_guest_work >= lo_act.refuse_new_guest_work);
+        }
+
+        #[test]
+        fn overload_controller_matches_reference_hysteresis_state_machine(
+            steps in proptest::collection::vec(step_strategy(), 1..=32),
+        ) {
+            let mut controller = OverloadController::default();
+            let mut expected_level = OverloadLevel::Healthy;
+            let mut expected_signals: Vec<OverloadSignal> = Vec::new();
+
+            for (band, signal, samples, queued_bytes, queued_frames, oldest_age_ms) in steps {
+                let fired = if band == HotnessBand::Healthy {
+                    Vec::new()
+                } else {
+                    vec![FiredSignal { signal, band }]
+                };
+                let hotness = HotnessReport {
+                    band,
+                    fired: fired.clone(),
+                    samples,
+                };
+                let host = HostCapacitySnapshot {
+                    outbound: OutboundSnapshot {
+                        queued_bytes,
+                        queued_frames,
+                        ..OutboundSnapshot::default()
+                    },
+                    oldest_session_queued_age_ms: oldest_age_ms,
+                    ..HostCapacitySnapshot::default()
+                };
+
+                let has_backlog = queued_bytes > 0 || queued_frames > 0 || oldest_age_ms > 0;
+                let mut target = match band {
+                    HotnessBand::Healthy => OverloadLevel::Healthy,
+                    HotnessBand::Warning => OverloadLevel::Warning,
+                    HotnessBand::Critical => OverloadLevel::Critical,
+                };
+                if has_backlog && target == OverloadLevel::Critical {
+                    target = OverloadLevel::RefusingNewWork;
+                }
+
+                let mut step_signals: Vec<OverloadSignal> = fired
+                    .iter()
+                    .map(|f| OverloadSignal::WorldHotness {
+                        signal: f.signal,
+                        band: f.band,
+                    })
+                    .collect();
+                if has_backlog {
+                    step_signals.push(OverloadSignal::HostOutboundBacklog);
+                }
+
+                if target >= expected_level
+                    || (samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog)
+                {
+                    expected_level = target;
+                    expected_signals = step_signals;
+                }
+
+                let report = controller.observe(&hotness, &host);
+
+                prop_assert_eq!(report.policy_version, OVERLOAD_POLICY_VERSION);
+                prop_assert_eq!(report.level, expected_level);
+                prop_assert_eq!(&report.signals, &expected_signals);
+                prop_assert_eq!(report.actions, expected_level.actions());
+                prop_assert_eq!(report.hotness_samples, samples);
+
+                // Zero-clone accessors stay strictly consistent with latest report.
+                prop_assert_eq!(controller.level(), report.level);
+                prop_assert_eq!(controller.actions(), report.actions);
+                prop_assert_eq!(controller.report_ref(), &report);
+                prop_assert_eq!(controller.report(), report);
+            }
+        }
+
+        #[test]
+        fn overload_report_json_round_trip_preserves_exact_equality(
+            band in band_strategy(),
+            signal in signal_strategy(),
+            samples in 0usize..=16,
+            has_backlog in any::<bool>(),
+        ) {
+            let mut controller = OverloadController::default();
+            let hotness = HotnessReport {
+                band,
+                fired: if band == HotnessBand::Healthy {
+                    Vec::new()
+                } else {
+                    vec![FiredSignal { signal, band }]
+                },
+                samples,
+            };
+            let host = HostCapacitySnapshot {
+                outbound: OutboundSnapshot {
+                    queued_frames: u64::from(has_backlog),
+                    ..OutboundSnapshot::default()
+                },
+                ..HostCapacitySnapshot::default()
+            };
+            let report = controller.observe(&hotness, &host);
+            let encoded = serde_json::to_string(&report).expect("OverloadReport serializes");
+            let decoded: OverloadReport =
+                serde_json::from_str(&encoded).expect("OverloadReport deserializes");
+            prop_assert_eq!(decoded, report);
+        }
     }
 }

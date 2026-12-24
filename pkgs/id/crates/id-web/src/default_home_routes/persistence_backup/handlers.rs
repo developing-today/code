@@ -269,17 +269,65 @@ pub(super) async fn api_instances_create(
     )
 }
 
-/// `GET /api/instances`
-pub(super) async fn api_instances_list(State(state): State<AppState>) -> Response {
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct ListInstancesQuery {
+    summary: Option<String>,
+}
+
+/// `GET /api/instances` (optional `?summary=1` adds autosave/replay counts and `latest_checkpoint_seq`)
+pub(super) async fn api_instances_list(
+    State(state): State<AppState>,
+    Query(query): Query<ListInstancesQuery>,
+) -> Response {
+    let include_summary = query
+        .summary
+        .as_deref()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     match with_store_read(&state, |store| {
-        store
+        let instances = store
             .list_instances()
-            .map_err(|err| Box::new(map_store_err(&err)))
-    }) {
-        Ok(instances) => json_nosniff(
+            .map_err(|err| Box::new(map_store_err(&err)))?;
+        if !include_summary {
+            return Ok(json_nosniff(
+                StatusCode::OK,
+                json!({ "ok": true, "count": instances.len(), "instances": instances }),
+            ));
+        }
+        let mut enriched = Vec::with_capacity(instances.len());
+        for inst in instances {
+            let autosaves = store
+                .list_autosaves(&inst.instance_id)
+                .map_err(|err| Box::new(map_store_err(&err)))?;
+            let latest_checkpoint_seq = autosaves.iter().map(|c| c.seq).max();
+            let replay_frame_count = store
+                .list_replay_frames(&inst.instance_id)
+                .map_err(|err| Box::new(map_store_err(&err)))?
+                .len();
+            let replay_segment_count = store
+                .list_replay_segments(&inst.instance_id)
+                .map_err(|err| Box::new(map_store_err(&err)))?
+                .len();
+            let mut obj = serde_json::to_value(&inst).unwrap_or_else(|_| json!({}));
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("autosave_count".to_owned(), json!(autosaves.len()));
+                map.insert("replay_frame_count".to_owned(), json!(replay_frame_count));
+                map.insert(
+                    "replay_segment_count".to_owned(),
+                    json!(replay_segment_count),
+                );
+                map.insert(
+                    "latest_checkpoint_seq".to_owned(),
+                    json!(latest_checkpoint_seq),
+                );
+            }
+            enriched.push(obj);
+        }
+        Ok(json_nosniff(
             StatusCode::OK,
-            json!({ "ok": true, "count": instances.len(), "instances": instances }),
-        ),
+            json!({ "ok": true, "count": enriched.len(), "instances": enriched }),
+        ))
+    }) {
+        Ok(resp) => resp,
         Err(resp) => *resp,
     }
 }
@@ -522,10 +570,32 @@ pub(super) struct ReplayFrameReq {
     action: Value,
     post_state_blake3: Option<String>,
     keyframe_state: Option<String>,
+    initial_state: Option<String>,
+    initial_state_blake3: Option<String>,
     #[serde(default)]
     seal_segment: bool,
     initial_seed: Option<u64>,
     keyframe_interval: Option<u32>,
+}
+
+fn parse_digest_hex(field: &str, hex_str: &str) -> Result<[u8; 32], Response> {
+    let Some(decoded) = hex_decode(hex_str.trim()) else {
+        return Err(error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_digest",
+            format!("{field} must be valid 64-char hex"),
+        ));
+    };
+    <[u8; 32]>::try_from(decoded).map_err(|bytes| {
+        error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_digest",
+            format!(
+                "{field} must be 32 bytes (64 hex chars), got {} bytes",
+                bytes.len()
+            ),
+        )
+    })
 }
 
 /// `POST /api/instances/{id}/replay/frame`
@@ -549,26 +619,40 @@ pub(super) async fn api_instance_replay_frame_post(
             "keyframe_state exceeds limit",
         );
     }
+    if let Some(init_state) = &req.initial_state
+        && init_state.len() > MAX_AUTOSAVE_PAYLOAD_BYTES
+    {
+        return error_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "initial_state exceeds limit",
+        );
+    }
+
+    let parsed_init_digest = match req.initial_state_blake3.as_deref() {
+        Some(hex_str) => match parse_digest_hex("initial_state_blake3", hex_str) {
+            Ok(d) => Some(d),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
+    if let (Some(init_state), Some(expected)) = (&req.initial_state, parsed_init_digest) {
+        let actual = *raw_content_id(init_state.as_bytes()).digest();
+        if actual != expected {
+            return error_json(
+                StatusCode::BAD_REQUEST,
+                "initial_state_mismatch",
+                "initial_state_blake3 does not match BLAKE3(initial_state)",
+            );
+        }
+    }
 
     let kf_bytes = req.keyframe_state.as_deref().map(str::as_bytes);
     let post_state_blake3 = match (&req.post_state_blake3, kf_bytes) {
-        (Some(hex_str), _) => {
-            let Some(decoded) = hex_decode(hex_str.trim()) else {
-                return error_json(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_digest",
-                    "post_state_blake3 must be valid 64-char hex",
-                );
-            };
-            let Ok(arr) = <[u8; 32]>::try_from(decoded) else {
-                return error_json(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_digest",
-                    "post_state_blake3 must be 32 bytes (64 hex chars)",
-                );
-            };
-            arr
-        }
+        (Some(hex_str), _) => match parse_digest_hex("post_state_blake3", hex_str) {
+            Ok(arr) => arr,
+            Err(resp) => return resp,
+        },
         (None, Some(bytes)) => *raw_content_id(bytes).digest(),
         (None, None) => {
             return error_json(
@@ -603,20 +687,31 @@ pub(super) async fn api_instance_replay_frame_post(
         let header_started_ms = match store.get_replay_header(&id) {
             Ok(Some(existing)) => existing.started_at_mono_ms,
             Ok(None) => {
-                let init_bytes = b"initial-state";
+                let (init_blob, initial_state_blake3): (Option<&[u8]>, [u8; 32]) =
+                    match (req.initial_state.as_deref(), parsed_init_digest) {
+                        (Some(init_str), _) => {
+                            let bytes = init_str.as_bytes();
+                            (Some(bytes), *raw_content_id(bytes).digest())
+                        }
+                        (None, Some(expected)) => (None, expected),
+                        (None, None) => {
+                            let default_init: &[u8] = b"initial-state";
+                            (Some(default_init), *raw_content_id(default_init).digest())
+                        }
+                    };
                 let hdr = ReplayHeader {
                     instance_id: id.clone(),
                     app_id: inst.app_id,
                     app_version: "1.0.0".to_owned(),
                     world_id: inst.world_id,
                     initial_seed: req.initial_seed.unwrap_or(1),
-                    initial_state_blake3: *raw_content_id(init_bytes).digest(),
+                    initial_state_blake3,
                     players: vec![req.actor.clone()],
                     started_at_mono_ms: now,
                     keyframe_interval: req.keyframe_interval.unwrap_or(16).max(1),
                 };
                 store
-                    .init_replay(&hdr, Some(init_bytes))
+                    .init_replay(&hdr, init_blob)
                     .map_err(|err| Box::new(map_store_err(&err)))?;
                 hdr.started_at_mono_ms
             }

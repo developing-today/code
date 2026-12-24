@@ -13,7 +13,7 @@ const stage = mkdtempSync(join(tmpdir(), "replay-archive-"));
 after(() => rmSync(stage, { recursive: true, force: true }));
 mkdirSync(join(stage, "player/club"), { recursive: true });
 mkdirSync(join(stage, "community"));
-for (const file of ["runtime.mjs", "live-session.mjs"]) {
+for (const file of ["runtime.mjs", "live-session.mjs", "run-replay.mjs"]) {
   cpSync(new URL("../../id/examples/roc-web-wasm/web/" + file, import.meta.url), join(stage, "player", file));
 }
 for (const file of ["player/replay-worker.mjs", "player/club/app-services.mjs", "player/club/score-proof.mjs", "community/target.mjs"]) {
