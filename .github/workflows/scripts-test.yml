@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run tui-shell/scale-degradation/notion-import/saml-door-rollover tests (#1071 #6281 #6513 #13796 lane-JO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_tui_shell_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_scale_degradation_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_notion_import_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_saml_door_rollover_policy.py' -v
+          python3 scripts/tui_shell_policy.py
+          python3 scripts/scale_degradation_policy.py
+          python3 scripts/notion_import_policy.py
+          python3 scripts/saml_door_rollover_policy.py
       - name: Run power-guard/keystore-ed25519/tier-latency/golden311 tests (#1687 #22205 #15423 #14131 lane-JC)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_power_guard_confirmation.py' -v
