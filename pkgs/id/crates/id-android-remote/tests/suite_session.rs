@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use id_android_remote::join_world_session;
+use id_android_remote::{join_world_session, text_input};
 use id_worlds::shell_contract::{
     CapabilityStatement, SessionSource, ShellContract, ShellSuite, SuiteEntry, check_suite,
 };
@@ -140,7 +140,28 @@ async fn record_live_session() -> String {
         answered.data, "----X----  plays=1 next=O",
         "the tapped cell is played on the live host"
     );
+    // #29615: the phone reports its grid and types into the app. A
+    // resize is ephemeral and answered by no frame; tic-tac-toe reads no
+    // text, so the paste is answered with an explicit update (a refusal
+    // or a view), never silently dropped.
+    session
+        .send_text_input_frame(&text_input::resize_frame(40, 12).unwrap())
+        .await
+        .expect("grid relayed to the host");
+    session
+        .send_text_input_frame(&text_input::text_frame("b2").unwrap())
+        .await
+        .expect("text relayed to the host");
+    let typed = tokio::time::timeout(TIMEOUT, session.next_update())
+        .await
+        .expect("the host answers the paste before the deadline")
+        .expect("the answer is contract-valid");
+    eprintln!("paste answered with {typed:?}");
     let recorded = session.recorded_session_jsonl();
+    if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
+        // Regenerate the committed session after a deliberate change.
+        std::fs::write(path, &recorded).unwrap();
+    }
     router.shutdown().await.unwrap();
     recorded
 }
