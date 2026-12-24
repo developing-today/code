@@ -67,6 +67,7 @@ proptest! {
             txn.commit().unwrap();
         }
 
+        let payload = data.clone();
         let compact_report = compact_node_redb_stores(src_dir.path()).unwrap();
         prop_assert_eq!(compact_report.stores.len(), 1);
         let data = fs::read(src_dir.path().join(&file_rel)).unwrap();
@@ -76,8 +77,16 @@ proptest! {
         verify_node_backup(&archive_path).unwrap();
 
         restore_node_backup(&archive_path, restore_dir.path(), &NodeRestoreOptions::default()).unwrap();
-        let restored = fs::read(restore_dir.path().join(&file_rel)).unwrap();
-        prop_assert_eq!(restored, data);
+        // The backup stages a consistent snapshot copy of the store, so the
+        // restored file is semantically equal, not byte-identical: read the
+        // payload back out of the restored store.
+        let restored_db = redb::Database::open(restore_dir.path().join(&file_rel)).unwrap();
+        let read_txn = restored_db.begin_read().unwrap();
+        let table = read_txn
+            .open_table(redb::TableDefinition::<&str, &[u8]>::new("payload"))
+            .unwrap();
+        let stored = table.get("data").unwrap().unwrap();
+        prop_assert_eq!(stored.value(), payload.as_slice());
 
         // Corrupting the archive must fail verification without mutating a fresh target.
         let mut raw = fs::read(&archive_path).unwrap();
