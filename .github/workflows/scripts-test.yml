@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run shell-capability/writer-lease/atlas-cache/two-factor policy tests (#6279 #12831 #9092 #13974 lane-KL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_shell_capability_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_writer_lease_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_search_cache_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_two_factor_policy.py' -v
+          python3 scripts/shell_capability_conformance.py
+          python3 scripts/writer_lease_policy.py
+          python3 scripts/atlas_search_cache_policy.py
+          python3 scripts/two_factor_policy.py
       - name: lane-KG effort/m tranche 14 checks
         run: |
           python3 scripts/mcpx_plugin_core_guard.py
