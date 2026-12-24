@@ -10,10 +10,10 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use p2panda_core::SigningKey;
 use id_store::chain::{ChainError, ChainExt, decode, sign};
 use id_store::replay_graph::check_id;
 use p2panda_core::Hash;
+use p2panda_core::SigningKey;
 use proptest::prelude::*;
 
 fn empty_ext(kind: String, group: Option<Hash>, after: Vec<Hash>) -> ChainExt {

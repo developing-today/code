@@ -567,7 +567,7 @@ snapshot = |m| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
+        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed")
         replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
         match replayed {
             Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
@@ -732,6 +732,11 @@ expect {
     forged = Str.join_with(Str.split_on(good, "\"score\":550"), "\"score\":560")
     relaunch = Str.join_with(Str.split_on(good, "\"actions\":\"i0"), "\"actions\":\"ii")
     restore(good) == m and restore(forged) == init(0) and restore(relaunch) == init(0)
+}
+## A browser seeds the game with the clock, so a save must take any seed.
+expect {
+    m = run(1766560007919, "i00")
+    m.tick == 3 and restore(snapshot(m)) == m
 }
 
 ## Words, host ticks and clicks are actions; nothing else is.

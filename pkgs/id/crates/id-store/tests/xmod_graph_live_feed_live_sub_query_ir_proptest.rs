@@ -59,13 +59,7 @@ fn encode_term(label: &str) -> Vec<u8> {
         .unwrap()
 }
 
-fn make_triple(
-    rec_id: u32,
-    graph: [u8; 32],
-    subj: &str,
-    pred: &str,
-    obj: &str,
-) -> IndexedTriple {
+fn make_triple(rec_id: u32, graph: [u8; 32], subj: &str, pred: &str, obj: &str) -> IndexedTriple {
     let mut record = [0u8; 32];
     record[..4].copy_from_slice(&rec_id.to_be_bytes());
     IndexedTriple {

@@ -25,6 +25,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
 | The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
 | Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
+| Keep a step out of a dispatcher that compiles too big | `RocApart.run(either, value, step)`                               |
 
 ## JSON (`lib` and `json`)
 
@@ -46,11 +47,13 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Advance a xorshift state                                         | `Rng.step(state)`                                                                                       | `rng`                                                    |
 | Draw an index as `{ rng, index }`, with 0 when none can be drawn | `Rng.park_miller_sample(state, count)`                                                                  | `rng`                                                    |
 | SHA-256 as lowercase hex                                         | `Sha256.hash_bytes(bytes)`                                                                              | `hash: "../../../packages/id-hash/package.roc"`          |
+| BLAKE3 as 64-character lowercase hex                             | `Blake3.hash_bytes(bytes)`, `Blake3.hash_str(text)`                                                     | `hash`                                                   |
 | Deal a deck by drawing without replacement                       | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                           | `cards: "../../../packages/id-cards/package.roc"`        |
 | Write or read a card in the app's own letters                    | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                               | `cards`                                                  |
 | Show a seat only its own hand, or every hand but its own         | `HiddenView.own_only(viewer, hands)`, `HiddenView.others_only(viewer, hands)`                           | `hidden: "../../../packages/id-hidden-view/package.roc"` |
 | Hide hands or single cards by the game's own rule                | `HiddenView.by_visibility(viewer, seats, hands)`, `HiddenView.by_card_visibility(viewer, masks, hands)` | `hidden`                                                 |
 | Save, replay and report a seeded Midway game                     | `Tape.write`, `Tape.replay` (or `write_seed`, `replay_seed` with no level), `Record.completion`         | `kit: "../../../packages/id-midway-kit/package.roc"`     |
+| Parse a tape header or feed each key byte to `step`              | `Tape.read(text, tag, limits)`, `Tape.play(state, keys, step)`                                          | `kit`                                                    |
 | A Midway game's whole `stdio/main.roc`                           | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset`          | `midway: "../../../packages/id-midway-kit/package.roc"`  |
 | The same with saves: `snapshot`, `restore`, `view` and `quit`    | `Inspect.stdio_full(Game.program, app_id)`                                                              | `midway`                                                 |
 | A two-seat board game's `stdio/main.roc` line protocol           | `program = Inspect.stdio_turns(Game.program, app_id, summary, seat)`                                    | `midway`                                                 |
@@ -115,7 +118,9 @@ snapshot, persistence_hint, rev, pinned, presets })`, with
 `graph: "../../../packages/id-graph/package.roc"`.
 
 Its `id.backup/v2` manifest: `Backup.manifest_json(app_id, backup_id,
-entries)`, with each entry from `Backup.artifact(name, media_type, text)`.
+entries)`, with each entry from `Backup.artifact(name, media_type, text)` and
+the BLAKE3 manifest digest available directly via
+`Backup.digest(backup_id, instances, entries)`.
 
 ## Checks
 
@@ -128,4 +133,5 @@ bash scripts/roc-check-apps.sh --tests
 
 `roc-check-apps.sh` runs `roc check` on every app entrypoint and, with
 `--tests`, `roc test` on every app package. The nightly Roc game workflow
-runs it.
+runs it. `--changed origin/main` limits both to what a branch changed and
+everything that imports it.

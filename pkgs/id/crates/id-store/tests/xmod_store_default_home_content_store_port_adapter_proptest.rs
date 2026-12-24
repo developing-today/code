@@ -25,27 +25,18 @@ struct MemBlobBackend {
 
 impl BlobBackend for MemBlobBackend {
     async fn has(&self, hash: Hash) -> Result<bool, anyhow::Error> {
-        let guard = self
-            .blobs
-            .lock()
-            .map_err(|_| anyhow::anyhow!("poisoned"))?;
+        let guard = self.blobs.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         Ok(guard.contains_key(&hash))
     }
 
     async fn read(&self, hash: Hash) -> Result<Option<Vec<u8>>, anyhow::Error> {
-        let guard = self
-            .blobs
-            .lock()
-            .map_err(|_| anyhow::anyhow!("poisoned"))?;
+        let guard = self.blobs.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         Ok(guard.get(&hash).cloned())
     }
 
     async fn commit(&self, bytes: Vec<u8>) -> Result<Hash, anyhow::Error> {
         let hash = Hash::new(&bytes);
-        let mut guard = self
-            .blobs
-            .lock()
-            .map_err(|_| anyhow::anyhow!("poisoned"))?;
+        let mut guard = self.blobs.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         guard.insert(hash, bytes);
         Ok(hash)
     }

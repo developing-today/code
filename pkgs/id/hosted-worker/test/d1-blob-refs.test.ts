@@ -318,9 +318,11 @@ test("rehomeBlobRefs remains compatible with legacy fakes whose batch() returns 
 test("idempotent rehomeBlobRefs skips the redundant second list() full-table scan", async () => {
   const inner = fakeD1Binding();
   let listQueries = 0;
+  let batchReads = 0;
   const counted: D1Binding = {
     prepare(query: string) {
       if (/ORDER BY hash/i.test(query)) listQueries++;
+      if (/WHERE hash IN\b/i.test(query)) batchReads++;
       return inner.prepare(query);
     },
     batch: inner.batch,
@@ -330,9 +332,11 @@ test("idempotent rehomeBlobRefs skips the redundant second list() full-table sca
   const index = [ref(H1, 3), ref(H2, 7)];
   await s.recordBatch(index);
   listQueries = 0;
+  batchReads = 0;
 
   assert.deepEqual(await rehomeBlobRefs(index, s), { recorded: 0, present: 2 });
-  assert.equal(listQueries, 1, "no-op rehome should only scan blob_refs once");
+  assert.equal(listQueries, 0, "no-op rehome should avoid full-table blob_refs scan");
+  assert.equal(batchReads, 1, "no-op rehome should perform one chunked batch read");
 });
 
 test("rehomeBlobRefs rejects intra-index conflicting duplicate hashes before writing and reconcile deduplicates", async () => {

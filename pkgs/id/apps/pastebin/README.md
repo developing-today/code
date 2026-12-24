@@ -11,11 +11,28 @@ with the existing id.
 Several participants can share one board. Each has their own draft while
 typing, and only the author of a paste can retitle or delete it.
 
-The app is pure (L1, `permissions = []`): it asks the host for nothing.
+The app is pure (L1, `purity = "pure"`, `permissions = []`): it asks the host for nothing (`wants = |_model| "{}"`).
 One `core/App.roc` drives all eight declared platforms (`roc-world`,
 `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
-`roc-telnet`, and `roc-ssh`; `default_surface = "semantic"` via `Ui.render_json`). SHA-256 is implemented in
+`roc-telnet`, and `roc-ssh`; `default_surface = "semantic"` via `Ui.render_json`, `line_mode = true`). SHA-256 is implemented in
 Roc and checked against the FIPS 180-2 vectors.
+
+## Manifest Contract (`app.toml`)
+
+- **App ID / Version**: `pastebin` (`0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
+- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/pastebin"`, `wasm_bundle = "web/pastebin-web.wasm"`
+- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+
+## Build & Verification
+
+- Pure tests (`38` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
+- Build targets:
+  - `bash program/build.sh` → `program/pastebin.wasm`
+  - `bash web/build.sh` → `web/pastebin-web.wasm`
+  - `bash stdio/build.sh` → `stdio/pastebin-stdio`
 
 ## Commands
 

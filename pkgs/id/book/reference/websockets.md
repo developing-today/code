@@ -34,13 +34,9 @@ Implementation: `crates/id-web/src/collab.rs`. Frames are MessagePack arrays of 
 
 Compatibility: a legacy Init frame without the `mode` field still decodes; `mode` defaults to `raw`.
 
-### The route parameter (WEB-6)
+### Alignment with `WEB.md` and `web/README.md`
 
-The route is `/ws/collab/{doc_id}`. The `web/README` connection flow names the parameter `{file_path}`. That is disagreement WEB-6: the registered route, and `WEB.md`'s own table, both use `{doc_id}`.
-
-### The documented tag table is six tags behind (WEB-5)
-
-The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, version, doc]`. The code defines tags 0–11, and Init is `[0, version, doc, mode]`. CursorRemove (6), NewVersion (7), Auth (8), AuthOk (9), Checkpoint (10) and Checkpointed (11) are absent from that README. The `collab.rs` module documentation is complete; the README is the stale copy. That is disagreement WEB-5.
+The registered route is `/ws/collab/{doc_id}`, and the wire table above covers all 12 tags (`0`–`11`) plus empty text frames, with `Init` as `[0, version, doc, mode]`. Both `WEB.md` and `web/README.md` now match `collab.rs` (resolving former disagreements WEB-5 and WEB-6).
 
 ### Keepalive, timeouts and cleanup
 
@@ -52,9 +48,9 @@ The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, versio
 | Cursor removal                     | 5 min after disconnect           | A disconnected client's cursor is removed.                                          |
 | Document cleanup                   | 1 h after the last client leaves | The document's in-memory collab state is cleaned up.                                |
 
-### The empty-text cadence (WEB-8)
+### The empty-text cadence
 
-The `web/README` timeout section states that the server sends empty text messages _instead of_ Ping frames. The code sends both: a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by the empty text message. A client must therefore handle Ping frames and empty text frames on the same socket. That is disagreement WEB-8; the cadence in the table above is the code behaviour.
+The server sends a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by an empty text message (`""`), so a client must handle both Ping frames and empty text frames on the same socket. `web/README.md` now matches this cadence (resolving former disagreement WEB-8).
 
 ### Worked example
 
@@ -90,9 +86,9 @@ Route: `/ws/tags`. Implementation: `crates/id-web/src/tags_ws.rs`; the event typ
 
 Namespaces: `ns` is `global` (the default), `node`, or a custom paired (α/Ω) namespace. Tag values are arbitrary bytes on the store side; the REST surface in [The web UI: pages and HTTP API](web-ui.md) carries binary values as `value_b64`.
 
-### The documented field names do not parse (WEB-7)
+### Wire format notes
 
-Both `WEB.md` and `web/README` show the event types capitalised — `{"type":"Set"|"Del"|"DelAll"|"Transfer", …}` — and name the transfer fields `from_subject` and `to_subject`. The code serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and the transfer fields are `from`, `to` and `count`. There are no `from_subject` or `to_subject` fields. A client written to the documents cannot parse real frames. That is disagreement WEB-7; the table above is the wire format.
+`TagEvent` serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and transfer events carry `from`, `to`, and `count` (never `from_subject` or `to_subject`). Both `WEB.md` and `web/README.md` now match this wire format (resolving former disagreement WEB-7).
 
 ### Worked example
 
@@ -109,6 +105,8 @@ Toy data: a file named `report.txt` in the `global` namespace.
 ## World bridge: world session frames
 
 Socket: `/ws/world` by default. The path is the app's `[interfaces.web]` `socket` value; see [Configuration and environment](configuration.md). The adapter is `crates/id-web/src/world_ws.rs`. The protocol itself is owned by `id_worlds::world_session` and is shared with the Iroh transport, so the same frames travel over both.
+
+`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE). It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`.
 
 Rules that apply to every frame:
 

@@ -108,3 +108,22 @@ returns whether both dates fall in the same inclusive seven-day week anchored on
 `WeekRange` (`{ first : Recurrence.Date, last : Recurrence.Date }`),
 `MonthGrid` (`{ first : Recurrence.Date, last : Recurrence.Date, weeks : U64 }`),
 `MonthCell` (`{ date : Recurrence.Date, in_month : Bool }`), and `MonthPosition`.
+
+## `DateSet` helpers
+
+`DateSet` combines already-materialized civil dates in chronological, distinct
+order with exclusion-wins semantics and a 366-date cap per input list:
+
+- `DateSet.compose(generated, added, excluded)` returns
+  `Try(List(Recurrence.Date), [TooManyDates, InvalidDate])`.
+- `DateSet.compose_with_limit(generated, added, excluded, limit)` enforces an
+  output budget without counting duplicates or excluded dates, returning
+  `Err(OverDateBudget)` when the composed result exceeds `limit`.
+- `DateSet.union(left, right)` and `DateSet.difference(base, excluded)`
+  delegate to `compose` for chronological, distinct union and set difference
+  (`Try(List(Recurrence.Date), [TooManyDates, InvalidDate])`).
+- `DateSet.contains(dates, target)` checks membership after validating every
+  supplied date (`Try(Bool, [InvalidDate])`).
+- `DateSet.in_range(dates, start, end)` filters and orders distinct valid
+  dates within the inclusive `[start, end]` civil range
+  (`Try(List(Recurrence.Date), [InvalidDate, InvertedRange])`).

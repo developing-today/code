@@ -14,9 +14,11 @@
   - [Gradle `9.0`–`9.9.2` & AGP `9.0`–`9.4.1`](./gradle-90-to-992-and-agp-90-to-941-configuration-cache-isolated-projects-kotlin-dsl-incremental-and-security-advisories-2026.md)
 
 ## Key Takeaways
+
 - **Compose Multiplatform `1.10`–`1.13`** (Stable iOS with default concurrent rendering, Navigation 3, bundled Compose Hot Reload, WebGL interop, AppCDS/AOT desktop startup) + **Kotlin `2.5.0`** (Stable Kotlin/Wasm) make Compose a genuinely viable shared UI layer if Android + iOS parity is the priority.
 - **Dioxus `0.8`** (Subsecond Rust hot-patching + Blitz) and **Slint `1.18`** (`wgpu`/Vello) avoid JVM/Gradle overhead and keep the entire stack in Rust, at the cost of smaller native mobile widget ecosystems.
 - **Recommendation for `id-android`**: Keep the Rust JNI/UniFFI core decoupled from UI, adopt Navigation 3 + Compose Hot Reload for fast Android iteration, and reserve Rust-native UI (`Dioxus`/`Slint`) for desktop/embedded/arcade shells.
 
 ## Open Gaps
+
 - Benchmark `id-android` JNI startup latency under Gradle `9.3+` + Kotlin `2.3.20`/`2.5.0` + R8 full mode.
