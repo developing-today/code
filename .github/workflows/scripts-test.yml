@@ -76,6 +76,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run speech-pool-routing/account-merge/iroh-relay-activation/capability-gateway tests (#9801 #13975 #14719 #21533 lane-LQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_speech_pool_routing_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_account_merge_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_iroh_relay_activation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_capability_gateway_policy.py' -v
+          python3 scripts/speech_pool_routing_policy.py
+          python3 scripts/account_merge_guard.py
+          python3 scripts/iroh_relay_activation_guard.py
+          python3 scripts/capability_gateway_policy.py
       - name: Run bedside defaults/decision/steering/source-recovery tests (#9368 #9369 #9370 #9372 lane-ME)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bedside_defaults_research_guard.py' -v
