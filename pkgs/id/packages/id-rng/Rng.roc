@@ -35,6 +35,14 @@ Rng := {}.{
         else { park_miller_balanced(state, count, 2147483646 - 2147483646 % count, 64) }
     }
 
+    ## `park_miller_draw` for games that keep going on a refused draw: the
+    ## next state as `rng` and the index, or the same state and index 0.
+    park_miller_sample : U64, U64 -> { rng : U64, index : U64 }
+    park_miller_sample = |state, count| {
+        drawn = park_miller_draw(state, count) ?? { state, index: 0 }
+        { rng: drawn.state, index: drawn.index }
+    }
+
     park_miller_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
     park_miller_balanced = |state, count, accept_limit, remaining| {
         next = park_miller_step(state)

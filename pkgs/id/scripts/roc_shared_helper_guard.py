@@ -303,6 +303,10 @@ CANON = {
         "active_entry : Model, Str, Str -> Workspace.Entry\nactive_entry = |model, current, summary| {\n    recent = Workspace.recent_entries(model.workspace)\n    match List.get(recent, 0) {\n        Ok(latest) if latest.input == current => latest\n        _ => { seq: 0, label: current, input: current, summary }\n    }\n}\n",
         "Workspace.current_entry",
     ),
+    "sample_draw": (
+        "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }\n    { rng: drawn.state, index: drawn.index }\n}\n",
+        "Rng.park_miller_sample",
+    ),
 }
 
 # File, helper: why the copy stays.

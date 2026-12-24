@@ -1144,3 +1144,70 @@ test("a leg that asks for the next nonce gets one, and the next leg needs no cha
   assert.equal(bad.status, 403);
   assert.equal(bad.headers.get("x-id-next-nonce"), null);
 });
+
+test("a pull from a store with many authors leaves its heads out of the header (#29872)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(91));
+  const { doA } = makeDO();
+  // Enough authors that their heads pass the header bound.
+  const authors = await Promise.all(
+    Array.from({ length: 480 }, (_, i) => {
+      const seed = new Uint8Array(32).fill(7);
+      seed[0] = i & 0xff;
+      seed[1] = i >> 8;
+      return importIdKey(seed);
+    }),
+  );
+  const events: SignedEvent[] = [];
+  for (const author of authors) events.push(...(await chainOf(author, 1)));
+  for (let i = 0; i < events.length; i += 64) {
+    const batch = encodeBatch(events.slice(i, i + 64).map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const push = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: await proofHeaders(key, nonce, "push", batch),
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(push.status, 200);
+  }
+  // A body naming every author, larger than the old 64 KiB bound.
+  const positions = authors.map((a) => ({ author: a.publicHex, next_seq: 0 }));
+  for (let i = 0; i < 400; i++) positions.push({ author: (i + 1).toString(16).padStart(64, "0"), next_seq: 0 });
+  const pullBody = new TextEncoder().encode(JSON.stringify({ positions }));
+  assert.ok(pullBody.length > 64 * 1024);
+  const nonce = await challenge(doA, key.publicHex);
+  const pull = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, nonce, "pull", pullBody),
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(pull.status, 200);
+  assert.equal(pull.headers.get("x-bridge-heads"), null);
+  assert.equal(pull.headers.get("x-bridge-heads-omitted"), "1");
+  // A store with few authors still sends them in the header.
+  const small = makeDO();
+  const one = await chainOf(authors[0], 1);
+  const b = encodeBatch(one.map((e) => e.bytes));
+  let n = await challenge(small.doA, key.publicHex);
+  await small.doA.fetch(
+    routed("/v1/bridge/push", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, n, "push", b),
+      body: b as BodyInit,
+    }),
+  );
+  const empty = new TextEncoder().encode("{}");
+  n = await challenge(small.doA, key.publicHex);
+  const p2 = await small.doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, n, "pull", empty),
+      body: empty as BodyInit,
+    }),
+  );
+  assert.ok(p2.headers.get("x-bridge-heads"));
+  assert.equal(p2.headers.get("x-bridge-heads-omitted"), null);
+});

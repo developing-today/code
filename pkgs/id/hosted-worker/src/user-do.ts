@@ -422,6 +422,13 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/bridge/export/objects",
 ]);
 
+/** Largest pull body (#29872): the caller's per-author positions,
+ * about 90 bytes an author, so a store of some ten thousand authors
+ * still fits. */
+const PULL_BODY_MAX = 1024 * 1024;
+/** Largest heads list a pull answer carries in its header (#29872). */
+export const PULL_HEADS_HEADER_MAX = 64 * 1024;
+
 /** The paged export's blob read (#29830): cap-exempt like the rest of
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
@@ -2300,8 +2307,8 @@ export class UserDO {
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
-        const rawBytes = await readBytesUpTo(req, 64 * 1024);
-        if (rawBytes === null) throw bodyTooLarge(64 * 1024);
+        const rawBytes = await readBytesUpTo(req, PULL_BODY_MAX);
+        if (rawBytes === null) throw bodyTooLarge(PULL_BODY_MAX);
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
@@ -2374,17 +2381,18 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return this.withNextNonce(
-          req,
-          new Response(encodeBatch(batch), {
-            status: 200,
-            headers: {
-              "content-type": "application/octet-stream",
-              "x-bridge-more": more ? "1" : "0",
-              "x-bridge-heads": JSON.stringify(await store.heads()),
-            },
-          }),
-        );
+        // The heads travel in a header while they are small. A store with
+        // many authors would pass what a response header may carry, so
+        // past PULL_HEADS_HEADER_MAX they are left out and marked, and
+        // the caller reads them from the heads leg (#29872).
+        const heads = JSON.stringify(await store.heads());
+        const headers: Record<string, string> = {
+          "content-type": "application/octet-stream",
+          "x-bridge-more": more ? "1" : "0",
+        };
+        if (heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
+        else headers["x-bridge-heads-omitted"] = "1";
+        return this.withNextNonce(req, new Response(encodeBatch(batch), { status: 200, headers }));
       }
       // A paged export (#29830 slice 2): the same objects as the export
       // below, a bounded page at a time in (author, seq) order, each
