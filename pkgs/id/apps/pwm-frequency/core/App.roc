@@ -62,9 +62,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { command: "", lines: [], message: help, ok: Bool.True }
 
@@ -75,7 +72,7 @@ example : Model -> Model
 example = |model| apply(model, ["pwm", "1kHz", "25", "5"])
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "pwm" => pwm(model, words)
     "period" => from_period(model, words)
     "timer" => timer(model, words)
@@ -238,9 +235,9 @@ freq_of = |ps| div_round(1000000000000000, ps)
 pwm : Model, List(Str) -> Model
 pwm = |model, words| {
     count = List.len(words)
-    f = quantity(arg(words, 1), hertz)
-    duty = quantity(arg(words, 2), percent)
-    supply = if count == 4 { quantity(arg(words, 3), volts) } else { 0 }
+    f = quantity(Commands.arg(words, 1), hertz)
+    duty = quantity(Commands.arg(words, 2), percent)
+    supply = if count == 4 { quantity(Commands.arg(words, 3), volts) } else { 0 }
     if count < 3 or count > 4 {
         refuse(model, "Enter pwm <frequency> <duty %> [volts], such as pwm 1kHz 25 5.")
     } else if f == bad or f > max_hertz {
@@ -265,8 +262,8 @@ pwm = |model, words| {
 ## `period <period> <high time>`
 from_period : Model, List(Str) -> Model
 from_period = |model, words| {
-    period = quantity(arg(words, 1), seconds)
-    high = quantity(arg(words, 2), seconds)
+    period = quantity(Commands.arg(words, 1), seconds)
+    high = quantity(Commands.arg(words, 2), seconds)
     if List.len(words) != 3 {
         refuse(model, "Enter period <period> <high time>, such as period 20ms 1.5ms.")
     } else if period == bad or period > max_time or period < 1000 {
@@ -332,11 +329,11 @@ two_to = |bits| List.fold(List.repeat(2, bits), 1, |acc, k| acc * k)
 timer : Model, List(Str) -> Model
 timer = |model, words| {
     count = List.len(words)
-    clock = quantity(arg(words, 1), hertz)
-    target = quantity(arg(words, 2), hertz)
-    bits_text = if count >= 4 { arg(words, 3) } else { "16" }
+    clock = quantity(Commands.arg(words, 1), hertz)
+    target = quantity(Commands.arg(words, 2), hertz)
+    bits_text = if count >= 4 { Commands.arg(words, 3) } else { "16" }
     bits = quantity(bits_text, [{ unit: "", scale: 1 }])
-    duty = if count == 5 { quantity(arg(words, 4), percent) } else { 5000 }
+    duty = if count == 5 { quantity(Commands.arg(words, 4), percent) } else { 5000 }
     if count < 3 or count > 5 {
         refuse(model, "Enter timer <clock> <frequency> [bits] [duty %], such as timer 16MHz 1kHz 16 25.")
     } else if clock == bad or clock > max_hertz {

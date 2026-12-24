@@ -68,16 +68,13 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 1024 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one line at a time: the text cannot hold a line break.")
+    TooLong => Commands.fail(model, "Use at most 1024 UTF-8 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one line at a time: the text cannot hold a line break.")
     Help => { ..model, ok: Bool.True, message: "Encode treats the text as UTF-8, exactly as typed after encode and one space. ${help}" }
     Reset => init(0)
     Example => apply(model, "encode hello", ["encode", "hello"])
     Submit(words) => apply(model, line_of(raw), words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 done : Str, List(Str), Str -> Model
 done = |command, result, message| { lines: result, command, ok: Bool.True, message }
@@ -126,7 +123,7 @@ apply = |model, line, words| match Commands.arg(words, 0) {
     "base64" => one_word(model, line, B64, words)
     "base64url" => one_word(model, line, B64Url, words)
     "detect" => detect(model, line, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 ## Every encoding of `bytes`, with the bytes as text when they are
@@ -158,7 +155,7 @@ as_text = |bytes| {
 one_word : Model, Str, Codec, List(Str) -> Model
 one_word = |model, line, codec, words| {
     if List.len(words) > 2 {
-        fail(model, "Give the ${name(codec)} text as one word, without spaces.")
+        Commands.fail(model, "Give the ${name(codec)} text as one word, without spaces.")
     } else {
         from(model, line, codec, Commands.arg(words, 1))
     }
@@ -167,11 +164,11 @@ one_word = |model, line, codec, words| {
 from : Model, Str, Codec, Str -> Model
 from = |model, line, codec, text| {
     if text == "" {
-        fail(model, "Enter ${command_word(codec)} and the encoded text, like ${command_word(codec)} ${encode(codec, Str.to_utf8("hello"))}.")
+        Commands.fail(model, "Enter ${command_word(codec)} and the encoded text, like ${command_word(codec)} ${encode(codec, Str.to_utf8("hello"))}.")
     } else {
         match decode(codec, text) {
             Ok(bytes) => done(line, show(bytes), "Decoded ${name(codec)} to ${size(bytes)}.")
-            Err(problem) => fail(model, explain(codec, text, problem))
+            Err(problem) => Commands.fail(model, explain(codec, text, problem))
         }
     }
 }
@@ -236,7 +233,7 @@ detect : Model, Str, List(Str) -> Model
 detect = |model, line, words| {
     text = Commands.arg(words, 1)
     if text == "" or List.len(words) > 2 {
-        fail(model, "Enter detect and one word of encoded text, like detect aGVsbG8=.")
+        Commands.fail(model, "Enter detect and one word of encoded text, like detect aGVsbG8=.")
     } else {
         results = List.map(codecs, |codec| match decode(codec, text) {
             Ok(bytes) => { codec, good: Bool.True, line: "${name(codec)}: ${size(bytes)}, text ${as_text(bytes)}" }

@@ -50,12 +50,29 @@ def _job_id_ok(job):
     # and, for poll, into a local offset-file path (<id>.json). A
     # slash, "?", "#" or ".." would escape both; a leading "-" or
     # "." reads as an option or a dotfile. Real ids (daemon-issued,
-    # sshfb-<hex>) are plain tokens.
+    # sshfb-<hex>) are plain ASCII tokens: str.isalnum() alone would
+    # admit Unicode letters/digits (which neither path expects),
+    # and an unbounded id overflows the offset filename long before
+    # it names a job.
     return (
-        bool(job)
+        0 < len(job) <= 128
+        and job.isascii()
         and job[0].isalnum()
         and ".." not in job
         and all(ch.isalnum() or ch in "._-" for ch in job)
+    )
+
+
+def _visible(s):
+    # A path/command made only of whitespace, controls, or BiDi
+    # formatting (U+202A-202E, U+2066-2069) passes a strip() check
+    # yet names nothing a human can see or type back: downstream it
+    # is a directory/file/command that cannot be the intended one.
+    return any(
+        not ch.isspace()
+        and not (ord(ch) < 32 or ord(ch) == 127)
+        and not (0x202A <= ord(ch) <= 0x202E or 0x2066 <= ord(ch) <= 0x2069)
+        for ch in s
     )
 
 
@@ -81,11 +98,11 @@ def validate(argv):
         if not 1 <= opts.timeout <= 86400:
             ap.error("--timeout must be 1..86400")
         if opts.cwd is not None and (
-            not opts.cwd.strip()
+            not _visible(opts.cwd)
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.cwd)
         ):
             ap.error("--cwd must not be empty or contain controls")
-        if not rest[i + 1].strip():
+        if not _visible(rest[i + 1]):
             ap.error("command must not be empty")
     elif sub == "fetch":
         ap.add_argument("--chunk", type=int, default=1 << 20)
@@ -95,8 +112,8 @@ def validate(argv):
         if not 1 <= opts.chunk <= 1 << 20:
             ap.error("--chunk must be 1..1048576")
         if (
-            not opts.path.strip()
-            or not opts.out.strip()
+            not _visible(opts.path)
+            or not _visible(opts.out)
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.path + opts.out)
         ):
             ap.error("fetch path and out must not be empty or contain controls")
@@ -117,8 +134,8 @@ def validate(argv):
         elif sub == "exec-batch":
             ap.add_argument("file")
         opts = ap.parse_args(rest)
-        if sub in ("kill", "exec-batch") and not (
-            (getattr(opts, "job", None) or getattr(opts, "file", None) or "").strip()
+        if sub in ("kill", "exec-batch") and not _visible(
+            getattr(opts, "job", None) or getattr(opts, "file", None) or ""
         ):
             ap.error(f"{sub} argument must not be empty")
         if sub == "exec-batch" and any(
@@ -127,6 +144,16 @@ def validate(argv):
             ap.error("exec-batch file must not contain controls")
         if sub == "kill" and not _job_id_ok(opts.job):
             ap.error("job must be a plain job id (letters, digits, ._- )")
+        # Normalize like poll/fetch: argparse accepts a "--"
+        # separator ("kill -- JOB", "exec-batch -- FILE"), but the
+        # legacy transport reads rest[0] verbatim, so forwarding
+        # the original spelling would kill job "--" or read a
+        # file named "--" instead of the validated argument.
+        if sub == "kill":
+            return [sub, opts.job]
+        if sub == "exec-batch":
+            return [sub, opts.file]
+        return [sub]
     return list(argv)
 
 

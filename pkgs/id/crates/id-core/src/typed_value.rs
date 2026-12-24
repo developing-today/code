@@ -428,7 +428,6 @@ impl TypedValue {
                     })
                 }
             }
-            TYPE_BYTES => Ok(()),
             TYPE_TEXT => {
                 if std::str::from_utf8(&self.payload).is_ok() {
                     Ok(())

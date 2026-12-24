@@ -407,10 +407,8 @@ mod tests {
         assert_eq!(closed.route_count(), 0);
         assert!(!closed.allows_read_route("/native/weather"));
 
-        let open = AnonymousAccess::spectator([
-            "/native/weather".to_owned(),
-            "/native/status".to_owned(),
-        ]);
+        let open =
+            AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
         assert_eq!(open.route_count(), 2);
         assert!(open.allows_read_route("/native/weather"));
         assert!(open.allows_read_route("/native/status"));
