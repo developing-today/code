@@ -28,21 +28,21 @@ def evaluate(snap):
         elif wait > bound and not task.get("escalated"):
             findings.append("task-starved")
             starved = True
-        if task.get("escalated") and not task.get(
-                "effective_priority_raised"):
+        if task.get("escalated") and not task.get("effective_priority_raised"):
             findings.append("escalation-without-raise")
     if starved and snap.get("aging_enabled") is False:
         findings.append("aging-disabled-with-starvation")
-    if snap.get("high_priority_waiting") \
-            and snap.get("low_priority_running") \
-            and not snap.get("preemption_noted"):
+    if (
+        snap.get("high_priority_waiting")
+        and snap.get("low_priority_running")
+        and not snap.get("preemption_noted")
+    ):
         findings.append("priority-inversion-unnamed")
     return findings
 
 
 def _self_check():
-    ok = {"queued_tasks": [{"id": "t1", "wait_hours": 2}],
-          "aging_enabled": True}
+    ok = {"queued_tasks": [{"id": "t1", "wait_hours": 2}], "aging_enabled": True}
     assert evaluate(ok) == []
     starved = dict(ok, queued_tasks=[{"id": "t2", "wait_hours": 72}])
     assert "task-starved" in evaluate(starved)

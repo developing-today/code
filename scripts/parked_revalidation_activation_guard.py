@@ -25,7 +25,8 @@ def judge_park(condition, satisfied, mode):
     if mode == "observe_only":
         return "stranded", (
             "satisfied %s park excluded from pick while sweeper is "
-            "observe_only: no release path" % condition)
+            "observe_only: no release path" % condition
+        )
     return "error", "unknown revalidator mode %r" % (mode,)
 
 
@@ -34,8 +35,8 @@ def judge_default_setup(sweeper_scheduled, mode):
         return "broken", "no scheduled revalidation sweeper in default setup"
     if mode != "enabled":
         return "stranded", (
-            "default sweeper mode %r never releases satisfied parks"
-            % (mode,))
+            "default sweeper mode %r never releases satisfied parks" % (mode,)
+        )
     return "ok", ""
 
 

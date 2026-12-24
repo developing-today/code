@@ -10,8 +10,7 @@
   --border: var(--id-border, #ffffff24);
   --panel: var(--id-panel, #27213f);
   --radius: 21px;
-  font:
-    100% / 1.4 var(--id-font, system-ui, sans-serif);
+  font: 100% / 1.4 var(--id-font, system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   color: var(--paper);
   background: var(--id-bg, #14132b);
@@ -2262,7 +2261,7 @@ body.surfing {
 #wakeScores .sync-status,
 #wakeScores .rank-summary {
   margin-block: 6px;
-  font-size: .92rem;
+  font-size: 0.92rem;
   color: #98f6dd;
 }
 #wakeScores .sync-status[data-state="offline"],

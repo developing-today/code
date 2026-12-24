@@ -9,6 +9,7 @@ batch observations from a named dispatched run; an estimated value,
 a missing tier, or an unreachable laptop yields no rows at all
 rather than a fabricated number.
 """
+
 from __future__ import annotations
 import math
 
@@ -16,20 +17,24 @@ TIERS = ("T1", "T2", "T3")
 MIN_SAMPLES = 10
 MIN_BATCH_SIZES = 2
 
+
 def _pct(sorted_vals, q):
     if not sorted_vals:
         return None
     idx = min(len(sorted_vals) - 1, math.ceil(q * len(sorted_vals)) - 1)
     return sorted_vals[max(0, idx)]
 
+
 def evaluate(record):
     """Return {verdict: measured|wait|rejected, reasons, rows}."""
     if not isinstance(record, dict) or not record:
         return {"verdict": "rejected", "reasons": ["no measurement record"], "rows": {}}
     if record.get("laptop_reachable") is not True:
-        return {"verdict": "wait",
-                "reasons": ["laptop unreachable: measurement waits, no estimates"],
-                "rows": {}}
+        return {
+            "verdict": "wait",
+            "reasons": ["laptop unreachable: measurement waits, no estimates"],
+            "rows": {},
+        }
     reasons = []
     if record.get("estimated") is True:
         reasons.append("record is estimated, not measured")
@@ -51,23 +56,32 @@ def evaluate(record):
             reasons.append(f"{tier}: batch behaviour needs >= {MIN_BATCH_SIZES} sizes")
             continue
         srt = sorted(samples)
-        rows[tier] = {"n": len(samples), "p50_ms": _pct(srt, 0.50),
-                      "p95_ms": _pct(srt, 0.95),
-                      "batch_sizes": sorted(int(k) for k in batches)}
+        rows[tier] = {
+            "n": len(samples),
+            "p50_ms": _pct(srt, 0.50),
+            "p95_ms": _pct(srt, 0.95),
+            "batch_sizes": sorted(int(k) for k in batches),
+        }
     if reasons:
         return {"verdict": "rejected", "reasons": reasons, "rows": {}}
-    return {"verdict": "measured",
-            "reasons": [f"measured via dispatched run {record['dispatched_run']}"],
-            "rows": rows}
+    return {
+        "verdict": "measured",
+        "reasons": [f"measured via dispatched run {record['dispatched_run']}"],
+        "rows": rows,
+    }
+
 
 def _good(**over):
-    tier = {"latency_ms": [10 + i for i in range(12)],
-            "batch": {"1": 12.0, "8": 40.0}}
-    rec = {"laptop_reachable": True, "estimated": False,
-           "dispatched_run": "51600000000",
-           "tiers": {t: dict(tier) for t in TIERS}}
+    tier = {"latency_ms": [10 + i for i in range(12)], "batch": {"1": 12.0, "8": 40.0}}
+    rec = {
+        "laptop_reachable": True,
+        "estimated": False,
+        "dispatched_run": "51600000000",
+        "tiers": {t: dict(tier) for t in TIERS},
+    }
     rec.update(over)
     return rec
+
 
 def self_check():
     v = evaluate(_good())
@@ -75,6 +89,7 @@ def self_check():
     assert evaluate(_good(laptop_reachable=False))["verdict"] == "wait"
     assert evaluate(_good(estimated=True))["verdict"] == "rejected"
     print("fleet_tier_latency_measurement self-check ok")
+
 
 if __name__ == "__main__":
     self_check()

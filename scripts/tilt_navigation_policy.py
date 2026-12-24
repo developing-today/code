@@ -9,12 +9,13 @@ blur/background, denial/revocation/unavailable are named states),
 and deterministic trace replay producing ordinary left/right app
 actions. Raw samples stay local; only actions leave.
 """
+
 from __future__ import annotations
 import math
 
 MAX_RATE_HZ = 60
-DEFAULT_DEAD_ZONE = 0.35      # rad/s
-DEFAULT_FLICK = 1.2           # rad/s
+DEFAULT_DEAD_ZONE = 0.35  # rad/s
+DEFAULT_FLICK = 1.2  # rad/s
 
 
 class TiltError(ValueError):
@@ -28,22 +29,27 @@ def validate_sample(sample):
         raise TiltError("sample must be an object")
     for axis in ("x", "y", "z"):
         value = sample.get(axis)
-        if value is None or not isinstance(value, (int, float)) \
-                or not math.isfinite(value):
+        if (
+            value is None
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
             raise TiltError(f"axis {axis} unusable")
     if sample.get("unit") != "rad/s":
-        raise TiltError("unit must be rad/s (angular velocity, "
-                        "not absolute attitude)")
+        raise TiltError("unit must be rad/s (angular velocity, not absolute attitude)")
     if sample.get("handedness") not in ("right", "left"):
         raise TiltError("handedness must be declared")
     ts = sample.get("timestamp_ms")
     if not isinstance(ts, (int, float)) or ts < 0:
-        raise TiltError("timestamp_ms with declared clock origin "
-                        "required")
+        raise TiltError("timestamp_ms with declared clock origin required")
     if not sample.get("clock_origin"):
         raise TiltError("clock origin must be declared")
-    return {"x": float(sample["x"]), "y": float(sample["y"]),
-            "z": float(sample["z"]), "timestamp_ms": float(ts)}
+    return {
+        "x": float(sample["x"]),
+        "y": float(sample["y"]),
+        "z": float(sample["z"]),
+        "timestamp_ms": float(ts),
+    }
 
 
 def calibrate(samples):
@@ -52,12 +58,12 @@ def calibrate(samples):
     if not samples:
         raise TiltError("calibration needs resting samples")
     norm = [validate_sample(s) for s in samples]
-    return {axis: sum(s[axis] for s in norm) / len(norm)
-            for axis in ("x", "y", "z")}
+    return {axis: sum(s[axis] for s in norm) / len(norm) for axis in ("x", "y", "z")}
 
 
-def replay(trace, neutral=None, dead_zone=DEFAULT_DEAD_ZONE,
-           flick=DEFAULT_FLICK, rate_hz=30):
+def replay(
+    trace, neutral=None, dead_zone=DEFAULT_DEAD_ZONE, flick=DEFAULT_FLICK, rate_hz=30
+):
     """Replay a trace to left/right actions. A flick is a rate past
     the flick threshold after dead-zone subtraction; consecutive
     same-direction flicks need a return inside the dead zone first
@@ -101,12 +107,18 @@ def lifecycle(state, event):
 
 
 def _self_check():
-    s = {"x": 0, "y": 1.5, "z": 0, "unit": "rad/s",
-         "handedness": "right", "timestamp_ms": 0,
-         "clock_origin": "session"}
-    assert replay([s, {**s, "y": 0, "timestamp_ms": 33},
-                   {**s, "y": -1.5, "timestamp_ms": 66}]) == \
-        ["right", "left"]
+    s = {
+        "x": 0,
+        "y": 1.5,
+        "z": 0,
+        "unit": "rad/s",
+        "handedness": "right",
+        "timestamp_ms": 0,
+        "clock_origin": "session",
+    }
+    assert replay(
+        [s, {**s, "y": 0, "timestamp_ms": 33}, {**s, "y": -1.5, "timestamp_ms": 66}]
+    ) == ["right", "left"]
     assert lifecycle("active", "blur") == "idle"
     print("tilt_navigation_policy self-check ok")
 

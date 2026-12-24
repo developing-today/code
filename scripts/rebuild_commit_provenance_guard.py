@@ -31,10 +31,15 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"files_changed": True, "source_rev_recorded": True,
-          "generated_changed": True, "source_changed": True,
-          "author_kind": "bot", "expected_author_kind": "bot",
-          "rebuild_marker": True}
+    ok = {
+        "files_changed": True,
+        "source_rev_recorded": True,
+        "generated_changed": True,
+        "source_changed": True,
+        "author_kind": "bot",
+        "expected_author_kind": "bot",
+        "rebuild_marker": True,
+    }
     assert evaluate(ok) == []
     assert "dirty-source-baked-in" in evaluate(dict(ok, source_dirty=True))
     print("rebuild_commit_provenance_guard self-check OK")

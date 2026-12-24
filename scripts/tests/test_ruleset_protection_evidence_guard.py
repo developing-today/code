@@ -1,4 +1,5 @@
 """Tests for ruleset_protection_evidence_guard (code#12313)."""
+
 import copy
 import sys
 import unittest
@@ -7,15 +8,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ruleset_protection_evidence_guard import evaluate  # noqa: E402
 
-GOOD = {"repository":"developing-today/forum","rulesets_readable":True,"pre_state_recorded":True,"bypass_actors_preserved":True,"classic_protection_preserved":True,"changes_applied":True,"post_state_reread":True,"rulesets":[{"rules":["non_fast_forward"],"enforcement":"active","target":"~DEFAULT_BRANCH"},{"rules":["deletion"],"enforcement":"active","target":"~DEFAULT_BRANCH"}]}
+GOOD = {
+    "repository": "developing-today/forum",
+    "rulesets_readable": True,
+    "pre_state_recorded": True,
+    "bypass_actors_preserved": True,
+    "classic_protection_preserved": True,
+    "changes_applied": True,
+    "post_state_reread": True,
+    "rulesets": [
+        {
+            "rules": ["non_fast_forward"],
+            "enforcement": "active",
+            "target": "~DEFAULT_BRANCH",
+        },
+        {"rules": ["deletion"], "enforcement": "active", "target": "~DEFAULT_BRANCH"},
+    ],
+}
 MUTATIONS = [
-    ('repository', None),
-    ('pre_state_recorded', False),
-    ('bypass_actors_preserved', False),
-    ('classic_protection_preserved', False),
-    ('post_state_reread', False),
-    ('rulesets', []),
-    ('visibility_changed', True),
+    ("repository", None),
+    ("pre_state_recorded", False),
+    ("bypass_actors_preserved", False),
+    ("classic_protection_preserved", False),
+    ("post_state_reread", False),
+    ("rulesets", []),
+    ("visibility_changed", True),
 ]
 
 
@@ -29,6 +46,7 @@ def _make(key, value):
         record = copy.deepcopy(GOOD)
         record[key] = value
         self.assertNotEqual(evaluate(record), [])
+
     return test
 
 

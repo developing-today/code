@@ -26,7 +26,10 @@ def validate_priority(value):
         return False, "priority must be an integer, got %r" % (value,)
     if value < MIN_PRIORITY or value > MAX_PRIORITY:
         return False, "priority %d outside [%d, %d]" % (
-            value, MIN_PRIORITY, MAX_PRIORITY)
+            value,
+            MIN_PRIORITY,
+            MAX_PRIORITY,
+        )
     return True, "ok"
 
 
@@ -41,7 +44,8 @@ def audit_validator(accepts):
     for probe in (1, 15, 25, 99, 500, 999):
         if not accepts(probe):
             findings.append(
-                "in-range priority %d rejected (retired allowlist?)" % probe)
+                "in-range priority %d rejected (retired allowlist?)" % probe
+            )
     for probe in (0, -1, 1000):
         if accepts(probe):
             findings.append("out-of-range priority %d accepted" % probe)

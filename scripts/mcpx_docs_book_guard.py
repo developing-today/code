@@ -29,7 +29,9 @@ def evaluate(plan):
     if list(path) != ["home", "overview", "quick-start"]:
         findings.append("level 1 path must be home -> overview -> quick-start")
     if not plan.get("ci_checks_owned_by_testing_trackers"):
-        findings.append("docs CI checks are owned by the testing trackers, not the book")
+        findings.append(
+            "docs CI checks are owned by the testing trackers, not the book"
+        )
     if not plan.get("platform_tracker_linked"):
         findings.append("book plan must link the site-platform tracker it stands on")
     return findings

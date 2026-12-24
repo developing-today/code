@@ -61,8 +61,14 @@ def check_seeds(rows):
 
 
 def _self_check():
-    good = [{"app": "cards", "round": 1, "seed": (1 << 63) + 7,
-             "derivation": ["app", "round", "nonce"]}]
+    good = [
+        {
+            "app": "cards",
+            "round": 1,
+            "seed": (1 << 63) + 7,
+            "derivation": ["app", "round", "nonce"],
+        }
+    ]
     assert check_seeds(good) == []
     assert "zero-seed:cards:1" in check_seeds([dict(good[0], seed=0)])
     reused = good + [dict(good[0], app="dice")]

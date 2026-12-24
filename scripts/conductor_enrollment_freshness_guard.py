@@ -6,6 +6,7 @@ cycle. This guard names that state instead of letting cycles silently
 withhold: enrollment must exist, its credential must be unexpired, the
 heartbeat must be fresh, and withheld cycles must be attributed.
 """
+
 import sys
 
 MAX_HEARTBEAT_AGE_S = 900
@@ -25,7 +26,9 @@ def evaluate(record):
         findings.append(f"conductor heartbeat stale: {age}s > {MAX_HEARTBEAT_AGE_S}s")
     withheld = record.get("withheld_cycles", 0)
     if withheld > MAX_WITHHELD_CYCLES:
-        findings.append(f"dispatch withheld {withheld} cycles (> {MAX_WITHHELD_CYCLES})")
+        findings.append(
+            f"dispatch withheld {withheld} cycles (> {MAX_WITHHELD_CYCLES})"
+        )
     if withheld and not record.get("withhold_reason"):
         findings.append("withheld cycles without a named reason")
     if record.get("borrowed_identity"):
@@ -34,8 +37,11 @@ def evaluate(record):
 
 
 def _self_check():
-    ok = {"enrolled_identity": "conductor-amd6", "heartbeat_age_s": 60,
-          "withheld_cycles": 0}
+    ok = {
+        "enrolled_identity": "conductor-amd6",
+        "heartbeat_age_s": 60,
+        "withheld_cycles": 0,
+    }
     assert evaluate(ok) == []
     assert evaluate({}) != []
     print("conductor_enrollment_freshness_guard self-check OK")

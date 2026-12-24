@@ -5,6 +5,7 @@ An action the host may have done must not wait a day when the edge can see
 for itself whether it happened. Observable kinds are looked up; kinds the
 edge cannot tell apart from a deliberate repeat are left alone.
 """
+
 from __future__ import annotations
 
 OBSERVABLE_KINDS = {"owner-comment", "rank-set"}
@@ -50,9 +51,14 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    base = {"kind": "owner-comment", "looked": True, "act_ms": 5000,
-            "threshold_ms": 30000, "threshold_reason": "6x ACT_MS",
-            "elapsed_ms": 60000}
+    base = {
+        "kind": "owner-comment",
+        "looked": True,
+        "act_ms": 5000,
+        "threshold_ms": 30000,
+        "threshold_reason": "6x ACT_MS",
+        "elapsed_ms": 60000,
+    }
     assert decide({**base, "observed_done": True}) == "settle-done"
     assert decide(base) == "edge-do"
     assert decide({**base, "kind": "opaque"}) == "leave-held"

@@ -11,13 +11,25 @@ tiers), then health.  Incomplete records refuse ranking instead of
 being silently skipped, and an unconfirmed NIC spec blocks the
 shortlist rather than being assumed.
 """
+
 import copy
 import sys
 
 PLACEHOLDERS = {"", "tbd", "unknown", "n/a"}
-REQUIRED_FIELDS = ("name", "motherboard", "cpu", "ram_total_gb",
-                   "dimm_layout", "drives", "nics", "bmc_kvm_ip",
-                   "bios_version", "bmc_firmware", "psu", "gpu")
+REQUIRED_FIELDS = (
+    "name",
+    "motherboard",
+    "cpu",
+    "ram_total_gb",
+    "dimm_layout",
+    "drives",
+    "nics",
+    "bmc_kvm_ip",
+    "bios_version",
+    "bmc_firmware",
+    "psu",
+    "gpu",
+)
 HDD_TIER_HOSTS = 3
 HDD_PER_HOST = 4
 HDD_SIZE_TB = 16
@@ -53,11 +65,15 @@ def validate_record(record):
             if not isinstance(drive, dict):
                 findings.append(f"{name}: every drive must be an object")
                 continue
-            for field in ("model", "size_tb", "firmware", "smart_health",
-                          "wear_percent"):
+            for field in (
+                "model",
+                "size_tb",
+                "firmware",
+                "smart_health",
+                "wear_percent",
+            ):
                 if field not in drive:
-                    findings.append(
-                        f"{name}: drive missing {field}")
+                    findings.append(f"{name}: drive missing {field}")
             if drive.get("kind") not in ("hdd", "nvme", "ssd"):
                 findings.append(f"{name}: drive kind must be hdd/nvme/ssd")
     nics = record.get("nics")
@@ -65,11 +81,13 @@ def validate_record(record):
         findings.append(f"{name}: nics are required")
     else:
         for nic in nics:
-            if not isinstance(nic, dict) or not _clean(nic.get("model")) \
-                    or not isinstance(nic.get("speed_gbps"), (int, float)) \
-                    or not isinstance(nic.get("ports"), int):
-                findings.append(
-                    f"{name}: every NIC needs model, speed_gbps, ports")
+            if (
+                not isinstance(nic, dict)
+                or not _clean(nic.get("model"))
+                or not isinstance(nic.get("speed_gbps"), (int, float))
+                or not isinstance(nic.get("ports"), int)
+            ):
+                findings.append(f"{name}: every NIC needs model, speed_gbps, ports")
     for field in ("bmc_kvm_ip", "bios_version", "bmc_firmware", "psu"):
         if not _clean(record.get(field)):
             findings.append(f"{name}: {field} is required")
@@ -89,19 +107,33 @@ def shortlist(records, count=3):
         return False, findings, []
     eligible = []
     for record in records:
-        hdds = [d for d in record["drives"] if d["kind"] == "hdd"
-                and d["size_tb"] == HDD_SIZE_TB
-                and d["smart_health"] == "healthy"]
+        hdds = [
+            d
+            for d in record["drives"]
+            if d["kind"] == "hdd"
+            and d["size_tb"] == HDD_SIZE_TB
+            and d["smart_health"] == "healthy"
+        ]
         nvme = [d for d in record["drives"] if d["kind"] == "nvme"]
         if len(hdds) >= HDD_PER_HOST and nvme:
             wear = max(d["wear_percent"] for d in record["drives"])
-            eligible.append((record["name"], len(hdds),
-                             tuple(sorted(d["model"] for d in nvme)),
-                             wear))
+            eligible.append(
+                (
+                    record["name"],
+                    len(hdds),
+                    tuple(sorted(d["model"] for d in nvme)),
+                    wear,
+                )
+            )
     if len(eligible) < HDD_TIER_HOSTS:
-        return False, [
-            f"only {len(eligible)} hosts can carry the "
-            f"{HDD_TIER_HOSTS}x{HDD_PER_HOST}x{HDD_SIZE_TB}TB HDD tier"], []
+        return (
+            False,
+            [
+                f"only {len(eligible)} hosts can carry the "
+                f"{HDD_TIER_HOSTS}x{HDD_PER_HOST}x{HDD_SIZE_TB}TB HDD tier"
+            ],
+            [],
+        )
     # Parity first: identical NVMe model sets group together; health
     # (lowest worst-drive wear) breaks ties deterministically.
     eligible.sort(key=lambda e: (e[2], e[3], e[0]))
@@ -112,19 +144,43 @@ def shortlist(records, count=3):
 def example_records():
     records = []
     for i in range(1, 6):
-        drives = [{"kind": "hdd", "model": "WD HC550", "size_tb": 16,
-                   "firmware": "1.0", "smart_health": "healthy",
-                   "wear_percent": 5} for _ in range(4)]
-        drives.append({"kind": "nvme", "model": "Samsung 990 Pro",
-                       "size_tb": 2, "firmware": "1.0",
-                       "smart_health": "healthy", "wear_percent": 3})
-        records.append({
-            "name": f"core-{i}", "motherboard": "WRX80 Sage",
-            "cpu": "Threadripper PRO", "ram_total_gb": 256,
-            "dimm_layout": ["32GB"] * 8, "drives": drives,
-            "nics": [{"model": "ConnectX", "speed_gbps": 200, "ports": 2}],
-            "bmc_kvm_ip": f"10.0.0.{10 + i}", "bios_version": "1.20",
-            "bmc_firmware": "2.10", "psu": "1600W", "gpu": "display-only"})
+        drives = [
+            {
+                "kind": "hdd",
+                "model": "WD HC550",
+                "size_tb": 16,
+                "firmware": "1.0",
+                "smart_health": "healthy",
+                "wear_percent": 5,
+            }
+            for _ in range(4)
+        ]
+        drives.append(
+            {
+                "kind": "nvme",
+                "model": "Samsung 990 Pro",
+                "size_tb": 2,
+                "firmware": "1.0",
+                "smart_health": "healthy",
+                "wear_percent": 3,
+            }
+        )
+        records.append(
+            {
+                "name": f"core-{i}",
+                "motherboard": "WRX80 Sage",
+                "cpu": "Threadripper PRO",
+                "ram_total_gb": 256,
+                "dimm_layout": ["32GB"] * 8,
+                "drives": drives,
+                "nics": [{"model": "ConnectX", "speed_gbps": 200, "ports": 2}],
+                "bmc_kvm_ip": f"10.0.0.{10 + i}",
+                "bios_version": "1.20",
+                "bmc_firmware": "2.10",
+                "psu": "1600W",
+                "gpu": "display-only",
+            }
+        )
     return records
 
 

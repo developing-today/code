@@ -12,6 +12,7 @@ declaration, never a runtime flag.  External-facing kinds
 Tournament Gatherer may only gather, never mutate matches.
 Pure decision core; app wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ WRITE_VERBS = frozenset({"apply", "mutate", "delete"})
 class AppDecl:
     kind: str
     namespace: str
-    write_grant: str = ""      # named grant, required for external write
+    write_grant: str = ""  # named grant, required for external write
     external_endpoint: str = ""
 
 
@@ -78,8 +79,9 @@ def _self_check() -> None:
     assert not may_act(dash, "apply", target_namespace="ns1")[0]
     creator = AppDecl("external_creator", "ns1", external_endpoint="https://x")
     assert not may_act(creator, "apply", target_namespace="ns1")[0]
-    granted = AppDecl("external_creator", "ns1", write_grant="g1",
-                      external_endpoint="https://x")
+    granted = AppDecl(
+        "external_creator", "ns1", write_grant="g1", external_endpoint="https://x"
+    )
     assert may_act(granted, "apply", target_namespace="ns1")[0]
     assert not may_act(granted, "apply", target_namespace="other")[0]
     print("graph_app_kind_policy self-check ok")

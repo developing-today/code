@@ -6,6 +6,7 @@ and offsite, a Postgres restore drill that actually restored (fresh,
 verified), SMART watch armed, and a power-return boot order that is a
 valid dependency sequence. Live drills stay with the umbrella.
 """
+
 import sys
 
 MAX_DRILL_AGE_DAYS = 35
@@ -77,8 +78,12 @@ def demo_record():
         "snapshot": {"encrypted": True, "offsite": True},
         "restore_drill": {"passed": True, "verified_rows": 1204, "age_days": 6},
         "smart_watch": {"enabled": True},
-        "boot_deps": {"network": [], "storage": ["network"],
-                      "postgres": ["storage"], "apps": ["postgres"]},
+        "boot_deps": {
+            "network": [],
+            "storage": ["network"],
+            "postgres": ["storage"],
+            "apps": ["postgres"],
+        },
         "power_return_exercised": True,
     }
 

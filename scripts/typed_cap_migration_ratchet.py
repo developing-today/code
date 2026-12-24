@@ -33,7 +33,8 @@ def check_migration(baseline, current, registry):
             shrinks.append(f"module-removed:{module}")
     if len(cur_stringly) > len(base_stringly):
         findings.append(
-            f"stringly-total-grew:{len(base_stringly)}->{len(cur_stringly)}")
+            f"stringly-total-grew:{len(base_stringly)}->{len(cur_stringly)}"
+        )
     for module in sorted(current):
         row = current[module]
         caps = row.get("caps", [])
@@ -47,11 +48,15 @@ def check_migration(baseline, current, registry):
 
 
 def _self_check():
-    base = {"preflight": {"typed": True, "caps": ["net"]},
-            "legacy": {"typed": False, "caps": ["net", "fs"]}}
+    base = {
+        "preflight": {"typed": True, "caps": ["net"]},
+        "legacy": {"typed": False, "caps": ["net", "fs"]},
+    }
     assert check_migration(base, base, ["net", "fs"]) == ([], [])
-    cur = {"preflight": {"typed": True, "caps": ["net"]},
-           "legacy": {"typed": True, "caps": ["net", "fs"]}}
+    cur = {
+        "preflight": {"typed": True, "caps": ["net"]},
+        "legacy": {"typed": True, "caps": ["net", "fs"]},
+    }
     findings, shrinks = check_migration(base, cur, ["net", "fs"])
     assert findings == [] and shrinks == ["migrated-to-typed:legacy"]
     findings, _ = check_migration(base, base, ["net"])

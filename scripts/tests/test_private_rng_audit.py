@@ -93,9 +93,7 @@ class ScanTreeTests(unittest.TestCase):
             (root / "game" / "tests" / "Vector.roc").write_text(
                 "next = state * 1103515245 + 12345"
             )
-            (root / "game" / "Game.roc").write_text(
-                "next = state * 1103515245 + 12345"
-            )
+            (root / "game" / "Game.roc").write_text("next = state * 1103515245 + 12345")
             results, _shared = scan_tree(root)
             contexts = {row[1]: row[4] for row in results}
             self.assertEqual(contexts["game/Game.roc"], "production")

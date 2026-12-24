@@ -20,19 +20,23 @@ class PlatformGuardTest(unittest.TestCase):
         self.assertTrue(any("order" in f for f in guard.evaluate(p)))
 
     def test_generator_required(self):
-        p = self.plan(); p["generator"] = ""
+        p = self.plan()
+        p["generator"] = ""
         self.assertTrue(any("generator" in f for f in guard.evaluate(p)))
 
     def test_mkdocs_material_excluded(self):
-        p = self.plan(); p["generator"] = "mkdocs-material"
+        p = self.plan()
+        p["generator"] = "mkdocs-material"
         self.assertTrue(any("excluded" in f for f in guard.evaluate(p)))
 
     def test_subdomain_before_pages_refused(self):
-        p = self.plan(); p["subdomain_before_pages_enabled"] = True
+        p = self.plan()
+        p["subdomain_before_pages_enabled"] = True
         self.assertTrue(any("Pages" in f for f in guard.evaluate(p)))
 
     def test_ci_artifact_deploy_required(self):
-        p = self.plan(); p["deploy_via_ci_artifact"] = False
+        p = self.plan()
+        p["deploy_via_ci_artifact"] = False
         self.assertTrue(any("artifact" in f for f in guard.evaluate(p)))
 
     def test_cname_and_https_required(self):
@@ -43,8 +47,11 @@ class PlatformGuardTest(unittest.TestCase):
 
     def test_agent_twin_complete(self):
         p = self.plan()
-        p["agent_twin"] = {"md_beside_every_html": False, "llms_txt": False,
-                           "bot_home_install_prompt": False}
+        p["agent_twin"] = {
+            "md_beside_every_html": False,
+            "llms_txt": False,
+            "bot_home_install_prompt": False,
+        }
         self.assertEqual(len(guard.evaluate(p)), 3)
 
 

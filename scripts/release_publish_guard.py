@@ -5,6 +5,7 @@ A delayed automatic publish must never move a mutable alias backwards,
 claim another release's census, or be confused with an explicit rollback.
 Pure policy core: callers supply publish records, this decides.
 """
+
 from __future__ import annotations
 
 import re
@@ -85,11 +86,7 @@ def retention_plan(releases: list[Publish], live: Publish, keep: int = 5) -> lis
     if keep < 1:
         raise ValueError("keep must be >= 1")
     ordered = sorted(releases, key=lambda p: p.seq, reverse=True)
-    return [
-        immutable_tag(p)
-        for p in ordered[keep:]
-        if p.digest != live.digest
-    ]
+    return [immutable_tag(p) for p in ordered[keep:] if p.digest != live.digest]
 
 
 def _self_check() -> None:

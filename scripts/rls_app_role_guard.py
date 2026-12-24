@@ -9,6 +9,7 @@ service_role use is confined to enumerated administrative paths — any
 application read/write path running as service_role and not enumerated is
 a finding; grants to the app role are least-privilege (never ALL).
 """
+
 from __future__ import annotations
 
 
@@ -32,18 +33,19 @@ def check(record: dict) -> list[str]:
     for path in record.get("service_role_paths", []):
         if path not in enumerated:
             findings.append(
-                f"application path runs as service_role, not enumerated: {path}")
+                f"application path runs as service_role, not enumerated: {path}"
+            )
     for grant in record.get("app_role_grants", []):
         if grant.get("privilege") == "ALL":
             findings.append(
-                f"app role granted ALL on {grant.get('object')} (not least-privilege)")
+                f"app role granted ALL on {grant.get('object')} (not least-privilege)"
+            )
     return findings
 
 
 def _self_check() -> None:
     ok = {
-        "app_role": {"name": "fleet_app", "bypassrls": False,
-                     "is_table_owner": False},
+        "app_role": {"name": "fleet_app", "bypassrls": False, "is_table_owner": False},
         "rls_enabled_tables": ["agent.tasks"],
         "policies": {"agent.tasks": ["fleet_app_tenant_rw"]},
         "service_role_paths": ["migrations"],

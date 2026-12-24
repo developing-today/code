@@ -10,6 +10,7 @@ installed, and the layout is committed as config rather than folklore.
 HashiCorp tooling is banned programme-wide and is rejected anywhere in
 the design record.
 """
+
 import copy
 import math
 import sys
@@ -18,8 +19,11 @@ REQUIRED_TIERS = ("hdd", "nvme", "mid")
 
 
 def _is_number(value):
-    return (isinstance(value, (int, float))
-            and not isinstance(value, bool) and math.isfinite(value))
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _strings(value):
@@ -50,27 +54,24 @@ def _drive_findings(drives):
             findings.append(f"duplicate drive serial: {serial}")
         by_serial[serial] = drive
         for field in ("host", "model", "firmware"):
-            if not isinstance(drive.get(field), str) \
-                    or not drive[field].strip():
+            if not isinstance(drive.get(field), str) or not drive[field].strip():
                 findings.append(f"drive {serial}: {field} is required")
-        if not _is_number(drive.get("capacity_tb")) \
-                or drive["capacity_tb"] <= 0:
+        if not _is_number(drive.get("capacity_tb")) or drive["capacity_tb"] <= 0:
             findings.append(f"drive {serial}: capacity_tb must be positive")
         smart = drive.get("smart_baseline")
         if not isinstance(smart, dict):
             findings.append(f"drive {serial}: SMART baseline is required")
         else:
             if smart.get("health") not in ("passed", "ok"):
-                findings.append(
-                    f"drive {serial}: SMART baseline health must pass")
-            if not isinstance(smart.get("captured_at"), str) \
-                    or not smart["captured_at"].strip():
-                findings.append(
-                    f"drive {serial}: SMART baseline needs captured_at")
+                findings.append(f"drive {serial}: SMART baseline health must pass")
+            if (
+                not isinstance(smart.get("captured_at"), str)
+                or not smart["captured_at"].strip()
+            ):
+                findings.append(f"drive {serial}: SMART baseline needs captured_at")
             hours = smart.get("power_on_hours")
             if not _is_number(hours) or hours < 0:
-                findings.append(
-                    f"drive {serial}: power_on_hours must be recorded")
+                findings.append(f"drive {serial}: power_on_hours must be recorded")
     return by_serial, findings
 
 
@@ -83,13 +84,14 @@ def validate_storage_design(design):
         findings.append("HashiCorp tooling is banned")
     if design.get("design_status") not in ("validated", "revised"):
         findings.append("design_status must be validated or revised")
-    if not isinstance(design.get("rationale"), str) \
-            or not design["rationale"].strip():
+    if not isinstance(design.get("rationale"), str) or not design["rationale"].strip():
         findings.append("design rationale is required")
     if design.get("config_committed") is not True:
         findings.append("pool layout must be committed as config")
-    if not isinstance(design.get("config_path"), str) \
-            or not design["config_path"].strip():
+    if (
+        not isinstance(design.get("config_path"), str)
+        or not design["config_path"].strip()
+    ):
         findings.append("config_path is required")
 
     drives, drive_findings = _drive_findings(design.get("drives"))
@@ -113,12 +115,12 @@ def validate_storage_design(design):
             findings.append(f"tier {tier_name}: duplicate drive serial")
         for serial in serials:
             if serial not in drives:
-                findings.append(
-                    f"tier {tier_name}: unknown drive serial {serial}")
+                findings.append(f"tier {tier_name}: unknown drive serial {serial}")
             elif serial in assigned:
                 findings.append(
                     f"drive {serial} assigned to both "
-                    f"{assigned[serial]} and {tier_name}")
+                    f"{assigned[serial]} and {tier_name}"
+                )
             else:
                 assigned[serial] = tier_name
 
@@ -156,15 +158,14 @@ def validate_storage_design(design):
     if not isinstance(first_node, str) or not first_node.strip():
         findings.append("first_node is required")
     else:
-        first_drives = [d for d in drives.values()
-                        if d.get("host") == first_node]
+        first_drives = [d for d in drives.values() if d.get("host") == first_node]
         if not first_drives:
             findings.append("first_node has no drive passports")
         for drive in first_drives:
             if drive.get("installed") is not True:
                 findings.append(
-                    f"first-node drive {drive.get('serial')} "
-                    "is not marked installed")
+                    f"first-node drive {drive.get('serial')} is not marked installed"
+                )
     return not findings, findings
 
 
@@ -176,35 +177,57 @@ def example_design():
         for drive_index in range(4):
             serial = f"HDD-{host_index}-{drive_index}"
             serials["hdd"].append(serial)
-            drives.append({
-                "serial": serial, "host": host, "model": "WD Ultrastar",
-                "capacity_tb": 16, "firmware": "1.0", "installed": True,
-                "smart_baseline": {"health": "passed",
-                                   "captured_at": "2026-12-24T00:00:00Z",
-                                   "power_on_hours": 10},
-            })
+            drives.append(
+                {
+                    "serial": serial,
+                    "host": host,
+                    "model": "WD Ultrastar",
+                    "capacity_tb": 16,
+                    "firmware": "1.0",
+                    "installed": True,
+                    "smart_baseline": {
+                        "health": "passed",
+                        "captured_at": "2026-12-24T00:00:00Z",
+                        "power_on_hours": 10,
+                    },
+                }
+            )
     for index in range(3):
         serial = f"NVME-{index}"
         serials["nvme"].append(serial)
-        drives.append({
-            "serial": serial, "host": f"node-{index + 1}",
-            "model": "Samsung 990 Pro", "capacity_tb": 4,
-            "firmware": "2.0", "installed": True,
-            "smart_baseline": {"health": "passed",
-                               "captured_at": "2026-12-24T00:00:00Z",
-                               "power_on_hours": 20},
-        })
+        drives.append(
+            {
+                "serial": serial,
+                "host": f"node-{index + 1}",
+                "model": "Samsung 990 Pro",
+                "capacity_tb": 4,
+                "firmware": "2.0",
+                "installed": True,
+                "smart_baseline": {
+                    "health": "passed",
+                    "captured_at": "2026-12-24T00:00:00Z",
+                    "power_on_hours": 20,
+                },
+            }
+        )
     for index in range(6):
         serial = f"MID-{index}"
         serials["mid"].append(serial)
-        drives.append({
-            "serial": serial, "host": f"node-{index % 3 + 1}",
-            "model": "Enterprise SSD", "capacity_tb": 8,
-            "firmware": "3.0", "installed": True,
-            "smart_baseline": {"health": "passed",
-                               "captured_at": "2026-12-24T00:00:00Z",
-                               "power_on_hours": 30},
-        })
+        drives.append(
+            {
+                "serial": serial,
+                "host": f"node-{index % 3 + 1}",
+                "model": "Enterprise SSD",
+                "capacity_tb": 8,
+                "firmware": "3.0",
+                "installed": True,
+                "smart_baseline": {
+                    "health": "passed",
+                    "captured_at": "2026-12-24T00:00:00Z",
+                    "power_on_hours": 30,
+                },
+            }
+        )
     return {
         "design_status": "validated",
         "rationale": "Topology checked against passported inventory.",
@@ -213,12 +236,18 @@ def example_design():
         "first_node": "node-1",
         "drives": drives,
         "tiers": {
-            "hdd": {"layout": "raid10", "purpose": "rustfs-cold",
-                    "drive_serials": serials["hdd"]},
-            "nvme": {"layout": "replicated",
-                     "drive_serials": serials["nvme"]},
-            "mid": {"layout": "raid100", "stripe_width": 3,
-                    "mirror_width": 2, "drive_serials": serials["mid"]},
+            "hdd": {
+                "layout": "raid10",
+                "purpose": "rustfs-cold",
+                "drive_serials": serials["hdd"],
+            },
+            "nvme": {"layout": "replicated", "drive_serials": serials["nvme"]},
+            "mid": {
+                "layout": "raid100",
+                "stripe_width": 3,
+                "mirror_width": 2,
+                "drive_serials": serials["mid"],
+            },
         },
     }
 

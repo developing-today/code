@@ -6,6 +6,7 @@ never "unprotected". Only when rulesets are readable may the two
 #8445 rules be applied, preserving bypass actors and classic
 protection, with exact pre/post state re-read by API.
 """
+
 from __future__ import annotations
 
 REQUIRED_RULES = {"non_fast_forward", "deletion"}
@@ -47,7 +48,9 @@ def evaluate(record: dict) -> list[str]:
             findings.append(f"{required} ruleset not active")
         if not any(r.get("target") == "~DEFAULT_BRANCH" for r in holders):
             findings.append(f"{required} ruleset does not target ~DEFAULT_BRANCH")
-    if len({id(r) for rs in by_type.values() for r in rs}) < 2 and REQUIRED_RULES <= set(by_type):
+    if len(
+        {id(r) for rs in by_type.values() for r in rs}
+    ) < 2 and REQUIRED_RULES <= set(by_type):
         findings.append("non_fast_forward and deletion must be separate rulesets")
     if record.get("bypass_actors_preserved") is not True:
         findings.append("existing bypass actors not preserved")
@@ -59,16 +62,33 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    blocked = {"repository": "developing-today/forum", "rulesets_readable": False,
-               "exact_error_recorded": True}
+    blocked = {
+        "repository": "developing-today/forum",
+        "rulesets_readable": False,
+        "exact_error_recorded": True,
+    }
     assert evaluate(blocked) == []
-    good = {"repository": "developing-today/forum", "rulesets_readable": True,
-            "pre_state_recorded": True, "bypass_actors_preserved": True,
-            "classic_protection_preserved": True, "changes_applied": True,
-            "post_state_reread": True,
-            "rulesets": [
-                {"rules": ["non_fast_forward"], "enforcement": "active", "target": "~DEFAULT_BRANCH"},
-                {"rules": ["deletion"], "enforcement": "active", "target": "~DEFAULT_BRANCH"}]}
+    good = {
+        "repository": "developing-today/forum",
+        "rulesets_readable": True,
+        "pre_state_recorded": True,
+        "bypass_actors_preserved": True,
+        "classic_protection_preserved": True,
+        "changes_applied": True,
+        "post_state_reread": True,
+        "rulesets": [
+            {
+                "rules": ["non_fast_forward"],
+                "enforcement": "active",
+                "target": "~DEFAULT_BRANCH",
+            },
+            {
+                "rules": ["deletion"],
+                "enforcement": "active",
+                "target": "~DEFAULT_BRANCH",
+            },
+        ],
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("ruleset_protection_evidence_guard self-check OK")

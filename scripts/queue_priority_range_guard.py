@@ -33,8 +33,14 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"accepted_min": 0, "accepted_max": 10, "priority": 5,
-          "producer_min": 0, "producer_max": 10, "on_out_of_range": "reject"}
+    ok = {
+        "accepted_min": 0,
+        "accepted_max": 10,
+        "priority": 5,
+        "producer_min": 0,
+        "producer_max": 10,
+        "on_out_of_range": "reject",
+    }
     assert evaluate(ok) == []
     assert "priority-out-of-range" in evaluate(dict(ok, priority=15))
     print("queue_priority_range_guard self-check OK")

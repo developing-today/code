@@ -9,6 +9,7 @@ accumulate, nothing is pruned) vs prefix-prunable (a revoked prefix
 drops every grant under it). Communal areas are delegable by any
 holder; owned areas only by their owner.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ class Area:
     namespace: str
     path_prefix: tuple  # tuple[str, ...]
     time_start: int  # inclusive, microseconds
-    time_end: int    # exclusive; must exceed start
+    time_end: int  # exclusive; must exceed start
     communal: bool = True
     owner: str | None = None
 
@@ -143,9 +144,12 @@ class RevocationLog:
     def prunable(self, grants: dict) -> list[str]:
         """Grant ids a prefix-pruning pass may drop."""
         return sorted(
-            gid for gid, area in grants.items()
-            if any(ns == area.namespace and area.path_prefix[: len(p)] == p
-                   for ns, p in self._revoked_prefixes)
+            gid
+            for gid, area in grants.items()
+            if any(
+                ns == area.namespace and area.path_prefix[: len(p)] == p
+                for ns, p in self._revoked_prefixes
+            )
         )
 
 

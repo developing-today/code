@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guard needs-drew alert incidents closing when the question resolves (#8605)."""
 
+
 def evaluate(rec):
     f = []
     key = rec.get("key", "")
@@ -21,9 +22,22 @@ def evaluate(rec):
         f.append("incident close required manual store write")
     return f
 
+
 def self_check():
-    assert evaluate({"key": "needs-drew:x", "answered": True, "incident_status": "closed", "closed_at": "t"}) == []
+    assert (
+        evaluate(
+            {
+                "key": "needs-drew:x",
+                "answered": True,
+                "incident_status": "closed",
+                "closed_at": "t",
+            }
+        )
+        == []
+    )
     return True
 
+
 if __name__ == "__main__":
-    self_check(); print("needs_drew_incident_close_guard self-check ok")
+    self_check()
+    print("needs_drew_incident_close_guard self-check ok")

@@ -9,6 +9,7 @@ Frontier escalation carries recorded evidence; a quota wall parks blocked
 with the wall named and never falls back to PAYG; the session binding
 (session id, location, pool/route, started-at) is recorded on the task.
 """
+
 from __future__ import annotations
 
 HEAVY_POOL_CEILING_PCT = 85
@@ -52,16 +53,31 @@ def check(record: dict) -> list[str]:
 
 def _self_check() -> None:
     ok = {
-        "decision": "admit", "executor": "openchamber",
-        "location_has_capacity": True, "quota_read_fresh": True,
-        "pool_window_pct": 40, "heavy": True, "tier": "workhorse",
-        "binding": {"session_id": "s1", "location": "amd-6",
-                    "pool_route": "opencode-route/workhorse",
-                    "started_at": "2026-12-24T21:00:00Z"},
+        "decision": "admit",
+        "executor": "openchamber",
+        "location_has_capacity": True,
+        "quota_read_fresh": True,
+        "pool_window_pct": 40,
+        "heavy": True,
+        "tier": "workhorse",
+        "binding": {
+            "session_id": "s1",
+            "location": "amd-6",
+            "pool_route": "opencode-route/workhorse",
+            "started_at": "2026-12-24T21:00:00Z",
+        },
     }
     assert check(ok) == [], check(ok)
-    assert check({"decision": "hand_back", "park_reason": "executor-saturated",
-                  "issue_noted": True}) == []
+    assert (
+        check(
+            {
+                "decision": "hand_back",
+                "park_reason": "executor-saturated",
+                "issue_noted": True,
+            }
+        )
+        == []
+    )
     print("openchamber_dispatch_admission_guard self-check ok")
 
 

@@ -9,6 +9,7 @@ removed only when the STOCK pairing at the assigned set's pin satisfies
 awscli's requirements again -- measured at that pin, with the versions
 recorded -- never on a version guess or a different pin's evidence.
 """
+
 from __future__ import annotations
 
 # awscli release -> (exact botocore, s3transfer [lo, hi) minor line).
@@ -31,39 +32,63 @@ def pairing_satisfied(awscli: str, botocore: str, s3transfer: str) -> dict:
     """Judge one measured stock triple against awscli's own requirements."""
     req = KNOWN_PAIRINGS.get(awscli)
     if req is None:
-        return {"verdict": "unknown_pairing", "awscli": awscli,
-                "reason": "no recorded install_requires for this awscli; "
-                          "read them from the release, do not infer"}
+        return {
+            "verdict": "unknown_pairing",
+            "awscli": awscli,
+            "reason": "no recorded install_requires for this awscli; "
+            "read them from the release, do not infer",
+        }
     want_botocore, (lo, hi) = req
     problems = []
     if botocore != want_botocore:
         problems.append(f"botocore=={want_botocore} not satisfied by {botocore}")
     if not (_vtuple(lo) <= _vtuple(s3transfer) < _vtuple(hi)):
         problems.append(f"s3transfer>={lo},<{hi} not satisfied by {s3transfer}")
-    return {"verdict": "consistent" if not problems else "skewed",
-            "awscli": awscli, "botocore": botocore, "s3transfer": s3transfer,
-            "problems": problems}
+    return {
+        "verdict": "consistent" if not problems else "skewed",
+        "awscli": awscli,
+        "botocore": botocore,
+        "s3transfer": s3transfer,
+        "problems": problems,
+    }
 
 
-def removal_decision(measured: dict | None, pin_rev: str,
-                     evidence_pin_rev: str | None) -> dict:
+def removal_decision(
+    measured: dict | None, pin_rev: str, evidence_pin_rev: str | None
+) -> dict:
     """Overlay removal gate: measured-consistent at the CURRENT pin only."""
     if measured is None:
-        return {"action": "keep_overlay", "reason": "no_measurement",
-                "recheck": "measure stock versions at the assigned pin"}
+        return {
+            "action": "keep_overlay",
+            "reason": "no_measurement",
+            "recheck": "measure stock versions at the assigned pin",
+        }
     if evidence_pin_rev != pin_rev:
-        return {"action": "keep_overlay", "reason": "stale_pin_evidence",
-                "pin_rev": pin_rev, "evidence_pin_rev": evidence_pin_rev}
+        return {
+            "action": "keep_overlay",
+            "reason": "stale_pin_evidence",
+            "pin_rev": pin_rev,
+            "evidence_pin_rev": evidence_pin_rev,
+        }
     if measured.get("verdict") == "unknown_pairing":
-        return {"action": "keep_overlay", "reason": "unknown_pairing",
-                "recheck": "record the new awscli install_requires first"}
+        return {
+            "action": "keep_overlay",
+            "reason": "unknown_pairing",
+            "recheck": "record the new awscli install_requires first",
+        }
     if measured.get("verdict") != "consistent":
-        return {"action": "keep_overlay", "reason": "stock_still_skewed",
-                "problems": measured.get("problems", [])}
-    return {"action": "remove_overlay", "pin_rev": pin_rev,
-            "measured": measured,
-            "verify": "stock awscli passes pythonRuntimeDepsCheck and "
-                      "installCheck greps the set botocore version"}
+        return {
+            "action": "keep_overlay",
+            "reason": "stock_still_skewed",
+            "problems": measured.get("problems", []),
+        }
+    return {
+        "action": "remove_overlay",
+        "pin_rev": pin_rev,
+        "measured": measured,
+        "verify": "stock awscli passes pythonRuntimeDepsCheck and "
+        "installCheck greps the set botocore version",
+    }
 
 
 def main() -> int:

@@ -9,6 +9,7 @@ removals become dated zz.delete tombstones mirrored in both stores
 secret plaintext in indices, and production runs only after backup +
 reviewed plan + approval.
 """
+
 import sys
 
 
@@ -34,19 +35,30 @@ def check(plan):
     if plan.get("secret_plaintext_in_index"):
         findings.append("secret plaintext in journal indices")
     if plan.get("production") and not (
-            plan.get("backup_done") and plan.get("plan_reviewed")
-            and plan.get("approved")):
+        plan.get("backup_done") and plan.get("plan_reviewed") and plan.get("approved")
+    ):
         findings.append("production run without backup+reviewed plan+approval")
     return findings
 
 
 def _self_check():
-    good = {"baseline_verified": True, "conflict_policy": "preserve",
-            "removals": [{"id": "a", "verified": True,
-                          "tombstone": "zz.delete.2026-12-24",
-                          "mirrored": True}],
-            "journal_append_only": True, "production": True,
-            "backup_done": True, "plan_reviewed": True, "approved": True}
+    good = {
+        "baseline_verified": True,
+        "conflict_policy": "preserve",
+        "removals": [
+            {
+                "id": "a",
+                "verified": True,
+                "tombstone": "zz.delete.2026-12-24",
+                "mirrored": True,
+            }
+        ],
+        "journal_append_only": True,
+        "production": True,
+        "backup_done": True,
+        "plan_reviewed": True,
+        "approved": True,
+    }
     assert check(good) == [], check(good)
     assert check(dict(good, absence_is_deletion=True)) != []
     print("fleet_ca_reconcile_guard self-check ok")

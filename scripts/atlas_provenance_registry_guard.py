@@ -8,6 +8,7 @@ resolves an ID to a file, chunk, or section (including a tar member
 via sidecar range fetch); all data is kept — stripping to save space
 is refused, and every corpus has both a backup and a plain extract.
 """
+
 from __future__ import annotations
 
 import re
@@ -29,8 +30,10 @@ def check_chunk(chunk: dict) -> list[str]:
                 break
             span = occ.get("span")
             if span is not None and not (
-                    isinstance(span, (list, tuple)) and len(span) == 2
-                    and 0 <= span[0] <= span[1]):
+                isinstance(span, (list, tuple))
+                and len(span) == 2
+                and 0 <= span[0] <= span[1]
+            ):
                 findings.append(f"{cid}:occurrence-bad-span")
                 break
     if chunk.get("dedup_dropped_occurrences"):
@@ -62,13 +65,16 @@ def check_resolution(resolution: dict) -> list[str]:
     if not resolution.get("target"):
         findings.append("resolution-target-missing")
     if resolution.get("in_tar") and not (
-            resolution.get("sidecar_index")
-            and resolution.get("range_fetch")):
+        resolution.get("sidecar_index") and resolution.get("range_fetch")
+    ):
         findings.append("tar-member-without-sidecar-range-fetch")
     if resolution.get("kind") == "section":
         span = resolution.get("span")
-        if not (isinstance(span, (list, tuple)) and len(span) == 2
-                and 0 <= span[0] < span[1]):
+        if not (
+            isinstance(span, (list, tuple))
+            and len(span) == 2
+            and 0 <= span[0] < span[1]
+        ):
             findings.append("section-span-missing-or-empty")
     return findings
 
@@ -87,10 +93,16 @@ def check_corpus(corpus: dict) -> list[str]:
 
 
 def main() -> int:
-    assert check_chunk({"chunk_id": "c1", "occurrences": [
-        {"locator": "s1", "span": [0, 10], "observed_at": 1}]}) == []
-    assert check_import({"cas_hash": "a" * 64,
-                         "normal_path": "extracts/x"}) == []
+    assert (
+        check_chunk(
+            {
+                "chunk_id": "c1",
+                "occurrences": [{"locator": "s1", "span": [0, 10], "observed_at": 1}],
+            }
+        )
+        == []
+    )
+    assert check_import({"cas_hash": "a" * 64, "normal_path": "extracts/x"}) == []
     print("atlas_provenance_registry_guard self-check ok")
     return 0
 

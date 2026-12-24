@@ -8,6 +8,7 @@ after the provider recovered (models non-empty), warnings with no
 first/last-seen stamps, and the silent gap — a provider with an empty model
 list and no warning at all.
 """
+
 from __future__ import annotations
 
 
@@ -36,14 +37,22 @@ def evaluate(providers: list[dict], warnings: list[dict]) -> list[str]:
             findings.append(f"stale models-empty warning for {pid}: models recovered")
     for p in providers:
         if p.get("model_count", 0) == 0 and p.get("id") not in warned:
-            findings.append(f"provider {p.get('id')} has empty model list and no warning")
+            findings.append(
+                f"provider {p.get('id')} has empty model list and no warning"
+            )
     return findings
 
 
 def self_check() -> None:
     ok_p = [{"id": "t3", "model_count": 0}]
-    ok_w = [{"provider_id": "t3", "kind": "models-empty",
-             "first_seen": "2026-12-24T00:00:00Z", "last_seen": "2026-12-24T01:00:00Z"}]
+    ok_w = [
+        {
+            "provider_id": "t3",
+            "kind": "models-empty",
+            "first_seen": "2026-12-24T00:00:00Z",
+            "last_seen": "2026-12-24T01:00:00Z",
+        }
+    ]
     assert evaluate(ok_p, ok_w) == []
     assert evaluate([{"id": "t3", "model_count": 0}], [])
     print("provider_warning_freshness_guard self-check OK")

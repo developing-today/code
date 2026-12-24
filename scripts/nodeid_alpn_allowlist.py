@@ -8,6 +8,7 @@ enrollment overrides any allowance, allowance for one ALPN never
 implies another, and every refusal yields a log record naming the
 NodeId and ALPN.
 """
+
 from __future__ import annotations
 
 
@@ -38,11 +39,12 @@ def build_allowlist(enrollments):
         if node_id in allowlist:
             raise AllowlistError(f"duplicate enrollment {node_id}")
         alpns = record.get("alpns")
-        if not isinstance(alpns, list) or not alpns or \
-                not all(isinstance(a, str) and a.strip()
-                        for a in alpns):
-            raise AllowlistError(
-                f"enrollment {node_id} needs non-empty alpns")
+        if (
+            not isinstance(alpns, list)
+            or not alpns
+            or not all(isinstance(a, str) and a.strip() for a in alpns)
+        ):
+            raise AllowlistError(f"enrollment {node_id} needs non-empty alpns")
         allowlist[node_id] = {
             "alpns": frozenset(a.strip() for a in alpns),
             "revoked": record.get("revoked") is True,
@@ -54,11 +56,19 @@ def authorize(allowlist, node_id, alpn, *, authenticated):
     """Accept-side decision for one inbound connection."""
     node_id = _name(node_id, "node_id")
     alpn = _name(alpn, "alpn")
+
     def refuse(reason):
-        return {"allowed": False, "reason": reason,
-                "log": {"event": "accept_refused",
-                        "node_id": node_id, "alpn": alpn,
-                        "reason": reason}}
+        return {
+            "allowed": False,
+            "reason": reason,
+            "log": {
+                "event": "accept_refused",
+                "node_id": node_id,
+                "alpn": alpn,
+                "reason": reason,
+            },
+        }
+
     if authenticated is not True:
         return refuse("unauthenticated")
     record = allowlist.get(node_id)
@@ -74,18 +84,16 @@ def authorize(allowlist, node_id, alpn, *, authenticated):
 
 
 def _self_check():
-    allowlist = build_allowlist([
-        {"node_id": "n1", "alpns": ["fleet/1"]},
-        {"node_id": "n2", "alpns": ["fleet/1"], "revoked": True},
-    ])
-    assert authorize(allowlist, "n1", "fleet/1",
-                     authenticated=True)["allowed"]
-    assert not authorize(allowlist, "n9", "fleet/1",
-                         authenticated=True)["allowed"]
-    assert not authorize(allowlist, "n2", "fleet/1",
-                         authenticated=True)["allowed"]
-    assert not authorize(allowlist, "n1", "other/1",
-                         authenticated=True)["allowed"]
+    allowlist = build_allowlist(
+        [
+            {"node_id": "n1", "alpns": ["fleet/1"]},
+            {"node_id": "n2", "alpns": ["fleet/1"], "revoked": True},
+        ]
+    )
+    assert authorize(allowlist, "n1", "fleet/1", authenticated=True)["allowed"]
+    assert not authorize(allowlist, "n9", "fleet/1", authenticated=True)["allowed"]
+    assert not authorize(allowlist, "n2", "fleet/1", authenticated=True)["allowed"]
+    assert not authorize(allowlist, "n1", "other/1", authenticated=True)["allowed"]
     print("nodeid_alpn_allowlist self-check ok")
 
 

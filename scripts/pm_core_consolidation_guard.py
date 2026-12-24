@@ -10,6 +10,7 @@ a lingering HTTP hop to a separate projector means the merge
 did not happen.  Pure decision core; service wiring stays with
 the umbrella.
 """
+
 from __future__ import annotations
 
 MERGED = ("aggregator", "quota-gatherer", "fleet-feed-collector", "projector")
@@ -45,9 +46,14 @@ def may_cutover(plan: dict) -> tuple:
 
 
 def _self_check() -> None:
-    good = {"members": list(MERGED), "processes": 1, "timers": "internal",
-            "projector_db_disposable": True, "projector_read": "in-process",
-            "rollback": "redeploy separate units"}
+    good = {
+        "members": list(MERGED),
+        "processes": 1,
+        "timers": "internal",
+        "projector_db_disposable": True,
+        "projector_read": "in-process",
+        "rollback": "redeploy separate units",
+    }
     assert may_cutover(good)[0]
     bad = dict(good, members=list(MERGED) + ["pm-dispatch"])
     assert not may_cutover(bad)[0]

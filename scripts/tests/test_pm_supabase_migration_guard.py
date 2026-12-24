@@ -15,15 +15,18 @@ class MigrationGuardTest(unittest.TestCase):
         self.assertEqual(guard.evaluate(self.plan()), [])
 
     def test_local_only_copy_refused(self):
-        p = self.plan(); p["stores"][0]["only_copy_is_local_file"] = True
+        p = self.plan()
+        p["stores"][0]["only_copy_is_local_file"] = True
         self.assertTrue(any("only copy" in f for f in guard.evaluate(p)))
 
     def test_migrated_store_needs_schema(self):
-        p = self.plan(); p["stores"][0]["schema"] = None
+        p = self.plan()
+        p["stores"][0]["schema"] = None
         self.assertTrue(any("schema" in f for f in guard.evaluate(p)))
 
     def test_local_role_after_migration(self):
-        p = self.plan(); p["stores"][0]["local_role"] = "source-of-truth"
+        p = self.plan()
+        p["stores"][0]["local_role"] = "source-of-truth"
         self.assertTrue(any("cache/export/view" in f for f in guard.evaluate(p)))
 
     def test_orchestration_export_and_contract(self):
@@ -33,7 +36,8 @@ class MigrationGuardTest(unittest.TestCase):
         self.assertEqual(len(guard.evaluate(p)), 2)
 
     def test_aggregator_semantics_preserved(self):
-        p = self.plan(); p["aggregator_semantics_preserved"] = False
+        p = self.plan()
+        p["aggregator_semantics_preserved"] = False
         self.assertTrue(any("semantics" in f for f in guard.evaluate(p)))
 
     def test_feed_db_first(self):
@@ -43,7 +47,8 @@ class MigrationGuardTest(unittest.TestCase):
         self.assertEqual(len(guard.evaluate(p)), 2)
 
     def test_backlog_markdown_is_view(self):
-        p = self.plan(); p["backlog_markdown_is_view"] = False
+        p = self.plan()
+        p["backlog_markdown_is_view"] = False
         self.assertTrue(any("view" in f for f in guard.evaluate(p)))
 
 

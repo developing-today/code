@@ -11,7 +11,9 @@ class AgentsBoltDispatchGuardTest(unittest.TestCase):
         self.assertEqual(findings(GOOD), [])
 
     def test_pending_run_blocks_duplicate(self):
-        out = findings({**GOOD, "pending_run": 51650826358, "pending_age_seconds": 3600})
+        out = findings(
+            {**GOOD, "pending_run": 51650826358, "pending_age_seconds": 3600}
+        )
         self.assertTrue(any("duplicate" in f for f in out))
 
     def test_stale_pending_must_be_cancelled_first(self):
@@ -20,7 +22,12 @@ class AgentsBoltDispatchGuardTest(unittest.TestCase):
 
     def test_stale_pending_cancelled_passes(self):
         out = findings(
-            {**GOOD, "pending_run": 1, "pending_age_seconds": 7 * 3600, "pending_cancelled": True}
+            {
+                **GOOD,
+                "pending_run": 1,
+                "pending_age_seconds": 7 * 3600,
+                "pending_cancelled": True,
+            }
         )
         self.assertEqual(out, [])
 

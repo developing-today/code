@@ -11,6 +11,7 @@ Rules pinned here, from RFC 7951 section 6:
   the prefix is required when the identity is defined in a different
   module than the leaf, and the local name must be a valid identifier.
 """
+
 import base64
 import binascii
 import re

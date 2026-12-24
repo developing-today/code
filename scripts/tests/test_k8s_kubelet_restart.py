@@ -3,8 +3,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from k8s_kubelet_restart import (ContainerStatus, assess_restart,
-                                 endpoints_would_flap, pod_ready)
+from k8s_kubelet_restart import (
+    ContainerStatus,
+    assess_restart,
+    endpoints_would_flap,
+    pod_ready,
+)
 
 APP = ContainerStatus("app", True, True, 2)
 

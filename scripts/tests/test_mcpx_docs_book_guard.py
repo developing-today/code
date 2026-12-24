@@ -15,27 +15,33 @@ class BookGuardTest(unittest.TestCase):
         self.assertEqual(guard.evaluate(self.plan()), [])
 
     def test_missing_level_named(self):
-        p = self.plan(); p["levels"] = ["overview", "manual"]
+        p = self.plan()
+        p["levels"] = ["overview", "manual"]
         self.assertTrue(any("levels" in f for f in guard.evaluate(p)))
 
     def test_levels_as_sections_refused(self):
-        p = self.plan(); p["levels_are_sections"] = True
+        p = self.plan()
+        p["levels_are_sections"] = True
         self.assertTrue(any("sections" in f for f in guard.evaluate(p)))
 
     def test_missing_agent_twin_named(self):
-        p = self.plan(); p["agent_twin_every_page"] = False
+        p = self.plan()
+        p["agent_twin_every_page"] = False
         self.assertTrue(any("twin" in f for f in guard.evaluate(p)))
 
     def test_reference_must_be_generated(self):
-        p = self.plan(); p["reference_generated_from_code"] = False
+        p = self.plan()
+        p["reference_generated_from_code"] = False
         self.assertTrue(any("generated" in f for f in guard.evaluate(p)))
 
     def test_hand_edited_reference_refused(self):
-        p = self.plan(); p["hand_edited_reference"] = True
+        p = self.plan()
+        p["hand_edited_reference"] = True
         self.assertTrue(any("drift" in f for f in guard.evaluate(p)))
 
     def test_level1_path_enforced(self):
-        p = self.plan(); p["level1_path"] = ["home", "compendium"]
+        p = self.plan()
+        p["level1_path"] = ["home", "compendium"]
         self.assertTrue(any("level 1" in f for f in guard.evaluate(p)))
 
     def test_ci_ownership_and_platform_link(self):

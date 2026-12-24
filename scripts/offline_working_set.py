@@ -10,6 +10,7 @@ named). Eviction and grant expiry change readiness deterministically;
 reconnect reconciliation emits zero unsolicited external effects —
 only separately authorized explicit actions leave the device.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -23,10 +24,10 @@ class WorkingSetError(ValueError):
 class Member:
     object_id: str
     size_bytes: int
-    title: str = ""          # private metadata; never shown when denied
+    title: str = ""  # private metadata; never shown when denied
     authorized: bool = True
     present_locally: bool = False
-    verified: bool = False   # local copy digest-verified
+    verified: bool = False  # local copy digest-verified
 
 
 @dataclass
@@ -58,8 +59,9 @@ def plan_readiness(ws: WorkingSet, now: int) -> dict:
             rows.append({"id": m.object_id, "state": "denied"})
             continue
         if used_items >= ws.item_budget or used_bytes + m.size_bytes > ws.byte_budget:
-            rows.append({"id": m.object_id, "state": "over-budget",
-                         "size_bytes": m.size_bytes})
+            rows.append(
+                {"id": m.object_id, "state": "over-budget", "size_bytes": m.size_bytes}
+            )
             continue
         used_items += 1
         used_bytes += m.size_bytes
@@ -86,9 +88,14 @@ def apply_eviction(ws: WorkingSet, evicted_ids) -> WorkingSet:
     new set; readiness re-plans deterministically from it."""
     evicted = set(evicted_ids)
     members = [
-        Member(m.object_id, m.size_bytes, m.title, m.authorized,
-               m.present_locally and m.object_id not in evicted,
-               m.verified and m.object_id not in evicted)
+        Member(
+            m.object_id,
+            m.size_bytes,
+            m.title,
+            m.authorized,
+            m.present_locally and m.object_id not in evicted,
+            m.verified and m.object_id not in evicted,
+        )
         for m in ws.members
     ]
     return WorkingSet(members, ws.byte_budget, ws.item_budget, ws.expires_at)
@@ -125,7 +132,9 @@ def self_check() -> None:
             Member("c", 100, "Gamma", True, False, False),
             Member("d", 100, "Delta", True, True, True),
         ],
-        byte_budget=250, item_budget=10, expires_at=2000,
+        byte_budget=250,
+        item_budget=10,
+        expires_at=2000,
     )
     plan = plan_readiness(ws, now=1000)
     states = {r["id"]: r["state"] for r in plan["rows"]}

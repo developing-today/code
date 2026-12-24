@@ -133,12 +133,13 @@ def simulate_decompress(
 
 
 def _self_check() -> int:
-    good = EndpointConfig("edge", chain_bytes=8192,
-                          offered_algorithms=("brotli", "zstd"))
+    good = EndpointConfig(
+        "edge", chain_bytes=8192, offered_algorithms=("brotli", "zstd")
+    )
     assert evaluate_endpoint(good) == []
-    oversize = simulate_decompress([b"x" * 6000, b"x" * 6000],
-                                   uncompressed_length=8192,
-                                   compressed_length=4000)
+    oversize = simulate_decompress(
+        [b"x" * 6000, b"x" * 6000], uncompressed_length=8192, compressed_length=4000
+    )
     assert not oversize.ok
     exact = simulate_decompress([b"x" * 8192], 8192, 4000)
     assert exact.ok

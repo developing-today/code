@@ -27,14 +27,22 @@ def audit_labels(labels):
     for prefix in ("queue/", "status/"):
         group = sorted(l for l in label_set if l.startswith(prefix))
         if len(group) > 1:
-            findings.append({"code": f"multi-{prefix[:-1]}",
-                             "detail": f"{len(group)} {prefix} labels: {', '.join(group)}"})
+            findings.append(
+                {
+                    "code": f"multi-{prefix[:-1]}",
+                    "detail": f"{len(group)} {prefix} labels: {', '.join(group)}",
+                }
+            )
     for queue_side, status_side in CONTRADICTIONS:
         hit_q = sorted(label_set & queue_side)
         hit_s = sorted(label_set & status_side)
         if hit_q and hit_s:
-            findings.append({"code": "queue-status-contradiction",
-                             "detail": f"{hit_q[0]} contradicts {hit_s[0]}"})
+            findings.append(
+                {
+                    "code": "queue-status-contradiction",
+                    "detail": f"{hit_q[0]} contradicts {hit_s[0]}",
+                }
+            )
     return findings
 
 
@@ -59,8 +67,10 @@ def reconcile_hint(findings):
 
 
 def main(argv=None):
-    sample = [{"number": 1, "labels": ["queue/queued", "status/blocked"]},
-              {"number": 2, "labels": ["queue/queued", "priority/normal"]}]
+    sample = [
+        {"number": 1, "labels": ["queue/queued", "status/blocked"]},
+        {"number": 2, "labels": ["queue/queued", "priority/normal"]},
+    ]
     hits = audit_census(sample)
     print(f"queue/status audit: {len(hits)} contradictory issue(s) in sample")
     return 0

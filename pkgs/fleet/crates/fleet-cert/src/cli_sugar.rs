@@ -210,9 +210,10 @@ fn set_dir_of(bundle_dir: &Path) -> PathBuf {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         if (name == "roots" || name == "issuers" || name == "leaves")
-            && let Some(parent) = cur.parent() {
-                return parent.to_path_buf();
-            }
+            && let Some(parent) = cur.parent()
+        {
+            return parent.to_path_buf();
+        }
         match cur.parent() {
             Some(parent) if parent != cur => cur = parent,
             _ => return bundle_dir.to_path_buf(),

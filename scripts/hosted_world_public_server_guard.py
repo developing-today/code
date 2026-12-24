@@ -7,12 +7,22 @@ tunnels, abuse controls, cost and operator tooling, and be checked
 against the Phase 14 principles; hosted is a backstop, never a
 requirement.
 """
+
 from __future__ import annotations
 
-PRINCIPLES = ("local_first", "hostable_any_scale", "p2p_equals_hosted",
-              "hosted_backstop_not_requirement")
-TOPICS = ("sharding", "private_tunnels", "abuse_controls", "cost_model",
-          "operator_tooling")
+PRINCIPLES = (
+    "local_first",
+    "hostable_any_scale",
+    "p2p_equals_hosted",
+    "hosted_backstop_not_requirement",
+)
+TOPICS = (
+    "sharding",
+    "private_tunnels",
+    "abuse_controls",
+    "cost_model",
+    "operator_tooling",
+)
 
 
 def evaluate(record: dict) -> list[str]:
@@ -47,12 +57,14 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"previous_design_written": True,
-            "previous_questions_dispositioned": True,
-            "outline": {t: True for t in TOPICS} | {"open_questions": ["q"],
-                        "dependencies_named": True},
-            "principles_checked": {p: "ok" for p in PRINCIPLES},
-            "next_step_breakdown": ["#1"]}
+    good = {
+        "previous_design_written": True,
+        "previous_questions_dispositioned": True,
+        "outline": {t: True for t in TOPICS}
+        | {"open_questions": ["q"], "dependencies_named": True},
+        "principles_checked": {p: "ok" for p in PRINCIPLES},
+        "next_step_breakdown": ["#1"],
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("hosted_world_public_server_guard self-check OK")

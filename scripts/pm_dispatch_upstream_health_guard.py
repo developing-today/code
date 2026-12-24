@@ -5,6 +5,7 @@ POST /v1/sessions and /v1/tasks answering 502 kills the daily upstream
 sync. This guard bounds retry behaviour, requires a circuit breaker,
 and names sync-dead duration instead of retrying forever.
 """
+
 import sys
 
 MAX_RETRIES = 3

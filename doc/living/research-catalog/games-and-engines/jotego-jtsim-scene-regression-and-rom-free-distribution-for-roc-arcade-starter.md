@@ -20,14 +20,14 @@ JOTEGO's **`jtcores`** repository demonstrates how a single engineering pipeline
 
 ## 2. Architecture & Declarative Pipeline
 
-`jtframe` separates *what a game core needs* (`cores/<core>/cfg/*`) from *how a target platform wraps and builds it* (`$JTFRAME/target/<target>/*`):
+`jtframe` separates _what a game core needs_ (`cores/<core>/cfg/*`) from _how a target platform wraps and builds it_ (`$JTFRAME/target/<target>/*`):
 
-| Layer | Source Artifact | Generated Output | Governance Guarantee |
-| --- | --- | --- | --- |
-| Macro & Target Config | `cfg/macros.def` + `--target=<target>` | `core.def`, `defmacros.h`, `.qpf`/`.qsf`, `cfgstr` | Single source of truth across synthesis (`jtcore`) and Verilator (`jtsim`) |
-| Memory & Registers | `cfg/mem.yaml`, `cfg/mmr.yaml`, `cfg/files.yaml` | Memory RTL, MMR Verilog modules, `filtered.f` | Identical file lists and register layouts between hardware and simulation |
-| Catalog & ROM Metadata | `cfg/mame2mra.toml` + `mame.xml` | `.mra`, Pocket JSON, `jtbin/game_list` | Human-readable lists and downloadable indexes are strictly source-derived |
-| Scene & Regression Spec | `*.cab`, `cfg/reg.yaml`, `cfg/cheat.yaml` | `frames/frame_%05d.png`, `test.wav`, `scenes/<frame>/dump.bin` | Deterministic per-frame replay validated against manual golden references |
+| Layer                   | Source Artifact                                  | Generated Output                                               | Governance Guarantee                                                       |
+| ----------------------- | ------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Macro & Target Config   | `cfg/macros.def` + `--target=<target>`           | `core.def`, `defmacros.h`, `.qpf`/`.qsf`, `cfgstr`             | Single source of truth across synthesis (`jtcore`) and Verilator (`jtsim`) |
+| Memory & Registers      | `cfg/mem.yaml`, `cfg/mmr.yaml`, `cfg/files.yaml` | Memory RTL, MMR Verilog modules, `filtered.f`                  | Identical file lists and register layouts between hardware and simulation  |
+| Catalog & ROM Metadata  | `cfg/mame2mra.toml` + `mame.xml`                 | `.mra`, Pocket JSON, `jtbin/game_list`                         | Human-readable lists and downloadable indexes are strictly source-derived  |
+| Scene & Regression Spec | `*.cab`, `cfg/reg.yaml`, `cfg/cheat.yaml`        | `frames/frame_%05d.png`, `test.wav`, `scenes/<frame>/dump.bin` | Deterministic per-frame replay validated against manual golden references  |
 
 ## 3. History & Evolution
 
@@ -54,11 +54,11 @@ JOTEGO's **`jtcores`** repository demonstrates how a single engineering pipeline
 
 Primary simulator timing measurements from `jtcores/modules/jtframe/doc/sim.md` on the **Roc'n Rope** core (10 frames plus ROM loading):
 
-| Simulator | Version | VCD / No Video | No VCD / Video | No VCD / No Video | Notes |
-| --- | --- | --- | --- | --- | --- |
-| **Verilator** | 4.224 | `0'30"` | `0'12"` | — | Simulates `jtgame` top only; no 4-state logic; `make -j` parallel builds unless `JTFRAME_SIM_REGRESSION=1` |
-| **Icarus Verilog** | 12.0 | — | — | `15'50"` | Full Verilog simulation |
-| **ModelSim Intel Starter** | vsim 2020.1 | `17'` | `16'` | `16'` | Supports mixed VHDL/Verilog |
+| Simulator                  | Version     | VCD / No Video | No VCD / Video | No VCD / No Video | Notes                                                                                                      |
+| -------------------------- | ----------- | -------------- | -------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Verilator**              | 4.224       | `0'30"`        | `0'12"`        | —                 | Simulates `jtgame` top only; no 4-state logic; `make -j` parallel builds unless `JTFRAME_SIM_REGRESSION=1` |
+| **Icarus Verilog**         | 12.0        | —              | —              | `15'50"`          | Full Verilog simulation                                                                                    |
+| **ModelSim Intel Starter** | vsim 2020.1 | `17'`          | `16'`          | `16'`             | Supports mixed VHDL/Verilog                                                                                |
 
 **ROM-load acceleration**: Full SDRAM download simulation runs at `1/270 ns` (`3.7 MHz` simulated vs. `1.2 MHz` / `800 ns` measured on MiSTer), so developers cache `sdram_bank?.bin` once via `jtsim -load -d NOMAIN -q` or `jtutil sdram`, then iterate directly against pre-loaded banks ([sim.md](https://github.com/jotego/jtcores/blob/master/modules/jtframe/doc/sim.md)).
 
@@ -78,14 +78,17 @@ Primary simulator timing measurements from `jtcores/modules/jtframe/doc/sim.md` 
 ## 8. Evidence Classification
 
 ### Verified Facts
+
 - `jtcores` lists 1,250+ supported titles as of September 2026, auto-generates `jtbin/game_list` from source on every release, and prohibits bundling compiled cores with copyrighted ROMs ([jotego/jtcores](https://github.com/jotego/jtcores)).
 - `jtsim` validates `.cab` scripts pre-run, applies inputs at rising `LVBL`, numbers lines from 0 (`=4000` → 4,001 lines), supports `dump`, `capture N`, `dipsw=`, `cheat=` (`cfg/cheat.yaml`), and `JTFRAME_ROMLESS`, and runs `run_regression.sh --check --push` against `$REGRUNS/<core>/<setname>/valid/` ([sim.md](https://github.com/jotego/jtcores/blob/master/modules/jtframe/doc/sim.md)).
 - Roc'n Rope 10-frame + ROM-load timings in `sim.md` are `0'12"` (Verilator no-VCD/video), `0'30"` (Verilator VCD/no-video), `15'50"` (Icarus Verilog), and `16'`–`17'` (ModelSim).
 
 ### Vendor / Project Claims
+
 - JOTEGO's README states that all JT cores follow the `JTFRAME` methodology and that `JTFRAME` supports additional FPGA platforms beyond those published in `JTBIN` ([jtframe/README.md](https://github.com/jotego/jtcores/blob/master/modules/jtframe/README.md)).
 
 ### Speculation & Open Design Questions
+
 - Whether per-frame PNG hashing in ROC Arcade CI should use exact SHA-256 pixel digests (strictest for pure software/canvas renderers) or perceptual SSIM thresholds when WebGPU/Android hardware rasterizers are involved remains an open engineering trade-off.
 
 ## 9. Primary Citations

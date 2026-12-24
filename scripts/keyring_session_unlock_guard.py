@@ -5,6 +5,7 @@ When the keyring daemon restarts locked, Secret Service consumers block
 silently. This guard requires an unlock attempt after restart, bounds
 locked duration, and names blocked consumers.
 """
+
 import sys
 
 MAX_LOCKED_S = 600
@@ -31,8 +32,10 @@ def evaluate(record):
 
 
 def _self_check():
-    assert evaluate({"daemon_restarted": True, "unlock_attempted": True,
-                     "locked": False}) == []
+    assert (
+        evaluate({"daemon_restarted": True, "unlock_attempted": True, "locked": False})
+        == []
+    )
     assert evaluate({"daemon_restarted": True}) != []
     print("keyring_session_unlock_guard self-check OK")
 

@@ -10,6 +10,7 @@ fails the whole batch (never a silent partial ack), and the window
 bounds added latency. Pure scheduling core; journal wiring remains
 on #22122 / #8239.
 """
+
 import sys
 
 DEFAULT_WINDOW_US = 2000
@@ -18,8 +19,7 @@ FSYNC_US = 5180
 
 
 class GroupCommitBatcher:
-    def __init__(self, window_us=DEFAULT_WINDOW_US,
-                 max_batch=DEFAULT_MAX_BATCH):
+    def __init__(self, window_us=DEFAULT_WINDOW_US, max_batch=DEFAULT_MAX_BATCH):
         if window_us <= 0 or max_batch <= 0:
             raise ValueError("window and max_batch must be positive")
         self.window_us = window_us
@@ -36,8 +36,10 @@ class GroupCommitBatcher:
         if not self._pending:
             self._opened_at = now_us
         self._pending.append(item)
-        if (len(self._pending) >= self.max_batch
-                or now_us - self._opened_at >= self.window_us):
+        if (
+            len(self._pending) >= self.max_batch
+            or now_us - self._opened_at >= self.window_us
+        ):
             return self._flush()
         return None
 

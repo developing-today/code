@@ -8,8 +8,10 @@ from cargo_locate_project_guard import audit_source
 
 class LocateProjectGuardTest(unittest.TestCase):
     def test_canonical_form_ok(self):
-        src = ("root=$(dirname \"$(cargo locate-project --workspace "
-               "--message-format plain)\")\n")
+        src = (
+            'root=$(dirname "$(cargo locate-project --workspace '
+            '--message-format plain)")\n'
+        )
         self.assertEqual(audit_source(src), [])
 
     def test_parent_loop_flagged(self):

@@ -28,15 +28,18 @@ def evaluate(snap):
         findings.append("timeout-reported-ok")
     client = snap.get("client_version")
     binary = snap.get("binary_version")
-    if client and binary and client != binary \
-            and not snap.get("skew_surfaced"):
+    if client and binary and client != binary and not snap.get("skew_surfaced"):
         findings.append("version-skew-unsurfaced")
     return findings
 
 
 def _self_check():
-    ok = {"status": "ok", "exit_code": 0, "client_version": "1.2",
-          "binary_version": "1.2"}
+    ok = {
+        "status": "ok",
+        "exit_code": 0,
+        "client_version": "1.2",
+        "binary_version": "1.2",
+    }
     assert evaluate(ok) == []
     assert "timeout-reported-ok" in evaluate(dict(ok, timed_out=True))
     print("laptop_agent_response_guard self-check OK")

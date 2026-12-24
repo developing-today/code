@@ -18,8 +18,7 @@ import hashlib
 import hmac
 import json
 
-CAPTURE_KINDS = ("time.now", "time.tick", "random.u64", "players",
-                 "host.kernel")
+CAPTURE_KINDS = ("time.now", "time.tick", "random.u64", "players", "host.kernel")
 GENESIS = "0" * 64
 
 
@@ -28,8 +27,9 @@ class JournalDivergenceError(RuntimeError):
 
 
 def _digest(payload: dict) -> str:
-    return hashlib.sha256(json.dumps(
-        payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 class CaptureJournal:
@@ -44,10 +44,12 @@ class CaptureJournal:
         self.checkpoints: list[dict] = []
 
     def _sign(self, payload: dict) -> str:
-        return hmac.new(self._key, b"id.journal-pure/v1\x00" +
-                        json.dumps(payload, sort_keys=True,
-                                   separators=(",", ":")).encode(),
-                        hashlib.sha256).hexdigest()
+        return hmac.new(
+            self._key,
+            b"id.journal-pure/v1\x00"
+            + json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(),
+            hashlib.sha256,
+        ).hexdigest()
 
     def capture(self, kind: str, value, *, state_digest: str = "") -> dict:
         if kind not in CAPTURE_KINDS:
@@ -74,10 +76,10 @@ class CaptureJournal:
     def verify_chain(self, *, from_checkpoint: dict | None = None) -> int:
         """Verify signatures + hash chain; returns entries verified."""
         if from_checkpoint is not None:
-            expected = self._sign({k: v for k, v in from_checkpoint.items()
-                                   if k != "sig"})
-            if not hmac.compare_digest(from_checkpoint.get("sig", ""),
-                                       expected):
+            expected = self._sign(
+                {k: v for k, v in from_checkpoint.items() if k != "sig"}
+            )
+            if not hmac.compare_digest(from_checkpoint.get("sig", ""), expected):
                 raise JournalDivergenceError("checkpoint signature mismatch")
             start = from_checkpoint["through_seq"] + 1
             prev = from_checkpoint["head_digest"]
@@ -87,12 +89,13 @@ class CaptureJournal:
         for entry in self.entries[start:]:
             body = {k: v for k, v in entry.items() if k != "sig"}
             if entry["prev"] != prev or entry["digest"] != _digest(
-                    {k: v for k, v in body.items() if k != "digest"}):
-                raise JournalDivergenceError(
-                    f"hash chain broken at seq {entry['seq']}")
+                {k: v for k, v in body.items() if k != "digest"}
+            ):
+                raise JournalDivergenceError(f"hash chain broken at seq {entry['seq']}")
             if not hmac.compare_digest(entry["sig"], self._sign(body)):
                 raise JournalDivergenceError(
-                    f"entry signature mismatch at seq {entry['seq']}")
+                    f"entry signature mismatch at seq {entry['seq']}"
+                )
             prev = entry["digest"]
             verified += 1
         return verified
@@ -114,13 +117,14 @@ class ReplayCursor:
     def next(self, kind: str):
         if self._pos >= len(self._entries):
             raise JournalDivergenceError(
-                f"replay requested live {kind!r} past journal end "
-                f"(seq {self._pos})")
+                f"replay requested live {kind!r} past journal end (seq {self._pos})"
+            )
         entry = self._entries[self._pos]
         if entry["kind"] != kind:
             raise JournalDivergenceError(
                 f"replay divergence at seq {self._pos}: journal has "
-                f"{entry['kind']!r}, guest asked {kind!r}")
+                f"{entry['kind']!r}, guest asked {kind!r}"
+            )
         self._pos += 1
         return entry["value"]
 

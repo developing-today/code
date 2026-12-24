@@ -9,6 +9,7 @@ discussions #344/#362, not adopted into KDL 2.0): annotations must
 round-trip losslessly, and divergence from upstream is documented,
 never silent.
 """
+
 import sys
 
 ANNOTATIONS = ("children", "property", "universal")
@@ -38,11 +39,16 @@ def check(item):
 
 
 def _self_check():
-    good = {"fork_base": "kdl-org/kdl-rs", "version_pinned": "6.7.1",
-            "kdl_versions": ["1.0", "2.0"], "format_preserving": True,
-            "serde": True, "kql": True,
-            "annotations": list(ANNOTATIONS),
-            "annotation_roundtrip_lossless": True}
+    good = {
+        "fork_base": "kdl-org/kdl-rs",
+        "version_pinned": "6.7.1",
+        "kdl_versions": ["1.0", "2.0"],
+        "format_preserving": True,
+        "serde": True,
+        "kql": True,
+        "annotations": list(ANNOTATIONS),
+        "annotation_roundtrip_lossless": True,
+    }
     assert check(good) == [], check(good)
     assert check(dict(good, annotations=["children"])) != []
     assert check(dict(good, kdl_versions=["2.0"])) != []

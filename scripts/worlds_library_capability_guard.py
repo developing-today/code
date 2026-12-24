@@ -10,6 +10,7 @@ noticed on reconnect. Ecosystem licensing is MIT / Apache / Blue Oak
 per-function gas/timeout budgets and premium gating. Negative tests
 (capability denied, ceiling exceeded) are required, not optional.
 """
+
 import sys
 
 LICENSES = {"MIT", "Apache-2.0", "BlueOak-1.0.0", "MPL-2.0"}
@@ -23,8 +24,9 @@ def check(item):
     for cap in ("requested_capabilities", "discovered_capabilities"):
         if cap not in item:
             findings.append(f"missing {cap} listing")
-    extra = set(item.get("discovered_capabilities") or []) - \
-        set(item.get("requested_capabilities") or [])
+    extra = set(item.get("discovered_capabilities") or []) - set(
+        item.get("requested_capabilities") or []
+    )
     if extra:
         findings.append(f"discovered capabilities exceed requested: {sorted(extra)}")
     for c in CEILINGS:
@@ -42,10 +44,14 @@ def check(item):
 
 
 def _self_check():
-    good = {"stage": "v2", "requested_capabilities": ["net"],
-            "discovered_capabilities": ["net"],
-            "ceilings": {c: 1 for c in CEILINGS},
-            "license": "MIT", "negative_tests": True}
+    good = {
+        "stage": "v2",
+        "requested_capabilities": ["net"],
+        "discovered_capabilities": ["net"],
+        "ceilings": {c: 1 for c in CEILINGS},
+        "license": "MIT",
+        "negative_tests": True,
+    }
     assert check(good) == [], check(good)
     assert check(dict(good, discovered_capabilities=["net", "fs"])) != []
     assert check(dict(good, license="GPL-3.0")) != []

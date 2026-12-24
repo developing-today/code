@@ -10,6 +10,7 @@ data may drift, OS definition may not, and full drift requires a
 named waiver with owner + reason. A guest must be definable,
 startable, and rollback-able from flake state alone.
 """
+
 import sys
 
 
@@ -38,11 +39,15 @@ def check(item):
 
 
 def _self_check():
-    good = {"guest_class": "microvm",
-            "generation": {"domain_definition": "prometheus",
-                           "disk_image": "flake-built",
-                           "source_rev": "abc123"},
-            "rollback_from_flake_state": True}
+    good = {
+        "guest_class": "microvm",
+        "generation": {
+            "domain_definition": "prometheus",
+            "disk_image": "flake-built",
+            "source_rev": "abc123",
+        },
+        "rollback_from_flake_state": True,
+    }
     assert check(good) == [], check(good)
     assert check(dict(good, data_volume_inside_generation=True)) != []
     assert check(dict(good, guest_class="libvirt")) != []

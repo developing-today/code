@@ -9,11 +9,13 @@ software-backed keys a real device refuses); software fallback,
 missing sign/verify, or a sub-API-33 run rejects it.  No record, no
 confirmation -- documentation alone never confirms.
 """
+
 from __future__ import annotations
 import re
 
 MIN_API = 33
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
 
 def evaluate(record):
     """Return {verdict: confirmed|narrowed|rejected, reasons:[...]}."""
@@ -42,20 +44,33 @@ def evaluate(record):
     if reasons:
         return {"verdict": "rejected", "reasons": reasons}
     if kind == "emulator":
-        return {"verdict": "narrowed",
-                "reasons": ["emulator-only run: narrows the doc verdict, "
-                            "real-device confirmation still owed"]}
+        return {
+            "verdict": "narrowed",
+            "reasons": [
+                "emulator-only run: narrows the doc verdict, "
+                "real-device confirmation still owed"
+            ],
+        }
     level = record.get("security_level")
     note = f"real-device run, security_level={level or 'unrecorded'}"
     return {"verdict": "confirmed", "reasons": [note]}
 
+
 def _good(**over):
-    rec = {"algorithm": "Ed25519", "api_level": 34, "keystore_backed": True,
-           "software_fallback": False, "sign_verify_ok": True,
-           "alias": "id-enrollment", "public_key_sha256": "a" * 64,
-           "device_kind": "real", "security_level": "trusted_environment"}
+    rec = {
+        "algorithm": "Ed25519",
+        "api_level": 34,
+        "keystore_backed": True,
+        "software_fallback": False,
+        "sign_verify_ok": True,
+        "alias": "id-enrollment",
+        "public_key_sha256": "a" * 64,
+        "device_kind": "real",
+        "security_level": "trusted_environment",
+    }
     rec.update(over)
     return rec
+
 
 def self_check():
     assert evaluate(_good())["verdict"] == "confirmed"
@@ -63,6 +78,7 @@ def self_check():
     assert evaluate(_good(software_fallback=True))["verdict"] == "rejected"
     assert evaluate({})["verdict"] == "rejected"
     print("android_keystore_ed25519_evidence self-check ok")
+
 
 if __name__ == "__main__":
     self_check()

@@ -10,6 +10,7 @@ every node watches every Pod cluster-wide. Extracting
 This module lints one rendered deployment record and returns
 stable finding codes; empty means the deployment is scoped.
 """
+
 from __future__ import annotations
 
 NODE_ENV_VAR = "KUBE_NODE_NAME"
@@ -58,10 +59,12 @@ def lint_k8sattributes_daemonset(record):
         if not _rbac_allows(rules, "pods", ["get", "list", "watch"]):
             findings.append("missing-pods-read-rbac")
         if "k8s.deployment.name" in extract and not _rbac_allows(
-                rules, "replicasets", ["get", "list", "watch"]):
+            rules, "replicasets", ["get", "list", "watch"]
+        ):
             findings.append("missing-replicasets-read-rbac")
         if "k8s.namespace.name" in extract and not _rbac_allows(
-                rules, "namespaces", ["get", "list", "watch"]):
+            rules, "namespaces", ["get", "list", "watch"]
+        ):
             findings.append("missing-namespaces-read-rbac")
     return sorted(findings)
 
@@ -81,8 +84,7 @@ def _good():
         "env": {NODE_ENV_VAR: {"field_ref": "spec.nodeName"}},
         "rbac_rules": [
             {"resources": ["pods"], "verbs": ["get", "list", "watch"]},
-            {"resources": ["replicasets"],
-             "verbs": ["get", "list", "watch"]},
+            {"resources": ["replicasets"], "verbs": ["get", "list", "watch"]},
         ],
     }
 

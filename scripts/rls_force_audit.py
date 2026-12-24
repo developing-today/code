@@ -33,7 +33,8 @@ _ALTER = re.compile(
     r"\balter\s+table\s+(?:if\s+exists\s+)?\"?([\w$]+)\"?"
     r"(?:\.\"?([\w$]+)\"?)?\s+"
     r"(enable|disable|force|no\s+force)\s+row\s+level\s+security",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
 
 
 def _strip_noise(sql):
@@ -53,8 +54,9 @@ def audit_sql(sql, state=None, source="<sql>"):
             name = f"{schema}.{table}".lower()
         else:
             name = schema.lower()
-        entry = state.setdefault(name, {"enabled": False, "forced": False,
-                                        "source": source})
+        entry = state.setdefault(
+            name, {"enabled": False, "forced": False, "source": source}
+        )
         action = " ".join(action.lower().split())
         if action == "enable":
             entry["enabled"] = True
@@ -75,7 +77,8 @@ def findings(state):
         if entry["enabled"] and not entry["forced"]:
             errors.append(
                 f"{table}: ENABLE ROW LEVEL SECURITY without FORCE "
-                "(table owner bypasses RLS; #24834)")
+                "(table owner bypasses RLS; #24834)"
+            )
         elif entry["forced"] and not entry["enabled"]:
             notes.append(f"{table}: FORCE set but RLS not enabled")
     return errors, notes
@@ -132,8 +135,9 @@ if __name__ == "__main__":
         for error in errors:
             print(error)
         enabled = sum(1 for e in state.values() if e["enabled"])
-        forced = sum(1 for e in state.values()
-                     if e["enabled"] and e["forced"])
-        print(f"rls_force_audit: {len(files)} files, {enabled} RLS-enabled "
-              f"tables, {forced} forced, {len(errors)} gaps")
+        forced = sum(1 for e in state.values() if e["enabled"] and e["forced"])
+        print(
+            f"rls_force_audit: {len(files)} files, {enabled} RLS-enabled "
+            f"tables, {forced} forced, {len(errors)} gaps"
+        )
         sys.exit(1 if errors else 0)

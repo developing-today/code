@@ -7,6 +7,7 @@ and an audit event; link sign-ins only with proof of both
 identities — never auto-linked by email match alone.
 Pure decision core; live wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,57 +33,50 @@ def validate(claims) -> list:
     findings = []
     seen_stores = set()
     for c in claims:
-        if not c.guest_store_id.strip() \
-                or not c.account_id.strip():
-            findings.append(
-                f"{c.claim_id}: guest store and account "
-                f"must both be named")
+        if not c.guest_store_id.strip() or not c.account_id.strip():
+            findings.append(f"{c.claim_id}: guest store and account must both be named")
         if c.guest_store_id == c.account_id:
-            findings.append(
-                f"{c.claim_id}: guest store cannot claim "
-                f"into itself")
+            findings.append(f"{c.claim_id}: guest store cannot claim into itself")
         if c.guest_store_id in seen_stores:
             findings.append(
                 f"{c.claim_id}: guest store "
                 f"{c.guest_store_id!r} already claimed; "
                 f"a second claim is a collision, not a "
-                f"re-attach")
+                f"re-attach"
+            )
         seen_stores.add(c.guest_store_id)
         if not c.proof_of_possession:
             findings.append(
-                f"{c.claim_id}: attach needs proof of "
-                f"possession of the guest store")
+                f"{c.claim_id}: attach needs proof of possession of the guest store"
+            )
         if not c.preview_shown:
-            findings.append(
-                f"{c.claim_id}: claim preview must be "
-                f"shown before attach")
+            findings.append(f"{c.claim_id}: claim preview must be shown before attach")
         if not c.collision_handled:
             findings.append(
                 f"{c.claim_id}: collisions with existing "
-                f"account data must be handled explicitly")
+                f"account data must be handled explicitly"
+            )
         if not c.atomic or not c.rollback_on_failure:
             findings.append(
                 f"{c.claim_id}: attach is atomic with "
-                f"rollback on failure, never partial")
+                f"rollback on failure, never partial"
+            )
         if not c.audit_event:
-            findings.append(
-                f"{c.claim_id}: claim must emit an "
-                f"audit event")
+            findings.append(f"{c.claim_id}: claim must emit an audit event")
         if c.auto_link_by_email:
             findings.append(
-                f"{c.claim_id}: sign-ins are never "
-                f"auto-linked by email match alone")
+                f"{c.claim_id}: sign-ins are never auto-linked by email match alone"
+            )
         if c.link_signins and not c.proof_of_both_identities:
             findings.append(
-                f"{c.claim_id}: linking sign-ins needs "
-                f"proof of both identities")
+                f"{c.claim_id}: linking sign-ins needs proof of both identities"
+            )
     return findings
 
 
 def _self_check() -> None:
     assert validate([GuestClaim("c1")]) == []
-    assert validate([GuestClaim(
-        "c2", proof_of_possession=False)])
+    assert validate([GuestClaim("c2", proof_of_possession=False)])
     print("bedside_guest_claim_guard self-check OK")
 
 

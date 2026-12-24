@@ -7,7 +7,11 @@ from continuation_ledger_guard import assess_ledger
 
 
 def receipt(pr):
-    return {"pr": pr, "label": "audit:complete", "evidence_url": f"https://example.invalid/{pr}"}
+    return {
+        "pr": pr,
+        "label": "audit:complete",
+        "evidence_url": f"https://example.invalid/{pr}",
+    }
 
 
 class ContinuationLedgerGuardTests(unittest.TestCase):

@@ -11,12 +11,12 @@ explicit disposition, and no all-feature claim while external
 gates remain blocked.  Pure decision core; live wiring stays
 with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-RESTORE_FIELDS = ("ids", "counts", "placements",
-                  "annotations", "event_versions")
+RESTORE_FIELDS = ("ids", "counts", "placements", "annotations", "event_versions")
 
 
 @dataclass(frozen=True)
@@ -46,71 +46,72 @@ def validate(releases) -> list:
     for r in releases:
         if not r.backend_isolated:
             findings.append(
-                f"{r.release_id}: dedicated backend/Turso "
-                f"isolation must be retained")
+                f"{r.release_id}: dedicated backend/Turso isolation must be retained"
+            )
         if r.deploy_tool != "native-cf":
             findings.append(
-                f"{r.release_id}: deployment is native cf, "
-                f"not {r.deploy_tool!r}")
+                f"{r.release_id}: deployment is native cf, not {r.deploy_tool!r}"
+            )
         if r.dual_write_promised:
             findings.append(
-                f"{r.release_id}: provider placement must "
-                f"not promise dual-write")
+                f"{r.release_id}: provider placement must not promise dual-write"
+            )
         if not r.inventories_separate:
             findings.append(
-                f"{r.release_id}: old D1 and new Turso are "
-                f"inventoried separately")
+                f"{r.release_id}: old D1 and new Turso are inventoried separately"
+            )
         if not r.migration_rehearsed:
             findings.append(
                 f"{r.release_id}: additive migration and "
-                f"backup/restore must be rehearsed")
-        missing = [f for f in RESTORE_FIELDS
-                   if f not in r.restore_preserves]
+                f"backup/restore must be rehearsed"
+            )
+        missing = [f for f in RESTORE_FIELDS if f not in r.restore_preserves]
         if missing:
             findings.append(
-                f"{r.release_id}: restore rehearsal must "
-                f"preserve {', '.join(missing)}")
+                f"{r.release_id}: restore rehearsal must preserve {', '.join(missing)}"
+            )
         if not r.unauthorized_direct_fails:
             findings.append(
-                f"{r.release_id}: unauthorized direct "
-                f"Worker calls must fail")
+                f"{r.release_id}: unauthorized direct Worker calls must fail"
+            )
         if r.retry_duplicates_write:
-            findings.append(
-                f"{r.release_id}: retries must not "
-                f"duplicate writes")
+            findings.append(f"{r.release_id}: retries must not duplicate writes")
         if not r.client_compat_bounded:
             findings.append(
-                f"{r.release_id}: old/new client "
-                f"compatibility must be bounded")
+                f"{r.release_id}: old/new client compatibility must be bounded"
+            )
         if r.rollback_overwrites_newer:
             findings.append(
-                f"{r.release_id}: rollback must not "
-                f"silently overwrite newer data")
+                f"{r.release_id}: rollback must not silently overwrite newer data"
+            )
         if r.public_access or r.atlas_ingestion:
             findings.append(
                 f"{r.release_id}: private release only — "
-                f"no public access or Atlas ingestion")
+                f"no public access or Atlas ingestion"
+            )
         if not r.ba_matrix_complete:
             findings.append(
-                f"{r.release_id}: every BA id needs "
-                f"evidence or an explicit disposition")
+                f"{r.release_id}: every BA id needs evidence or an explicit disposition"
+            )
         if r.all_feature_claim and r.external_gates_blocked:
             findings.append(
                 f"{r.release_id}: no all-feature claim "
-                f"while external gates remain blocked")
-        if not r.app_pr_receipt.strip() \
-                or not r.deploy_receipt.strip() \
-                or r.app_pr_receipt == r.deploy_receipt:
+                f"while external gates remain blocked"
+            )
+        if (
+            not r.app_pr_receipt.strip()
+            or not r.deploy_receipt.strip()
+            or r.app_pr_receipt == r.deploy_receipt
+        ):
             findings.append(
-                f"{r.release_id}: application PR and "
-                f"deployment need distinct receipts")
+                f"{r.release_id}: application PR and deployment need distinct receipts"
+            )
     return findings
 
 
 def _self_check() -> None:
     assert validate([ReleaseEvidence("r1")]) == []
-    assert validate([ReleaseEvidence(
-        "r2", deploy_tool="wrangler")])
+    assert validate([ReleaseEvidence("r2", deploy_tool="wrangler")])
     print("bedside_release_evidence_guard self-check OK")
 
 

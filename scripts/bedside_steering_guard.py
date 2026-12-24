@@ -10,13 +10,21 @@ The existing fleet orchestration is used, not a shadow
 queue.  Pure decision core; live wiring stays with the
 umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-TARGET_KINDS = ("general", "item", "variant", "group",
-                "category", "store", "report-section",
-                "selection")
+TARGET_KINDS = (
+    "general",
+    "item",
+    "variant",
+    "group",
+    "category",
+    "store",
+    "report-section",
+    "selection",
+)
 MODES = ("orchestrated", "manual-export")
 
 
@@ -40,60 +48,58 @@ def validate(requests) -> list:
     seen_keys = set()
     for r in requests:
         if r.target_kind not in TARGET_KINDS:
-            findings.append(
-                f"{r.request_id}: unknown target kind "
-                f"{r.target_kind!r}")
+            findings.append(f"{r.request_id}: unknown target kind {r.target_kind!r}")
         if r.target_kind != "general":
             if not r.target_id.strip():
-                findings.append(
-                    f"{r.request_id}: contextual request "
-                    f"needs a target id")
+                findings.append(f"{r.request_id}: contextual request needs a target id")
             if r.target_revision < 1:
                 findings.append(
-                    f"{r.request_id}: target revision must "
-                    f"be persisted (versioned)")
+                    f"{r.request_id}: target revision must be persisted (versioned)"
+                )
         if not r.rationale.strip():
-            findings.append(
-                f"{r.request_id}: rationale must be persisted")
+            findings.append(f"{r.request_id}: rationale must be persisted")
         if not r.context_allowed:
-            findings.append(
-                f"{r.request_id}: only allowed context may "
-                f"be attached")
+            findings.append(f"{r.request_id}: only allowed context may be attached")
         if r.mode not in MODES:
             findings.append(
                 f"{r.request_id}: mode {r.mode!r} must be "
                 f"orchestrated or honestly labeled "
-                f"manual-export")
+                f"manual-export"
+            )
         if r.shadow_queue:
             findings.append(
-                f"{r.request_id}: use existing fleet "
-                f"orchestration, not a shadow queue")
+                f"{r.request_id}: use existing fleet orchestration, not a shadow queue"
+            )
         if r.mode == "orchestrated":
             if not r.idempotency_key.strip():
                 findings.append(
-                    f"{r.request_id}: delivery must be "
-                    f"idempotent (key required)")
+                    f"{r.request_id}: delivery must be idempotent (key required)"
+                )
             elif r.idempotency_key in seen_keys:
                 findings.append(
-                    f"{r.request_id}: duplicate idempotency "
-                    f"key {r.idempotency_key!r}")
+                    f"{r.request_id}: duplicate idempotency key {r.idempotency_key!r}"
+                )
             seen_keys.add(r.idempotency_key)
             if not r.callback_signed_scoped:
-                findings.append(
-                    f"{r.request_id}: callbacks must be "
-                    f"signed and scoped")
+                findings.append(f"{r.request_id}: callbacks must be signed and scoped")
             if not r.deadline_set:
                 findings.append(
-                    f"{r.request_id}: retry/cancel needs a "
-                    f"deadline receipt")
+                    f"{r.request_id}: retry/cancel needs a deadline receipt"
+                )
     return findings
 
 
 def _sound() -> SteeringRequest:
     return SteeringRequest(
-        "r1", "item", "item-1", 3, "reprioritize",
-        idempotency_key="k1", callback_signed_scoped=True,
-        deadline_set=True)
+        "r1",
+        "item",
+        "item-1",
+        3,
+        "reprioritize",
+        idempotency_key="k1",
+        callback_signed_scoped=True,
+        deadline_set=True,
+    )
 
 
 def _self_check() -> None:

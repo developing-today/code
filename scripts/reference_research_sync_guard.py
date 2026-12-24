@@ -6,6 +6,7 @@ the same change, and the combined Pages build is verified against
 the deployed artifact including a deep research link. One live
 witness route does not certify the general policy.
 """
+
 from __future__ import annotations
 
 SURFACES = {"crate", "capability", "host_profile", "protocol"}
@@ -40,13 +41,19 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"changed_surfaces": ["protocol"],
-            "reference_chapter_updated_same_change": True,
-            "affected_chapters_named": ["operations/services"],
-            "pages_build_verified": True, "deployed_artifact_checked": True,
-            "deep_research_link": {"url": "https://example.test/research.html#anchor",
-                                   "status": 200, "anchor_present": True},
-            "inventory_entry_updated": True}
+    good = {
+        "changed_surfaces": ["protocol"],
+        "reference_chapter_updated_same_change": True,
+        "affected_chapters_named": ["operations/services"],
+        "pages_build_verified": True,
+        "deployed_artifact_checked": True,
+        "deep_research_link": {
+            "url": "https://example.test/research.html#anchor",
+            "status": 200,
+            "anchor_present": True,
+        },
+        "inventory_entry_updated": True,
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("reference_research_sync_guard self-check OK")
