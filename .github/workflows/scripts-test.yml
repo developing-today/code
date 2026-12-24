@@ -28,6 +28,66 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run btree-gist/cddl/dctcp/exported-authenticator tests (#25954 #25948 #25946 #25934 lane-FZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_btree_gist_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cddl_schema_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dctcp_harness.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_exported_authenticator_replay.py' -v
+          python3 scripts/pg_btree_gist_lint.py
+          python3 scripts/cddl_schema_check.py
+          python3 scripts/dctcp_harness.py
+          python3 scripts/exported_authenticator_replay.py
+      - name: Run reindexdb/init-container/hardening/affinity tests (#27356 #27338 #27315 #27311 lane-GH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_reindexdb_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_init_container_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_hardening_profile_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_affinity_lint.py' -v
+          python3 scripts/pg_reindexdb_lint.py
+          python3 scripts/k8s_init_container_audit.py
+          python3 scripts/rustc_hardening_profile_audit.py
+          python3 scripts/k8s_affinity_lint.py
+      - name: Run dns-tcp/uri-3986/set-8417/dot-7858 tests (#27274 #27271 #27270 #27213 lane-GL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_tcp_pipelining.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_uri_rfc3986_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_set_rfc8417_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dot_rfc7858_guard.py' -v
+          python3 scripts/dns_tcp_pipelining.py
+          python3 scripts/uri_rfc3986_audit.py
+          python3 scripts/set_rfc8417_guard.py
+          python3 scripts/dot_rfc7858_guard.py
+      - name: Run mcpx-backlog/intent-router/oauth-conformance/grant-transfer tests (#1900 #1931 #1950 #2294 lane-GC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_backlog_order.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_intent_router.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_oauth_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_grant_pending_transfer.py' -v
+          python3 scripts/mcpx_backlog_order.py
+          python3 scripts/mcpx_intent_router.py
+          python3 scripts/mcpx_oauth_conformance.py
+          python3 scripts/grant_pending_transfer.py
+      - name: Run edns-opt/bcp47/dns-ede/cbor-magic tests (#27228 #27221 #27131 #26899 lane-GD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_edns_opt_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bcp47_tag.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ede.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cbor_magic.py' -v
+          python3 scripts/edns_opt_policy.py
+          python3 scripts/bcp47_tag.py
+          python3 scripts/dns_ede.py
+          python3 scripts/cbor_magic.py
+      - name: Run audio-primitives/plaza-viewer/roc-cap-gen/ws-connect tests (#22031 #21985 #21984 #21547 lane-GB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_audio_primitives.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_plaza_viewer_projection.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_cap_module_gen.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ws_connect_policy.py' -v
+          python3 scripts/audio_primitives.py
+          python3 scripts/plaza_viewer_projection.py
+          python3 scripts/roc_cap_module_gen.py
+          python3 scripts/ws_connect_policy.py
       - name: Run pg-isready/otlphttp/dns-sd/mime tests (#27373 #27372 #27366 #27363 lane-FR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_isready_probe_contract.py' -v

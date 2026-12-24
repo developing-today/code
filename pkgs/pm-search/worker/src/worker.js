@@ -1,0 +1,334 @@
+// pm-search-door (#30595): unified search backend for the PM Android
+// app. One POST /search fans out to every wired source with that
+// source's own credential (Worker secrets, installed by vault name)
+// and returns results grouped by source. The APK holds no fleet
+// credentials — only the low-value app token gated below.
+//
+// Caller gate follows the drive-door pattern: Authorization: Bearer
+// <token> whose SHA-256 is an active key of the CALLER_TOKEN_SHA256
+// table scoped "pm:search". Absent/empty table -> 503 (fail closed);
+// bad or under-scoped token -> 401.
+//
+// Sources:
+//   atlas   Cloudflare AI Search `ask-the-ledger` — the whole Atlas
+//           ledger index (11 items over atlas-ledger-snapshots).
+//           Authenticated CF API only; no public endpoint exists.
+//           STALENESS: the indexed snapshot is dated 2026-11-05 (the
+//           publisher stopped then); the group note says so, always.
+//   drive   The Drive patch exchange via the drive-door Worker. The
+//           door has no search route, so listings of its four roots
+//           are name-matched here and cached for 600 s.
+//   github  Issue + code search over developing-today/code.
+//   idgraph Not wired: no HTTP query surface exists yet. Returned as
+//           an explicit not_wired group, never silently empty.
+//   fleet   Not wired: fleet-hosted has no PM-scoped search surface.
+//           Same explicit not_wired contract.
+
+const SERVICE = "pm-search-door";
+const SEARCH_ROUTE = "pm:search";
+const CF_ACCOUNT = "234b866b99ce2b142d7963d8d139cbfa";
+const ATLAS_INSTANCE = "ask-the-ledger";
+const ATLAS_SNAPSHOT_DATE = "2026-11-05";
+const DRIVE_DOOR = "https://drive-door.developing-today.workers.dev";
+const GITHUB_REPO = "developing-today/code";
+const SOURCE_TIMEOUT_MS = 8000;
+const DRIVE_CACHE_TTL_S = 600;
+
+function version(env) {
+  return env.CF_VERSION_METADATA?.id ?? "unknown";
+}
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Returns null when the caller is authorized, else the error Response.
+async function gate(env, req) {
+  let table = env.CALLER_TOKEN_SHA256;
+  if (typeof table === "string") {
+    try { table = JSON.parse(table); } catch { table = null; }
+  }
+  if (!table || typeof table !== "object" || Object.keys(table).length === 0) {
+    return json({ error: "caller_table_not_configured" }, 503);
+  }
+  const header = req.headers.get("Authorization") || "";
+  const match = /^Bearer (.+)$/.exec(header);
+  if (!match) return json({ error: "unauthorized" }, 401);
+  const record = table[await sha256Hex(match[1])];
+  if (!record || record.active !== true || !Array.isArray(record.routes) || !record.routes.includes(SEARCH_ROUTE)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  return null;
+}
+
+async function fetchJson(url, opts = {}, timeoutMs = SOURCE_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...opts, signal: ctrl.signal });
+    const text = await res.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch { /* keep null */ }
+    if (!res.ok) throw new Error(`upstream ${res.status}: ${text.slice(0, 160)}`);
+    return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function excerpt(text, n = 280) {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > n ? flat.slice(0, n - 1) + "…" : flat;
+}
+
+// --- Atlas -------------------------------------------------------------
+async function searchAtlas(env, query, perSource) {
+  if (!env.CF_API_TOKEN) throw new Error("CF_API_TOKEN not configured");
+  const body = await fetchJson(
+    `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/ai-search/instances/${ATLAS_INSTANCE}/search`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query, max_num_results: perSource }),
+    }
+  );
+  if (!body?.success) throw new Error(`ai-search error: ${JSON.stringify(body?.errors ?? []).slice(0, 160)}`);
+  const chunks = (body.result?.chunks ?? []).slice(0, perSource);
+  return chunks.map((c) => ({
+    title: c.item?.key ?? "(untitled chunk)",
+    snippet: excerpt(c.text),
+    text: String(c.text ?? "").slice(0, 6000),
+    url: null,
+    score: typeof c.score === "number" ? c.score : null,
+    updatedAt: c.item?.timestamp ? new Date(c.item.timestamp).toISOString() : null,
+  }));
+}
+
+// --- Drive (via drive-door) ---------------------------------------------
+// drive-door is reached through the DRIVE_DOOR_SVC service binding
+// when present: fetch() to a workers.dev URL from inside a Worker
+// returns Cloudflare error 1042. The plain-URL path remains for local
+// dev (wrangler dev has no sibling Worker).
+async function driveFetchJson(env, path, headers, timeoutMs = SOURCE_TIMEOUT_MS) {
+  if (env.DRIVE_DOOR_SVC) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await env.DRIVE_DOOR_SVC.fetch(`https://drive-door.internal${path}`, { headers, signal: ctrl.signal });
+      const text = await res.text();
+      let body = null;
+      try { body = JSON.parse(text); } catch { /* keep null */ }
+      if (!res.ok) throw new Error(`drive-door ${res.status}: ${text.slice(0, 160)}`);
+      return body;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return fetchJson(`${DRIVE_DOOR}${path}`, { headers }, timeoutMs);
+}
+
+async function driveRootListings(env, ctx) {
+  const headers = { Authorization: `Bearer ${env.DRIVE_DOOR_TOKEN}` };
+  const rootsBody = await driveFetchJson(env, "/v1/roots", headers);
+  const roots = rootsBody?.roots ?? [];
+  const listings = [];
+  for (const root of roots) {
+    const cacheKey = new Request(`https://pm-search-door.internal/drive-children/${root.id}`);
+    const cache = caches.default;
+    let files = null;
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      files = (await hit.json()).files;
+    } else {
+      const body = await driveFetchJson(env, `/v1/folders/${root.id}/children`, headers, 20000);
+      files = body?.files ?? [];
+      ctx.waitUntil(
+        cache.put(
+          cacheKey,
+          new Response(JSON.stringify({ files }), {
+            headers: { "content-type": "application/json", "Cache-Control": `max-age=${DRIVE_CACHE_TTL_S}` },
+          })
+        )
+      );
+    }
+    listings.push({ root, files });
+  }
+  return listings;
+}
+
+async function searchDrive(env, query, perSource, ctx) {
+  if (!env.DRIVE_DOOR_TOKEN) throw new Error("DRIVE_DOOR_TOKEN not configured");
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const listings = await driveRootListings(env, ctx);
+  const results = [];
+  for (const { root, files } of listings) {
+    for (const f of files) {
+      if (f.trashed) continue;
+      const name = String(f.name ?? "");
+      const lower = name.toLowerCase();
+      if (!tokens.every((t) => lower.includes(t))) continue;
+      const isFolder = f.mimeType === "application/vnd.google-apps.folder";
+      results.push({
+        title: name,
+        snippet: `${root.key} · ${isFolder ? "folder" : f.mimeType || "file"}`,
+        url: isFolder
+          ? `https://drive.google.com/drive/folders/${f.id}`
+          : `https://drive.google.com/file/d/${f.id}/view`,
+        score: null,
+        updatedAt: f.modifiedTime ?? null,
+      });
+      if (results.length >= perSource) return results;
+    }
+  }
+  return results;
+}
+
+// --- GitHub ---------------------------------------------------------------
+async function searchGithub(env, query, perSource) {
+  if (!env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN not configured");
+  const headers = {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": SERVICE,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const [issues, code] = await Promise.allSettled([
+    fetchJson(
+      `https://api.github.com/search/issues?q=${encodeURIComponent(`repo:${GITHUB_REPO} ${query} is:issue`)}&per_page=${perSource}`,
+      { headers }
+    ),
+    fetchJson(
+      `https://api.github.com/search/code?q=${encodeURIComponent(`repo:${GITHUB_REPO} ${query}`)}&per_page=${perSource}`,
+      { headers }
+    ),
+  ]);
+  const results = [];
+  if (issues.status === "fulfilled") {
+    for (const item of issues.value?.items ?? []) {
+      results.push({
+        title: `#${item.number} ${item.title}`,
+        snippet: excerpt(item.body ?? ""),
+        url: item.html_url ?? null,
+        score: null,
+        updatedAt: item.updated_at ?? null,
+      });
+    }
+  }
+  if (code.status === "fulfilled") {
+    for (const item of code.value?.items ?? []) {
+      results.push({
+        title: item.path,
+        snippet: `code · ${item.repository?.full_name ?? GITHUB_REPO}`,
+        url: item.html_url ?? null,
+        score: null,
+        updatedAt: null,
+      });
+    }
+  }
+  if (issues.status === "rejected" && code.status === "rejected") {
+    throw new Error(`issues: ${issues.reason.message}; code: ${code.reason.message}`);
+  }
+  return results.slice(0, perSource * 2);
+}
+
+// --- Fan-out ---------------------------------------------------------------
+const SOURCES = [
+  {
+    id: "atlas",
+    label: "Atlas",
+    note: `Atlas snapshot: ${ATLAS_SNAPSHOT_DATE}`,
+    run: (env, q, n) => searchAtlas(env, q, n),
+  },
+  {
+    id: "drive",
+    label: "Drive — patch exchange",
+    note: "Name match over the drive-door exchange roots",
+    run: (env, q, n, ctx) => searchDrive(env, q, n, ctx),
+  },
+  {
+    id: "github",
+    label: "GitHub — developing-today/code",
+    note: null,
+    run: (env, q, n) => searchGithub(env, q, n),
+  },
+  {
+    id: "idgraph",
+    label: "ID graph",
+    note: "Not wired yet: the hosted ID graph has no HTTP search door. Follow-up in #30595.",
+    run: null,
+  },
+  {
+    id: "fleet",
+    label: "Fleet queue & decisions",
+    note: "Not wired yet: fleet-hosted has no PM-scoped search surface. Follow-up in #30595.",
+    run: null,
+  },
+];
+
+async function handleSearch(env, req, ctx) {
+  const denied = await gate(env, req);
+  if (denied) return denied;
+  let body;
+  try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+  const query = String(body?.query ?? "").trim();
+  if (!query) return json({ error: "query required" }, 400);
+  const perSource = Math.min(Math.max(Number(body?.perSource) || 8, 1), 25);
+
+  const groups = await Promise.all(
+    SOURCES.map(async (source) => {
+      if (!source.run) {
+        return { source: source.id, label: source.label, status: "not_wired", note: source.note, results: [] };
+      }
+      try {
+        const results = await source.run(env, query, perSource, ctx);
+        return { source: source.id, label: source.label, status: "ok", note: source.note, results };
+      } catch (err) {
+        return {
+          source: source.id,
+          label: source.label,
+          status: "error",
+          note: `${source.note ? source.note + " · " : ""}search failed: ${String(err?.message ?? err).slice(0, 200)}`,
+          results: [],
+        };
+      }
+    })
+  );
+  return json({ query, generatedAt: new Date().toISOString(), groups });
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (url.pathname === "/health") {
+      if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+      return json({
+        ok: true,
+        service: SERVICE,
+        version: version(env),
+        sources: {
+          atlas: Boolean(env.CF_API_TOKEN),
+          drive: Boolean(env.DRIVE_DOOR_TOKEN),
+          github: Boolean(env.GITHUB_TOKEN),
+          callerTable: Boolean(env.CALLER_TOKEN_SHA256),
+        },
+      });
+    }
+    if (url.pathname === "/version") {
+      if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+      return json({ ok: true, service: SERVICE, version: version(env) });
+    }
+    if (url.pathname === "/search") {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return handleSearch(env, req, ctx);
+    }
+    return json({ error: "not found" }, 404);
+  },
+};

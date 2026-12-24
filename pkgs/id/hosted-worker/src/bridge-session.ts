@@ -91,8 +91,19 @@ export const TAG = {
   token: 0x17,
   ack: 0x18,
   wantEnd: 0x19,
+  /** HELLO without the client's heads; the server answers in HEADS
+   * pages (#30609). */
+  helloPaged: 0x1a,
+  /** RESUME by token alone; the server answers in HEADS pages (#30609). */
+  resumePaged: 0x1b,
+  /** One page of the server's heads: `{ heads, more }` (#30609). */
+  heads: 0x1c,
   error: 0x1f,
 } as const;
+
+/** Heads one HEADS page carries: about 340 KB of JSON, well under the
+ * 1 MiB message the hosted socket takes, whatever the author count. */
+export const HEADS_PAGE = 2048;
 
 export interface BridgeLimits {
   maxEventBytes: number;
@@ -691,6 +702,13 @@ export class BridgeSessionServer {
         case TAG.resume:
           await this.onResume(payload);
           return;
+        case TAG.helloPaged:
+          // The client sends no heads: nothing here reads them.
+          this.sendHeadsPages(await this.events.heads());
+          return;
+        case TAG.resumePaged:
+          await this.onResumePaged(payload);
+          return;
         case TAG.range:
           await this.onRangeFrame(payload);
           return;
@@ -754,6 +772,28 @@ export class BridgeSessionServer {
         positions: await this.events.heads(positions.map((p) => p.author)),
       }),
     );
+  }
+
+  /** RESUME by token alone (#30609): every head, in pages, so neither
+   * side sends a frame that grows past the message limit. */
+  private async onResumePaged(payload: Uint8Array): Promise<void> {
+    const body = parseJson(payload) as { token?: unknown };
+    if (
+      typeof body?.token !== "string" ||
+      body.token.length === 0 ||
+      body.token.length > 128 ||
+      !checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())
+    ) {
+      return this.fail("resume_rejected", "the resume token is unknown or expired");
+    }
+    this.sendHeadsPages(await this.events.heads());
+  }
+
+  private sendHeadsPages(heads: Head[]): void {
+    for (let i = 0; i === 0 || i < heads.length; i += HEADS_PAGE) {
+      const page = heads.slice(i, i + HEADS_PAGE);
+      this.send(jsonFrame(TAG.heads, { heads: page, more: i + HEADS_PAGE < heads.length }));
+    }
   }
 
   private async onRangeFrame(payload: Uint8Array): Promise<void> {
@@ -921,6 +961,10 @@ export interface ClientOptions {
   limits?: BridgeLimits;
   resumeToken?: string | null;
   now?: () => number;
+  /** Ask for the server's heads in pages and send none of ours (#30609),
+   * so the opening frames stay small however many authors either side
+   * holds. Needs a server that knows the paged tags. */
+  pagedHeads?: boolean;
 }
 
 /** Drives one full session over a transport. The transport is a
@@ -994,7 +1038,19 @@ export class BridgeClient {
 
     // HELLO or RESUME.
     let serverHeads: Head[];
-    if (this.opts.resumeToken) {
+    if (this.opts.pagedHeads) {
+      this.transport.send(
+        this.opts.resumeToken
+          ? jsonFrame(TAG.resumePaged, { token: this.opts.resumeToken })
+          : jsonFrame(TAG.helloPaged, {}),
+      );
+      serverHeads = [];
+      for (;;) {
+        const page = parseJson(await this.nextTag(TAG.heads)) as { heads: Head[]; more: boolean };
+        serverHeads.push(...page.heads);
+        if (!page.more) break;
+      }
+    } else if (this.opts.resumeToken) {
       const positions = store.heads();
       this.transport.send(jsonFrame(TAG.resume, { token: this.opts.resumeToken, positions }));
       const resumed = parseJson(await this.nextTag(TAG.resumed)) as { positions: Head[] };
