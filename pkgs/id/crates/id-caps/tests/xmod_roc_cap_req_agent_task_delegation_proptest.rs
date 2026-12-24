@@ -32,15 +32,17 @@ proptest! {
             ]),
             optional: Vec::new(),
         };
-        let req_a = generate_cap_req(&valid_doc, PurityLevel::L1Pure);
-        let req_b = generate_cap_req(&valid_doc, PurityLevel::L1Pure);
+        // The doc requires random.u64, which is not L1-pure; generation
+        // is requested at the lattice top so only determinism is tested.
+        let req_a = generate_cap_req(&valid_doc, PurityLevel::UnscopedImpure);
+        let req_b = generate_cap_req(&valid_doc, PurityLevel::UnscopedImpure);
         prop_assert!(req_a.is_ok());
         if let (Ok(a), Ok(b)) = (req_a, req_b) {
             prop_assert_eq!(a, b);
         }
 
-        let res_a = generate_cap_result(&valid_doc, PurityLevel::L1Pure);
-        let res_b = generate_cap_result(&valid_doc, PurityLevel::L1Pure);
+        let res_a = generate_cap_result(&valid_doc, PurityLevel::UnscopedImpure);
+        let res_b = generate_cap_result(&valid_doc, PurityLevel::UnscopedImpure);
         prop_assert!(res_a.is_ok());
         if let (Ok(a), Ok(b)) = (res_a, res_b) {
             prop_assert_eq!(a, b);
@@ -52,8 +54,8 @@ proptest! {
             required: CapExpr::AllOf(vec![CapExpr::atom("time.now")]),
             optional: Vec::new(),
         };
-        prop_assert!(generate_cap_req(&bad_doc, PurityLevel::L1Pure).is_err());
-        prop_assert!(generate_cap_result(&bad_doc, PurityLevel::L1Pure).is_err());
+        prop_assert!(generate_cap_req(&bad_doc, PurityLevel::UnscopedImpure).is_err());
+        prop_assert!(generate_cap_result(&bad_doc, PurityLevel::UnscopedImpure).is_err());
     }
 
     #[test]

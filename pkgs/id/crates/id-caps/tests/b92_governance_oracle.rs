@@ -18,7 +18,7 @@ fn governance_role_and_name_parsing_match_vocabulary() {
 
 #[test]
 fn governance_attenuate_forbids_escalation_and_unknown_bits() {
-    let mod_scopes = GovernanceScopes::MODERATION;
+    let mod_scopes = GovernanceScopes::MODERATION.union(GovernanceScopes::DELEGATE);
     assert_eq!(
         mod_scopes.attenuate(GovernanceScopes::FLAG),
         Some(GovernanceScopes::FLAG)

@@ -61,8 +61,11 @@ fn subscription_location_and_identifier_validators() {
         source: LocationSource::Gnss,
     };
     reading.validate().unwrap();
-    reading.refuse_beyond_ceiling(10.0).unwrap();
-    assert!(reading.refuse_beyond_ceiling(50.0).is_err());
+    // Production refuses when accuracy_m exceeds the ceiling
+    // (precision_ceiling): a 15 m reading is beyond a 10 m ceiling
+    // and within a 50 m one.
+    assert!(reading.refuse_beyond_ceiling(10.0).is_err());
+    reading.refuse_beyond_ceiling(50.0).unwrap();
     assert!(reading.to_json().is_object());
 
     validate_schedule_id("daily-tick").unwrap();

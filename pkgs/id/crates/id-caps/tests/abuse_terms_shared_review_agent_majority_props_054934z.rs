@@ -19,7 +19,11 @@ proptest! {
         prop_assert!(AbuseTerms::default().validate().is_ok());
 
         let rate = RateTerms::new(burst, window_secs);
-        let valid = (1..=MAX_BURST).contains(&burst) && (1..=MAX_WINDOW_SECS).contains(&window_secs);
+        // Current production rule: burst must also be >= window_secs
+        // (a smaller burst would never refill).
+        let valid = (1..=MAX_BURST).contains(&burst)
+            && (1..=MAX_WINDOW_SECS).contains(&window_secs)
+            && burst >= window_secs;
         prop_assert_eq!(rate.validate().is_ok(), valid);
         if valid {
             let terms = AbuseTerms { chat: rate };

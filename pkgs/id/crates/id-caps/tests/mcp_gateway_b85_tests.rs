@@ -57,7 +57,9 @@ fn gateway_ticks_attached_endpoint_and_routes_namespaced_tool() {
     reg.attach(["demo.world"], AttachOrigin::AdminRuntime, &DemoResolver);
 
     let mut gw = McpGateway::new(reg, Box::new(DemoResolver), Box::new(DemoClient), true);
-    assert!(gw.tick());
+    // McpGateway::new performs the initial tick itself; a further
+    // tick with nothing newly staged reports no change.
+    assert!(!gw.tick());
     let listed = gw.list();
     let tools = listed["tools"].as_array().expect("tools array");
     assert!(tools.iter().any(|t| t["name"] == ATTACH_TOOL));

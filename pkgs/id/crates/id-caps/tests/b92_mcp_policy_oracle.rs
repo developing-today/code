@@ -42,7 +42,7 @@ fn session_with(tools: &[&str], budget_calls: u64) -> PolicySession {
 #[test]
 fn action_outside_tool_ceiling_is_refused_and_audited() {
     let mut sess = session_with(&["world.join"], 10);
-    let outcome = sess.act("world.leave", &json!({}), 1_001);
+    let outcome = sess.act("chat.post", &json!({}), 1_001);
     match outcome {
         PolicyOutcome::Refused(refusal) => assert_eq!(refusal.kind, RefusalKind::Ceiling),
         PolicyOutcome::Executed(_) => assert!(false),
@@ -69,7 +69,7 @@ fn quota_exhaustion_parks_session_with_park_event() {
 fn owner_summary_counts_executed_and_refused_actions() {
     let mut sess = session_with(&["world.join"], 5);
     let _ = sess.act("world.join", &json!({"world": "arena"}), 1_001);
-    let _ = sess.act("world.leave", &json!({}), 1_002);
+    let _ = sess.act("chat.post", &json!({}), 1_002);
     let summary = sess.owner_summary(1_003);
     assert_eq!(summary.actions, 2);
     assert_eq!(summary.executed, 1);

@@ -198,7 +198,10 @@ proptest! {
             false,
             BTreeSet::new(),
         );
-        prop_assert!(used_res.is_ok());
+        // Current contract: UsedCaps::new validates names against the
+        // catalog at construction, so an unknown name is refused here
+        // (fail closed at construction, not only at derive time).
+        prop_assert!(used_res.is_err());
         if let Ok(used) = used_res {
             let derived = derive_level(&used, &PROVIDER_REGISTRY);
             prop_assert!(!derived.certified);

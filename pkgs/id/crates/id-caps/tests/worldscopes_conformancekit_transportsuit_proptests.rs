@@ -29,8 +29,15 @@ proptest! {
             prop_assert_eq!(sa.intersect(sa), sa);
             prop_assert!(sa.union(sb).contains(sa));
             prop_assert!(sa.contains(sa.intersect(sb)));
-            // Attenuation succeeds iff requested is a subset of held scopes
-            prop_assert_eq!(sa.attenuate(sb).is_some(), sa.contains(sb));
+            // Current contract: attenuation is delegation-only — the
+            // holder must carry DELEGATE, the request must carry JOIN,
+            // and the holder's implied set must cover the request.
+            prop_assert_eq!(
+                sa.attenuate(sb).is_some(),
+                sa.contains(WorldScopes::DELEGATE)
+                    && sb.contains(WorldScopes::JOIN)
+                    && sa.implied().contains(sb)
+            );
             if let Some(att) = sa.attenuate(sb) {
                 prop_assert_eq!(att, sb);
             }

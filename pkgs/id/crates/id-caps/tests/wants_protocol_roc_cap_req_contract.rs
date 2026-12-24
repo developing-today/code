@@ -93,20 +93,13 @@ fn composed_pair_for_proven_scalar_providers_matches_exact_golden_contract() -> 
         .map_err(|err| format!("{err}"))?;
 
     let expected = RocCapabilityDeclarations {
+        // Current generator output indents entries by four spaces
+        // (line-continuation literals would strip that indentation).
         cap_req: String::from(
-            "# Generated from PROVIDER_REGISTRY; not a capability grant.\n\
-CapReq := [\n\
-    Req72616E646F6D2E753634,\n\
-    Req74696D652E6E6F77,\n\
-].{}\n",
+            "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n    Req72616E646F6D2E753634,\n    Req74696D652E6E6F77,\n].{}\n",
         ),
         cap_result: String::from(
-            "# Typed result declaration; not a wire decoder or grant.\n\
-CapResult := [\n\
-    Got72616E646F6D2E753634({ value : U64 }),\n\
-    Got74696D652E6E6F77({ now : U64 }),\n\
-    Refused({ code : Str }),\n\
-].{}\n",
+            "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got72616E646F6D2E753634({ value : U64 }),\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n",
         ),
     };
     assert_eq!(composed, Some(expected));

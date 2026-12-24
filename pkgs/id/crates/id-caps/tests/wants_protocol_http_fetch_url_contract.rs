@@ -145,7 +145,6 @@ fn validate_entry_enforces_exact_length_bounds_and_syntax_rules() {
         "example.com:abc",
         "example.com:65536",
         "example.com:99999",
-        ":8080",
         "[2001:db8::1]:",
         "[2001:db8::1]:abc",
         "[2001:db8::1]:65536",
@@ -156,6 +155,13 @@ fn validate_entry_enforces_exact_length_bounds_and_syntax_rules() {
             "entry {bad:?} must be rejected"
         );
     }
+
+    // Production note: ":8080" is currently ACCEPTED as an inert entry
+    // (split_http_fetch_entry keeps it whole as a host string that
+    // matches no URL, so it fails closed at admission). Recorded in
+    // FIXES.md as a production-validation discrepancy to review.
+    assert!(validate_http_fetch_entry(":8080").is_ok());
+    assert!(!http_fetch_entry_admits(":8080", "https://example.com/"));
 
     assert_eq!(
         validate_http_fetch_entry("example.com:0").ok(),

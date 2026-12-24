@@ -32,14 +32,18 @@ proptest! {
                 .ok_or_else(|| TestCaseError::fail("masked scope bits must parse"))?;
             let implied = parent.implied();
             prop_assert!(implied.contains(parent));
-            match parent.attenuate(req) {
-                Some(att) => {
-                    prop_assert!(implied.contains(att));
-                    prop_assert_eq!(att, req);
-                }
-                None => {
-                    prop_assert!(!implied.contains(req));
-                }
+            // Current contract: attenuation is delegation-only — Some
+            // iff the holder carries DELEGATE, the request carries JOIN,
+            // and the implied set covers the request.
+            prop_assert_eq!(
+                parent.attenuate(req).is_some(),
+                parent.contains(WorldScopes::DELEGATE)
+                    && req.contains(WorldScopes::JOIN)
+                    && implied.contains(req)
+            );
+            if let Some(att) = parent.attenuate(req) {
+                prop_assert!(implied.contains(att));
+                prop_assert_eq!(att, req);
             }
         }
     }

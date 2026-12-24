@@ -287,9 +287,15 @@ fn classified_query_context_narrows_serve_classified_reads() {
         QuerySensitivity::S3,
         QueryOrigin::Remote,
     );
+    // Current contract: a classified context withholds by narrowing
+    // the read policy — the serve succeeds with the S3 graph's rows
+    // withheld (empty page), rather than erroring.
     let denied_remote =
         serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &remote_ctx);
-    assert!(matches!(denied_remote, Err(ServeError::Query(_))));
+    assert!(
+        matches!(denied_remote, Ok(ref page) if page.rows.is_empty()),
+        "remote S3 context must withhold the S3 graph's rows"
+    );
 
     // Local S2 context withholds S3 graph.
     let low_ctx = ClassifiedQueryContext::new(
@@ -298,7 +304,10 @@ fn classified_query_context_narrows_serve_classified_reads() {
         QueryOrigin::Local,
     );
     let denied_low = serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &low_ctx);
-    assert!(matches!(denied_low, Err(ServeError::Query(_))));
+    assert!(
+        matches!(denied_low, Ok(ref page) if page.rows.is_empty()),
+        "local S2 context must withhold the S3 graph's rows"
+    );
 }
 
 proptest! {

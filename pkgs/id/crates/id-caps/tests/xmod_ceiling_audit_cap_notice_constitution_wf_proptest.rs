@@ -113,7 +113,9 @@ proptest! {
 
         // Default charter has no pre-approval queue, so submit publishes immediately.
         let mut queue = PreApprovalQueue::new();
-        prop_assert_eq!(queue.submit(&charter, submission_id), Ok(QueueState::Published));
+        // Current contract: an immediate publish is reported as
+        // PublishedDirectly (distinct from a queued-then-published state).
+        prop_assert_eq!(queue.submit(&charter, submission_id), Ok(QueueState::PublishedDirectly));
         prop_assert!(queue.is_published(submission_id));
     }
 }

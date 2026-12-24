@@ -183,8 +183,10 @@ proptest! {
             Box::new(EchoClient),
             false,
         );
+        // McpGateway::new performs the initial tick itself; a further
+        // tick with nothing newly staged reports no change.
         let changed = gw.tick();
-        prop_assert!(changed);
+        prop_assert!(!changed);
         prop_assert!(gw.snapshot().get(&target_slug).is_some());
 
         let list = gw.list();

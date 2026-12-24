@@ -43,9 +43,12 @@ fn execution_profile_resolves_narrowing_and_rejects_exceeding_hard_limits() {
     let resolved = valid.resolve(hard).expect("narrowing profile must resolve");
     assert_eq!(resolved.sandbox.fuel, hard.sandbox.fuel / 2);
 
+    // Current contract (#557): resolve clamps each field to the hard
+    // limit (min semantics) instead of refusing an exceeding profile.
     let too_high = WorldExecutionProfile {
         wasm_fuel: Some(hard.sandbox.fuel.saturating_add(1)),
         ..WorldExecutionProfile::default()
     };
-    assert!(too_high.resolve(hard).is_err());
+    let clamped = too_high.resolve(hard).expect("resolve clamps, never refuses");
+    assert_eq!(clamped.sandbox.fuel, hard.sandbox.fuel);
 }

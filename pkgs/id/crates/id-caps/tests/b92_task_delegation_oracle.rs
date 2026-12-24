@@ -28,7 +28,16 @@ fn delegation_board_defines_expected_five_states() {
 fn create_assigns_valid_role_and_records_event() {
     let (mut surfaces, reg, mut del) = setup();
     let owner = SurfaceActor::owner("owner");
-    let role_name = reg.records()[0].definition.name.clone();
+    // delegation_board (BoardDefinition::starter) grants claim to the
+    // participant role; assign
+    // to a role that can actually claim (create refuses others with
+    // AssigneeCannotClaim).
+    let role_name = reg
+        .records()
+        .iter()
+        .find(|r| r.definition.name == "participant")
+        .map(|r| r.definition.name.clone())
+        .unwrap_or_else(|| reg.records()[0].definition.name.clone());
     let draft = ItemDraft {
         title: "audit module".to_owned(),
         ..ItemDraft::default()

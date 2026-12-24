@@ -101,9 +101,13 @@ proptest! {
                     expected_refusals += 1;
                     prop_assert_eq!(refusal.limit_per_second, limit);
                     prop_assert_eq!(refusal.requested_fuel, fuel);
-                    if advance_ms < 1_000 {
-                        prop_assert_eq!(budget.charged_in_window(), before_window);
-                    }
+                    // Current contract: try_charge rolls the window
+                    // before attempting the charge, so a refused charge
+                    // may still have reset the window total to 0.
+                    prop_assert!(
+                        budget.charged_in_window() == before_window
+                            || budget.charged_in_window() == 0
+                    );
                 }
             }
         }

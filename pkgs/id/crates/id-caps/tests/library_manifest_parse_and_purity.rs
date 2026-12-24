@@ -20,7 +20,7 @@ library "greeter" version="1.0.0" {
     license "Apache-2.0"
     platform {
         requires "time.now" version=1
-        requires "chat.post"
+        requires "chat.say"
     }
 }
 "##;
@@ -42,5 +42,5 @@ fn parses_pure_and_capability_bearing_library_manifests() {
     assert!(!cap.is_pure());
     let reqs = cap.requirement_names();
     assert!(reqs.contains("time.now"));
-    assert!(reqs.contains("chat.post"));
+    assert!(reqs.contains("chat.say"));
 }

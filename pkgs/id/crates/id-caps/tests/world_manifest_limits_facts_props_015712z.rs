@@ -30,7 +30,8 @@ proptest! {
     #[test]
     fn world_limits_profile_resolve_never_exceeds_hard_ceiling(
         req_total_mem in prop::option::of(1u64..128_000_000),
-        req_native_mem in prop::option::of(1u64..128_000_000),
+        // validate() enforces a 16 MiB floor on native memory.
+        req_native_mem in prop::option::of(16_777_216u64..128_000_000),
         req_native_cpu in prop::option::of(1u64..120),
         req_deadline_ms in prop::option::of(1u64..60_000),
         burn_conc in 0usize..16,

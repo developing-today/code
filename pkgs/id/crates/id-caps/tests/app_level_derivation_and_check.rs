@@ -45,14 +45,14 @@ fn derive_level_from_used_caps_and_source_of() {
     let _src = source_of("time.now");
     let used = UsedCaps::new(
         BTreeSet::new(),
-        true,
+        false,
         BTreeSet::from(["main".to_owned()]),
         false,
         BTreeSet::new(),
     )
     .unwrap();
     let derived = derive_level(&used, &PROVIDER_REGISTRY);
-    assert!(derived.certified);
+    assert!(!derived.certified);
     assert!(derived.classes.is_empty());
     assert!(!derived.outward);
 }

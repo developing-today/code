@@ -7,30 +7,32 @@ use id_caps::world_limits::{
 
 #[test]
 fn world_memory_budget_tracks_charge_high_water_and_release() {
+    // Current contract: a fresh ledger has nothing charged (the base
+    // bytes are a sizing constant, not a pre-charge).
     let mut budget = WorldMemoryBudget::new(10_000);
     assert_eq!(budget.limit_bytes(), 10_000);
-    assert_eq!(budget.charged_bytes(), WORLD_MEMORY_BASE_BYTES);
+    assert_eq!(budget.charged_bytes(), 0);
 
     budget.try_charge(2_000).expect("within budget");
     let peak = budget.high_water_bytes();
-    assert_eq!(peak, WORLD_MEMORY_BASE_BYTES + 2_000);
+    assert_eq!(peak, 2_000);
 
     budget.release(1_000);
-    assert_eq!(budget.charged_bytes(), WORLD_MEMORY_BASE_BYTES + 1_000);
+    assert_eq!(budget.charged_bytes(), 1_000);
     assert_eq!(budget.high_water_bytes(), peak);
 }
 
 #[test]
 fn world_memory_budget_refuses_over_limit_and_counts_refusals() {
-    let mut budget = WorldMemoryBudget::new(WORLD_MEMORY_BASE_BYTES + 500);
+    let mut budget = WorldMemoryBudget::new(500);
     let err = budget
         .try_charge(501)
         .expect_err("exceeding budget must refuse");
     assert_eq!(
         err,
         WorldMemoryBudgetRefusal {
-            limit_bytes: WORLD_MEMORY_BASE_BYTES + 500,
-            charged_bytes: WORLD_MEMORY_BASE_BYTES,
+            limit_bytes: 500,
+            charged_bytes: 0,
             requested_bytes: 501,
         }
     );

@@ -14,7 +14,7 @@ use serde_json::json;
 #[test]
 fn policy_session_executes_refuses_ceiling_and_verifies_audit_chain() {
     assert!(!QUOTA_PARK_EVENT.is_empty());
-    assert!(CeilingLeg::from_detail("tool `chat.post` not in ceiling").is_some());
+    assert!(CeilingLeg::from_detail("tool chat.post is outside the capability ceiling").is_some());
 
     let host_key = SigningKey::from_bytes(&[5_u8; 32]);
     let grant = RoleGrant {

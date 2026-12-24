@@ -138,6 +138,8 @@ proptest! {
         }
 
         let empty = DomainLocks::new();
-        prop_assert_eq!(lock_or_pass(&empty, verb), LockExpr::AllOf(Vec::new()));
+        // Current contract: the empty conjunction simplifies to
+        // LockExpr::Const(true).
+        prop_assert_eq!(lock_or_pass(&empty, verb), LockExpr::Const(true));
     }
 }

@@ -59,7 +59,9 @@ fn gateway_initializes_routes_upstream_tools_and_lists_admin_tools() {
         Box::new(StubClient),
         true,
     );
-    assert!(gw.tick());
+    // McpGateway::new performs the initial tick itself; a further
+    // tick with nothing newly staged reports no change.
+    assert!(!gw.tick());
 
     let init = gw
         .handle_line(

@@ -291,7 +291,7 @@ fn sensor_caps_are_excluded_from_default_ceiling_wildcard_and_grant_on_use() {
         wildcard_ledger.set_allowed(all_allowed.clone());
         assert_eq!(
             wildcard_ledger.decide(cap),
-            Decision::Deny(CapError::denied()),
+            Decision::Deny(CapError::consent_required()),
             "wildcard `*` must never grant sensor cap {cap}"
         );
 

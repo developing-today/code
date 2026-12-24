@@ -141,7 +141,10 @@ proptest! {
         let mut window = PortalRateWindow::new();
         prop_assert_eq!(window.admitted(), 0);
 
-        // Admit exactly PORTAL_RATE_LIMIT messages within [base_ms, base_ms + PORTAL_RATE_WINDOW_MS).
+        // Admit exactly PORTAL_RATE_LIMIT messages within the window.
+        // Current contract: the window anchors at the FIRST admission's
+        // timestamp, not at base_ms.
+        let first_ts = base_ms + intra_offsets[0];
         for idx in 0..PORTAL_RATE_LIMIT {
             let offset = intra_offsets[idx as usize % intra_offsets.len()];
             let ts = base_ms + offset;
@@ -162,8 +165,9 @@ proptest! {
             prop_assert_eq!(window.admitted(), PORTAL_RATE_LIMIT);
         }
 
-        // At exact window boundary (base_ms + PORTAL_RATE_WINDOW_MS), quota resets cleanly.
-        let next_window = base_ms + PORTAL_RATE_WINDOW_MS;
+        // At the exact window boundary (first_ts + PORTAL_RATE_WINDOW_MS),
+        // quota resets cleanly.
+        let next_window = first_ts + PORTAL_RATE_WINDOW_MS;
         prop_assert_eq!(window.admit(next_window), Ok(()));
         prop_assert_eq!(window.admitted(), 1);
     }

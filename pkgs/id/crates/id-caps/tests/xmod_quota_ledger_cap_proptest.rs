@@ -194,7 +194,7 @@ proptest! {
         )
         .unwrap();
         let child = root
-            .attenuate("child-1", "org.eng.ci", child_limits, child_ttl, &mid_holder, leaf_pk)
+            .attenuate("child-1", "org.eng/ci", child_limits, child_ttl, &mid_holder, leaf_pk)
             .unwrap();
 
         let encoded = child.encode_canonical_cbor().unwrap();

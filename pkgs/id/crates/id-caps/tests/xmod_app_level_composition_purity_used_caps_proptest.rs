@@ -41,7 +41,7 @@ fn build_used_caps(caps: &BTreeSet<String>, certified: bool) -> UsedCaps {
         return UsedCaps::new(
             caps.clone(),
             false,
-            BTreeSet::new(),
+            BTreeSet::from(["main".to_owned()]),
             false,
             BTreeSet::new(),
         )

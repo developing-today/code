@@ -38,7 +38,7 @@ fn join_observe_screen_read_and_leave_roundtrip() {
     assert!(!session.is_joined());
 
     let join = session
-        .tool_action("world.join", &json!({"world": "lobby"}))
+        .tool_action("world.join", &json!({"world": "lobby", "capability": "guest"}))
         .unwrap();
     assert!(matches!(join, ToolAction::SendFrame(_)));
     assert!(session.is_joined());

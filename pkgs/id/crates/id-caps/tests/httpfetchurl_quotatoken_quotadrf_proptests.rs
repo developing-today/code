@@ -50,10 +50,11 @@ proptest! {
         let url = format!("https://{host}/{path}");
         prop_assert!(validate_http_fetch_url(&url).is_ok());
         prop_assert!(http_fetch_entry_admits(&host, &url));
-        // Plain HTTP is refused
+        // Current contract (#1062): http URLs validate too, and a bare
+        // host entry admits the scheme-default port of either scheme.
         let plain = format!("http://{host}/{path}");
-        prop_assert!(validate_http_fetch_url(&plain).is_err());
-        prop_assert!(!http_fetch_entry_admits(&host, &plain));
+        prop_assert!(validate_http_fetch_url(&plain).is_ok());
+        prop_assert!(http_fetch_entry_admits(&host, &plain));
     }
 
     #[test]

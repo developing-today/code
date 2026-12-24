@@ -7,7 +7,7 @@ use id_caps::mcp_bridge::{
 #[test]
 fn v1_tool_definitions_exclude_all_forbidden_names() {
     let defs = v1_tool_definitions();
-    assert_eq!(defs.len(), 8);
+    assert_eq!(defs.len(), 7);
     assert_eq!(FORBIDDEN_TOOL_NAMES.len(), 5);
     for forbidden in FORBIDDEN_TOOL_NAMES {
         assert!(!defs.iter().any(|d| d.name == forbidden));

@@ -159,7 +159,9 @@ proptest! {
                 !eval.exfiltration_warnings.is_empty(),
                 direction.carries_host_data()
             );
-            prop_assert_eq!(eval.host_reducer_level, PurityLevel::L5FetchImpure);
+            // UnscopedImpure is the lattice top: the host profile's
+            // unscoped caps make the reducer level UnscopedImpure.
+            prop_assert_eq!(eval.host_reducer_level, PurityLevel::UnscopedImpure);
         } else {
             prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
             prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");

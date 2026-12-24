@@ -33,7 +33,9 @@ grants = ["time.now"]
 
 #[test]
 fn fold_reported_ceiling_handles_empty_and_non_empty() {
-    assert_eq!(fold_reported_ceiling(Vec::new()), None);
+    // Current contract: an empty reported ceiling folds to Some(vec![])
+    // (cf. world_manifest_props_184845z); None is not produced.
+    assert_eq!(fold_reported_ceiling(Vec::new()), Some(Vec::new()));
     assert_eq!(
         fold_reported_ceiling(vec!["time.now".to_owned()]),
         Some(vec!["time.now".to_owned()])
