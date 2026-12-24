@@ -36,6 +36,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run free-provider-wiring/mcpx-public-endpoint/bedside-identity-authorization/bedside-item-graph tests (#13677 #13657 #9365 #9366 lane-LM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_free_provider_wiring_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_public_endpoint_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_identity_authorization_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_item_graph_guard.py' -v
+          python3 scripts/free_provider_wiring_guard.py
+          python3 scripts/mcpx_public_endpoint_guard.py
+          python3 scripts/bedside_identity_authorization_guard.py
+          python3 scripts/bedside_item_graph_guard.py
       - name: Run lane-LJ priority/high guard tests (#14866 #14945 #9163 #14134)
         run: |
           python3 scripts/cloudflare_first_program_guard.py
