@@ -403,7 +403,7 @@ impl AdMinter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<MintedAd>> {
         self.current
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn mint_locked(
