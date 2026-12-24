@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MH CI tranche 12 guards (#29822 #28781 #30740 #28813)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_full_tier_run_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agents_bolt_retry_budget_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_gate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_release_provenance_guard.py' -v
+          python3 scripts/id_full_tier_run_guard.py
+          python3 scripts/agents_bolt_retry_budget_guard.py
+          python3 scripts/id_explorer_deploy_gate_guard.py
+          python3 scripts/voice_worker_release_provenance_guard.py
+          echo LANE-MH-VERIFY-PASS
       - name: lane-MF oldest-normal tranche 18 guards (#5528 #5753 #5772 #5955)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_jurisdiction_partition_guard.py' -v
