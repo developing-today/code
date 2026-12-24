@@ -159,8 +159,14 @@ pub fn validate_purge_dry_run_plan(
     plan: &PurgeDryRunPlan,
     fresh_report: &InventoryReport,
 ) -> Result<Vec<i64>> {
-    let _ = fresh_report;
-    Ok(plan.candidate_source_ids.clone())
+    let fresh_plan = build_purge_dry_run_plan(fresh_report)?;
+    if &fresh_plan != plan {
+        return Err(Error::fatal(
+            "purge dry-run plan is stale or does not match the fresh inventory",
+        ));
+    }
+
+    Ok(fresh_plan.candidate_source_ids)
 }
 
 /// One source chunk and the destination record it maps to.

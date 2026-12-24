@@ -207,6 +207,13 @@ fn purge_candidates_require_a_fresh_inventory_identical_to_the_dry_run() {
         validate_purge_dry_run_plan(&plan, &changed_destination).is_err(),
         "destination drift must invalidate the candidate list"
     );
+
+    let mut changed_candidates = plan.clone();
+    changed_candidates.candidate_source_ids.reverse();
+    assert!(
+        validate_purge_dry_run_plan(&changed_candidates, &report).is_err(),
+        "candidate-list edits must invalidate the dry-run plan"
+    );
 }
 
 #[test]
