@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run gateway/RFC4648/supplemental-groups/pod-ready tests (#25884 #25935 #26945 #27005 lane-DX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_http_gateway_error_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc4648_canonical_decode.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_supplemental_groups_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_ready_diagnostics.py' -v
+          python3 scripts/http_gateway_error_policy.py
+          python3 scripts/rfc4648_canonical_decode.py
+          python3 scripts/k8s_supplemental_groups_policy.py
+          python3 scripts/k8s_pod_ready_diagnostics.py
       - name: Run datalog/cap-expr/rest-list/moderation-queue tests (#21524 #21539 #21544 #21550 lane-DY)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_stratified_datalog.py' -v
