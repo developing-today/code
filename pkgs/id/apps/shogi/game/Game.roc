@@ -648,8 +648,12 @@ outcome = |model| {
     }
 }
 
+legal_names : Model -> List(Str)
+legal_names = |model| List.map(legal_moves(model.pos), usi)
+
 ## Shogi has no hidden information: both hands are public, so every viewer
-## gets the same record.
+## gets the same record. The touch board and the computer opponent choose from
+## `legal_moves`.
 records : Model -> Str
 records = |model| {
     pos = model.pos
@@ -660,7 +664,7 @@ records = |model| {
             { key: "sfen", value: RocJson.String(sfen(pos, List.len(model.history))) },
             { key: "turn", value: RocJson.String(if pos.turn == 1 { "sente" } else { "gote" }) },
             { key: "check", value: RocJson.Bool(in_check(pos, pos.turn)) },
-            { key: "legal_moves", value: RocJson.Number(List.len(legal_moves(pos)).to_str()) },
+            { key: "legal_moves", value: RocJson.from_strings(legal_names(model)) },
             { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
@@ -744,9 +748,6 @@ at_position = |rows, sente_hand| {
     { ..init(0), pos, keys: [position_key(pos)] }
 }
 
-legal_names : Model -> List(Str)
-legal_names = |model| List.map(legal_moves(model.pos), usi)
-
 listed : List(Str), Str -> Bool
 listed = |names, name| !List.all(names, |n| n != name)
 
@@ -761,6 +762,7 @@ mate_line = ["7g7f", "6c6d", "8h3c+", "5a5b", "3c4c", "5b5a", "4c6a", "5a4b", "G
 ## The standard setup has 30 legal moves and 900 two-ply sequences, the
 ## published perft counts.
 expect List.len(legal_moves(start_pos)) == 30
+expect Str.contains(records(init(0)), "\"legal_moves\":[\"") and Str.contains(records(init(0)), "\"7g7f\"")
 expect perft(start_pos, 2) == 900
 expect sfen(start_pos, 0) == "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1"
 expect init(4) == init(4) and init(4).pos == init(9).pos
