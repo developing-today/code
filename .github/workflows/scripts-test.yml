@@ -64,6 +64,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc3629_utf8.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc3987_iri.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9090_cbor_oid.py' -v
+      - name: Run DNSSEC/RDAP/HKDF/Cargo-registry conformance helper tests (#27161 #27157 #27156 #27154)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8198_aggressive_dnssec.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
