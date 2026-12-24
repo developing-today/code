@@ -494,6 +494,10 @@ pub(crate) fn quarantine_recheck_verdict(row: &Value) -> QuarantineRecheck {
     if lane_blocked(row) {
         return QuarantineRecheck::NotApplicable;
     }
+    // Revalidation cannot certify an external event (e.g. the #22556 drain report).
+    if row.pointer("/ready_condition/kind").and_then(Value::as_str) == Some("external") {
+        return QuarantineRecheck::NotApplicable;
+    }
     let recorded = row.get("last_error").and_then(|v| v.as_str()).unwrap_or("");
     if !recorded.starts_with("quarantined by claim path") {
         return QuarantineRecheck::NotApplicable;

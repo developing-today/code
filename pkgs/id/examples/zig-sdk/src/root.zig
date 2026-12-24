@@ -1,4 +1,6 @@
-//! The Zig guest SDK for `id` worlds (#12596).
+//! The Zig guest SDK for `id` worlds (#12596) targeting the Plaza ABI
+//! v1 wire contract (`../roc-world/ABI.md`: `screen/1` views, JSON
+//! records/snapshots, and capability `wants` sessions).
 //!
 //! Guest programs import the helpers they need; the SDK compiles for
 //! both the host (tests) and `wasm32-freestanding` (guests). See

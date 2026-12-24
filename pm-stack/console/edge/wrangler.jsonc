@@ -72,6 +72,7 @@
     { "binding": "WEBHOOK_GATEWAY_SINK", "service": "webhook-gateway-sink" },
     { "binding": "DRIVE_DOOR", "service": "drive-door" },
     { "binding": "ID_HOSTED_WORKER", "service": "id-hosted-worker" },
+    { "binding": "ID_MAIL", "service": "mail" },
     { "binding": "ID_EXPLORER", "service": "id-explorer" },
     { "binding": "ID_LAUNCHPAD", "service": "id-launchpad" },
     { "binding": "ATLAS_SEARCH", "service": "atlas-search" },
