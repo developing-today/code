@@ -52,6 +52,7 @@ pub mod gtfs_schedule;
 pub mod hash_profile;
 pub mod hex;
 pub mod holders;
+pub mod private_holders;
 pub mod id_namespace;
 pub mod id_shape;
 pub mod id_uri;
