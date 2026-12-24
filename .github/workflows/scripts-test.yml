@@ -35,6 +35,36 @@ jobs:
           grep -q 'export async function executeServerSwitch' pkgs/id/web/src/server-switch.ts
           grep -q 'sort_hand :' pkgs/id/packages/id-cards/Cards.roc
           grep -q 'commit_checked_all :' pkgs/id/packages/id-hidden-view/HiddenView.roc
+      - name: Run rebuild-session/provision-by-name/backup-watchdog/deploy-drift guard tests (#20473 #16368 #16304 #14059 lane-IA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rebuild_session_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provision_by_name_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_watchdog_verdict.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deploy_drift_guard.py' -v
+          python3 scripts/rebuild_session_guard.py
+          python3 scripts/provision_by_name_guard.py
+          python3 scripts/backup_watchdog_verdict.py
+          python3 scripts/deploy_drift_guard.py
+      - name: Run lease-outbox/dependency-graph/completion/checkpoint tests (#9209 #9208 #9517 #9465 lane-IM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lease_fencing_outbox.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_dependency_graph.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_completion_state_machine.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_checkpoint_handoff_snapshot.py' -v
+          python3 scripts/lease_fencing_outbox.py
+          python3 scripts/typed_dependency_graph.py
+          python3 scripts/completion_state_machine.py
+          python3 scripts/checkpoint_handoff_snapshot.py
+      - name: Run ecs-preflight/kitty-fastpath/fleet-init-token/cert-dns-plan tests (#21853 #21541 #13952 #13724 lane-IW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ecs_workload_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_kitty_fastpath_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_init_token_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_dns_plan_guard.py' -v
+          python3 scripts/ecs_workload_preflight.py
+          python3 scripts/kitty_fastpath_policy.py
+          python3 scripts/fleet_init_token_policy.py
+          python3 scripts/cert_dns_plan_guard.py
       - name: Run pg-vacuum-progress/rustc-remap-path/offline-merge-determinism/tls-padding21 tests (#25647 #25649 #25650 #25651 lane-IK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_vacuum_progress_guard.py' -v
