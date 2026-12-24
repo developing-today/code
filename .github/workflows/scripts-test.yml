@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run btreemap-range/http-upgrade/k8s-scheduling-gates/otel-tailsampling tests (#25643 #25644 #25645 #25646 lane-HW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_btreemap_range_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_upgrade_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_scheduling_gates_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_tailsampling_lint.py' -v
+          python3 scripts/btreemap_range_lint.py
+          python3 scripts/http_upgrade_lint.py
+          python3 scripts/k8s_scheduling_gates_lint.py
+          python3 scripts/otel_tailsampling_lint.py
       - name: Run k8s-stop-signal/x509-eku-rfc9509/x509-rfc9295/cargo-publish tests (#27275 #27138 #27128 #27126 lane-HQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_stop_signal_audit.py' -v
