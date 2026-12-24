@@ -119,3 +119,13 @@ Some games save every command they accepted rather than every key:
 from the seed. A seed of 1,000,000 or more, a count over `max_count` or not
 matching the commands, an empty command, or a replay that saves back
 differently all give `start(0)`.
+
+## HistorySave
+
+Puzzles that save their seed, every command and a hash use
+`HistorySave.write(seed, history, hash)`, which gives
+`{"version":1,"seed":7,"history":["bulb A2"],"hash":"219"}`, and
+`HistorySave.restore(text, start, step, history_of, hash_of)`. Restoring
+replays the history from the seed and keeps the result only when every
+command changed the game, the replayed history matches and the hash agrees;
+anything else gives `start(0)`.
