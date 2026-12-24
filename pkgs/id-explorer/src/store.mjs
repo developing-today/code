@@ -135,7 +135,7 @@ const courses = [
 //   + 16 platform seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs)
 //   = 405 visible listings on /try/store/api (389 kind:"app" + 16 kind:"platform").
 // Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
-// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (= 406).
+// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (the default: 406; 405 with includeFixtures=false).
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),
@@ -162,6 +162,7 @@ const seeds = [
   const entry = {
     ...meta,
     ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
+    cabinetIcon: meta.cabinetIcon ?? `/try/store/cabinet-icons/${id}.svg`,
     id, namespace:"id", name:id, title, description, launch, audience, required,
     kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -448,7 +449,7 @@ export const POOL_FIXTURES = [
     programKind: "fixture",
     primaryGenre: "arcade",
     genres: ["arcade", "simulation"],
-    cabinetIcon: genreFallbackIcon("arcade"),
+    cabinetIcon: "/try/store/cabinet-icons/super-backroom-pool.svg",
     worldOnly: false,
     platforms: ["Web"],
     supportedPlatforms: [],
@@ -487,7 +488,7 @@ function isConfinedRelativePath(raw) {
 }
 
 function isSafeWebPath(raw) {
-  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 

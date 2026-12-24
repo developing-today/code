@@ -772,4 +772,5 @@ mod tests {
         std::fs::write(bundle_dir.join("public/cert.pem"), b"tampered!!").unwrap();
         assert!(read_artifact(&bundle, "public/cert.pem").is_err());
     }
+
 }

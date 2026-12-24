@@ -1040,7 +1040,10 @@ impl DelegationSet {
                     if !grant.permissions.covers(child.permissions) {
                         return Err(DelegationError::PermissionExceeded);
                     }
-                    if !grant.scope.contains(&child.scope) {
+                    if !grant.scope.contains(&child.scope)
+                        || child.not_before < grant.not_before
+                        || child.expires > grant.expires
+                    {
                         return Err(DelegationError::ScopeExceeded);
                     }
                 }
