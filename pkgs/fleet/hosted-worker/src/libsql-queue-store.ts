@@ -292,6 +292,23 @@ export const RESOLUTION_BACKFILL_UPDATES = [
 export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
 export const RESOLUTION_RESOLVED_SQL =
   "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
+export function recheckSql(kind: "quarantine" | "time"): string {
+  const predicate = kind === "quarantine"
+    ? "instr(last_error, 'quarantined by claim path') = 1"
+    : "CASE WHEN json_valid(ready_condition) THEN json_extract(ready_condition, '$.kind') END = 'time'";
+  return `SELECT ${TASK_COLS} FROM tasks WHERE status = 'blocked' AND ${predicate} ORDER BY updated_at, id LIMIT ?`;
+}
+
+// Evaluate lease and event ownership inside the UPDATE, even if a competing
+// writer left the task fields or second-resolution timestamp unchanged.
+export function guardRecheck(conds: string[], args: SqlParam[], recheck: { quarantineEventId?: number }): void {
+  conds.push("NOT EXISTS (SELECT 1 FROM leases WHERE task_id = tasks.id)");
+  if (recheck.quarantineEventId !== undefined) {
+    conds.push("(SELECT MAX(id) FROM events WHERE task_id = tasks.id) = ?");
+    args.push(recheck.quarantineEventId);
+  }
+}
+
 export const TASK_INSERT_COLS = TASK_COLS.split(", ").filter((c) => c !== "id");
 
 export const LEDGER_COLS =
@@ -965,6 +982,11 @@ export class LibSQLQueueStore implements QueueStore {
       .map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    const rows = this.db.exec(recheckSql(kind), Math.max(0, limit)).toArray();
+    return rows.map((r) => readTask(r as Record<string, unknown>));
+  }
+
   async liveIdentityCandidates(kind: string, statuses: string[]): Promise<TaskRow[]> {
     if (statuses.length === 0) return [];
     const placeholders = statuses.map(() => "?").join(", ");
@@ -1206,7 +1228,7 @@ export class LibSQLQueueStore implements QueueStore {
     return this.db.exec(LANE_SHARE_ROWS_SQL, from, through).toArray().map(readLaneShareRow);
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);
@@ -1216,6 +1238,7 @@ export class LibSQLQueueStore implements QueueStore {
     const guardCols = Object.keys(grec);
     const conds: string[] = ["id = ?"];
     const condArgs: SqlParam[] = [id];
+    if (recheck) guardRecheck(conds, condArgs, recheck);
     for (const c of guardCols) {
       const v = grec[c] ?? null;
       if (v === null) {
