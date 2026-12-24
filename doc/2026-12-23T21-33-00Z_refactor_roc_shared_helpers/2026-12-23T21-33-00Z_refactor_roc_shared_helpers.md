@@ -194,3 +194,19 @@ batch is checked before it merges.
 - The guard knows 68 texts. A census that renames local variables before
   comparing now finds no family of five or more apps above five lines,
   except `export_workspace` in five utility apps.
+
+---
+
+## 2026-12-24T23-00-00Z Update: the fourth command style, stdio saves and dispatch
+
+- #29776 added `WorkspaceCommands.pin` and `compare` and
+  `Workspace.current_entry` for eleven apps. #29785 added `WorkspaceView`,
+  the fourth answering style, for five apps (about 860 lines).
+- #29802 added `Inspect.stdio_full` for six games whose stdio adapter also
+  shows and loads saves; 115 stdio mains now use an `Inspect` adapter.
+- #29840 builds every Midway host without the Roc cache. The pinned nightly
+  segfaults on warm rebuilds of Sonar Hunt's stdio binary, and a warm web
+  build came out larger than a cold one (#29667). The same PR fixed
+  `build-midway-test.sh`, broken since the size budget landed.
+- #29845 added `Commands.dispatch` to id-app-kit; it is now the whole
+  `update` of 32 one-calculation apps.

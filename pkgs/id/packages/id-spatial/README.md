@@ -181,6 +181,7 @@ contains no terrain data or access decision.
 
 The display buffer stores only visibility statuses. It does not imply
 permission to fetch any corresponding terrain or entity data.
+
 ### Exported API and nominal types
 
 - **`GridLine`**:

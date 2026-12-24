@@ -101,11 +101,11 @@ RAYON_NUM_THREADS=4 python3 -I measure.py
 
 The script first checks equality at each scale, then rotates the starting backend over three runs. Each number below pairs median **million bird updates/s** with the median of three **p95 tick times in ms**. Timed sections include field clearing, accumulation, resolution and movement. They exclude process and host startup, plan loading, storage migration, recording, snapshots, checksums and display.
 
-| Birds | Ticks | Bevy ECS | hecs | Packed | Parallel |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | 120 | 47.65 / 0.222 | 49.01 / 0.216 | 51.65 / 0.206 | 53.79 / 0.208 |
-| 100,000 | 120 | 44.66 / 2.292 | 44.87 / 2.273 | 47.26 / 2.161 | 54.94 / 1.895 |
-| 1,000,000 | 48 | 25.89 / 40.308 | 26.41 / 39.373 | 27.12 / 37.997 | 41.06 / 24.737 |
+|     Birds | Ticks |       Bevy ECS |           hecs |         Packed |       Parallel |
+| --------: | ----: | -------------: | -------------: | -------------: | -------------: |
+|    10,000 |   120 |  47.65 / 0.222 |  49.01 / 0.216 |  51.65 / 0.206 |  53.79 / 0.208 |
+|   100,000 |   120 |  44.66 / 2.292 |  44.87 / 2.273 |  47.26 / 2.161 |  54.94 / 1.895 |
+| 1,000,000 |    48 | 25.89 / 40.308 | 26.41 / 39.373 | 27.12 / 37.997 | 41.06 / 24.737 |
 
 The [first Fleet sample](https://github.com/dezren39/fleet/actions/runs/48910642822) ran on Intel(R) Xeon(R) 6975P-C, 4 logical CPUs, four Rayon threads and seed 7. See [all 36 samples and build identifiers](evidence/2026-12-12-a.ndjson). The measurement finished before that job stopped in a separate X11 smoke test due to a missing keyboard library.
 

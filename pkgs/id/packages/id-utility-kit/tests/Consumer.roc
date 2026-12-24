@@ -2,6 +2,7 @@ import util.Workspace
 import util.WorkspaceCommands
 import util.WorkspaceLine
 import util.WorkspaceModes
+import util.WorkspaceView
 
 Consumer := {}.{}
 
@@ -675,4 +676,40 @@ expect {
         and a.message == "Pinned current calculation to slot A." and half.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: (empty)"]
         and both.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: #0 3 m -> 2 posts", "Comparison: Different inputs"]
         and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
+}
+
+ViewModel : { workspace : Workspace.State, workspace_view : [Calc, Lines(List(Str))], ok : Bool, message : Str, input : Str }
+
+view_snapshot : ViewModel -> Str
+view_snapshot = |m| m.input
+
+view_summary : ViewModel -> Str
+view_summary = |m| "= ${m.input}"
+
+view_entry : ViewModel, Str -> Workspace.Entry
+view_entry = |m, input| Workspace.current_entry(m.workspace, input, view_summary(m))
+
+view_restore : ViewModel, Workspace.State, Str, Str -> ViewModel
+view_restore = |m, ws, input, msg| { ..m, workspace: ws, input, ok: Bool.True, message: msg }
+
+view_run : ViewModel, List(Str) -> ViewModel
+view_run = |m, words| match WorkspaceView.apply(m, words, { app_id: "demo", snapshot: view_snapshot, summary: view_summary, entry: view_entry, restore: view_restore }) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceView shows answers in workspace_view and restores through the app.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), workspace_view: Calc, ok: Bool.True, message: "", input: "4 km" }
+    saved = view_run(base, ["preset", "save", "walk"])
+    listed = view_run(saved, ["presets"])
+    loaded = view_run({ ..saved, input: "" }, ["preset", "load", "walk"])
+    pinned = view_run(base, ["pin", "a"])
+    cmp = view_run(pinned, ["compare"])
+    other = view_run(base, ["go"])
+    saved.message == "Saved preset \"walk\"." and saved.workspace_view == Calc
+        and listed.workspace_view == Lines(["walk: 4 km (= 4 km)"])
+        and loaded.input == "4 km" and loaded.message == "Loaded preset \"walk\"."
+        and cmp.workspace_view == Lines(["Slot A: 4 km -> = 4 km", "Slot B: (empty)"])
+        and other.message == "not workspace"
 }

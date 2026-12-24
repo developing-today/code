@@ -8,15 +8,15 @@
 
 ## Summary Comparison
 
-| Run / Venue | `p50_ms` | `p95_ms` | `p99_ms` | `wake_p99_ms` | `input_ack_p99_ms` | `completed/s` | `burn waits/admitted` | `target_met` (`< 50 ms`) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | :---: |
-| Historical Fleet 4 vCPU (`2026-11-30`, `392cb0616`, run `46471868967`) | 1.170 | 1.903 | 2.018 | 1.724 | 0.435 | 1,999.9 | n/a | `true` |
-| Historical Ref laptop (`2026-12-03`, `3af91617b`, run 1) | 8.498 | 10.916 | 11.601 | 1.794 | 10.278 | 1,997.9 | n/a | `true` |
-| Historical Ref laptop (`2026-12-03`, `3af91617b`, run 2) | 8.549 | 11.029 | 11.904 | 1.797 | 10.840 | 1,998.0 | n/a | `true` |
-| **B4c Run 1** (`2026-12-19T14:24Z`, contended w/ `B4b` `id-caps`) | 16.538 | 30.585 | **58.300** | 9.164 | 45.083 | 1,997.4 | `23,267 / 60,100` (38.7%) | `false` |
-| **B4c Run 2** (`2026-12-19T14:53Z`, light bg load `5.7% CPU`) | 19.271 | 36.490 | **49.944** | 9.438 | 47.473 | 1,992.7 | `20,510 / 60,098` (34.1%) | `true` (0.056 ms margin) |
+| Run / Venue                                                            | `p50_ms` | `p95_ms` |   `p99_ms` | `wake_p99_ms` | `input_ack_p99_ms` | `completed/s` | `burn waits/admitted`     | `target_met` (`< 50 ms`) |
+| ---------------------------------------------------------------------- | -------: | -------: | ---------: | ------------: | -----------------: | ------------: | ------------------------- | :----------------------: |
+| Historical Fleet 4 vCPU (`2026-11-30`, `392cb0616`, run `46471868967`) |    1.170 |    1.903 |      2.018 |         1.724 |              0.435 |       1,999.9 | n/a                       |          `true`          |
+| Historical Ref laptop (`2026-12-03`, `3af91617b`, run 1)               |    8.498 |   10.916 |     11.601 |         1.794 |             10.278 |       1,997.9 | n/a                       |          `true`          |
+| Historical Ref laptop (`2026-12-03`, `3af91617b`, run 2)               |    8.549 |   11.029 |     11.904 |         1.797 |             10.840 |       1,998.0 | n/a                       |          `true`          |
+| **B4c Run 1** (`2026-12-19T14:24Z`, contended w/ `B4b` `id-caps`)      |   16.538 |   30.585 | **58.300** |         9.164 |             45.083 |       1,997.4 | `23,267 / 60,100` (38.7%) |         `false`          |
+| **B4c Run 2** (`2026-12-19T14:53Z`, light bg load `5.7% CPU`)          |   19.271 |   36.490 | **49.944** |         9.438 |             47.473 |       1,992.7 | `20,510 / 60,098` (34.1%) | `true` (0.056 ms margin) |
 
-*(All 100 checkpoint, eviction, and reopen assertions passed in both B4c runs: `checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100`.)*
+_(All 100 checkpoint, eviction, and reopen assertions passed in both B4c runs: `checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100`.)_
 
 ## Bottleneck Diagnosis (read-only code inspection, `id-worlds` untouched)
 

@@ -93,3 +93,12 @@ switch a view `mode` as they answer: `presets`, `history`, `compare` and
 `restore(model, workspace, message)` step for `undo` and `redo`, and its
 `presets_message(workspace)`. `history`, `export`, `history_message`,
 `compare_message` and `active_entry` are there on their own too.
+
+## WorkspaceView
+
+`WorkspaceView.apply(model, words, hooks)` is the command set for apps that
+show answers in a `workspace_view` field: `Lines(rows)` for presets, history,
+compare and export, and `Calc` after saving a preset. It returns
+`Handled(model)` or `NotWorkspace`. `hooks` holds `app_id` and the app's
+`snapshot`, `summary`, `entry(model, input)` and
+`restore(model, workspace, input, message)` functions.
