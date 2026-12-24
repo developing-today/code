@@ -717,7 +717,7 @@ mod tests {
     fn evidence_requirement_checks_level_and_source() {
         let req = EvidenceRequirement {
             minimum_assurance: AssuranceLevel::OrgAttested,
-            accepted_sources: ["org-roster".to_string()].into_iter().collect(),
+            accepted_sources: ["org-roster".to_owned()].into_iter().collect(),
         };
         assert!(!req.accepts(AssuranceLevel::SelfDeclared, "org-roster"));
         assert!(!req.accepts(AssuranceLevel::OrgAttested, "self-form"));
@@ -846,7 +846,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
         }
 
         fn data_ref_strategy() -> impl Strategy<Value = Option<ListVersionRef>> {
@@ -1083,7 +1083,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
         }
 
         fn declaration_strategy(scope: ScopeRef) -> impl Strategy<Value = BoundaryDeclaration> {

@@ -28,6 +28,163 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-bootstrap/basic-auth/job-disruption/pprof tests (#27267 #27220 #27214 #27197 lane-FQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_cluster_bootstrap_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_basic_auth_strict.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_job_disruption_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_pprof_extension_guard.py' -v
+          python3 scripts/pg_cluster_bootstrap_audit.py
+          python3 scripts/http_basic_auth_strict.py
+          python3 scripts/k8s_job_disruption_policy.py
+          python3 scripts/otel_pprof_extension_guard.py
+      - name: Run fs-scoped/keyset-cursor/journal-pure/media-manifest tests (#21498 #21519 #22001 #22032 lane-FM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_fs_scoped_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_keyset_cursor.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_journal_pure_capture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_media_manifest.py' -v
+          python3 scripts/fs_scoped_policy.py
+          python3 scripts/graph_keyset_cursor.py
+          python3 scripts/journal_pure_capture.py
+          python3 scripts/media_manifest.py
+      - name: Run udp-transport/volume-attributes/span-links/structured-fields tests (#25307 #25270 #25154 #24591 lane-FF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_udp_transport_checklist.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_volume_attributes_class.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_batch_span_links.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_structured_fields_rfc9651.py' -v
+          python3 scripts/udp_transport_checklist.py
+          python3 scripts/k8s_volume_attributes_class.py
+          python3 scripts/otel_batch_span_links.py
+          python3 scripts/http_structured_fields_rfc9651.py
+      - name: Run idbundle/voice-transport/id-ui-dsl/graph-query tests (#22035 #22034 #21988 #21986 lane-FT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_idbundle_backup.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_transport_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_ui_dsl.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_query_sdk.py' -v
+          python3 scripts/idbundle_backup.py
+          python3 scripts/voice_transport_policy.py
+          python3 scripts/id_ui_dsl.py
+          python3 scripts/graph_query_sdk.py
+      - name: Run roc tier/provenance/rng-audit/catalogue tests (#26112 #26108 #26099 #26105 lane-FG)
+        run: |
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_import_policy.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_provenance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_rng_audit.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_kit_catalog.py' -v
+          python3 scripts/private_rng_audit.py pkgs/id/apps | grep '^count '
+      - name: Run bencode/max-forwards/trailer-fields/thrift-compact tests (#25661 #25663 #25654 #25652 lane-FJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bencode_strict.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_max_forwards.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_trailer_fields.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_thrift_compact.py' -v
+          python3 scripts/bencode_strict.py
+          python3 scripts/http_max_forwards.py
+          python3 scripts/http_trailer_fields.py
+          python3 scripts/thrift_compact.py
+      - name: Run kube-proxy-nftables/raw-public-key/distributed-sql/pg-ddl tests (#25667 #25660 #25591 #25587 lane-FO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_kube_proxy_nftables_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7250_raw_public_key_pin.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_distributed_sql_schema_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_ddl_migration_lint.py' -v
+          python3 scripts/k8s_kube_proxy_nftables_preflight.py
+          python3 scripts/rfc7250_raw_public_key_pin.py
+          python3 scripts/distributed_sql_schema_lint.py
+          python3 scripts/pg_ddl_migration_lint.py
+      - name: Run pg-overexplain-runbook/options/rust-v0-symbol/postgres-fdw tests (#26574 #26557 #26530 #26512 lane-FN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_overexplain_runbook.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_overexplain_options.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_v0_symbol_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_postgres_fdw_pushdown_check.py' -v
+          python3 scripts/pg_overexplain_runbook.py
+          python3 scripts/pg_overexplain_options.py
+          python3 scripts/rust_v0_symbol_audit.py
+          python3 scripts/postgres_fdw_pushdown_check.py
+      - name: Run wsopt/opamp/VAC/partition-key tests (#25046 #25093 #25270 #25430 lane-EQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_tcp_wsopt_tsopt_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_opamp_supervisor_profile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_volumeattributesclass_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_partition_key_cardinality.py' -v
+          python3 scripts/tcp_wsopt_tsopt_check.py
+          python3 scripts/opamp_supervisor_profile.py
+          python3 scripts/k8s_volumeattributesclass_check.py
+          python3 scripts/partition_key_cardinality.py
+      - name: Run runtime-memo/canonical-envelope/petname-resolution/blob-dedup tests (#21997 #21548 #21508 #21506 lane-FH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_memo_cache.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_envelope.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_petname_resolution.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blob_dedup_scope.py' -v
+          python3 scripts/runtime_memo_cache.py
+          python3 scripts/canonical_envelope.py
+          python3 scripts/petname_resolution.py
+          python3 scripts/blob_dedup_scope.py
+      - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_verifybackup_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_inline_const_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cert_compression_policy.py' -v
+          python3 scripts/crt_static_linkage_check.py
+          python3 scripts/pg_verifybackup_gate.py
+          python3 scripts/rust_inline_const_audit.py
+          python3 scripts/tls_cert_compression_policy.py
+      - name: Run RBAC/k8sattributes/visibility-map/cargo-resolver tests (#25564 #25566 #25568 #25569 lane-EX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_rbac_baseline_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_node_filter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_visibility_map_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_virtual_workspace_resolver_lint.py' -v
+          python3 scripts/k8s_rbac_baseline_lint.py
+          python3 scripts/otel_k8sattributes_node_filter_lint.py
+          python3 scripts/pg_visibility_map_check.py
+          python3 scripts/cargo_virtual_workspace_resolver_lint.py
+      - name: Run macro-fragment/ISA-compat/OAuth-PKCE/probe-shutdown tests (#27415 #27411 #27358 #27367 lane-FD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_macro_fragment_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_isa_compat_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_pkce_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_probe_shutdown_lint.py' -v
+          python3 scripts/macro_fragment_audit.py
+          python3 scripts/rust_isa_compat_check.py
+          python3 scripts/oauth_pkce_policy.py
+          python3 scripts/k8s_probe_shutdown_lint.py
+      - name: Run cargo cross-target/build-rs/cooldown/profile tests (#26558 #26536 #26528 #26502 lane-FC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cross_target_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_build_rs_rerun_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cooldown_lint_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_template.py' -v
+          python3 scripts/cargo_cross_target_policy.py
+          python3 scripts/cargo_build_rs_rerun_audit.py
+          python3 scripts/cargo_cooldown_lint_policy.py
+          python3 scripts/cargo_profile_template.py
+      - name: Run owner-report/l10n-bundle/keri-prerotation/quota-cap tests (#22039 #22030 #22025 #22027 lane-EJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_owner_report_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_l10n_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keri_prerotation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_cap.py' -v
+          python3 scripts/owner_report_v2.py
+          python3 scripts/l10n_bundle.py
+          python3 scripts/keri_prerotation.py
+          python3 scripts/quota_cap.py
+      - name: Run groupbytrace/metricstransform/target-allocator/csinode tests (#25895 #25930 #25962 #25885 lane-EY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_groupbytrace_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metricstransform_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prometheus_target_allocator_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_csinode_allocatable_check.py' -v
+          python3 scripts/otel_groupbytrace_guard.py
+          python3 scripts/otel_metricstransform_lint.py
+          python3 scripts/otel_prometheus_target_allocator_check.py
+          python3 scripts/k8s_csinode_allocatable_check.py
       - name: Run expand-contract/fetch-allow/determinism-profile/membrane-revocation tests (#22023 #21999 #21993 #21479 lane-ES)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_expand_contract_migration.py' -v
@@ -99,6 +256,9 @@ jobs:
       - name: Run lane EE helper tests (#795 #1362 #2295 #4919)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_ee_helpers.py' -v
+      - name: Run lane ET helper tests (#1752 #5523 #5774 #5964)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_et_helpers.py' -v
       - name: Run asset-slot/purity-lattice/namespace-resolution/schema-lens tests (#21983 #21992 #22006 #22021 lane-EG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_asset_slot_contract.py' -v
@@ -819,7 +979,6 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
-
 
       - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
         run: |

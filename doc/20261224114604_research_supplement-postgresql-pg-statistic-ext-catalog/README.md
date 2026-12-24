@@ -9,17 +9,17 @@
 
 Each row in `pg_statistic_ext` defines one extended statistics object attached to a table in `pg_class`:
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier |
-| `stxrelid` | `oid` | References `pg_class.oid` -- table whose columns/expressions are described |
-| `stxname` | `name` | Name of the statistics object |
-| `stxnamespace` | `oid` | References `pg_namespace.oid` -- schema containing the statistics object |
-| `stxowner` | `oid` | References `pg_authid.oid` -- owner of the statistics object |
-| `stxkeys` | `int2vector` | Attribute numbers (`pg_attribute.attnum`) of covered table columns (e.g., `1 3`) |
-| `stxstattarget` | `int2` | Target sample size (`0` = collect none; `NULL` = max of referenced column targets or system default; `> 0` = explicit MCV/sample target) |
-| `stxkind` | `char[]` | Array of statistics kinds enabled (`d` = n-distinct, `f` = functional dependencies, `m` = MCV list, `e` = expressions) |
-| `stxexprs` | `pg_node_tree` | Serialized expression trees (`nodeToString()`) for non-column expression attributes (`NULL` if only simple columns) |
+| Column          | Type           | Semantics                                                                                                                                |
+| --------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`           | `oid`          | Row identifier                                                                                                                           |
+| `stxrelid`      | `oid`          | References `pg_class.oid` -- table whose columns/expressions are described                                                               |
+| `stxname`       | `name`         | Name of the statistics object                                                                                                            |
+| `stxnamespace`  | `oid`          | References `pg_namespace.oid` -- schema containing the statistics object                                                                 |
+| `stxowner`      | `oid`          | References `pg_authid.oid` -- owner of the statistics object                                                                             |
+| `stxkeys`       | `int2vector`   | Attribute numbers (`pg_attribute.attnum`) of covered table columns (e.g., `1 3`)                                                         |
+| `stxstattarget` | `int2`         | Target sample size (`0` = collect none; `NULL` = max of referenced column targets or system default; `> 0` = explicit MCV/sample target) |
+| `stxkind`       | `char[]`       | Array of statistics kinds enabled (`d` = n-distinct, `f` = functional dependencies, `m` = MCV list, `e` = expressions)                   |
+| `stxexprs`      | `pg_node_tree` | Serialized expression trees (`nodeToString()`) for non-column expression attributes (`NULL` if only simple columns)                      |
 
 ## 2. Separation Between Definition and Computed Data
 

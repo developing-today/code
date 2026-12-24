@@ -267,12 +267,6 @@ click_cell = |ev| match RocJson.decode(ev) {
     Err(_) => 255
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 
 cell_at : List(U8), U64 -> U8

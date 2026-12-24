@@ -99,6 +99,13 @@ class SelectorTests(unittest.TestCase):
             ["kill", "a\x7fb"],
             ["run", "--timeout=86401", "--", "x"],
             ["poll", "j", "--wait=86401"],
+            # Path-like arguments may contain spaces but never
+            # controls: a newline would forge journal/log lines
+            # downstream and can never name a real path here.
+            ["exec", "--cwd", "a\nb", "--", "x"],
+            ["fetch", "a\x7fb", "b"],
+            ["fetch", "a", "b\tc"],
+            ["exec-batch", "f\ng"],
         ]
         for args in invalid:
             with (

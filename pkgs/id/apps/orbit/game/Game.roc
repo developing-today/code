@@ -422,7 +422,7 @@ restore = |text|
                             Ok(n) => n
                             Err(_) => 0
                         }
-                        cannon = match RocJson.as_array(field(doc, "cannon")) {
+                        cannon = match RocJson.as_array(RocJson.get_or_null(doc, "cannon")) {
                             Ok(items) =>
                                 match List.get(items, 0) {
                                     Ok(c0) => clamp_i64(parse_i64(c0, 2), 0, board_w - 1)
@@ -505,7 +505,7 @@ parse_piece = |item| {
     if id == "" {
         Err({})
     } else {
-        match RocJson.as_array(field(item, "at")) {
+        match RocJson.as_array(RocJson.get_or_null(item, "at")) {
             Ok(at) => {
                 x = match List.get(at, 0) {
                     Ok(v) => clamp_i64(parse_i64(v, 0), 0, board_w - 1)
@@ -529,20 +529,14 @@ encode_or_crash = |value|
         Err(_) => crash "orbit attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }

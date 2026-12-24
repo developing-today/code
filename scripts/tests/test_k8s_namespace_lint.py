@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from k8s_namespace_lint import validate_manifest, validate_namespace_name
 
@@ -41,17 +39,13 @@ class NamespaceLintTests(unittest.TestCase):
         self.assertEqual(validate_namespace_name("a" * 63), [])
 
     def test_reserved_label_prefix_rejected(self):
-        findings = validate_manifest(
-            manifest("prod", {"kubernetes.io/custom": "x"})
-        )
+        findings = validate_manifest(manifest("prod", {"kubernetes.io/custom": "x"}))
         self.assertTrue(any("reserved" in f for f in findings))
 
     def test_metadata_name_label_must_match(self):
         self.assertEqual(
             validate_manifest(
-                manifest(
-                    "prod", {"kubernetes.io/metadata.name": "prod"}
-                )
+                manifest("prod", {"kubernetes.io/metadata.name": "prod"})
             ),
             [],
         )

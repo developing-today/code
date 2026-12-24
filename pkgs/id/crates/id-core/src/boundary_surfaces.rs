@@ -368,7 +368,7 @@ pub fn check_surface(
     };
     let declaration = Declaration {
         scope: scoped,
-        subject: subject.to_string(),
+        subject: subject.to_owned(),
         min_assurance: effective
             .minimum_assurance
             .map(assurance_to_residency)
@@ -420,11 +420,11 @@ pub fn check_surface(
     };
     let mut reasons: Vec<String> = placement
         .iter()
-        .map(|r| deny_reason_class(r).to_string())
+        .map(|r| deny_reason_class(r).to_owned())
         .chain(
             assurance
                 .iter()
-                .map(|r| assurance_reason_class(r).to_string()),
+                .map(|r| assurance_reason_class(r).to_owned()),
         )
         .collect();
     reasons.sort();
@@ -434,7 +434,7 @@ pub fn check_surface(
         .iter()
         .filter(|claim| claim.subject == subject)
         .map(|claim| EvidenceClass {
-            plane: plane_name(claim.placement_evidence.plane).to_string(),
+            plane: plane_name(claim.placement_evidence.plane).to_owned(),
             source: claim.placement_evidence.source.clone(),
             assurance: assurance_to_boundary(claim.assurance),
         })
@@ -442,12 +442,12 @@ pub fn check_surface(
 
     SurfaceCheck {
         log_entry: Some(DecisionLogEntry {
-            surface: surface.name().to_string(),
+            surface: surface.name().to_owned(),
             scope: scope_ref.clone(),
             boundary_version,
             evidence_classes: evidence_classes.into_iter().collect(),
             minimum_assurance: effective.minimum_assurance,
-            outcome: outcome.name().to_string(),
+            outcome: outcome.name().to_owned(),
             reasons,
             actor: actor.clone(),
             at: now,
@@ -480,7 +480,7 @@ mod tests {
     const NOW: u64 = 50;
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -701,7 +701,7 @@ mod tests {
         // declaration restricts accepted sources to one of them, so
         // otherwise-valid claims from the other source deny, while the
         // same claims allow when the declaration names no restriction.
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -746,7 +746,7 @@ mod tests {
         };
         let unrestricted = run(BTreeSet::new());
         assert_eq!(unrestricted.outcome, FrameworkOutcome::Allow);
-        let restricted = run(["control-plane".to_string()].into_iter().collect());
+        let restricted = run(["control-plane".to_owned()].into_iter().collect());
         assert!(
             matches!(restricted.outcome, FrameworkOutcome::Deny { .. }),
             "source outside the effective restriction must deny, got {:?}",
@@ -799,7 +799,7 @@ mod tests {
             "untrusted peer claims are capped at Self"
         );
 
-        let roots: BTreeSet<String> = [peer.to_string()].into_iter().collect();
+        let roots: BTreeSet<String> = [peer.to_owned()].into_iter().collect();
         let kept: Vec<SubjectEvidence> = asserted
             .iter()
             .cloned()
@@ -814,7 +814,7 @@ mod tests {
         // And the graded claims actually decide: with the peer as the
         // policy's only trust root, the Self-graded set is denied at the
         // bar while the trust-root set is decided by placement alone.
-        let mut p = Policy::new([peer.to_string()]);
+        let mut p = Policy::new([peer.to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])

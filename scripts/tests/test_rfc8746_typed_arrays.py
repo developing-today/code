@@ -1,4 +1,5 @@
 """RFC 8746 CBOR typed-array vectors (#26582)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -42,8 +43,11 @@ class TypedArrayVectorTest(unittest.TestCase):
                 self.assertEqual(encoded.hex(), hex_expected)
                 tag, decoded = mod.decode(bytes.fromhex(hex_expected))
                 self.assertEqual(tag, mod.select_tag(kind, order))
-                expected = ([max(0, min(255, v)) for v in values]
-                            if kind == "uint8clamped" else values)
+                expected = (
+                    [max(0, min(255, v)) for v in values]
+                    if kind == "uint8clamped"
+                    else values
+                )
                 self.assertEqual(decoded, expected)
 
     def test_deterministic_endianness_default_is_little(self):
@@ -76,7 +80,8 @@ class TypedArrayVectorTest(unittest.TestCase):
     def test_multi_dimensional_column_major(self):
         # Logical [[1,2,3],[4,5,6]] stored column-major: 1,4,2,5,3,6.
         encoded = mod.encode_multi(
-            [2, 3], [1, 2, 3, 4, 5, 6], "uint8", column_major=True)
+            [2, 3], [1, 2, 3, 4, 5, 6], "uint8", column_major=True
+        )
         self.assertEqual(encoded.hex(), "d9041082820203d84046010402050306")
         dims, tag, values = mod.decode_multi(encoded)
         self.assertEqual((dims, tag, values), ([2, 3], 64, [1, 2, 3, 4, 5, 6]))
@@ -85,7 +90,8 @@ class TypedArrayVectorTest(unittest.TestCase):
         values = list(range(24))
         for column_major in (False, True):
             encoded = mod.encode_multi(
-                [2, 3, 4], values, "uint16", column_major=column_major)
+                [2, 3, 4], values, "uint16", column_major=column_major
+            )
             dims, tag, decoded = mod.decode_multi(encoded)
             self.assertEqual(dims, [2, 3, 4])
             self.assertEqual(tag, 69)

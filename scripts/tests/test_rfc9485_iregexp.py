@@ -1,4 +1,5 @@
 """RFC 9485 I-Regexp tests (#26529). Oracle: RFC 9485 ABNF."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -11,13 +12,30 @@ spec.loader.exec_module(mod)
 
 class IRegexpTest(unittest.TestCase):
     def test_valid(self):
-        for pattern in [r"[a-z]+", r"\d{4}-\d{2}", r"(ab|cd)*e?", r"[^x]y",
-                        r"a\.b", r"[\d\s]", ""]:
+        for pattern in [
+            r"[a-z]+",
+            r"\d{4}-\d{2}",
+            r"(ab|cd)*e?",
+            r"[^x]y",
+            r"a\.b",
+            r"[\d\s]",
+            "",
+        ]:
             self.assertEqual(mod.validate(pattern), pattern)
 
     def test_rejected(self):
-        for pattern in [r"^abc$", r"(?=x)y", r"(?:x)", r"(a)\1", r"\bword",
-                        r"a+?", r"[[:alpha:]]", r"\p{L}", r"a{3,2}", r"[a-"]:
+        for pattern in [
+            r"^abc$",
+            r"(?=x)y",
+            r"(?:x)",
+            r"(a)\1",
+            r"\bword",
+            r"a+?",
+            r"[[:alpha:]]",
+            r"\p{L}",
+            r"a{3,2}",
+            r"[a-",
+        ]:
             with self.assertRaises(mod.IRegexpError, msg=pattern):
                 mod.validate(pattern)
 

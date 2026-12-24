@@ -5227,7 +5227,10 @@ mod tests {
         let p = generate_passphrase(&PassphrasePolicy::default(), &mut e).unwrap();
         let words = String::from_utf8(p.secret().unwrap().expose().to_vec()).unwrap();
         let receipt = p.receipt().to_string();
-        assert!(!receipt.contains(&words), "passphrase in receipt: {receipt}");
+        assert!(
+            !receipt.contains(&words),
+            "passphrase in receipt: {receipt}"
+        );
         for word in words.split('-') {
             assert!(
                 !receipt.contains(&format!("\"{word}\"")),
@@ -5236,5 +5239,4 @@ mod tests {
         }
         assert!(!format!("{p:?}").contains(&words));
     }
-
 }
