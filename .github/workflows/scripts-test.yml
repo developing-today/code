@@ -644,6 +644,9 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
 
+      - name: Run reserve burn guard tests (#8925 lane-DL)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
     runs-on: ubuntu-latest

@@ -74,6 +74,14 @@ while IFS= read -r line; do
   esac
 done < <(git worktree list --porcelain)
 branch="$(git branch --show-current)"
+if [ -z "$branch" ]; then
+  # Detached HEAD (#13126 aggravator, 2026-11-23): a lane verification
+  # checkout left the primary clone detached, which would have kept
+  # sync from advancing even after the divergence cleared. Name it as
+  # detached, with the commit, instead of reporting an empty branch.
+  echo "pm-git-sync: FAIL $REPO is on a detached HEAD at $(git log -1 --format='%h %s'), not main — not pulling"
+  exit 1
+fi
 if [ "$branch" != "main" ]; then
   echo "pm-git-sync: FAIL $REPO is on branch '$branch', not main — not pulling"
   exit 1

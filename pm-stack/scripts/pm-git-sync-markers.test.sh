@@ -154,4 +154,15 @@ late="$(git -C "$clone" for-each-ref --format='%(refname:short)' 'refs/tags/rebu
 [ "$(head_of "$clone")" = "$(git -C "$clone" rev-parse origin/main)" ] || fail "main did not follow origin after a commit at the move"
 out="$(bash "$sync" 2>&1)" || fail "run after a commit at the move exited non-zero: $out"
 
+# 8. A detached HEAD (#13126) refuses by name, moves nothing, and the
+#    next run on main is ordinary again.
+git -C "$clone" checkout -q --detach HEAD
+detached_head="$(head_of "$clone")"
+if out="$(bash "$sync" 2>&1)"; then fail "a detached HEAD did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'detached HEAD' || fail "detached HEAD not named: $out"
+[ "$(head_of "$clone")" = "$detached_head" ] || fail "main moved despite a detached HEAD"
+git -C "$clone" checkout -q main
+out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
+printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
+
 echo "pm-git-sync markers suite passed."
