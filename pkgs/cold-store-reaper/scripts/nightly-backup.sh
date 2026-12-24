@@ -48,7 +48,7 @@
 #   TURSO_PLATFORM_API_TOKEN
 #                         optional. Turso Platform API token (Bitwarden:
 #                         turso.platform-api-token-muse-cli). When unset,
-#                         step 2 is skipped with a one-line notice
+#                         step 3 is skipped with a one-line notice
 #                         instead of failing the run. See
 #                         scripts/export-turso.sh for its own env.
 #   COLD_STORE_HOME       optional; the reaper home (default
@@ -58,6 +58,9 @@
 #   COLD_STORE_BIN        optional; the cold-store executable
 #                         (default: ../cold-store next to this script).
 #                         Test seam, mirrors export-turso.sh.
+#   EXPORT_D1_GATEWAY_BIN optional; the export-d1-gateway script
+#                         (default: scripts/export-d1-gateway.sh next to
+#                         this script). Test seam.
 #   EXPORT_TURSO_BIN      optional; the export-turso script
 #                         (default: scripts/export-turso.sh next to
 #                         this script). Test seam.
