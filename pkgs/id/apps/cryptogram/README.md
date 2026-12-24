@@ -1,7 +1,8 @@
 # Cryptogram
 
-A deterministic single-player cryptogram for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Each deal enciphers a short
+A deterministic single-player cryptogram for Plaza targeting `roc-world`,
+`roc-web-wasm`, line-oriented `roc-stdio`, and the text-protocol adapters
+(`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). Each deal enciphers a short
 public-domain quote with a seeded monoalphabetic substitution in which no
 letter stands for itself. Spaces and punctuation stay in place. You decode the
 quote by reading each cipher letter as a plain letter; the puzzle is solved
@@ -66,7 +67,7 @@ is solved.
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`game/Game.roc` contains 21 `expect` tests):
+`game/Game.roc` contains 22 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/cryptogram/game/main.roc

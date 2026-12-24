@@ -320,6 +320,20 @@ const isTouchUI = () => {
       (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(hover: hover)").matches);
   } catch { return false; }
 };
+// Narrow layout (#26274): drive it from the visual viewport width so
+// pinch-zoom / split-screen narrowings count, not only the layout viewport
+// the CSS media queries see. player.css keys 44px targets and fluid widths
+// off .narrow-viewport as well as its max-width media queries.
+export function isNarrowViewport(width) {
+  return Number.isFinite(width) && width > 0 && width <= 480;
+}
+function syncNarrowViewport() {
+  const width = window.visualViewport?.width ?? innerWidth;
+  document.documentElement.classList.toggle("narrow-viewport", isNarrowViewport(width));
+}
+syncNarrowViewport();
+window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
+addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');

@@ -178,19 +178,37 @@ mod tests {
         let mut leg = LiveLeg::new();
         let ping = Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap();
         let err = leg.send_data(ping).unwrap_err();
-        assert_eq!(err.error_reason().unwrap(), Some(ErrorReason::ProtocolViolation));
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
 
         let unopened_data = Frame::data(3, 1, vec![1, 2, 3]).unwrap();
         let err = leg.send_data(unopened_data).unwrap_err();
-        assert_eq!(err.error_reason().unwrap(), Some(ErrorReason::ProtocolViolation));
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
 
         let data_for_control = Frame::data(1, 1, vec![1]).unwrap();
         let err = leg.enqueue_control(data_for_control).unwrap_err();
-        assert_eq!(err.error_reason().unwrap(), Some(ErrorReason::ProtocolViolation));
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
 
-        let window_update = Frame::new(FrameType::WindowUpdate, 0, 0, 1024u32.to_be_bytes().to_vec()).unwrap();
+        let window_update = Frame::new(
+            FrameType::WindowUpdate,
+            0,
+            0,
+            1024u32.to_be_bytes().to_vec(),
+        )
+        .unwrap();
         let err = leg.enqueue_control(window_update).unwrap_err();
-        assert_eq!(err.error_reason().unwrap(), Some(ErrorReason::ProtocolViolation));
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
     }
 
     #[test]
@@ -207,6 +225,9 @@ mod tests {
 
         let overrun = Frame::data(1, 5, vec![1u8]).unwrap();
         let err = leg.send_data(overrun).unwrap_err();
-        assert_eq!(err.error_reason().unwrap(), Some(ErrorReason::CreditOverrun));
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::CreditOverrun)
+        );
     }
 }

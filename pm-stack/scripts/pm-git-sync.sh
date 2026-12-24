@@ -175,6 +175,15 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
   exit 0
 fi
+if [ "$ahead" -gt 0 ] && [ "$behind" -eq 0 ]; then
+  # Ahead only (#12520): the hourly keeper pushes these, so this is not
+  # a failure -- but it must not read as a plain successful update.
+  # Name the commits in the journal every cycle until they land, so a
+  # keeper that stopped pushing is visible instead of silent.
+  echo "pm-git-sync: ALERT (#12520) $REPO main is $ahead commit(s) ahead of origin/main and not behind; the hourly keeper should push:"
+  git log --oneline origin/main..HEAD
+  exit 0
+fi
 if ! git pull --ff-only origin main; then
   echo "pm-git-sync: FAIL git pull --ff-only $current -> $remote in $REPO"
   exit 1

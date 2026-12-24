@@ -298,7 +298,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
          .id-status-bar{{border-top:1px solid #30363d;padding:0.5rem;font-family:monospace;font-size:0.85rem}}\
          a{{color:#58a6ff}}button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:0.35rem 0.7rem;cursor:pointer}}\
          a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{{outline:3px solid #58a6ff;outline-offset:3px}}\
-         button{{min-inline-size:24px;min-block-size:24px}}\
+         button,input,select,textarea,summary{{min-inline-size:24px;min-block-size:24px}}\
          @media (forced-colors:active){{:focus-visible{{outline-color:Highlight}}button{{border-color:ButtonText}}}}\
          @media (prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}main[data-id-surface],main[data-id-surface] *{{animation:none;transition:none;scroll-behavior:auto}}}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
@@ -558,19 +558,24 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</tr>");
             }
             "cell" => {
-                let tag = if attrs.get("kind").map(String::as_str) == Some("header") {
-                    "th"
+                // #22028: header cells carry scope so assistive tech
+                // associates them with their column (WCAG 1.3.1).
+                if attrs.get("kind").map(String::as_str) == Some("header") {
+                    out.push_str("<th scope=\"col\">");
                 } else {
-                    "td"
-                };
-                let _ = write!(out, "<{tag}>");
+                    out.push_str("<td>");
+                }
                 if let Some(t) = text {
                     out.push_str(&escape_html(t));
                 }
                 for child in children {
                     lower_html_node(child, opts, out);
                 }
-                let _ = write!(out, "</{tag}>");
+                if attrs.get("kind").map(String::as_str) == Some("header") {
+                    out.push_str("</th>");
+                } else {
+                    out.push_str("</td>");
+                }
             }
             "split" => {
                 // The wire attribute is `dir` (`Ui.split`, `id-core` layout);
@@ -1579,7 +1584,9 @@ mod tests {
         let full = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(full.contains("button:focus-visible"));
         assert!(full.contains("outline:3px solid"));
-        assert!(full.contains("button{min-inline-size:24px;min-block-size:24px}"));
+        assert!(full.contains(
+            "button,input,select,textarea,summary{min-inline-size:24px;min-block-size:24px}"
+        ));
         assert!(full.contains("@media (forced-colors:active)"));
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
@@ -1676,6 +1683,36 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("alt=\"image\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_table_header_cells_carry_scope() {
+        // #22028: a header cell without scope leaves its column
+        // unassociated for assistive tech (WCAG 1.3.1).
+        let cell = |kind: &str, text: &str| SemanticDocNode::Element {
+            kind: "cell".into(),
+            attrs: BTreeMap::from([("kind".into(), kind.into())]),
+            text: Some(text.into()),
+            children: vec![],
+        };
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![SemanticDocNode::Element {
+                    kind: "row".into(),
+                    attrs: BTreeMap::new(),
+                    text: None,
+                    children: vec![cell("header", "Name"), cell("data", "Ada")],
+                }],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("<th scope=\"col\">Name</th>"), "{html}");
+        assert!(html.contains("<td>Ada</td>"), "{html}");
     }
 
     #[test]

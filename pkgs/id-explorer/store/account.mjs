@@ -1,3 +1,5 @@
+import {personBadge} from "../community/people.mjs";
+import {accountIdSetting,accountSuffix,showAccountIds} from "../player/club/identity.mjs";
 // A device key survives sign-in changes. Private save access never grants
 // a posting session. Linking always requires both proofs and user review.
 import { rememberSignOut } from "./device-id.mjs";
@@ -33,14 +35,9 @@ export function setStreamerMode(on) {
   } catch {}
   return enabled;
 }
-export function maskId(id) {
-  if (typeof id!=="string" || !id) return "••••";
-  return "••••"+id.slice(-4);
-}
-export function maskName(_name,id="") {
-  return id ? "Streamer · "+maskId(id) : "Streamer";
-}
-const shownId=id=>isStreamerMode() ? maskId(id) : id;
+export function maskId(){ return ""; }
+export function maskName(){ return "Player"; }
+const shownId=id=>showAccountIds()?id:"";
 
 function googleButton() {
   const link=document.createElement("a");
@@ -126,7 +123,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (step) {
     $("h2").textContent = step==="verify" ? "1 · Confirm your signed-in ID" : "2 · Prove your other ID";
     $("p").textContent = step==="verify"
-      ? "Use the same sign-in method for "+shownId(owner)+". This prevents accidental links on shared devices."
+      ? "Use the same sign-in method for this account"+accountSuffix(owner)+". This prevents accidental links on shared devices."
       : "Choose a different account that you own. You’ll review both IDs before they can access each other.";
     $("p").style.overflowWrap = "anywhere";
     $("#register").hidden = step==="verify";
@@ -226,9 +223,9 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
         else note.remove();
         return;
       }
-      const deviceTag=isStreamerMode() ? maskId(id) : id.slice(-8);
-      device.textContent=androidApproval ? "Use this browser’s ID · "+deviceTag
-        : (step ? "Confirm" : "Sign in")+" with device ID · "+deviceTag;
+      const deviceTag=accountSuffix(id);
+      device.textContent=androidApproval ? "Use this browser’s ID"+deviceTag
+        : (step ? "Confirm" : "Sign in")+" with device ID"+deviceTag;
       note.textContent=androidApproval ? "This browser has its own ID, separate from your Android device ID." :
         "Your device ID keeps private saves while signed out. Anyone using this profile can use it. "+
         "Clearing the app or browser data can permanently remove access. Link a second ID for recovery.";
@@ -333,9 +330,9 @@ function panel(title) {
 function review(owner,{peer,approval}) {
   const {add,button} = panel("3 · Review access");
   add("p","Either sign-in can access both IDs, including private saves, libraries, publishing and posting. Link only IDs that belong to you.");
-  add("code",shownId(owner));
+  add("div","").append(personBadge(owner));
   add("p","and");
-  add("code",shownId(peer));
+  add("div","").append(personBadge(peer));
   add("p","Your saves, releases and libraries stay with their original IDs. Switch IDs to open them. You can disconnect later.");
   button("confirm-link","Link these IDs",async()=>{
     await auth({op:"connect",owner,peer,approval});
@@ -355,11 +352,15 @@ export async function manageIDs(owner,connected=false) {
   streamerToggle.type="checkbox";
   streamerToggle.id="streamer-mode-toggle";
   streamerToggle.checked=isStreamerMode();
-  streamerToggle.onchange=()=>{
+  const ids=accountIdSetting();
+  ids.firstChild.disabled=streamerToggle.checked;
+  streamerToggle.onchange=ids.onchange=()=>{
     setStreamerMode(streamerToggle.checked);
+    ids.firstChild.disabled=streamerToggle.checked;
+    ids.firstChild.checked=showAccountIds();
     for (const [el,raw] of maskedCodes) el.textContent=shownId(raw);
     if (deviceNoteEl && deviceIdRaw) {
-      deviceNoteEl.textContent="Device ID · "+(isStreamerMode()?maskId(deviceIdRaw):deviceIdRaw.slice(-8))+" keeps its own saves. "+
+      deviceNoteEl.textContent="Device ID"+accountSuffix(deviceIdRaw)+" keeps its own saves. "+
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method.");
     }
   };
@@ -368,7 +369,7 @@ export async function manageIDs(owner,connected=false) {
   identity.className="account-details";
   const identityTitle=document.createElement("summary");
   identityTitle.textContent="ID and privacy";
-  identity.append(identityTitle,ownerCode,streamerLabel);
+  identity.append(identityTitle,personBadge(owner,owner),ownerCode,streamerLabel,ids);
   const methods=add("div","");
   methods.className="account-choices";
   identity.before(methods);
@@ -419,13 +420,14 @@ export async function manageIDs(owner,connected=false) {
     if (device===owner) identity.append(add("p","Link another ID to recover these saves on other devices."));
     else if (device && !peers.includes(device) && device!==root && owner===root) {
       deviceIdRaw=device;
-      deviceNoteEl=add("p","Device ID · "+(isStreamerMode()?maskId(device):device.slice(-8))+" keeps its own saves. "+
+      deviceNoteEl=add("p","Device ID"+accountSuffix(device)+" keeps its own saves. "+
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method."));
     }
     if (deviceNoteEl) identity.append(deviceNoteEl);
     for (const [i,peer] of [root,...peers].entries()) {
       if (peer===owner) continue;
       add("h3",peer===device ? "Device ID" : peer===root ? "Signed in with" : "Linked ID");
+      add("div","").append(personBadge(peer,owner));
       maskedCodes.push([add("code",shownId(peer)),peer]);
       button("switch-"+i,"Switch to this ID",async()=>{
         await auth({op:"switch",peer,owner});
@@ -545,9 +547,9 @@ function pair({ticket,verifier,code},linking,switchFrom) {
 
 function accessNotice(add,device,peer) {
   add("p","Android device ID");
-  add("code",shownId(device));
+  add("div","").append(personBadge(device));
   add("p","Browser account");
-  add("code",shownId(peer));
+  add("div","").append(personBadge(peer));
   add("p","Either ID can open both sets of private saves and libraries, publish and post. Anyone with access to the app can use these IDs. Link only accounts and devices you own.");
 }
 
@@ -591,7 +593,7 @@ export async function approveAndroid(ticket,owner) {
   const {add,button,error}=panel(link ? "Link an Android ID" : "Sign in on Android");
   add("p",link ? "Check the browser ID below. You’ll review both IDs before approving." :
     "Approve only the ID Launchpad app on your own phone. It will have full access to this ID, linked IDs, private saves and publishing.");
-  add("code",shownId(owner));
+  add("div","").append(personBadge(owner));
   change(button);
   add("p","Enter the six digits shown in your app. Never use a code someone sends you.");
   const field=add("input","");

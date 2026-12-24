@@ -1314,7 +1314,10 @@ mod tests {
 
         coord.copy_all(&source, &mut target).unwrap();
         assert!(coord.journal.plan.is_copy_complete());
-        assert_eq!(coord.journal.plan.copied_count(), coord.journal.plan.entries.len());
+        assert_eq!(
+            coord.journal.plan.copied_count(),
+            coord.journal.plan.entries.len()
+        );
         assert_eq!(coord.journal.plan.verified_count(), 0);
         assert_eq!(coord.journal.plan.completed_bytes(), total);
         assert_eq!(coord.journal.plan.remaining_bytes(), 0);

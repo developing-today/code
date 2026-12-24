@@ -124,7 +124,7 @@ pub enum IpEvidence {
 impl IpEvidence {
     /// Whether this evidence is a usable verdict.
     pub fn is_known(&self) -> bool {
-        matches!(self, IpEvidence::Known(_))
+        matches!(self, Self::Known(_))
     }
 }
 

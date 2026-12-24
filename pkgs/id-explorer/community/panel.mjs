@@ -138,6 +138,7 @@ function button(label, action) {
 }
 
 function short(id) {
+  if(/^u-[a-f0-9]{64}$/.test(id))return "Member";
   return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
 }
 
@@ -943,7 +944,8 @@ function mount(room,embed) {
     // Quoted posts can survive an account change, too. Release any
     // previous viewer's nickname before the next profile read.
     for (const badge of panel.querySelectorAll(".source .id-person")) {
-      badge.replaceWith(byline(badge.title) ?? short(badge.title));
+      const actor=people?.badgeOwner(badge);
+      badge.replaceWith(actor && byline(actor) || "Member");
     }
   }
   function card(item) {
@@ -951,7 +953,7 @@ function mount(room,embed) {
     messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
-    const author = element("strong", null, {title:item.actor});
+    const author = element("strong");
     stamp.append(author,
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
