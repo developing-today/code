@@ -16,3 +16,5 @@ mv pool-chemistry-web.wasm.opt pool-chemistry-web.wasm
 $WASM_TOOLS strip pool-chemistry-web.wasm -o pool-chemistry-web.wasm.stripped
 mv pool-chemistry-web.wasm.stripped pool-chemistry-web.wasm
 $WASM_TOOLS validate pool-chemistry-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pool-chemistry pool-chemistry-web.wasm

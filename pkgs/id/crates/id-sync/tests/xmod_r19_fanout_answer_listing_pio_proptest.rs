@@ -8,7 +8,9 @@ use id_sync::announcement::{
     Announcement, MAX_LIFETIME_SECONDS, Occupancy, SignedAnnouncement, Subject, Visibility,
 };
 use id_sync::fanout_answer::{Completeness, FanoutCollector, FanoutError, HopStatus};
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
+};
 use id_sync::pio::{Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile};
 use proptest::prelude::*;
 

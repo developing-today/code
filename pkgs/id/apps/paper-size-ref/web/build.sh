@@ -16,3 +16,5 @@ mv paper-size-ref-web.wasm.opt paper-size-ref-web.wasm
 $WASM_TOOLS strip paper-size-ref-web.wasm -o paper-size-ref-web.wasm.stripped
 mv paper-size-ref-web.wasm.stripped paper-size-ref-web.wasm
 $WASM_TOOLS validate paper-size-ref-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget paper-size-ref paper-size-ref-web.wasm

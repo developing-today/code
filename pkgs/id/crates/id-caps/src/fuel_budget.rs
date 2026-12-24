@@ -784,8 +784,12 @@ mod tests {
 
         let parent_quote = quote("parent-quote", maximum - 2, 0);
         let child_quote = quote("child-quote", 1, 1);
-        ledger.reserve("parent-call", "parent", &parent_quote, NOW).unwrap();
-        ledger.reserve("child-cancelled", "child", &child_quote, NOW).unwrap();
+        ledger
+            .reserve("parent-call", "parent", &parent_quote, NOW)
+            .unwrap();
+        ledger
+            .reserve("child-cancelled", "child", &child_quote, NOW)
+            .unwrap();
         assert_eq!(ledger.balance("parent"), Some(bal(0, maximum - 2, 0)));
         assert_eq!(ledger.balance("child"), Some(bal(0, 2, 0)));
         assert_eq!(total(&ledger), u128::from(maximum));
@@ -797,12 +801,21 @@ mod tests {
             effect_receipts: Vec::new(),
         };
         let receipt = ledger.settle("child-cancelled", &cancelled).unwrap();
-        assert_eq!((receipt.debited_guest, receipt.debited_host, receipt.released), (0, 0, 2));
+        assert_eq!(
+            (
+                receipt.debited_guest,
+                receipt.debited_host,
+                receipt.released
+            ),
+            (0, 0, 2)
+        );
         assert_eq!(ledger.settle("child-cancelled", &cancelled), Ok(receipt));
         assert_eq!(ledger.balance("child"), Some(bal(2, 0, 0)));
         assert_eq!(total(&ledger), u128::from(maximum));
 
-        ledger.reserve("child-retry", "child", &child_quote, NOW).unwrap();
+        ledger
+            .reserve("child-retry", "child", &child_quote, NOW)
+            .unwrap();
         ledger.settle("parent-call", &ran(maximum - 2, 0)).unwrap();
         ledger.settle("child-retry", &ran(1, 1)).unwrap();
         assert_eq!(ledger.balance("parent"), Some(bal(0, 0, maximum - 2)));

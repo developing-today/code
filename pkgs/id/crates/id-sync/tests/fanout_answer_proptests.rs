@@ -6,9 +6,7 @@
 //! `finish_at_limit` completeness/provenance invariants, and deterministic
 //! `FanoutError` reporting.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 const ALL_HOP_STATUSES: [HopStatus; 9] = [

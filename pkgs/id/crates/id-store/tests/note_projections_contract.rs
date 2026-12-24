@@ -5,26 +5,67 @@ use id_store::note_projections::{CalendarDate, DateError, outline_entries};
 
 #[test]
 fn calendar_date_checks_leap_years_and_bounds() {
-    assert!(CalendarDate { year: 2024, month: 2, day: 29 }.check().is_ok());
-    assert!(CalendarDate { year: 2000, month: 2, day: 29 }.check().is_ok());
+    assert!(
+        CalendarDate {
+            year: 2024,
+            month: 2,
+            day: 29
+        }
+        .check()
+        .is_ok()
+    );
+    assert!(
+        CalendarDate {
+            year: 2000,
+            month: 2,
+            day: 29
+        }
+        .check()
+        .is_ok()
+    );
     assert_eq!(
-        CalendarDate { year: 2025, month: 2, day: 29 }.check(),
+        CalendarDate {
+            year: 2025,
+            month: 2,
+            day: 29
+        }
+        .check(),
         Err(DateError::Day(29, 2025, 2))
     );
     assert_eq!(
-        CalendarDate { year: 1900, month: 2, day: 29 }.check(),
+        CalendarDate {
+            year: 1900,
+            month: 2,
+            day: 29
+        }
+        .check(),
         Err(DateError::Day(29, 1900, 2))
     );
     assert_eq!(
-        CalendarDate { year: 2026, month: 0, day: 1 }.check(),
+        CalendarDate {
+            year: 2026,
+            month: 0,
+            day: 1
+        }
+        .check(),
         Err(DateError::Month(0))
     );
     assert_eq!(
-        CalendarDate { year: 2026, month: 13, day: 1 }.check(),
+        CalendarDate {
+            year: 2026,
+            month: 13,
+            day: 1
+        }
+        .check(),
         Err(DateError::Month(13))
     );
     assert_eq!(
-        CalendarDate { year: 2026, month: 4, day: 31 }.check(),
+        CalendarDate {
+            year: 2026,
+            month: 4,
+            day: 31
+        }
+        .check(),
         Err(DateError::Day(31, 2026, 4))
     );
 }

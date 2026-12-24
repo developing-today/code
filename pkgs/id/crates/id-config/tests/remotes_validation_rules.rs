@@ -62,7 +62,12 @@ fn unknown_duplicate_and_unaskable_remotes_are_rejected() {
     ));
 
     let mut doc = base_doc();
-    doc.peers.push(peer("p1", PeerClass::FullyTrusted, vec![PeerOperation::QueryOut], false));
+    doc.peers.push(peer(
+        "p1",
+        PeerClass::FullyTrusted,
+        vec![PeerOperation::QueryOut],
+        false,
+    ));
     doc.fanout.remotes.push(remote("p1"));
     doc.fanout.remotes.push(remote("p1"));
     assert!(matches!(
@@ -73,8 +78,16 @@ fn unknown_duplicate_and_unaskable_remotes_are_rejected() {
     for (id, class, ops) in [
         ("p-send", PeerClass::SendOnly, vec![PeerOperation::QueryOut]),
         ("p-unk", PeerClass::Unknown, vec![]),
-        ("p-noq", PeerClass::FullyTrusted, vec![PeerOperation::SyncSend]),
-        ("p-acc-noq", PeerClass::AcceptSignedFrom, vec![PeerOperation::SyncAccept]),
+        (
+            "p-noq",
+            PeerClass::FullyTrusted,
+            vec![PeerOperation::SyncSend],
+        ),
+        (
+            "p-acc-noq",
+            PeerClass::AcceptSignedFrom,
+            vec![PeerOperation::SyncAccept],
+        ),
     ] {
         let mut doc = base_doc();
         doc.peers.push(peer(id, class, ops, false));
@@ -89,7 +102,12 @@ fn unknown_duplicate_and_unaskable_remotes_are_rejected() {
 #[test]
 fn relay_timeout_and_scope_errors_on_remotes() {
     let mut doc = base_doc();
-    doc.peers.push(peer("p-norelay", PeerClass::FullyTrusted, vec![PeerOperation::QueryOut], false));
+    doc.peers.push(peer(
+        "p-norelay",
+        PeerClass::FullyTrusted,
+        vec![PeerOperation::QueryOut],
+        false,
+    ));
     let mut r = remote("p-norelay");
     r.relay = true;
     doc.fanout.remotes.push(r);
@@ -100,18 +118,31 @@ fn relay_timeout_and_scope_errors_on_remotes() {
 
     for bad_timeout in [0, PER_PEER_TIMEOUT_MS_LIMIT + 1] {
         let mut doc = base_doc();
-        doc.peers.push(peer("p1", PeerClass::AcceptSignedFrom, vec![PeerOperation::QueryOut], false));
+        doc.peers.push(peer(
+            "p1",
+            PeerClass::AcceptSignedFrom,
+            vec![PeerOperation::QueryOut],
+            false,
+        ));
         let mut r = remote("p1");
         r.timeout_ms = Some(bad_timeout);
         doc.fanout.remotes.push(r);
         assert!(matches!(
             doc.validate(),
-            Err(ConfigError::OutOfRange { field: "fanout.remotes[].timeout_ms", .. })
+            Err(ConfigError::OutOfRange {
+                field: "fanout.remotes[].timeout_ms",
+                ..
+            })
         ));
     }
 
     let mut doc = base_doc();
-    doc.peers.push(peer("p1", PeerClass::AcceptSignedFrom, vec![PeerOperation::QueryOut], false));
+    doc.peers.push(peer(
+        "p1",
+        PeerClass::AcceptSignedFrom,
+        vec![PeerOperation::QueryOut],
+        false,
+    ));
     let mut r = remote("p1");
     r.scope = Some("   ".to_owned());
     doc.fanout.remotes.push(r);

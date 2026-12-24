@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 5762 (*"RTP and the Datagram Congestion Control Protocol (DCCP)"*, authored by Colin Perkins, published April 2010 as a Proposed Standard in the IETF DCCP Working Group, and later updated by RFC 6773 for UDP encapsulation) specifies how the Real-time Transport Protocol (RTP, RFC 3550) and RTP Control Protocol (RTCP) are framed over DCCP (RFC 4340) and negotiated using the Session Description Protocol (SDP) offer/answer model.
+RFC 5762 (_"RTP and the Datagram Congestion Control Protocol (DCCP)"_, authored by Colin Perkins, published April 2010 as a Proposed Standard in the IETF DCCP Working Group, and later updated by RFC 6773 for UDP encapsulation) specifies how the Real-time Transport Protocol (RTP, RFC 3550) and RTP Control Protocol (RTCP) are framed over DCCP (RFC 4340) and negotiated using the Session Description Protocol (SDP) offer/answer model.
 
 ## Motivation
 

@@ -21,3 +21,5 @@ out=basalt-borough-web.wasm
 rm -f "$out.opt"
 "$WASM_TOOLS" validate "$out"
 echo "Built $out"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget basalt-borough basalt-borough-web.wasm

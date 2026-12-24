@@ -20,5 +20,8 @@ fn all_optional_rungs_absent_resolves_to_glyph() {
         .resolve(Rung::Rich, &BTreeSet::new(), &[])
         .expect("resolve to glyph");
     assert_eq!(resolved.rung, Rung::Glyph);
-    assert_eq!(resolved.art, RenderedArt::Glyph(Glyph::new("@").expect("glyph")));
+    assert_eq!(
+        resolved.art,
+        RenderedArt::Glyph(Glyph::new("@").expect("glyph"))
+    );
 }

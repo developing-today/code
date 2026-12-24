@@ -36,6 +36,33 @@ Base16 := {}.{
     ## Encode UTF-8 text directly as uppercase Base16.
     encode_str_upper : Str -> Str
     encode_str_upper = |text| Base16.encode_upper(Str.to_utf8(text))
+
+    ## Decode Base16 hex into a UTF-8 string, rejecting invalid UTF-8 bytes.
+    decode_str : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits, BadUtf8])
+    decode_str = |text| match Base16.decode(text) {
+        Err(InvalidChar(pos)) => Err(InvalidChar(pos))
+        Err(BadLength) => Err(BadLength)
+        Err(BadPadding) => Err(BadPadding)
+        Err(TrailingBits) => Err(TrailingBits)
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(decoded) => Ok(decoded)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Validate and canonicalize any mixed-case Base16 string to lowercase hex.
+    normalize : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize = |text| match Base16.decode(text) {
+        Ok(bytes) => Ok(Base16.encode(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## True when `text` is valid even-length lowercase Base16 (`0-9`, `a-f`).
+    is_lowercase : Str -> Bool
+    is_lowercase = |text| {
+        bytes = Str.to_utf8(text)
+        List.len(bytes) % 2 == 0 and List.all(bytes, is_lower_hex_byte)
+    }
 }
 
 alphabet : List(U8)
@@ -46,6 +73,9 @@ upper_alphabet = Str.to_utf8("0123456789ABCDEF")
 
 value : U8 -> U64
 value = |c| Radix.index_of(alphabet, if c >= 65 and c <= 90 { c + 32 } else { c })
+
+is_lower_hex_byte : U8 -> Bool
+is_lower_hex_byte = |c| (c >= 48 and c <= 57) or (c >= 97 and c <= 102)
 
 # RFC 4648 section 10 test vectors.
 expect List.map(["", "f", "fo", "foo", "foob", "fooba", "foobar"], |s| Base16.encode(Str.to_utf8(s))) == ["", "66", "666f", "666f6f", "666f6f62", "666f6f6261", "666f6f626172"]
@@ -68,3 +98,14 @@ expect Base16.is_valid("0g") == Bool.False
 expect Base16.is_valid("00==") == Bool.False
 expect Base16.encode_str("foobar") == "666f6f626172"
 expect Base16.encode_str_upper("foobar") == "666F6F626172"
+expect Base16.decode_str("666F6F626172") == Ok("foobar")
+expect Base16.decode_str("") == Ok("")
+expect Base16.decode_str("ff") == Err(BadUtf8)
+expect Base16.decode_str("0g") == Err(InvalidChar(1))
+expect Base16.decode_str("abc") == Err(BadLength)
+expect Base16.normalize("00FfAb10") == Ok("00ffab10")
+expect Base16.normalize("0g") == Err(InvalidChar(1))
+expect Base16.is_lowercase("") == Bool.True
+expect Base16.is_lowercase("00ffab10") == Bool.True
+expect Base16.is_lowercase("00Ff") == Bool.False
+expect Base16.is_lowercase("abc") == Bool.False

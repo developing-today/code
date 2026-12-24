@@ -16,3 +16,5 @@ mv grade-gpa-calc-web.wasm.opt grade-gpa-calc-web.wasm
 $WASM_TOOLS strip grade-gpa-calc-web.wasm -o grade-gpa-calc-web.wasm.stripped
 mv grade-gpa-calc-web.wasm.stripped grade-gpa-calc-web.wasm
 $WASM_TOOLS validate grade-gpa-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget grade-gpa-calc grade-gpa-calc-web.wasm

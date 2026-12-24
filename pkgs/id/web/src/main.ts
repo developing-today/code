@@ -1187,9 +1187,7 @@ async function init(): Promise<void> {
           // Offline drafts (#14774 slice 4): keep the edited doc in the
           // local store so a failed save no longer loses it.
           this.persistDraft(filename, hash, state.doc);
-          return isStaleSaveConflict(response.status, errorText)
-            ? { ok: false, staleBase: true }
-            : { ok: false };
+          return isStaleSaveConflict(response.status, errorText) ? { ok: false, staleBase: true } : { ok: false };
         }
 
         const result: unknown = await response.json();

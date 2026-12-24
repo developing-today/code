@@ -52,6 +52,22 @@ Panel := {}.{
     error_data : Str, Str, List(Str), Str -> Data
     error_data = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.False }
 
+    ## Return a copy of the panel payload with updated result lines.
+    with_lines : Data, List(Str) -> Data
+    with_lines = |data, lines| { ..data, lines }
+
+    ## Append one result line to the panel payload.
+    append_line : Data, Str -> Data
+    append_line = |data, line| { ..data, lines: List.append(data.lines, line) }
+
+    ## Return a copy of the panel payload with an updated status or error message.
+    with_message : Data, Str -> Data
+    with_message = |data, message| { ..data, message }
+
+    ## Clear all result lines from the panel payload while keeping metadata and message.
+    clear_lines : Data -> Data
+    clear_lines = |data| { ..data, lines: [] }
+
     ## Initial panels already explain usage. Offer help again after an
     ## attempt, when results or an error have replaced the instructions.
     with_help : Data, Str -> Str
@@ -130,4 +146,18 @@ expect {
         Panel.line_count(err_panel) == 0 and
         Panel.has_results(ok_panel) == Bool.True and
         Panel.has_results(err_panel) == Bool.False
+}
+
+expect {
+    base = Panel.ok_data("demo", "Demo", ["first"], "Ready")
+    appended = Panel.append_line(base, "second")
+    replaced = Panel.with_lines(appended, ["only"])
+    updated = Panel.with_message(replaced, "Updated")
+    cleared = Panel.clear_lines(updated)
+    Panel.line_count(appended) == 2 and
+        Panel.line_count(replaced) == 1 and
+        updated.message == "Updated" and
+        Panel.line_count(cleared) == 0 and
+        !Panel.has_results(cleared) and
+        cleared.message == "Updated"
 }

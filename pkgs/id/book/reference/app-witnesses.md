@@ -8,7 +8,7 @@ receipt applies only to the stated revision and task. See also the curated
 
 ## Locate untested app and host combinations
 
-Run `python3 -I pkgs/id/scripts/app_roster.py --coverage` from the repository root. Each distinct app and declared surface counts once, even when several tasks ran there. The report separates missing evidence, receipts from other revisions, explicitly requested apps outside the match and manifests with no surfaces. Without a revision filter any historical receipt counts. Use `--matrix` to inspect the actual task and run.
+Run `python3 -I pkgs/id/scripts/app_roster.py --coverage` from the repository root. It emits the `id.app-coverage/1` JSON schema (`declared_pairs`, `recorded_pairs`, `by_surface`, `unmatched_apps`, `no_surfaces`, and `all_pairs_recorded`). Each distinct app and declared surface counts once, even when several tasks ran there. The report separates missing evidence, receipts from other revisions, explicitly requested apps outside the match and manifests with no surfaces. Without a revision filter any historical receipt counts. Use `--matrix` to inspect the actual task and run.
 
 For a specific test cohort, supply the full tested commit, the expected app IDs and the surfaces that were exercised. Repeated filters intersect the declarations. With no host or interface filter the report includes all declared surfaces. This example checks the four games exercised in [the fresh-host run](https://github.com/developing-today-forks/fleet/actions/runs/49027060983/job/150802004237).
 
@@ -21,7 +21,7 @@ python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
 
 Adding `--host roc-stdio` makes this example fail. Stdio ran in the [38-game playthrough](https://github.com/developing-today-forks/fleet/actions/runs/49024717132/job/150794458163) on a different revision. That run compared final stdio records, replayed scripted actions on the two Wasm hosts and exercised 256 mixed inputs per game. The later four-game run compared 16,384 commands with 100 fresh host instances. Neither run measured a physical display or used multiple machines.
 
-`--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400).
+`--at-revision` and `--require-complete` require `--coverage` (`--app` requires `--find`, `--matrix`, or `--coverage`), and `--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400).
 
 ## Check all 51 Midway games on three hosts
 
@@ -243,7 +243,7 @@ browser using the web interface. Its receipt stays separate from the CLI.
 The [QOTD manifest](../../apps/qotd/app.toml) and
 [tic-tac-toe manifest](../../apps/tic-tac-toe/app.toml) both declare these hosts:
 
-| Declared host | QOTD (`qotd`, utility) | Tic-tac-toe (`tic-tac-toe`, game) |
+| Declared host | QOTD (`qotd`, `social`) | Tic-tac-toe (`tic-tac-toe`, `board`) |
 | --- | --- | --- |
 | `roc-world` | Unverified here | Unverified here |
 | `roc-web-wasm` | Unverified here | Pass: Chromium player above (`b7bf7a3e77f0a4861232d009e41c809b2408d638`) |
@@ -274,8 +274,8 @@ and absence of ESC bytes, then printed a JSON `RECEIPT` with the source revision
 
 | App | Host / normal entry point | Input lines, in order | Observed result at 06:44:01 UTC |
 | --- | --- | --- | --- |
-| `qotd` (utility) | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh` | `date 2026-12-11`, `clear_corpus`, `quit` | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
-| `tic-tac-toe` (game) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE` |
+| `qotd` (`social`) | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh` | `date 2026-12-11`, `clear_corpus`, `quit` | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
+| `tic-tac-toe` (`board`) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE` |
 
 Selected stdout retained here so the observed result survives run-log expiry:
 

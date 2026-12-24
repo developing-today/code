@@ -30,7 +30,8 @@ fn empty_gui_data() -> GuiData {
 
 #[test]
 fn lower_gui_produces_standard_presentation_and_a11y_tree() {
-    let src = r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
+    let src =
+        r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
     let doc = parse_and_validate(src).expect("valid");
     let target = TargetSpec {
         name: "gui".to_owned(),
@@ -49,7 +50,8 @@ fn lower_gui_produces_standard_presentation_and_a11y_tree() {
 
 #[test]
 fn lower_gui_rejects_non_gui_composed_document() {
-    let src = r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
+    let src =
+        r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
     let doc = parse_and_validate(src).expect("valid");
     let target = TargetSpec {
         name: "web".to_owned(),
@@ -62,7 +64,8 @@ fn lower_gui_rejects_non_gui_composed_document() {
 
 #[test]
 fn emit_gui_json_is_deterministic() {
-    let src = r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
+    let src =
+        r#"<document version="1"><page title="Workspace"><text>Ready</text></page></document>"#;
     let doc = parse_and_validate(src).expect("valid");
     let target = TargetSpec {
         name: "gui".to_owned(),

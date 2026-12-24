@@ -15,7 +15,7 @@ Declared in `app.toml`:
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["document.put"]` (note: `core/App.roc` currently emits `wants = |_model| "{"v":1,"subscribe":["notes"],"requests":[]}"`, subscribing to `"notes"` with empty `requests`)
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["document.put", "notes"]` (`core/App.roc` emits `wants = |_model| "{"v":1,"subscribe":["notes"],"requests":[]}"`, subscribing to `"notes"` with empty `requests`)
 
 Build and check from `pkgs/id/apps/sticky-didit/`:
 

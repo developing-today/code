@@ -41,9 +41,9 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `bind <PATH> <TARGET>` | Sign a name with this device's Iroh identity, advancing its generation (`--replace` confirms all the local heads to replace, required for conflicts). |
 | `resolve <PATH>` | Resolve an exact name with explicitly ordered owner fallback (repeatable `--owner`, required).       |
 | `names`          | List current signed heads in one owner's Willow area (`--owner`, with `--name` or `--prefix`, `--since`/`--before`, and `--limit`/`--after` paging of 1–1000 paths). |
-| `offer`          | Offer one pinned graph selection to an authenticated Iroh recipient (`--peer` or `--group` with `--events`, `--ticket`, and the transfer options `--content`, `--relay`, `--timeout` 1–3600 s default 120). |
+| `offer`          | Offer one pinned graph selection to an authenticated Iroh recipient (same selection flags as `share`: repeatable `--root`, `--match`, or `--owner` with `--name`/`--prefix` and optional `--since`/`--before`, plus `--aliases`, `--properties` or repeatable `--key`, and `--expect-pin`; recipient `--peer` or `--group` with `--events`, `--ticket`, and transfer options `--content`, `--relay`, `--timeout` 1–3600 s default 120). |
 | `fetch <TICKET>` | Fetch a pinned selection from a single trusted ticket and sender, and optionally repair missing content (`--from`, `--max-bytes` default 64 MiB, plus the transfer options). |
-| `share`          | Preview an explicit selection, or export its verified pack (selection by repeatable `--root`, `--match`, or `--owner` with `--name`/`--prefix`; `--pack` writes the pack, `--full` includes source bytes, `--requested` satisfies a scoped request). No implicit whole-store export. |
+| `share`          | Preview an explicit selection, or export its verified pack (selection by repeatable `--root`, `--match`, or `--owner` with `--name`/`--prefix` and optional `--since`/`--before`, plus `--aliases`, `--properties` or repeatable `--key`, and `--expect-pin`; `--pack` writes the pack, `--full` requires `--pack` to include source bytes, `--requested` requires `--pack` and `--full` to satisfy a scoped request). No implicit whole-store export. |
 | `missing`        | Request missing or damaged content for one reference pack (`--pack`).                                 |
 | `unpack <PATH>`  | Merge a verified pack without removing existing local data (`--expect-pin` verifies a trusted reference pin, or `--requested` requires a full reply to a saved request). |
 
@@ -59,6 +59,7 @@ Failure shapes:
 
 - A plan or query that tries to select its own store, read a file or fetch bytes is outside the model: those choices belong to the host alone, and the command refuses rather than widening its scope.
 - `bind` over an existing head without `--replace` naming every head it replaces is a conflict, not an overwrite.
+- `share` and `offer` with `--expect-pin` refuse to export or offer a selection whose reference inventory changed since preview; `--properties` conflicts with `--key`, and namespace (`--owner`) selection rejects `--root`, `--match`, `--aliases`, `--properties`, and `--key`.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - `fetch` trusts exactly one ticket and one expected sender (`--from`); a selection arriving from anyone else is not imported.
 

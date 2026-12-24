@@ -97,7 +97,7 @@ Beyond whole modules, `src/lib.rs` re-exports individual items as the convenienc
 
 ## What the facade does not expose
 
-Nothing from six crates is available at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed by the facade-internal `src/currency/gateway_poc.rs` under its own crate path), `id-render`, `id-import-notion`, `id-native-shell`, and `id-hw-shell`. A library consumer who wants those names the crates directly. The facade's role as the only public surface holds for the split family, not for these crates.
+Of the workspace's 37 sub-members, the facade exposes modules from 10 sub-crates at `id::` paths (the 9 listed above plus `id-groups` via `src/groups/mod.rs`). Nothing from the remaining 27 sub-members is re-exported at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed internally across `src/currency/` under its own crate path), `id-grants`, `id-wire`, `id-pcap`, `id-render`, `id-import-notion`, `id-import-local`, `id-import-atproto`, `id-client`, `id-pg`, `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`, `id-bridge-irc`, `id-transport-nats`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`, `id-firmware`, and the four `flock-*` example crates. A library consumer who wants those names the crates directly. The facade's role as the unified public surface holds for the split family, not for these sub-members.
 
 An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature comment in the root `Cargo.toml` used to state that `src/dht.rs` decides per server. It now states the implementation is in `id-sync` with the command wiring in `id-cli`, and no `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht`.
 
@@ -134,7 +134,7 @@ The same file calls `id::cli::normalize_args(std::env::args_os())` at line 209, 
 
 The documented quick-start in the `src/lib.rs` header is the embedding form for the store: `open_store(false).await?`, then `store.as_store().blobs().add_bytes(…)` and `store.as_store().tags().set(…)`. All three entry points — `open_store`, `StoreType`, and `load_or_create_keypair` — reach the consumer through the facade's re-exports from `id_store::store`.
 
-A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1607-1610` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
+A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1624-1627` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
 
 ```rust
 let sandbox = crate::sandbox::Sandbox::compile(

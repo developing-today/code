@@ -98,7 +98,7 @@ expect match Summary.push(Summary.one(18446744073709551615), 1) {
 
 expect match Summary.collect([18446744073709551614, 18446744073709551615]) {
     Err(Overflow) => Bool.True
-    Ok(_) => Bool.False
+    _ => Bool.False
 }
 
 expect match Summary.collect([100, 100, 100]) {

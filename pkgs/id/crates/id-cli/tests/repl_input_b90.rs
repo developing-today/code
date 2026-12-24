@@ -14,7 +14,10 @@ fn shell_capture_limit_constants_match_contract() {
 
 #[test]
 fn preprocess_repl_line_handles_blank_lines() {
-    assert!(matches!(preprocess_repl_line("").unwrap(), ReplInput::Empty));
+    assert!(matches!(
+        preprocess_repl_line("").unwrap(),
+        ReplInput::Empty
+    ));
     assert!(matches!(
         preprocess_repl_line("   \t  ").unwrap(),
         ReplInput::Empty

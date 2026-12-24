@@ -415,9 +415,10 @@ expect {
                     Ok(summary) =>
                         Fog.is_fully_explored(summary)
                             and Fog.known_tiles(summary) == 2
-                            and Fog.is_visible(step2, c0) == Ok(Bool.False)
-                            and Fog.is_known(step2, c0) == Ok(Bool.True)
-                            and Fog.is_visible(step2, c1) == Ok(Bool.True)
+                            and match (Fog.is_visible(step2, c0), Fog.is_known(step2, c0), Fog.is_visible(step2, c1)) {
+                                (Ok(Bool.False), Ok(Bool.True), Ok(Bool.True)) => Bool.True
+                                _ => Bool.False
+                            }
                 }
             }
         }

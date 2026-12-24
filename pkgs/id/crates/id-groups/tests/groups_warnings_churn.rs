@@ -56,8 +56,8 @@ fn churn_disarms_until_count_drops_to_clear_threshold() {
         vec![Warning::Churn { readds: 4 }]
     );
 
-    assert!(eval
-        .observe(
+    assert!(
+        eval.observe(
             &Observation {
                 group,
                 client_made: true,
@@ -66,9 +66,10 @@ fn churn_disarms_until_count_drops_to_clear_threshold() {
             },
             now + 1,
         )
-        .is_empty());
-    assert!(eval
-        .observe(
+        .is_empty()
+    );
+    assert!(
+        eval.observe(
             &Observation {
                 group,
                 client_made: true,
@@ -77,10 +78,11 @@ fn churn_disarms_until_count_drops_to_clear_threshold() {
             },
             now + 2,
         )
-        .is_empty());
+        .is_empty()
+    );
 
-    assert!(eval
-        .observe(
+    assert!(
+        eval.observe(
             &Observation {
                 group,
                 client_made: true,
@@ -89,7 +91,8 @@ fn churn_disarms_until_count_drops_to_clear_threshold() {
             },
             now + 3,
         )
-        .is_empty());
+        .is_empty()
+    );
     assert_eq!(
         eval.observe(
             &Observation {

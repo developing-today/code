@@ -16,3 +16,5 @@ mv bill-split-web.wasm.opt bill-split-web.wasm
 $WASM_TOOLS strip bill-split-web.wasm -o bill-split-web.wasm.stripped
 mv bill-split-web.wasm.stripped bill-split-web.wasm
 $WASM_TOOLS validate bill-split-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget bill-split bill-split-web.wasm

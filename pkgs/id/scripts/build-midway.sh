@@ -63,8 +63,9 @@ memory=8454144
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
+# Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 case "$target/$id" in
-  web/abyss-ledger|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
+  web/abyss-ledger|web/bloodline-ascent|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
     compiler=(--opt=dev)
     passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
     ;;
@@ -75,3 +76,7 @@ echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
+if [[ $target == web ]]; then
+  source "$id_root/examples/wasm-size-budget.sh"
+  wasm_size_budget "$id" "$out"
+fi

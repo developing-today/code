@@ -11,6 +11,12 @@
 ## sequences (`0x1B`), UTF-8 C1 controls (`U+0080..U+009F`, including
 ## `0xC2 0x9B` C1 CSI), and lone raw `0x9B` bytes at the stdout boundary so
 ## escape-free output is guaranteed structurally.
+##
+## ABI reference: 3-callback native `x64musl` stdio ABI (`roc_init`,
+## `roc_update`, `roc_view` hosted by `./host/src/stdio_host.zig` via
+## `./build-host.sh`), distinct from the Wasm contracts in
+## `../roc-world/ABI.md` (Plaza ABI v1) and `../roc-web-wasm/ABI.md`
+## (Web Wasm ABI v1).
 platform ""
     requires {
         [Model : model] for program : {

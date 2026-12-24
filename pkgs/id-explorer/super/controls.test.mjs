@@ -160,3 +160,16 @@ test('Back closes the cabinet once in the same hotel and X consumes only its own
     assert.equal(host.history.state,original)
   }
 })
+
+test('drag-to-follow zeroes motion when returning inside the deadzone without firing a tap',()=>{
+  const canvas={setPointerCapture(){}}
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+  const base={pointerId:11,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  canvas.onpointermove({...base,clientX:140,clientY:100})
+  canvas.onpointermove({...base,clientX:104,clientY:100})
+  canvas.onpointerup({...base,clientX:104,clientY:100})
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
+})

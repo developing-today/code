@@ -16,3 +16,5 @@ mv unit-price-web.wasm.opt unit-price-web.wasm
 $WASM_TOOLS strip unit-price-web.wasm -o unit-price-web.wasm.stripped
 mv unit-price-web.wasm.stripped unit-price-web.wasm
 $WASM_TOOLS validate unit-price-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget unit-price unit-price-web.wasm
