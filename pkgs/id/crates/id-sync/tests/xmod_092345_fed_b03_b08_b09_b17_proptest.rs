@@ -51,12 +51,10 @@ fn full_policy(scope: &str) -> PeerPolicy {
 
 fn valid_gate() -> GateEvidence {
     GateEvidence {
-        signed: true,
         signature_valid: true,
-        sender_authenticated: true,
-        schema_valid: true,
-        fresh: true,
-        authorized_for_scope: true,
+        signer_authorized: true,
+        semantically_valid: true,
+        scope_authorized: true,
     }
 }
 

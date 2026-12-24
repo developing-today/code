@@ -82,7 +82,7 @@ fn make_announcement(
 }
 
 fn make_registry_list(seed: u8) -> Option<SignedRegistryList> {
-    let reg = Registry::new(SigningKey::from_bytes(&[seed; 32]), "open policy").ok()?;
+    let mut reg = Registry::new(SigningKey::from_bytes(&[seed; 32]), "open policy").ok()?;
     reg.publish(NOW - 10).ok()
 }
 
@@ -197,7 +197,7 @@ proptest! {
         let state = facts_state(&ann.announcement, supplied);
 
         if !supply_record {
-            prop_assert_eq!(state, FactsState::Absent);
+            prop_assert_eq!(state.clone(), FactsState::Absent);
             prop_assert!(!state.is_verified());
             prop_assert_eq!(state.disclosure(), FACTS_ABSENT_DISCLOSURE);
         } else if bind_matching_hash && !tamper_sig {

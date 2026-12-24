@@ -173,22 +173,22 @@ proptest! {
         // Unsigned envelope is always refused on every ingress path, including Local.
         let mut unsigned = sign_envelope(&signing_key, "peer-alpha", "world.sync", &payload, event_id, now);
         unsigned.signature = None;
-        prop_assert_eq!(gate.admit(&unsigned, path, now), Err(RejectReason::Unsigned));
+        prop_assert_eq!(gate.admit(path, &unsigned, now), Err(RejectReason::Unsigned));
 
         // Stale envelope is refused.
         let stale_ts = now - max_age - 1;
         let stale = sign_envelope(&signing_key, "peer-alpha", "world.sync", &payload, event_id, stale_ts);
-        let stale_res = gate.admit(&stale, path, now);
+        let stale_res = gate.admit(path, &stale, now);
         prop_assert_eq!(stale_res, Err(RejectReason::Stale));
         prop_assert!(stale_res.unwrap_err().is_freshness_error());
 
         // Valid signed envelope is admitted once, then rejected as Replay.
         let valid = sign_envelope(&signing_key, "peer-alpha", "world.sync", &payload, event_id, now);
-        let admitted = gate.admit(&valid, path, now).unwrap();
+        let admitted = gate.admit(path, &valid, now).unwrap();
         prop_assert_eq!(admitted.path, path);
         prop_assert_eq!(gate.admitted_digest(&event_id), Some(&payload_digest(&payload)));
 
-        let replay = gate.admit(&valid, path, now);
+        let replay = gate.admit(path, &valid, now);
         prop_assert_eq!(replay, Err(RejectReason::Replay));
         prop_assert!(replay.unwrap_err().is_replay());
     }

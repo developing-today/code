@@ -23,7 +23,7 @@ fn make_query(origin_seed: u8, nonce_seed: u8, now: u64, ttl: u64, max_hops: u32
         expires_at: now.saturating_add(ttl),
         initial_max_hops: max_hops,
     };
-    OriginQuery::sign(&origin_key, [nonce_seed; 16], binding)
+    OriginQuery::sign(&origin_key, [nonce_seed; 32], binding)
 }
 
 proptest! {
@@ -47,7 +47,7 @@ proptest! {
         prop_assert_eq!(informer.arrive(&query, &[], true, now), Arrival::Run);
 
         match informer.arrive(&query, &[], true, now.saturating_add(1)) {
-            Arrival::Duplicate { outcome, notice } => {
+            Arrival::Duplicate { completed: outcome, notice } => {
                 prop_assert!(outcome.is_none());
                 let notice = notice.expect("duplicate notice enabled by default");
                 prop_assert_eq!(notice.kind, NoticeKind::DuplicateInFlight);
@@ -60,10 +60,10 @@ proptest! {
             other => prop_assert!(false, "expected DuplicateInFlight, got {other:?}"),
         }
 
-        let outcome_id = OutcomeId([outcome_seed; 32]);
+        let outcome_id: OutcomeId = [outcome_seed; 32];
         informer.complete(&query, outcome_id).expect("complete");
         match informer.arrive(&query, &[], true, now.saturating_add(2)) {
-            Arrival::Duplicate { outcome, notice } => {
+            Arrival::Duplicate { completed: outcome, notice } => {
                 prop_assert_eq!(outcome, Some(outcome_id));
                 let notice = notice.expect("duplicate notice enabled");
                 prop_assert_eq!(notice.kind, NoticeKind::DuplicateCompleted { outcome: outcome_id });
@@ -74,7 +74,7 @@ proptest! {
 
         informer.set_inform_duplicates(false);
         match informer.arrive(&query, &[], true, now.saturating_add(3)) {
-            Arrival::Duplicate { outcome, notice } => {
+            Arrival::Duplicate { completed: outcome, notice } => {
                 prop_assert_eq!(outcome, Some(outcome_id));
                 prop_assert!(notice.is_none());
             }

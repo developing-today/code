@@ -227,7 +227,7 @@ proptest! {
         match (relay_required, relay_url) {
             (false, r) => {
                 let route = res.expect("direct allowed always succeeds");
-                prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: r });
+                prop_assert_eq!(route.clone(), JoinRoute::DirectAllowed { relay: r });
                 prop_assert!(route.opens_direct());
                 prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
             }
@@ -263,7 +263,7 @@ proptest! {
             facts_hash,
         };
         let state = facts_state(&ann, None);
-        prop_assert_eq!(state, FactsState::Absent);
+        prop_assert_eq!(state.clone(), FactsState::Absent);
         prop_assert!(!state.is_verified());
         prop_assert_eq!(state.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }

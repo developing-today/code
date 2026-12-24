@@ -154,7 +154,7 @@ proptest! {
         } else {
             let listing = res.expect("unbound valid listing verifies");
             prop_assert_eq!(listing.world_id(), key.verifying_key().to_bytes());
-            prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+            prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
             prop_assert!(listing.operator().is_none());
             if is_world {
                 prop_assert_eq!(listing.subject, ListingSubject::World { node_id: node_or_hash });

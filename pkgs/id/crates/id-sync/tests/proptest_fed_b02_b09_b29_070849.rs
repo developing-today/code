@@ -169,6 +169,11 @@ proptest! {
             authorization: [0x22; 32],
             issued_at: 100,
             valid_from: 100,
+            valid_until: 200,
+            retention_policy: [0x22; 32],
+            retention_expires: 1_000,
+            signer: "signer-1".to_owned(),
+            signer_key: signing.verifying_key().to_bytes(),
         };
         let body_b = CommitmentBody {
             recipients: s2,

@@ -118,7 +118,7 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(decoded.body.clone(), body);
 
         // Truncating before the body fails closed.
         let header_only_len = encoded.len() - decoded.body.len();

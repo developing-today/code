@@ -66,7 +66,7 @@ proptest! {
         prop_assert_eq!(parsed, Kind::Document(doc));
 
         let mut log = ArtifactLog::default();
-        prop_assert!(matches!(log.insert(art.clone()).unwrap(), Stored::Inserted));
+        prop_assert!(matches!(log.insert(art.clone()).unwrap(), Stored::New));
         prop_assert!(matches!(log.insert(art).unwrap(), Stored::Duplicate));
     }
 

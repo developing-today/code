@@ -112,7 +112,7 @@ proptest! {
         prop_assert_eq!(listing_a.content_address, listing_b.content_address);
         prop_assert_eq!(listing_a.world_id(), world_sk.verifying_key().to_bytes());
         prop_assert_eq!(listing_a.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing_a.facts, ListingFacts::Verified(facts));
+        prop_assert_eq!(listing_a.facts.clone(), ListingFacts::Verified(facts));
         prop_assert_eq!(
             listing_a.operator(),
             Some(&ProviderIdentity::from_verifying_key(&op_sk.verifying_key()))
@@ -169,7 +169,7 @@ proptest! {
             now_valid,
         )
         .unwrap_err();
-        prop_assert_eq!(err_unlisted, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(err_unlisted.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(err_unlisted.code(), "listing.unlisted_in_registry");
 
         // 3. Direct source allows Unlisted, so FactsOnApp wins before FactsMissing.
@@ -180,7 +180,7 @@ proptest! {
             now_valid,
         )
         .unwrap_err();
-        prop_assert_eq!(err_app_facts, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(err_app_facts.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(err_app_facts.code(), "listing.facts_on_app");
 
         // 4. World announcement with bound facts: missing facts -> FactsMissing.
@@ -195,7 +195,7 @@ proptest! {
         );
         let err_missing = verify_listing(&world_bound, None, ListingSource::Registry, now_valid)
             .unwrap_err();
-        prop_assert_eq!(err_missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(err_missing.clone(), ListingRefusal::FactsMissing);
         prop_assert_eq!(err_missing.code(), "listing.facts_missing");
 
         // 5. Wrong facts digest with forged signature -> FactsMismatch wins before FactsSignature.

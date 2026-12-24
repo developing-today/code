@@ -216,7 +216,7 @@ proptest! {
         // Duplicate plan fails.
         prop_assert_eq!(
             collector.plan("peer-1", vec!["local-node".to_owned(), "peer-1".to_owned()]),
-            Err(FanoutError::AlreadyPlanned("peer-1".to_owned()))
+            Err(FanoutError::DuplicatePeer("peer-1".to_owned()))
         );
         prop_assert_eq!(collector.planned_count(), 2);
         prop_assert_eq!(collector.recorded_count(), 0);

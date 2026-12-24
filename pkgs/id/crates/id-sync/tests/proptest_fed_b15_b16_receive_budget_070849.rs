@@ -4,6 +4,7 @@
 //! Refs #4406, #20785.
 
 use std::collections::{BTreeMap, BTreeSet};
+use id_sync::federation::slices::b20_request_identity::RequestId;
 
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SkipReason, StopReason, plan,
@@ -53,7 +54,7 @@ proptest! {
         let mut advice = RoutingAdvice::default();
         advice.down.insert("p1".to_owned());
 
-        let planned = plan(req_id, &remotes, &policies, &BTreeSet::new(), Some(&advice), now);
+        let planned = plan(RequestId(req_id), &remotes, &policies, &BTreeSet::new(), Some(&advice), now);
         prop_assert_eq!(planned.order.len(), 3);
         // Down peer p1 must be demoted behind healthy peers p2 and p3.
         prop_assert_eq!(planned.order.last().map(String::as_str), Some("p1"));
@@ -104,7 +105,7 @@ proptest! {
         grant_vec.insert(Dimension::Hops, hops);
         grant_vec.insert(Dimension::PeerSlots, peer_slots);
         let mut alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: grant_vec,
             deadline: now + 100,
         });

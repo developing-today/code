@@ -52,10 +52,10 @@ proptest! {
             .plan("peer-a", vec!["local".to_owned(), "peer-a".to_owned()])
             .expect("plan peer-a");
         ok_collector
-            .record_answer("peer-a", remote_items, t0 + 10)
+            .record_answer("peer-a", remote_items, "sig-peer-a".to_owned(), None, t0 + 10)
             .expect("record answer");
         let complete = ok_collector.finish();
-        prop_assert_eq!(complete.completeness, Completeness::Complete);
+        prop_assert_eq!(complete.completeness, Some(Completeness::Complete));
 
         let mut partial_collector =
             FanoutCollector::new("local".to_owned(), local_items, t0, t0 + 100);
@@ -66,7 +66,7 @@ proptest! {
             .record_status("peer-b", HopStatus::Timeout, t0 + 100)
             .expect("record timeout");
         let partial = partial_collector.finish();
-        prop_assert_eq!(partial.completeness, Completeness::Partial);
+        prop_assert_eq!(partial.completeness, Some(Completeness::Partial));
         prop_assert!(HopStatus::Timeout.leaves_partial());
         prop_assert!(HopStatus::Answered.is_answer());
         prop_assert!(HopStatus::Ineligible.is_policy_exclusion());

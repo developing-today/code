@@ -86,7 +86,7 @@ proptest! {
             )
             .expect("incident declaration succeeds");
 
-        prop_assert_eq!(blast.incident_id, "inc-1");
+        prop_assert_eq!(blast.incident_id.clone(), "inc-1");
         prop_assert_eq!(blast.record_count(), 1);
         prop_assert_eq!(blast.object_count(), 1);
         prop_assert!(!blast.is_empty());

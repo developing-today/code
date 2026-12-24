@@ -52,12 +52,12 @@ proptest! {
 
         // Unaddressed direct arrival is refused fail-closed.
         let unaddr = informer.arrive(&query, &[], false, 200);
-        prop_assert_eq!(unaddr, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(unaddr.clone(), Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!unaddr.should_run());
 
         // First addressed arrival runs.
         let first = informer.arrive(&query, &[], true, 200);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(first.clone(), Arrival::Run);
         prop_assert!(first.should_run());
 
         // Second arrival while in-flight is Duplicate; notice respects toggle and verifies.
@@ -159,7 +159,7 @@ proptest! {
             let ev = RejectionEvent {
                 sequence: u64::try_from(seq).expect("small usize"),
                 observed_at: 1_000 + u64::try_from(seq).expect("small usize"),
-                path: IngressPath::Sync,
+                path: IngressPath::Internal,
                 reason: RejectReason::Unsigned,
                 claimed_signer: "alice".to_owned(),
                 verifying_key: keys[0],

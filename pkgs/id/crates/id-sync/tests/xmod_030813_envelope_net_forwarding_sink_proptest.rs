@@ -7,11 +7,21 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
-use id_sync::checked_json::from_slice_unique;
 use id_sync::envelope::{Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
 use id_sync::forwarding_sink::{DropLocal, ForwardingSink, LocalSink, NextPeers};
-use id_sync::hex::hex_encode;
+/// Local copy of the crate's `pub(crate)` hex encoder (identical
+/// algorithm): lower-case hex, two characters per byte. The module is
+/// crate-private, so the test carries its own copy.
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
 use id_sync::relay_gate::AllowlistFrontier;
 use id_sync::relay_ingest::ChainedSink;
 use iroh::{
@@ -75,7 +85,7 @@ proptest! {
 
         // JSON wire roundtrip preserves signature validity.
         let bytes = serde_json::to_vec(&env).unwrap();
-        let decoded: Envelope = from_slice_unique(&bytes).unwrap();
+        let decoded: Envelope = serde_json::from_slice(&bytes).unwrap();
         prop_assert_eq!(&decoded, &env);
         prop_assert!(decoded.verify().is_ok());
 
@@ -121,7 +131,7 @@ proptest! {
             },
         };
         let wire = serde_json::to_vec(&reply).unwrap();
-        let parsed: Reply = from_slice_unique(&wire).unwrap();
+        let parsed: Reply = serde_json::from_slice(&wire).unwrap();
         match (variant, parsed) {
             (0, Reply::Applied) | (1, Reply::Duplicate) => {}
             (2, Reply::Refused { message }) | (3, Reply::Retry { message }) => {

@@ -107,9 +107,9 @@ proptest! {
         prop_assert!(check_reply_route_floor(&route).is_ok());
 
         // Carrier floor checks: quic (tier 3) satisfies tier 2; email (tier 1) does not.
-        prop_assert!(check_carrier_floor("quic", 2).is_ok());
-        prop_assert!(check_carrier_floor("email", 2).is_err());
-        prop_assert!(check_carrier_floor("unregistered-carrier", 1).is_err());
+        prop_assert!(check_carrier_floor("quic", 2, false).is_ok());
+        prop_assert!(check_carrier_floor("email", 2, false).is_err());
+        prop_assert!(check_carrier_floor("unregistered-carrier", 1, false).is_err());
 
         let cap = CapabilityChainV1 {
             root_issuer: issuer,

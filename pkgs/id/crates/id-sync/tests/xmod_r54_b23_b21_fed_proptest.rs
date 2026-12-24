@@ -138,7 +138,7 @@ proptest! {
             issued_at,
         );
 
-        prop_assert_eq!(state.ingest(IngressPath::Gossip, &env, issued_at), Ok(()));
+        prop_assert_eq!(state.ingest(IngressPath::Remote, &env, issued_at), Ok(()));
         prop_assert_eq!(state.held_observation_count(), 1);
         prop_assert_eq!(state.stale_observation_count(issued_at), 0);
 
@@ -166,7 +166,7 @@ proptest! {
             issued_at + 1,
         );
         prop_assert_eq!(
-            state.ingest(IngressPath::Gossip, &bad_env, issued_at + 1),
+            state.ingest(IngressPath::Remote, &bad_env, issued_at + 1),
             Err(Refusal::TtlTooLong)
         );
 

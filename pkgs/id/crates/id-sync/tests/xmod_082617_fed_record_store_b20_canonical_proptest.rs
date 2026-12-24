@@ -125,7 +125,7 @@ proptest! {
         );
 
         // Completing caches the outcome; subsequent observation is DuplicateCompleted.
-        prop_assert!(ledger.complete(&identity.id, outcome_id, issued_at + 1).is_ok());
+        prop_assert!(ledger.complete(&identity, outcome_id).is_ok());
         prop_assert_eq!(ledger.cached_outcome(&identity.id), Some(outcome_id));
         prop_assert_eq!(
             ledger.observe(&identity, issued_at + 2),
@@ -193,7 +193,7 @@ proptest! {
 
         let wire = signed.encode().unwrap();
         let decoded = CanonicalEnvelopeV1::decode(&wire).unwrap();
-        prop_assert_eq!(decoded, signed.clone());
+        prop_assert_eq!(decoded.clone(), signed.clone());
         prop_assert!(decoded.verify().is_ok());
         prop_assert_eq!(decoded.content_hash().unwrap(), signed.content_hash().unwrap());
 

@@ -199,7 +199,7 @@ proptest! {
 
         // Direction mismatch always denies.
         if dir != op.direction() {
-            prop_assert_eq!(decision, Decision::Deny(DenyReason::DirectionMismatch));
+            prop_assert_eq!(decision, Decision::Deny(DenyReason::WrongDirection));
             return Ok(());
         }
 
@@ -212,7 +212,7 @@ proptest! {
         // Inbound AcceptData requires all gate checks, even for FullyTrusted.
         if op == Operation::AcceptData {
             let class_allows = matches!(class, PeerClass::FullyTrusted | PeerClass::AcceptSignedFrom);
-            if class_allows && gate.all_pass() {
+            if class_allows && gate.signature_valid && gate.signer_authorized && gate.semantically_valid && gate.scope_authorized {
                 prop_assert_eq!(decision, Decision::Allow);
             } else {
                 prop_assert!(matches!(decision, Decision::Deny(_)));

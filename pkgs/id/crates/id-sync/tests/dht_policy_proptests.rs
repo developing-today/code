@@ -20,7 +20,7 @@ proptest! {
         if enabled {
             prop_assert_eq!(policy, DhtPolicy::Server);
         } else {
-            prop_assert_eq!(policy, DhtPolicy::Off);
+            prop_assert_eq!(policy.clone(), DhtPolicy::Off);
             prop_assert_eq!(policy, DhtPolicy::default());
         }
     }

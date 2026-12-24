@@ -4,6 +4,7 @@
 //! Refs #4406, #20785.
 
 use std::collections::{BTreeMap, BTreeSet};
+use id_sync::federation::slices::b20_request_identity::RequestId;
 
 use ed25519_dalek::SigningKey;
 use id_core::graph::record::GraphRecord;
@@ -66,7 +67,7 @@ proptest! {
         let policy = PrivacyPolicy::new(scopes).unwrap();
 
         let query = Query {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             origin,
             scope,
             terms: b"find:notes".to_vec(),

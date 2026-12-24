@@ -85,7 +85,7 @@ proptest! {
     #[test]
     fn b17_origin_query_verify_and_expiry_bounds(
         seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         scope in prop::collection::vec(any::<u8>(), 1..32),
         issued_at in 1_u64..100_000,

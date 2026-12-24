@@ -164,14 +164,15 @@ proptest! {
         // Known world_id resolves via detail(); unknown hex returns UnknownWorld.
         let first_id = &view.rows[0].world_id;
         let det = detail(&[list.clone()], first_id, now).expect("detail resolves");
-        prop_assert_eq!(&det.world_id, first_id);
+        prop_assert_eq!(&det.rows[0].world_id, first_id);
 
         let unknown = detail(&[list.clone()], &"00".repeat(32), now);
-        prop_assert!(matches!(unknown, Err(DetailError::UnknownWorld(_))));
+        prop_assert!(matches!(unknown, Err(DetailError::NotFound(_))));
 
         // statements() returns one RegistryStatement per live listed world.
-        let stmts = statements(&[list], first_id, now);
-        prop_assert!(stmts.is_ok());
+        let (stmts, refused) = statements(&[list], now);
+        prop_assert_eq!(stmts.len(), 1);
+        prop_assert!(refused.is_empty());
     }
 
     #[test]

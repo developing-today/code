@@ -128,7 +128,7 @@ proptest! {
         let direct = verify_listing(&world_ann, Some(&record), ListingSource::Direct, NOW).unwrap();
         prop_assert_eq!(direct.world_id(), world_key.verifying_key().to_bytes());
         prop_assert_eq!(direct.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(direct.facts, ListingFacts::Verified(record.clone()));
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Verified(record.clone()));
         prop_assert_eq!(direct.operator(), Some(&record.facts.operator));
         let packet = world_ann.to_bytes().unwrap();
         prop_assert_eq!(direct.content_address, *blake3::hash(&packet).as_bytes());

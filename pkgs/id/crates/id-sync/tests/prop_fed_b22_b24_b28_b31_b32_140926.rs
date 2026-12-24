@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b22_loop_inform::NoticeKind;
+use id_sync::federation::slices::b23_routing_state::LinkStatus;
 use id_sync::federation::slices::b24_topology_probe::Evidence;
 use id_sync::federation::slices::b28_takeover_response::{Cause, TakeoverResponder};
 use id_sync::federation::slices::b31_peer_classes::{
@@ -56,7 +57,7 @@ proptest! {
         // Unknown peer class always fails closed even with passing gate evidence.
         let decision = decide(
             Some(&policy),
-            Operation::QueryOut,
+            Operation::QueryRelay,
             Direction::Outbound,
             &GateEvidence::all_pass(),
             valid_from,
@@ -99,11 +100,11 @@ proptest! {
         let env = sign_envelope(&key, "signer-a", "scope-a", &payload, event_id, issued_at);
         let path = IngressPath::ALL[path_idx];
 
-        prop_assert!(gate.admit(&env, path, issued_at).is_ok());
+        prop_assert!(gate.admit(path, &env, issued_at).is_ok());
         prop_assert!(gate.is_admitted(&event_id));
         prop_assert_eq!(gate.admitted_count(), 1);
 
-        let replay = gate.admit(&env, path, issued_at);
+        let replay = gate.admit(path, &env, issued_at);
         prop_assert!(matches!(replay, Err(r) if r.is_replay()));
     }
 
@@ -115,7 +116,7 @@ proptest! {
     ) {
         let expires_at = observed_at.saturating_add(ttl);
         let ev = Evidence {
-            rtt_ms,
+            status: LinkStatus::Reachable,
             observed_at,
             expires_at,
         };

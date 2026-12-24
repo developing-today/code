@@ -104,7 +104,7 @@ proptest! {
                 }
             }
         }
-        prop_assert_eq!(collected, snapshot);
+        prop_assert_eq!(collected, snapshot.clone());
 
         // Out-of-range resume returns an empty complete page without panicking.
         let past_end = u64::try_from(item_lens.len()).unwrap().saturating_add(5);

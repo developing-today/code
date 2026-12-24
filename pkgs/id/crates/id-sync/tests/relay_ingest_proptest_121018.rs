@@ -10,7 +10,18 @@ use std::sync::Arc;
 use ed25519_dalek::SigningKey;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_sync::chained_message::RelayedMessage;
-use id_sync::hex::hex_encode;
+/// Local copy of the crate's `pub(crate)` hex encoder (identical
+/// algorithm): lower-case hex, two characters per byte. The module is
+/// crate-private, so the test carries its own copy.
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
 use id_sync::relay_gate::{MembershipFrontier, RelayGate};
 use id_sync::relay_ingest::{
     CHAINED_RELAY_ALPN, ChainedRelayProtocol, ChainedSink, RelayBoundaryGate, RelayIngestMetrics,

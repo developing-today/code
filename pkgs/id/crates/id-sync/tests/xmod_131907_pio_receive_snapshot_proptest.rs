@@ -41,13 +41,13 @@ proptest! {
         );
         prop_assert_eq!(shared, vec![bind_hash(&interest_a, &cap_hash_a)]);
 
-        let rec = reconcile(&local_set, &remote_set);
+        let rec = reconcile(&local_set, &remote_set, 4);
         let expected_local: BTreeSet<[u8; 32]> = local_set.difference(&remote_set).copied().collect();
         let expected_remote: BTreeSet<[u8; 32]> = remote_set.difference(&local_set).copied().collect();
         prop_assert_eq!(rec.only_local, expected_local);
         prop_assert_eq!(rec.only_remote, expected_remote);
 
-        let rev = reconcile(&remote_set, &local_set);
+        let rev = reconcile(&remote_set, &local_set, 4);
         prop_assert_eq!(rev.only_local, rec.only_remote);
         prop_assert_eq!(rev.only_remote, rec.only_local);
     }
@@ -135,7 +135,7 @@ proptest! {
             prop_assert!(next > cursor);
             cursor = next;
         }
-        prop_assert_eq!(collected, blobs);
+        prop_assert_eq!(collected.clone(), blobs);
 
         // Out-of-range resume cursor serves a complete empty page without panicking.
         let past_end = serving.serve_page(&ctx, &collected, u64::MAX).unwrap();

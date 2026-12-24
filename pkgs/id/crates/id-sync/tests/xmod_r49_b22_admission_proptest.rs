@@ -20,7 +20,18 @@ use id_sync::federation::slices::b20_request_identity::QueryBinding;
 use id_sync::federation::slices::b22_loop_inform::{
     Arrival, LoopInformer, NoticeError, NoticeKind, verify_notice,
 };
-use id_sync::hex::hex_encode;
+/// Local copy of the crate's `pub(crate)` hex encoder (identical
+/// algorithm): lower-case hex, two characters per byte. The module is
+/// crate-private, so the test carries its own copy.
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
 use proptest::prelude::*;
 
 fn make_binding(query_digest: [u8; 32], issued_at: u64, ttl: u64, max_hops: u32) -> QueryBinding {
@@ -58,7 +69,7 @@ proptest! {
     fn b22_direct_arrival_runs_then_emits_verifiable_duplicate_notices(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome in any::<[u8; 32]>(),
         now in 10u64..10_000u64,
@@ -102,7 +113,7 @@ proptest! {
     fn b22_rollback_switch_suppresses_duplicate_notice_without_rerunning(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
     ) {
         prop_assume!(origin_seed != peer_seed);
@@ -127,7 +138,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         sig_byte_idx in 0usize..64usize,
     ) {

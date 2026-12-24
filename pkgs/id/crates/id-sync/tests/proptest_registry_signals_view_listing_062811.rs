@@ -3,8 +3,9 @@
 //! Refs #4406, #20785.
 
 use ed25519_dalek::SigningKey;
+use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
-    FACTS_HASH_ALGORITHM, PersistencePolicy, ProviderIdentity, SignedWorldFacts,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts,
     WORLD_FACTS_FORMAT_VERSION, WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
@@ -170,7 +171,7 @@ proptest! {
 
         let all_view = query(&lists, &RegistryFilter::default(), NOW);
         prop_assert_eq!(all_view.lists.len(), 1);
-        prop_assert_eq!(all_view.lists[0].rows.len(), 1);
+        prop_assert_eq!(all_view.rows.len(), 1);
 
         // Case-insensitive tag filter matches; mismatched occupancy filters out.
         let tag_filter = RegistryFilter {

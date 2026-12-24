@@ -14,7 +14,7 @@
 //! - `replay`: `check_id` acceptance of valid identifiers and rejection of empty
 //!   or path-traversal strings, plus `ALPN` contract check.
 
-use id_sync::envelope_outbox::{MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox};
+use id_sync::envelope_outbox::{MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, check_target};
 use id_sync::profile_negotiation::{QosTier, SyncState};
 use id_sync::replay;
 use id_sync::thin_codec::{
@@ -199,7 +199,7 @@ proptest! {
         prop_assert!(replay::check_id(&format!("../{bad_suffix}")).is_err(), "expected match");
         prop_assert!(replay::check_id(&format!("{valid_id}/{bad_suffix}")).is_err(), "expected match");
         let _ = replay::check_id(&arbitrary);
-        let _ = Outbox::check_target(&arbitrary);
+        let _ = check_target(&arbitrary);
     }
 }
 

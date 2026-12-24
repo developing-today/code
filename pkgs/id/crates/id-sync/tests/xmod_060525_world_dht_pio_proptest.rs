@@ -6,6 +6,9 @@
 //! - `world_dht`: `world_infohash` determinism and distinctness across world IDs,
 //!   `WorldAnnouncer::with_sink` registration/unregistration invariants, refusal
 //!   of private worlds (`public == false`), and `WORLD_INFOHASH_DOMAIN`.
+//!   The `world_dht` module is gated behind the crate's `dht` feature, so
+//!   these tests live in a `#[cfg(feature = "dht")]` module below and run
+//!   under `--features dht`.
 //! - `pio`: `read_cap_hash` / `bind_hash` determinism and capability binding,
 //!   `PioAnnouncement` + `overlap` epoch matching and capability isolation,
 //!   and `reconcile` exact symmetric set difference (`only_local` / `only_remote`)
@@ -16,19 +19,7 @@ use std::collections::BTreeSet;
 use id_sync::pio::{
     Fingerprint, Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile,
 };
-use id_sync::world_dht::{
-    AnnounceSink, RegisterRefusal, WORLD_INFOHASH_DOMAIN, WorldAnnouncer, world_infohash,
-};
 use proptest::prelude::*;
-
-#[derive(Default)]
-struct RecordingSink;
-
-impl AnnounceSink for RecordingSink {
-    fn announce(&self, _infohash: id_sync::dht::Id) -> anyhow::Result<()> {
-        Ok(())
-    }
-}
 
 fn world_id_strategy() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_-]{1,24}"
@@ -36,36 +27,6 @@ fn world_id_strategy() -> impl Strategy<Value = String> {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
-
-    #[test]
-    fn world_dht_infohash_and_announcer_registration_invariants(
-        world_a in world_id_strategy(),
-        world_b in world_id_strategy(),
-    ) {
-        prop_assume!(world_a != world_b);
-        let h_a1 = world_infohash(&world_a);
-        let h_a2 = world_infohash(&world_a);
-        let h_b = world_infohash(&world_b);
-        prop_assert_eq!(h_a1, h_a2);
-        prop_assert_ne!(h_a1, h_b);
-
-        let mut announcer = WorldAnnouncer::with_sink(RecordingSink);
-        // Non-public worlds must be refused without entering announced_worlds.
-        prop_assert!(matches!(
-            announcer.register(&world_a, false),
-            Err(RegisterRefusal::NotPublic)
-        ));
-        prop_assert!(announcer.announced_infohashes().is_empty());
-
-        // Public world registers once, is idempotent on repeat, and unregisters cleanly.
-        prop_assert_eq!(announcer.register(&world_a, true).unwrap(), true);
-        prop_assert_eq!(announcer.register(&world_a, true).unwrap(), false);
-        prop_assert_eq!(announcer.announced_infohashes(), vec![h_a1]);
-
-        prop_assert!(announcer.unregister(&world_a));
-        prop_assert!(!announcer.unregister(&world_a));
-        prop_assert!(announcer.announced_infohashes().is_empty());
-    }
 
     #[test]
     fn pio_overlap_enforces_capability_and_epoch_binding(
@@ -119,8 +80,80 @@ proptest! {
 }
 
 #[test]
-fn world_dht_domain_and_empty_fingerprint_constants_hold() {
-    assert_eq!(WORLD_INFOHASH_DOMAIN, "id-world-dht-v1");
+fn empty_fingerprint_constants_hold() {
     assert_eq!(Fingerprint::EMPTY.count, 0);
     assert_eq!(Fingerprint::EMPTY.xor, [0u8; 32]);
+}
+
+#[cfg(feature = "dht")]
+mod world_dht_tests {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+
+    use id_sync::world_dht::{
+        AnnounceSink, RegisterRefusal, WORLD_INFOHASH_DOMAIN, WorldAnnouncer, world_infohash,
+    };
+    use proptest::prelude::*;
+
+    use super::world_id_strategy;
+
+    /// In-memory `AnnounceSink` with the trait's current shape: the sink
+    /// owns the registered set, mirroring the production test sink.
+    #[derive(Default)]
+    struct RecordingSink {
+        hashes: RefCell<HashSet<n0_mainline::Id>>,
+    }
+
+    impl AnnounceSink for RecordingSink {
+        fn add_infohash(&self, infohash: n0_mainline::Id) -> bool {
+            self.hashes.borrow_mut().insert(infohash)
+        }
+
+        fn remove_infohash(&self, infohash: &n0_mainline::Id) -> bool {
+            self.hashes.borrow_mut().remove(infohash)
+        }
+
+        fn infohashes(&self) -> Vec<n0_mainline::Id> {
+            self.hashes.borrow().iter().copied().collect()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn world_dht_infohash_and_announcer_registration_invariants(
+            world_a in world_id_strategy(),
+            world_b in world_id_strategy(),
+        ) {
+            prop_assume!(world_a != world_b);
+            let h_a1 = world_infohash(&world_a);
+            let h_a2 = world_infohash(&world_a);
+            let h_b = world_infohash(&world_b);
+            prop_assert_eq!(h_a1, h_a2);
+            prop_assert_ne!(h_a1, h_b);
+
+            let mut announcer = WorldAnnouncer::with_sink(RecordingSink::default());
+            // Non-public worlds must be refused without entering announced_worlds.
+            prop_assert!(matches!(
+                announcer.register(&world_a, false),
+                Err(RegisterRefusal::NotPublic)
+            ));
+            prop_assert!(announcer.announced_infohashes().is_empty());
+
+            // Public world registers once, is idempotent on repeat, and unregisters cleanly.
+            prop_assert_eq!(announcer.register(&world_a, true).unwrap(), true);
+            prop_assert_eq!(announcer.register(&world_a, true).unwrap(), false);
+            prop_assert_eq!(announcer.announced_infohashes(), vec![h_a1]);
+
+            prop_assert!(announcer.unregister(&world_a));
+            prop_assert!(!announcer.unregister(&world_a));
+            prop_assert!(announcer.announced_infohashes().is_empty());
+        }
+    }
+
+    #[test]
+    fn world_dht_domain_constant_holds() {
+        assert_eq!(WORLD_INFOHASH_DOMAIN, "id-world-dht-v1");
+    }
 }

@@ -93,7 +93,7 @@ proptest! {
         prop_assert_eq!(frontier.group_count(), 1);
         prop_assert_eq!(frontier.member_count("group-beta"), 1);
 
-        let mut gate = RelayGate::with_dedupe_capacity(&relay_sk, frontier, 4, 16);
+        let mut gate = RelayGate::with_max_hops(&relay_sk, frontier, 4).with_dedupe_limit(16);
         prop_assert_eq!(gate.max_hops(), 4);
         prop_assert_eq!(gate.dedupe_capacity(), 16);
         prop_assert_eq!(gate.dedupe_remaining_capacity(), 16);
@@ -124,6 +124,6 @@ proptest! {
         .expect("env2 signs");
         let msg2 = RelayedMessage::new(env2);
         let refused = gate.decide(&msg2, at + 4);
-        prop_assert!(matches!(refused, GateDecision::Refuse(GateRefusal::NotAMember)));
+        prop_assert!(matches!(refused, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })));
     }
 }

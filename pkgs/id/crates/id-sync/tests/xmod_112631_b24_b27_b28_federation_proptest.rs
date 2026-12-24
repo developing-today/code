@@ -305,7 +305,7 @@ proptest! {
                 now + 4,
             )
             .unwrap();
-        prop_assert_eq!(method, RevalidationMethod::Reattested);
+        prop_assert_eq!(method, RevalidationMethod::Reattestation);
         prop_assert_eq!(
             responder.historical_validity("rec-suspect"),
             Some(HistoricalValidity::Valid),

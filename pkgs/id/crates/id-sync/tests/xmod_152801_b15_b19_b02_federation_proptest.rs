@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use id_sync::federation::slices::b20_request_identity::RequestId;
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b02_key_revocation::{
@@ -60,7 +61,7 @@ proptest! {
         advice.down.insert(down_peer.clone());
 
         let disabled = BTreeSet::new();
-        let p = plan(request_id, &remotes, &policies, &disabled, Some(&advice), 100);
+        let p = plan(RequestId(request_id), &remotes, &policies, &disabled, Some(&advice), 100);
 
         prop_assert_eq!(p.eligible_count() + p.skipped_count(), remotes.len());
         prop_assert_eq!(p.skipped_count(), 1);
@@ -256,7 +257,7 @@ proptest! {
         if reg.is_peer_blocked_at("peer-x", eff_from) {
             disabled.insert("peer-x".to_owned());
         }
-        let p = plan(request_id, &remotes, &policies, &disabled, None, 100);
+        let p = plan(RequestId(request_id), &remotes, &policies, &disabled, None, 100);
         prop_assert!(p.is_empty());
         prop_assert_eq!(p.skipped, vec![("peer-x".to_owned(), SkipReason::Disabled)]);
     }

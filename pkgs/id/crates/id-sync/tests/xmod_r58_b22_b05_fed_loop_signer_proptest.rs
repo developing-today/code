@@ -55,7 +55,7 @@ proptest! {
 
         // First addressed direct arrival runs.
         let first = informer.arrive(&query, &[], true, issued_at + 1);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(first.clone(), Arrival::Run);
         prop_assert!(first.should_run());
 
         // Second arrival while in-flight emits DuplicateInFlight notice that verifies.
@@ -147,7 +147,7 @@ proptest! {
         let mut bad_sig = sig_a;
         bad_sig[0] ^= 0xFF;
         let bad_err = verify_bound_signature(&reg, &id_a, &pub_a, &preimage, &bad_sig).unwrap_err();
-        prop_assert_eq!(bad_err, BindingError::BadSignature);
+        prop_assert_eq!(bad_err.clone(), BindingError::BadSignature);
         prop_assert!(!bad_err.is_identity_failure());
 
         // Retiring identity removes its keys.

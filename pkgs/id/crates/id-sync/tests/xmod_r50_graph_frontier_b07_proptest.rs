@@ -13,7 +13,18 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b32_ingest_gate::{FreshnessWindow, SignerAuthorization};
 use id_sync::graph_frontier::GraphFrontier;
-use id_sync::hex::hex_encode;
+/// Local copy of the crate's `pub(crate)` hex encoder (identical
+/// algorithm): lower-case hex, two characters per byte. The module is
+/// crate-private, so the test carries its own copy.
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
 use id_sync::relay_gate::MembershipFrontier;
 use proptest::prelude::*;
 

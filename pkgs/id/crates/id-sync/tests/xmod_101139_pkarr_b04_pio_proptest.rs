@@ -41,7 +41,7 @@ fn build_b04_envelope(
 ) -> Vec<u8> {
     let mut entries = vec![
         (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("issued_at".to_owned()), Value::Unsigned(issued_at)),
+        (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
         (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
         (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
         (
@@ -90,7 +90,7 @@ proptest! {
             },
             occupancy,
             tags: vec!["sync".to_owned()],
-            visibility: Visibility::Public,
+            visibility: Visibility::Listed,
             issued_at,
             expires_at: issued_at.saturating_add(DEFAULT_LIFETIME_SECONDS),
             seq,

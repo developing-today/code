@@ -30,7 +30,7 @@ fn arb_thin_qos() -> impl Strategy<Value = QosTier> {
     prop_oneof![
         Just(QosTier::ControlCritical),
         Just(QosTier::StateReliable),
-        Just(QosTier::EphemeralLatest),
+        Just(QosTier::PresenceBestEffort),
     ]
 }
 
@@ -38,7 +38,7 @@ fn arb_sync_state() -> impl Strategy<Value = SyncState> {
     prop_oneof![
         Just(SyncState::Live),
         Just(SyncState::OfflineAuthored),
-        Just(SyncState::CatchingUp),
+        Just(SyncState::Stale),
     ]
 }
 
@@ -94,7 +94,7 @@ proptest! {
         let uri = ticket.to_uri().expect("to_uri succeeds");
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
         let parsed = Shape2Ticket::from_uri(&uri, Some(issued_at_ms)).expect("from_uri verifies");
-        prop_assert_eq!(parsed.clone(), ticket);
+        prop_assert_eq!(parsed.clone(), ticket.clone());
 
         // Expired timestamp rejects on verify.
         prop_assert!(ticket.verify(Some(expires_at)).is_err());

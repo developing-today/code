@@ -67,12 +67,12 @@ proptest! {
 
         let single = InterestScope::SingleRoom(room_a.clone());
         let enc_single = single.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&enc_single).unwrap(), single);
+        prop_assert_eq!(InterestScope::decode_canonical(&enc_single).unwrap(), single.clone());
         prop_assert!(single.validate_for_profile(WireProfile::Thin).is_ok());
 
         let multi = InterestScope::Rooms(vec![room_a, room_b]);
         let enc_multi = multi.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&enc_multi).unwrap(), multi);
+        prop_assert_eq!(InterestScope::decode_canonical(&enc_multi).unwrap(), multi.clone());
         prop_assert!(multi.validate_for_profile(WireProfile::Thin).is_err());
         prop_assert!(multi.validate_for_profile(WireProfile::Standard).is_ok());
 
@@ -200,9 +200,9 @@ proptest! {
 
         // BulkSyncSession transitions from Idle -> Synchronized on snapshot and enforces cursor bounds.
         let mut session = BulkSyncSession::new(64);
-        prop_assert_eq!(session.state(), BulkSyncState::Idle);
+        prop_assert_eq!(session.state(), BulkSyncState::AwaitingSnapshot);
         session.apply_snapshot(1, 10).unwrap();
-        prop_assert_eq!(session.state(), BulkSyncState::Synchronized);
+        prop_assert!(matches!(session.state(), BulkSyncState::Synced { .. }), "expected Synced");
         let cursor = StreamingCursor {
             cursor_id: 1,
             token: cursor_token,

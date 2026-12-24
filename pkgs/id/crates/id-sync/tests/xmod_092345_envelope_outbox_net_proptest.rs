@@ -153,7 +153,7 @@ proptest! {
         let retry_id = env_retry.id.clone();
         prop_assert_eq!(
             Payload::Envelope(env_retry.clone()).key(&target),
-            retry_id
+            retry_id.clone()
         );
 
         let mut outbox = Outbox::open(&path).unwrap();
@@ -172,8 +172,9 @@ proptest! {
             prop_assert_eq!(entry.attempts, step);
             prop_assert!(entry.finish.is_none());
             prop_assert!(entry.next_at > now);
+            let next_at = entry.next_at;
             prop_assert!(outbox.withdraw(&retry_id).is_err());
-            now = entry.next_at;
+            now = next_at;
         }
 
         // Simulate a crash leaving a torn (unterminated) JSON line at EOF.

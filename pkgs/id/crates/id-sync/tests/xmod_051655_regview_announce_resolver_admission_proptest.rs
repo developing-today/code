@@ -127,7 +127,7 @@ proptest! {
         .unwrap();
 
         prop_assert_eq!(res.announcement.announcement.seq, high_seq);
-        prop_assert_eq!(res.chosen_layer, Layer::Pkarr);
+        prop_assert_eq!(res.layer, Layer::Pkarr);
         prop_assert!(res.considered.iter().any(|(l, o)| *l == Layer::Invite && matches!(o, Outcome::Refused(_))));
     }
 

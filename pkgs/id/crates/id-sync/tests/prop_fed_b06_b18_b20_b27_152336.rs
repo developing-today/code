@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
+use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b06_rejection_events::{GENESIS, ObservedGate, policy_digest};
 use id_sync::federation::slices::b20_request_identity::{
     Classification, DedupLedger, QueryBinding, RequestIdentity,
@@ -51,7 +52,7 @@ proptest! {
 
         let env = sign_envelope(&key, "signer-a", "scope-a", &payload, event_id, issued_at);
         let expired_now = issued_at.saturating_add(max_age).saturating_add(1);
-        prop_assert!(gate.admit(&env, IngressPath::Direct, expired_now).is_err());
+        prop_assert!(gate.admit(IngressPath::Remote, &env, expired_now).is_err());
         prop_assert_eq!(gate.log().len(), 1);
         prop_assert_ne!(gate.log().head(), GENESIS);
         prop_assert!(gate.log().verify_chain().is_ok());
@@ -119,7 +120,11 @@ proptest! {
         prop_assert_eq!(&decoded, &signed);
 
         let mut log = ClaimLog::new();
-        log.append(signed, issued_at).expect("claim appends");
+        let mut registry = BindingRegistry::new();
+        registry
+            .bind("author-1", key.verifying_key().to_bytes())
+            .expect("bind author");
+        log.append(&registry, &wire).expect("claim appends");
         prop_assert_eq!(log.len(), 1);
         prop_assert!(log.contains(&event_id));
         prop_assert_eq!(log.count_for_subject("server-x"), 1);

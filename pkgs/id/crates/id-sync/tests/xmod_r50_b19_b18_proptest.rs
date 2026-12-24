@@ -51,16 +51,20 @@ proptest! {
         registry.bind("issuer-r50", issuer.verifying_key()).unwrap();
 
         let ctx = make_ctx(receipt_id, recipient_key, issued_at, span);
-        let present = issuer.verify_present(&content, challenge, "scope-r50", ctx)?;
+        let present = issuer
+            .verify_present(&content, challenge, "scope-r50", ctx)
+            .map_err(|e| TestCaseError::fail(format!("verify_present failed: {e:?}")))?;
         let wire = present.encode();
-        let decoded = SignedReceipt::decode(&wire)?;
+        let decoded = SignedReceipt::decode(&wire)
+            .map_err(|e| TestCaseError::fail(format!("decode failed: {e:?}")))?;
         prop_assert_eq!(&decoded, &present);
 
         let mut trailing = wire;
         trailing.push(extra);
         prop_assert_eq!(SignedReceipt::decode(&trailing), Err(ReceiptError::Malformed));
 
-        let verified = verify(&registry, &decoded, issued_at)?;
+        let verified = verify(&registry, &decoded, issued_at)
+            .map_err(|e| TestCaseError::fail(format!("verify failed: {e:?}")))?;
         prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
         prop_assert_eq!(check_presence(&verified.receipt.body, &content), Ok(()));
 
@@ -80,14 +84,20 @@ proptest! {
             "scope-r50",
             issued_at + 100,
             ctx2,
-        )?;
-        let verified_ret = verify(&registry, &retained, issued_at)?;
+        )
+        .map_err(|e| TestCaseError::fail(format!("retain_until failed: {e:?}")))?;
+        let verified_ret = verify(&registry, &retained, issued_at)
+            .map_err(|e| TestCaseError::fail(format!("verify retained failed: {e:?}")))?;
         prop_assert_eq!(verified_ret.assertion(), Assertion::RetainedUntil);
 
         let mut ledger = ReceiptLedger::new();
         prop_assert!(ledger.is_empty());
-        ledger.record(verified)?;
-        ledger.record(verified_ret.clone())?;
+        ledger
+            .record(verified)
+            .map_err(|e| TestCaseError::fail(format!("record failed: {e:?}")))?;
+        ledger
+            .record(verified_ret.clone())
+            .map_err(|e| TestCaseError::fail(format!("record retained failed: {e:?}")))?;
         prop_assert_eq!(ledger.len(), 2);
         prop_assert!(ledger.record(verified_ret).is_err());
     }

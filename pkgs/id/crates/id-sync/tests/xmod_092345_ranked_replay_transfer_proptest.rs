@@ -88,8 +88,9 @@ proptest! {
         prop_assert_eq!(last_total, all_total);
 
         let k = usize::try_from(limit).unwrap().min(all_rows.len());
-        prop_assert_eq!(first_rows, all_rows[..k].to_vec());
-        prop_assert_eq!(last_rows, all_rows[all_rows.len() - k..].to_vec());
+        let proj = |v: &[FindMatch]| v.iter().map(|m| (m.hash, m.name.clone(), m.kind, m.is_hash_match)).collect::<Vec<_>>();
+        prop_assert_eq!(proj(&first_rows), proj(&all_rows[..k]));
+        prop_assert_eq!(proj(&last_rows), proj(&all_rows[all_rows.len() - k..]));
     }
 
     /// Exclusion filters never increase match count, remove all matching

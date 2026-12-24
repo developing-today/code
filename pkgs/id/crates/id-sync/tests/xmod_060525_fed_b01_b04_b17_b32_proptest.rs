@@ -142,7 +142,7 @@ proptest! {
         let bad_env = sign_envelope(&key, &signer_name, &denied_scope, &payload, event_id, now);
         prop_assert!(matches!(
             gate.admit(IngressPath::Remote, &bad_env, now),
-            Err(RejectReason::UnauthorizedScope)
+            Err(RejectReason::NotAuthorized { .. })
         ));
         prop_assert_eq!(gate.admitted_count(), 0);
 

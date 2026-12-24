@@ -156,7 +156,7 @@ proptest! {
             if page.is_complete() {
                 break;
             }
-            let next = page.resume_from().unwrap();
+            let next = page.resume_from.unwrap();
             prop_assert!(next > cursor);
             cursor = next;
         }

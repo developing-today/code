@@ -158,7 +158,7 @@ proptest! {
             now,
         );
         // Lower numeric priority is asked first; unpolicied peer is skipped with NoPolicy.
-        prop_assert_eq!(p.eligible, vec![peer_lo.clone(), peer_hi.clone()]);
+        prop_assert_eq!(p.order, vec![peer_lo.clone(), peer_hi.clone()]);
         prop_assert!(p.skipped.iter().any(|(id, r)| id == &peer_unpol && *r == SkipReason::NoPolicy));
 
         let mut search = Search::new(p, 1, true, now + 100);

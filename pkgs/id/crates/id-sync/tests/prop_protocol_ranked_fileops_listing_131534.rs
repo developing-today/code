@@ -41,24 +41,30 @@ proptest! {
         ts in 0_u64..10_000_000_000,
     ) {
         let clean_name = format!("{stem}.{ext}");
-        prop_assert_eq!(FileOps::validate_name(&clean_name), Ok(()));
+        prop_assert!(FileOps::validate_name(&clean_name).is_ok());
         prop_assert_eq!(archive_tag_timestamp(&clean_name), None);
 
         let suffix_archive = format!("{clean_name}.archive.{ts}");
         prop_assert_eq!(archive_tag_timestamp(&suffix_archive), Some(ts));
-        prop_assert_eq!(
-            FileOps::validate_name(&suffix_archive),
-            Err(FileOpError::ReservedArchiveName(suffix_archive))
+        prop_assert!(
+            matches!(
+                FileOps::validate_name(&suffix_archive),
+                Err(FileOpError::ReservedArchiveName(ref name)) if name == &suffix_archive
+            ),
+            "expected ReservedArchiveName"
         );
 
         let dir_archive = format!(".archive/{ts}/{clean_name}");
         prop_assert_eq!(archive_tag_timestamp(&dir_archive), Some(ts));
-        prop_assert_eq!(
-            FileOps::validate_name(&dir_archive),
-            Err(FileOpError::ReservedArchiveName(dir_archive))
+        prop_assert!(
+            matches!(
+                FileOps::validate_name(&dir_archive),
+                Err(FileOpError::ReservedArchiveName(ref name)) if name == &dir_archive
+            ),
+            "expected ReservedArchiveName"
         );
 
-        prop_assert_eq!(FileOps::validate_name("   "), Err(FileOpError::EmptyName));
+        prop_assert!(matches!(FileOps::validate_name("   "), Err(FileOpError::EmptyName)), "expected EmptyName");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("/{clean_name}")),
             Err(FileOpError::InvalidName(_))
