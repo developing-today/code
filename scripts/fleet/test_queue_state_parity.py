@@ -266,6 +266,38 @@ class CompareLeaseIdentityTests(unittest.TestCase):
         with self.assertRaises(parity.ParityError):
             parity.compare_lease_identity([1, "2"], [1])
 
+
+class CompareLaneIdentityTests(unittest.TestCase):
+    def test_exact_lane_key_membership_accounts_for_row_counts(self):
+        actual = parity.compare_lane_identity(["a", "b", "c"], ["b", "c", "d"])
+        self.assertEqual(
+            actual,
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_duplicate_or_invalid_lane_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity([""], [])
+
+    def test_d1_and_turso_lane_key_parsers_require_nonempty_strings(self):
+        self.assertEqual(parity._lane_ids_from_d1([{"lane_id": "a"}]), ["a"])
+        self.assertEqual(parity._lane_ids_from_turso([["a"]]), ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_d1([{"lane_id": ""}])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_turso([[None]])
+
     def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
         queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
         self.assertEqual(len(queries), 1)
@@ -337,7 +369,8 @@ class MainTests(unittest.TestCase):
             parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
             parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
         }
-        tables = ["leases", "repo_task_lane_ledger", "tasks"]
+        tables = ["lanes", "leases", "repo_task_lane_ledger", "tasks"]
+        lane_ids = {"d1": ["lane-a", "lane-b"], "turso": ["lane-b"]}
         d1_keys = {
             "leases": [4, 6],
             "repo_task_lane_ledger": [1, 2, 4, 6],
@@ -349,6 +382,7 @@ class MainTests(unittest.TestCase):
             "tasks": [1, 2, 3],
         }
         counts = {
+            "lanes": 2,
             "leases": 2,
             "repo_task_lane_ledger": 4,
             "tasks": 4,
@@ -388,6 +422,11 @@ class MainTests(unittest.TestCase):
                 if is_d1:
                     return d1_response([{"name": table} for table in tables])
                 return turso_response([[table] for table in tables])
+            if "SELECT lane_id" in sql:
+                keys = lane_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"lane_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
             if "AS key" in sql:
                 table = next(table for table in tables if table in sql)
                 keys = (d1_keys if is_d1 else turso_keys)[table]
@@ -444,6 +483,19 @@ class MainTests(unittest.TestCase):
             secret_get=secret_get,
             post=post,
             checked_at="2026-12-14T05:00:00Z",
+        )
+        self.assertEqual(
+            report["lane_identity"],
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 2,
+                "turso_rows": 1,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 0,
+                "values_compared": False,
+            },
         )
         self.assertEqual(
             report["ledger_identity"],
