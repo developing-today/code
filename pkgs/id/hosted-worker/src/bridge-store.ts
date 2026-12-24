@@ -206,6 +206,28 @@ export interface RangeBucket {
   fp: [number, number, number, number];
 }
 
+/** #29927: the stored-event count, in a one-row table kept by
+ * triggers and seeded once from the rows already stored, so a paged
+ * export's watermark is one row read, not a count of every stored
+ * event on every page. Its own table, not a metadata row: a migration
+ * target must start with empty metadata, and its triggers count the
+ * events the import writes. Both stores use it. */
+export const EVENT_COUNT_SCHEMA: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_event_count (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_count_events_ins AFTER INSERT ON bridge_events BEGIN
+     UPDATE bridge_event_count SET n = n + 1 WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_count_events_del AFTER DELETE ON bridge_events BEGIN
+     UPDATE bridge_event_count SET n = n - 1 WHERE k = 1; END`,
+  // Counts the rows only when the table is new: the schema runs again
+  // on every start.
+  `INSERT INTO bridge_event_count (k, n)
+     SELECT 1, (SELECT COUNT(*) FROM bridge_events) WHERE NOT EXISTS (SELECT 1 FROM bridge_event_count)`,
+];
+
+/** The kept count, or a count of the rows where it is missing. */
+export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
+  (SELECT COUNT(*) FROM bridge_events)) AS n`;
+
 export const BRIDGE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_events (
      author TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
@@ -239,6 +261,7 @@ export const BRIDGE_SCHEMA: string[] = [
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
   `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  ...EVENT_COUNT_SCHEMA,
   // #22870 slice 1: a dense tenant-wide commit order over the log, for
   // fan-out readers (design doc/2026-12-23T21-08-00Z_design_hosted_
   // journal_fanout_cursors). Local commit metadata only: never signed,
@@ -910,8 +933,9 @@ export class BridgeStore {
     }));
   }
 
+  /** Stored events, from the trigger-kept count (#29927). */
   appliedCount(): number {
-    return Number(this.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
+    return Number(this.sql.exec(EVENT_COUNT_READ).toArray()[0].n);
   }
 
   /** Bytes stored by this store, for the storage ceiling. */
