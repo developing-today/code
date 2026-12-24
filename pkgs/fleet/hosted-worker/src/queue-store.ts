@@ -450,6 +450,8 @@ export interface QueueStore {
    *  bounded reader below on large D1 tables: full loads exceed the
    *  50 MB D1 response cap on production-shaped data (#14987). */
   allTasks(): Promise<TaskRow[]>;
+  /** Oldest matching blocked tasks only. Never read the entire production queue. */
+  recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]>;
   /** Bounded enqueue-dedupe scan (#14987 CF-2b): live-status rows
    *  whose payload kind matches, id ASC — the same rows
    *  liveIdentityHolder examined via allTasks, without the full
@@ -503,7 +505,7 @@ export interface QueueStore {
    * `guard` field still equals its expected value; returns whether
    * a row was updated. This is the claim atomicity primitive.
    */
-  conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean>;
+  conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean>;
   /** Unconditional field update (post-claim fixups, lifecycle verbs). */
   updateTask(id: number, set: Partial<TaskRow>): Promise<void>;
 
@@ -698,6 +700,15 @@ export class FixtureQueueStore implements QueueStore {
 
   async allTasks(): Promise<TaskRow[]> {
     return [...this.tasks.values()].sort((a, b) => a.id - b.id).map((t) => clone(t));
+  }
+
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    return (await this.allTasks())
+      .filter((r) => r.status === "blocked" && (kind === "quarantine"
+        ? (r.last_error ?? "").startsWith("quarantined by claim path")
+        : isObj(r.ready_condition) && r.ready_condition["kind"] === "time"))
+      .sort((a, b) => a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : a.id - b.id)
+      .slice(0, Math.max(0, limit));
   }
 
   async liveIdentityCandidates(kind: string, statuses: string[]): Promise<TaskRow[]> {
@@ -973,9 +984,16 @@ export class FixtureQueueStore implements QueueStore {
     return rows;
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean> {
     const t = this.tasks.get(id);
     if (!t) return false;
+    if (recheck) {
+      if (this.leases.has(id)) return false;
+      if (recheck.quarantineEventId !== undefined) {
+        const last = this.events.filter((e) => e.task_id === id).pop();
+        if (last?.id !== recheck.quarantineEventId) return false;
+      }
+    }
     for (const [k, v] of Object.entries(guard)) {
       if (JSON.stringify(t[k as keyof TaskRow] ?? null) !== JSON.stringify(v ?? null)) {
         return false;
