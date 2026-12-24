@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run macro-fragment/ISA-compat/OAuth-PKCE/probe-shutdown tests (#27415 #27411 #27358 #27367 lane-FD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_macro_fragment_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_isa_compat_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_pkce_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_probe_shutdown_lint.py' -v
+          python3 scripts/macro_fragment_audit.py
+          python3 scripts/rust_isa_compat_check.py
+          python3 scripts/oauth_pkce_policy.py
+          python3 scripts/k8s_probe_shutdown_lint.py
       - name: Run cargo cross-target/build-rs/cooldown/profile tests (#26558 #26536 #26528 #26502 lane-FC)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_cross_target_policy.py' -v
