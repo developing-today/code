@@ -28,8 +28,8 @@
 //!    rejects duplicate keys, reordered keys and any other second
 //!    spelling. `event_digest = SHA-256(canonical envelope without
 //!    event_digest)`; `previous_digest` links to the predecessor
-//!    (64 zeros only for sequence 1). Sequences are contiguous from
-//!    1. Digests are over value-free envelopes: hashes of secret
+//!    (64 zeros only for sequence 1). Sequences are contiguous
+//!    from one. Digests are over value-free envelopes: hashes of secret
 //!    values are forbidden anywhere in reconciliation evidence.
 //!
 //! 3. **Allowlist serializer and canary scan** (FI22). Only typed

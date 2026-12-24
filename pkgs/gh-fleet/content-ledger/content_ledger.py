@@ -60,11 +60,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -133,11 +135,33 @@ class Ledger:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(str(self.path), timeout=30, isolation_level=None)
-            self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA busy_timeout=30000")
+            self._enable_wal()
             self.db.executescript(SCHEMA)
         except (sqlite3.Error, OSError) as e:
+            if hasattr(self, "db"):
+                self.db.close()
             raise LedgerError(f"cannot open ledger {self.path}: {e}") from e
+
+    def _enable_wal(self):
+        # Concurrent processes can all open the same fresh database and race
+        # while changing its journal mode. SQLite may return SQLITE_BUSY here
+        # without invoking the connection's busy handler, so retry this setup
+        # explicitly before reporting the ledger unavailable.
+        deadline = time.monotonic() + 30
+        delay = 0.01
+        while True:
+            try:
+                self.db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as e:
+                if not any(word in str(e).lower() for word in ("locked", "busy")):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(remaining, delay * random.uniform(0.75, 1.25)))
+                delay = min(delay * 2, 0.25)
 
     def _txn(self, fn):
         try:

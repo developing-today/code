@@ -281,6 +281,10 @@ fn statement_sends_match_the_frame_builders_exactly() {
             .expect("form_result builds"),
     );
     record(frames::resize(80, 24).expect("resize builds"));
+    record(
+        frames::blob_put(&"0".repeat(frames::MAX_BLOB_HASH_BYTES), b"blob")
+            .expect("blob_put builds"),
+    );
 
     let declared = kind_set(&statement(), "sends");
     assert_eq!(

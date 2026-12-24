@@ -726,7 +726,10 @@ mod tests {
         assert!(supports_kind("field"));
         assert!(supports_kind("split"));
         assert!(!supports_kind("unknown-kind"));
-        assert_eq!(variant_control("field", Some("choice"), "gnome"), Some("GtkDropDown"));
+        assert_eq!(
+            variant_control("field", Some("choice"), "gnome"),
+            Some("GtkDropDown")
+        );
         assert_eq!(variant_control("split", Some("v"), "mac"), Some("VStack"));
     }
 
