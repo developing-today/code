@@ -4,7 +4,7 @@
 
 use id_sync::announcement_relay::{PublishReport, RelaySinks, SinkOutcome};
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, check_target};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, check_target};
 use id_sync::relay_ingest::RelayIngestMetrics;
 use proptest::prelude::*;
 

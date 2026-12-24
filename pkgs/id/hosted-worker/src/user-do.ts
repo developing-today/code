@@ -35,7 +35,14 @@ import {
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
-import { HDR_REGISTRY_DROP, HDR_REGISTRY_STAMP, REGISTRY_DROP_PATH, RegistryStampCheck } from "./registry-stamp.ts";
+import {
+  HDR_REGISTRY_CACHED,
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  REGISTRY_DROP_PATH,
+  REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
+  RegistryStampCheck,
+} from "./registry-stamp.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
@@ -2086,7 +2093,16 @@ export class UserDO {
       const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
       if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
         const registry = new TenancyRegistry(this.env.TENANCY_DB);
-        await this.registryStamps.check(registryStamp, () => registry.binding(bindingId));
+        // #30040: a write the front door routed on a cached row read
+        // nothing central on its way in, so it is trusted for a
+        // shorter time: a suspension reaches writes within it.
+        const cachedWrite =
+          req.headers.get(HDR_REGISTRY_CACHED) === "1" && req.method !== "GET" && req.method !== "HEAD";
+        await this.registryStamps.check(
+          registryStamp,
+          () => registry.binding(bindingId),
+          cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined,
+        );
       }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.countRequest();
