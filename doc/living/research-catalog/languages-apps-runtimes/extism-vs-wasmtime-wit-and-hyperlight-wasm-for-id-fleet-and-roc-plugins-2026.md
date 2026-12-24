@@ -13,8 +13,8 @@
 
 ## Plugin Boundary Matrix
 
-| Option | Isolation Boundary | Interface Contract | Best Fit in `developing-today/code` |
-| :--- | :--- | :--- | :--- |
-| **Extism (Wasmtime 48 LTS / Wazero)** | Software Wasm sandbox + fuel limits | Byte-buffer linear memory + XTP Bindgen | Polyglot CLI/tool plugins (Go/JS/Rust hosts, MCP tool sandboxes) |
-| **Wasmtime 48 LTS + WIT** | Software Wasm sandbox | Typed Component Model (`bindgen!`, WASI 0.2/0.3) | Pure-Rust `id` & `launchpad` extensions |
-| **Hyperlight Wasm `0.20`** | Hardware micro-VM + Wasmtime double sandbox | WIT + AOT (`hyperlight-wasm-aot`) | Untrusted multi-tenant `fleet` user functions |
+| Option                                | Isolation Boundary                          | Interface Contract                               | Best Fit in `developing-today/code`                              |
+| :------------------------------------ | :------------------------------------------ | :----------------------------------------------- | :--------------------------------------------------------------- |
+| **Extism (Wasmtime 48 LTS / Wazero)** | Software Wasm sandbox + fuel limits         | Byte-buffer linear memory + XTP Bindgen          | Polyglot CLI/tool plugins (Go/JS/Rust hosts, MCP tool sandboxes) |
+| **Wasmtime 48 LTS + WIT**             | Software Wasm sandbox                       | Typed Component Model (`bindgen!`, WASI 0.2/0.3) | Pure-Rust `id` & `launchpad` extensions                          |
+| **Hyperlight Wasm `0.20`**            | Hardware micro-VM + Wasmtime double sandbox | WIT + AOT (`hyperlight-wasm-aot`)                | Untrusted multi-tenant `fleet` user functions                    |

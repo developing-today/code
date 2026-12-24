@@ -59,7 +59,12 @@
 // message-bridge.chatgpt-token (MB_CHATGPT_TOKEN_SECRET), created the
 // same way. They reach cf through --secrets-file, a 0600 file on
 // /dev/shm (memory) that is removed as soon as the upload returns. To rotate it, edit or delete that secret and run a full
-// deploy.
+// deploy. The backup Drive leg's grant (backup.js) is read from
+// Bitwarden under its own names — google.cold-store-reaper.client-id
+// / -client-secret and google.backup-0x111dev.refresh-token (the
+// MB_DRIVE_*_SECRET overrides) — never created here; when all three
+// are present they join the same secrets file, and when any is
+// missing the deploy logs it and ships without the Drive leg.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -120,6 +125,9 @@ const names = {
   cf: process.env.MB_CF_TOKEN_SECRET ?? "cloudflare.api-token-day-to-day",
   access: process.env.MB_ACCESS_TOKEN_SECRET ?? "message-bridge.access-token",
   chatgpt: process.env.MB_CHATGPT_TOKEN_SECRET ?? "message-bridge.chatgpt-token",
+  driveClientId: process.env.MB_DRIVE_CLIENT_ID_SECRET ?? "google.cold-store-reaper.client-id",
+  driveClientSecret: process.env.MB_DRIVE_CLIENT_SECRET_SECRET ?? "google.cold-store-reaper.client-secret",
+  driveRefreshToken: process.env.MB_DRIVE_REFRESH_TOKEN_SECRET ?? "google.backup-0x111dev.refresh-token",
 };
 const project = process.env.MB_BWS_PROJECT ?? "d370cd10-3d67-4b34-b61a-b4dc00753f97";
 
@@ -264,7 +272,23 @@ if (args.mode === "deploy") {
   secretsDir = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "message-bridge-secrets-"));
   chmodSync(secretsDir, 0o700);
   const secretsFile = join(secretsDir, "secrets.json");
-  writeFileSync(secretsFile, JSON.stringify({ ACCESS_TOKEN: token, CHATGPT_TOKEN: chatgptToken }), {
+  const secrets = { ACCESS_TOKEN: token, CHATGPT_TOKEN: chatgptToken };
+  // The backup Drive leg (backup.js): the 0x111dev grant, read from
+  // Bitwarden under its own names and never created by this deploy.
+  // A full deploy replaces the version's secrets with this file, so
+  // the trio must ride along whenever it exists — deploy without it
+  // only when the vault genuinely lacks it, and say so.
+  const driveSecrets = {
+    GOOGLE_CLIENT_ID: fromVault(names.driveClientId),
+    GOOGLE_CLIENT_SECRET: fromVault(names.driveClientSecret),
+    GOOGLE_REFRESH_TOKEN: fromVault(names.driveRefreshToken),
+  };
+  if (driveSecrets.GOOGLE_CLIENT_ID && driveSecrets.GOOGLE_CLIENT_SECRET && driveSecrets.GOOGLE_REFRESH_TOKEN) {
+    Object.assign(secrets, driveSecrets);
+  } else {
+    console.log("deploy: Drive backup grant incomplete in Bitwarden; deploying without the Drive backup leg");
+  }
+  writeFileSync(secretsFile, JSON.stringify(secrets), {
     mode: 0o600,
   });
   expectFingerprint = await tokenFingerprint(token);

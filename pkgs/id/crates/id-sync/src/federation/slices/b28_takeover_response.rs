@@ -92,6 +92,15 @@ impl Cause {
     pub const fn server_hostile(self) -> bool {
         matches!(self, Self::ServerTakeover | Self::Indeterminate)
     }
+
+    /// Low-cardinality metric label for incident cause telemetry.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::KeyCompromise => "key_compromise",
+            Self::ServerTakeover => "server_takeover",
+            Self::Indeterminate => "indeterminate",
+        }
+    }
 }
 
 /// An operator's declaration.
@@ -144,6 +153,16 @@ pub enum Window {
     Suspect,
 }
 
+impl Window {
+    /// Low-cardinality metric label for blast-radius windows.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Prior => "prior",
+            Self::Suspect => "suspect",
+        }
+    }
+}
+
 /// One record an incident touches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exposure {
@@ -179,6 +198,26 @@ impl BlastRadius {
             .map(|(id, _)| id.clone())
             .collect()
     }
+
+    /// Number of touched records in one window, without allocating a set.
+    pub fn count_in_window(&self, window: Window) -> usize {
+        self.records.values().filter(|e| e.window == window).count()
+    }
+
+    /// Total number of touched records across all windows.
+    pub fn record_count(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Total number of distinct objects touched by this incident.
+    pub fn object_count(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether this incident touched zero accepted records.
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
 }
 
 /// Why acceptance or relay was refused.
@@ -191,6 +230,17 @@ pub enum Refusal {
     /// The key belongs to a server under a takeover response, though
     /// it was enrolled after the declaration.
     HostileLineage,
+}
+
+impl Refusal {
+    /// Low-cardinality metric label for admission/relay refusals.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::RevokedKey => "revoked_key",
+            Self::DisabledPeer => "disabled_peer",
+            Self::HostileLineage => "hostile_lineage",
+        }
+    }
 }
 
 /// Why an operation failed.
@@ -248,6 +298,35 @@ impl TakeoverResponder {
     /// A server's key lineage.
     pub fn lineage(&self, server: &str) -> Option<&KeyLineage> {
         self.servers.get(server)
+    }
+
+    /// Number of enrolled trusted servers.
+    pub fn server_count(&self) -> usize {
+        self.servers.len()
+    }
+
+    /// Whether `server` is enrolled in this responder.
+    pub fn is_server_enrolled(&self, server: &str) -> bool {
+        self.servers.contains_key(server)
+    }
+
+    /// Total number of declared incidents.
+    pub fn incident_count(&self) -> usize {
+        self.incidents.len()
+    }
+
+    /// Number of declared incidents treating the server as hostile
+    /// (takeover or indeterminate cause).
+    pub fn hostile_incident_count(&self) -> usize {
+        self.incidents
+            .iter()
+            .filter(|i| i.cause.server_hostile())
+            .count()
+    }
+
+    /// Look up one declared incident by id.
+    pub fn incident(&self, incident_id: &str) -> Option<&Incident> {
+        self.incidents.iter().find(|i| i.id == incident_id)
     }
 
     /// Enroll a trusted server with its first key.
@@ -509,9 +588,57 @@ impl TakeoverResponder {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_and_responder_counters() {
+        assert_eq!(Cause::KeyCompromise.label(), "key_compromise");
+        assert_eq!(Cause::ServerTakeover.label(), "server_takeover");
+        assert_eq!(Cause::Indeterminate.label(), "indeterminate");
+        assert_eq!(Window::Prior.label(), "prior");
+        assert_eq!(Window::Suspect.label(), "suspect");
+        assert_eq!(Refusal::RevokedKey.label(), "revoked_key");
+        assert_eq!(Refusal::DisabledPeer.label(), "disabled_peer");
+        assert_eq!(Refusal::HostileLineage.label(), "hostile_lineage");
+
+        let mut resp = TakeoverResponder::new();
+        assert_eq!(resp.server_count(), 0);
+        assert_eq!(resp.incident_count(), 0);
+        assert_eq!(resp.hostile_incident_count(), 0);
+        assert!(!resp.is_server_enrolled("srv-a"));
+
+        let key = [7u8; 32];
+        assert!(resp.enroll_server("srv-a", key, 10).is_ok());
+        assert_eq!(resp.server_count(), 1);
+        assert!(resp.is_server_enrolled("srv-a"));
+
+        let blast = resp
+            .declare(
+                Declaration {
+                    incident_id: "inc-1".to_owned(),
+                    server: "srv-a".to_owned(),
+                    kind: IncidentKind::ServerTakeover,
+                    suspected_from: 10,
+                },
+                20,
+            )
+            .expect("declare takeover");
+        assert!(blast.is_empty());
+        assert_eq!(blast.record_count(), 0);
+        assert_eq!(blast.object_count(), 0);
+        assert_eq!(blast.count_in_window(Window::Suspect), 0);
+        assert_eq!(resp.incident_count(), 1);
+        assert_eq!(resp.hostile_incident_count(), 1);
+        assert!(resp.incident("inc-1").is_some());
+        assert!(resp.incident("missing").is_none());
+    }
 }

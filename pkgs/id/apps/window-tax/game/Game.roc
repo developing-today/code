@@ -51,14 +51,6 @@ seed_count = 90
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
 
 ## ---- light ------------------------------------------------------------------
 
@@ -189,7 +181,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = sample(acc.rng, n * n)
+        d = Rng.park_miller_sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or shut_beside(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -205,7 +197,7 @@ move_in = |pz, truth, rng, tries|
         pz
     } else {
         n = pz.side
-        d = sample(rng, n * n)
+        d = Rng.park_miller_sample(rng, n * n)
         light = daylight(n, truth, d.index)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.tenants, d.index) ?? 0) != 0 or light == 0
         if taken {
@@ -331,7 +323,7 @@ mark = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

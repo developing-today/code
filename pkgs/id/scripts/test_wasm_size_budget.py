@@ -7,6 +7,7 @@ calls are refused. It also checks that every web build script reaches
 the helper, either directly or through build-midway.sh.
 """
 
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,8 +20,11 @@ OVERRIDES = ID_ROOT / "examples" / "wasm-size-budgets.txt"
 
 def run(*args, env=None):
     script = f'source "{HELPER}"; wasm_size_budget "$@"'
+    # Nix supplies bash, awk and coreutils through store paths. Isolate
+    # each case from any caller-provided budget while retaining those tools.
+    child_env = {"PATH": os.environ["PATH"], **(env or {})}
     return subprocess.run(["bash", "-c", script, "budget", *args], capture_output=True, text=True,
-                          env=env, check=False)
+                          env=child_env, check=False)
 
 
 class WasmSizeBudget(unittest.TestCase):
@@ -45,8 +49,10 @@ class WasmSizeBudget(unittest.TestCase):
         self.assertIn("tiny-app is 409601 bytes, over its 409600-byte ceiling (default)", over.stderr)
 
     def test_environment_override_and_bad_values(self):
-        env = {"PATH": "/usr/bin:/bin", "ROC_WASM_BUDGET_BYTES": "500000"}
-        self.assertEqual(run("tiny-app", self.bundle(409601), env=env).returncode, 0)
+        env = {"ROC_WASM_BUDGET_BYTES": "500000"}
+        result = run("tiny-app", self.bundle(409601), env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("409601 of 500000 bytes (ROC_WASM_BUDGET_BYTES)", result.stdout)
         env["ROC_WASM_BUDGET_BYTES"] = "lots"
         self.assertEqual(run("tiny-app", self.bundle(10), env=env).returncode, 2)
 
@@ -61,6 +67,18 @@ class WasmSizeBudget(unittest.TestCase):
         self.assertIn("(override)", run(app, self.bundle(10)).stdout)
         self.assertEqual(len({row[0] for row in rows}), len(rows), "one row per app")
         self.assertGreater(ceiling, 0)
+
+    def test_reviewed_ceilings_use_measured_size_and_bounded_headroom(self):
+        # 10% above the measured bundle rounded up once to a 64 KiB page.
+        page = 64 * 1024
+        for line in OVERRIDES.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            app, ceiling, _, label, size, *_ = line.split()
+            with self.subTest(app=app):
+                self.assertEqual(label, "measured")
+                pages = (int(size) * 11 + 10 * page - 1) // (10 * page)
+                self.assertEqual(int(ceiling), pages * page)
 
     def test_missing_bundle_and_bad_calls(self):
         self.assertEqual(run("tiny-app", str(self.dir / "none.wasm")).returncode, 1)

@@ -3,6 +3,7 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import util.WorkspaceCommands
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -49,18 +50,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Use the same area units for the surface and each can. Use 0 for no extra paint. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use the same area units for the surface and each can. Use 0 for no extra paint. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     area : U64,
@@ -94,7 +85,7 @@ example : Model -> Model
 example = |model| apply(model, ["paint", "420", "2", "350", "10"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -108,11 +99,11 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    area = Portions.amount(arg(words, 1), 2)
-    coats = Portions.amount(arg(words, 2), 0)
-    coverage = Portions.amount(arg(words, 3), 2)
-    extra = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "paint" or List.len(words) != 5 {
+    area = Portions.amount(Commands.arg(words, 1), 2)
+    coats = Portions.amount(Commands.arg(words, 2), 0)
+    coverage = Portions.amount(Commands.arg(words, 3), 2)
+    extra = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "paint" or List.len(words) != 5 {
         { ..model, ok: Bool.False, extra_lines: [], message: help }
     } else if area == 0 or area == Portions.invalid or coverage == 0 or coverage == Portions.invalid {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use an area and coverage from 0.01 to 999999.99." }
@@ -141,11 +132,11 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         words = Str.split_on(workspace.active.input, " ")
-        area = Portions.amount(arg(words, 1), 2)
-        coats = Portions.amount(arg(words, 2), 0)
-        coverage = Portions.amount(arg(words, 3), 2)
-        extra = Portions.amount(arg(words, 4), 0)
-        if arg(words, 0) == "paint" and List.len(words) == 5 and area != 0 and area != Portions.invalid and coverage != 0 and coverage != Portions.invalid and coats >= 1 and coats <= 10 and extra <= 100 {
+        area = Portions.amount(Commands.arg(words, 1), 2)
+        coats = Portions.amount(Commands.arg(words, 2), 0)
+        coverage = Portions.amount(Commands.arg(words, 3), 2)
+        extra = Portions.amount(Commands.arg(words, 4), 0)
+        if Commands.arg(words, 0) == "paint" and List.len(words) == 5 and area != 0 and area != Portions.invalid and coverage != 0 and coverage != Portions.invalid and coats >= 1 and coats <= 10 and extra <= 100 {
             { ..model, area, coats, coverage, extra, workspace, ok: Bool.True, extra_lines: [], message: msg }
         } else {
             { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
@@ -154,41 +145,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -196,62 +153,11 @@ handle_presets = |model, words| WorkspaceCommands.presets(model, words)
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
-active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
-
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = arg(words, 1)
-    if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a or pin b." }
-    } else {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
-
-format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
-handle_compare = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }
-    } else {
-        ws = model.workspace
-        row_a = format_slot("A", ws.slot_a)
-        row_b = format_slot("B", ws.slot_b)
-        if Workspace.has_comparison(ws) {
-            diff_line = match (ws.slot_a, ws.slot_b) {
-                (Pinned(a), Pinned(b)) => if a.input == b.input { "Comparison: Same input" } else { "Comparison: Different inputs" }
-                _ => "Comparison: Incomplete"
-            }
-            { ..model, ok: Bool.True, extra_lines: [row_a, row_b, diff_line], message: "Comparing pinned slots A and B." }
-        } else {
-            { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }
-        }
-    }
-}
+handle_compare = |model, words| WorkspaceCommands.compare(model, words)
 
 handle_undo : Model, List(Str) -> Model
 handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
@@ -262,19 +168,16 @@ handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspac
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 area_text : U64 -> Str
 area_text = |n| {
     base = hundredths(n / 100)
-    if n % 100 == 0 { base } else { "${base}${pair(n % 100)}" }
+    if n % 100 == 0 { base } else { "${base}${RocText.zero_pad(n % 100, 2)}" }
 }
 
 calc_lines : Model -> List(Str)
@@ -365,8 +268,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 paint 420.00 2 350.00 10")
-        and Str.contains(arg(lines(h), 1), "#1 paint 350.00 1 350.00 0")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 paint 420.00 2 350.00 10")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 paint 350.00 1 350.00 0")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

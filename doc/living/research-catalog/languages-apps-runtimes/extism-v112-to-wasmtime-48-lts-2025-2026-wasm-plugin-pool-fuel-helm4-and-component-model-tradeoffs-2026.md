@@ -25,7 +25,7 @@ Key 2025–Dec 2026 releases progressed from `v1.12.0` (`Pool` type for concurre
 
 ## 3. Benchmarks & Resource Characteristics
 
-- **Wasmtime Baseline**: Cold starts of ~1–5 ms (typically ~3 ms on Wasmtime; ~0.5 ms demonstrated for precompiled Wasm functions in Fermyon demos), 500 KB–5 MB compiled module sizes, 1–15 MB instance RAM, and ~80–95% of native C compute throughput ([Zylos Wasm Sandboxing](https://zylos.ai/research/2026-03-12-wasm-sandboxing-ai-agent-runtime-isolation/), [WebAssembly in 2026](https://nextghost.digitalpress.blog/webassembly-in-2026-from-browser-sandbox-to-cloud-native-backbone/)). *Note*: Treat vendor-cited 0.5 ms cold-start figures as precompiled best-case upper bounds.
+- **Wasmtime Baseline**: Cold starts of ~1–5 ms (typically ~3 ms on Wasmtime; ~0.5 ms demonstrated for precompiled Wasm functions in Fermyon demos), 500 KB–5 MB compiled module sizes, 1–15 MB instance RAM, and ~80–95% of native C compute throughput ([Zylos Wasm Sandboxing](https://zylos.ai/research/2026-03-12-wasm-sandboxing-ai-agent-runtime-isolation/), [WebAssembly in 2026](https://nextghost.digitalpress.blog/webassembly-in-2026-from-browser-sandbox-to-cloud-native-backbone/)). _Note_: Treat vendor-cited 0.5 ms cold-start figures as precompiled best-case upper bounds.
 - **Precompilation & Fuel**: `CompiledPlugin` with fuel limits (`#883`) lets hosts compile `.wasm` once and cap guest CPU instructions deterministically per call.
 
 ## 4. Failure Modes & Trade-Offs

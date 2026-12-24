@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A compact, deterministic single-runway sequencing puzzle. Fuel is a
 # landing deadline measured in ticks; the runway needs two full ticks
@@ -45,20 +46,24 @@ put = |items, i, plane| match List.set(items, i, plane) {
 
 init : U64 -> Model
 init = |seed| {
-    # The seed shifts the deadlines without changing their order. B is
-    # deliberately the most urgent arrival in the reference schedule.
-    seed: seed % 100,
-    ticks: 0,
-    runway_free: 0,
-    planes: [
-        { name: "A", arrival: 1, fuel: 6 + seed % 3, landed: Bool.False },
-        { name: "B", arrival: 0, fuel: 2 + seed % 3, landed: Bool.False },
-        { name: "C", arrival: 2, fuel: 8 + seed % 3, landed: Bool.False },
-    ],
-    landed: 0,
-    points: 0,
-    tape: "",
-    outcome: "in_progress",
+    # A save holds two digits of the seed, so the deadlines use only those:
+    # they shift without changing order. B is deliberately the most urgent
+    # arrival in the reference schedule.
+    kept = seed % 100
+    {
+        seed: kept,
+        ticks: 0,
+        runway_free: 0,
+        planes: [
+            { name: "A", arrival: 1, fuel: 6 + kept % 3, landed: Bool.False },
+            { name: "B", arrival: 0, fuel: 2 + kept % 3, landed: Bool.False },
+            { name: "C", arrival: 2, fuel: 8 + kept % 3, landed: Bool.False },
+        ],
+        landed: 0,
+        points: 0,
+        tape: "",
+        outcome: "in_progress",
+    }
 }
 
 land : Model, U64 -> Model
@@ -142,11 +147,8 @@ records = |m| {
     "{\"ticks\":${m.ticks.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
 }
 
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 snapshot : Model -> Str
-snapshot = |m| "A1${pair(m.seed)}${m.tape}"
+snapshot = |m| "A1${RocText.zero_pad(m.seed, 2)}${m.tape}"
 
 as_text : List(U8) -> Str
 as_text = |bytes| match Str.from_utf8(bytes) {
@@ -188,6 +190,12 @@ play_events : Model, List(Str) -> Model
 play_events = |m, events| List.fold(events, m, |state, event| update(state, 1, event))
 solution : Model
 solution = play_events(init(0), ["b", "tick", "tick", "a", "tick", "tick", "c"])
+# A clock-sized seed keeps its deadlines after a reload: 1766560023757 is 1
+# more than a multiple of 3, but its last two digits, 57, are not.
+expect {
+    waiting = play_events(init(1766560023757), ["b", "tick", "tick"])
+    restore(snapshot(waiting)) == waiting and init(1766560023757) == init(57)
+}
 checkpoint : Model
 checkpoint = play_events(init(0), ["b", "tick", "tick", "a"])
 

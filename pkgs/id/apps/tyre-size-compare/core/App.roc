@@ -49,9 +49,6 @@ stdio_view = |model| ascii_view(model)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 num : Str -> U64
 num = |text| Portions.amount(text, 0)
 
@@ -68,14 +65,7 @@ signed1 : U64, U64 -> Str
 signed1 = |a, b| if a >= b { "+${decimal1(a - b)}" } else { "-${decimal1(b - a)}" }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 300 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Compare tyre sizes. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Compare tyre sizes. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),
@@ -111,7 +101,7 @@ example : Model -> Model
 example = |model| apply(model, ["compare", "225", "65", "17", "235", "60", "17", "100"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "samples" => handle_samples(model, words)
     "sample" => handle_sample(model, words)
     "preset" => handle_preset(model, words)
@@ -127,18 +117,18 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 canonical_compare_words : List(Str) -> Try(List(Str), Str)
 canonical_compare_words = |words| {
-    if arg(words, 0) != "compare" or List.len(words) != 8 {
+    if Commands.arg(words, 0) != "compare" or List.len(words) != 8 {
         Err("Try compare 225 65 17 235 60 17 100: width, aspect and rim for both tyres, then speed in km/h.")
-    } else if tyre_ok(words, 1) and tyre_ok(words, 4) and num_ok(arg(words, 7), 1, 300) {
+    } else if tyre_ok(words, 1) and tyre_ok(words, 4) and num_ok(Commands.arg(words, 7), 1, 300) {
         Ok([
             "compare",
-            num(arg(words, 1)).to_str(),
-            num(arg(words, 2)).to_str(),
-            num(arg(words, 3)).to_str(),
-            num(arg(words, 4)).to_str(),
-            num(arg(words, 5)).to_str(),
-            num(arg(words, 6)).to_str(),
-            num(arg(words, 7)).to_str(),
+            num(Commands.arg(words, 1)).to_str(),
+            num(Commands.arg(words, 2)).to_str(),
+            num(Commands.arg(words, 3)).to_str(),
+            num(Commands.arg(words, 4)).to_str(),
+            num(Commands.arg(words, 5)).to_str(),
+            num(Commands.arg(words, 6)).to_str(),
+            num(Commands.arg(words, 7)).to_str(),
         ])
     } else {
         Err("Use widths of 100 to 400 mm, aspects of 20 to 90, rims of 10 to 30 inches and a speed of 1 to 300 km/h.")
@@ -186,7 +176,7 @@ handle_samples = |model, words| {
 
 handle_sample : Model, List(Str) -> Model
 handle_sample = |model, words| {
-    target = arg(words, 1)
+    target = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use sample suv-plus1|sedan|truck|winter." }
     } else {
@@ -206,7 +196,7 @@ handle_sample = |model, words| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| {
-    sub = arg(words, 1)
+    sub = Commands.arg(words, 1)
     name = Str.join_with(List.drop_first(words, 2), " ")
     if sub == "save" {
         current = snapshot(model)
@@ -266,7 +256,7 @@ handle_history = |model, words| {
             rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
             { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
         }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
         workspace = Workspace.clear_history(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared history." }
     } else {
@@ -275,22 +265,16 @@ handle_history = |model, words| {
 }
 
 active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = num(arg(words, 2))
+        seq = num(Commands.arg(words, 2))
         if seq == 0 or seq == Portions.invalid {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
         } else {
@@ -321,10 +305,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, _words| {
@@ -351,8 +332,8 @@ compare_slot_deltas = |input_a, input_b| {
             (Ok(wa), Ok(wb)) => {
                 new_a = diameter(wa, 4)
                 new_b = diameter(wb, 4)
-                spd_a = num(arg(wa, 7)) * 10 * new_a / diameter(wa, 1)
-                spd_b = num(arg(wb, 7)) * 10 * new_b / diameter(wb, 1)
+                spd_a = num(Commands.arg(wa, 7)) * 10 * new_a / diameter(wa, 1)
+                spd_b = num(Commands.arg(wb, 7)) * 10 * new_b / diameter(wb, 1)
                 ["Delta (B - A): New dia ${signed1(new_b, new_a)} mm, Actual speed ${signed1(spd_b, spd_a)} km/h"]
             }
             _ => ["Delta: Different inputs"]
@@ -370,16 +351,16 @@ handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 tyre_ok : List(Str), U64 -> Bool
-tyre_ok = |words, base| num_ok(arg(words, base), 100, 400) and num_ok(arg(words, base + 1), 20, 90) and num_ok(arg(words, base + 2), 10, 30)
+tyre_ok = |words, base| num_ok(Commands.arg(words, base), 100, 400) and num_ok(Commands.arg(words, base + 1), 20, 90) and num_ok(Commands.arg(words, base + 2), 10, 30)
 
 ## Overall diameter in tenths of a millimetre: the rim contributes
 ## rim_inches * 254 tenths, and each sidewall contributes
 ## width * aspect / 10 tenths (width in mm times aspect percent).
 diameter : List(Str), U64 -> U64
-diameter = |words, base| num(arg(words, base + 2)) * 254 + 2 * (num(arg(words, base)) * num(arg(words, base + 1)) / 10)
+diameter = |words, base| num(Commands.arg(words, base + 2)) * 254 + 2 * (num(Commands.arg(words, base)) * num(Commands.arg(words, base + 1)) / 10)
 
 sidewall : List(Str), U64 -> U64
-sidewall = |words, base| num(arg(words, base)) * num(arg(words, base + 1)) / 10
+sidewall = |words, base| num(Commands.arg(words, base)) * num(Commands.arg(words, base + 1)) / 10
 
 ## Circumference in tenths of a millimetre, using pi * 10000 = 31416.
 circumference : U64 -> U64
@@ -392,7 +373,7 @@ calc_lines = |model| {
     } else {
         old_dia = diameter(model.words, 1)
         new_dia = diameter(model.words, 4)
-        speed = num(arg(model.words, 7))
+        speed = num(Commands.arg(model.words, 7))
         actual_tenths = speed * 10 * new_dia / old_dia
         pct_tenths = if new_dia >= old_dia { (new_dia - old_dia) * 1000 / old_dia } else { (old_dia - new_dia) * 1000 / old_dia }
         pct = if new_dia >= old_dia { "+${decimal1(pct_tenths)}" } else { "-${decimal1(pct_tenths)}" }
@@ -412,7 +393,7 @@ summary_text = |m| {
     } else {
         old_dia = diameter(m.words, 1)
         new_dia = diameter(m.words, 4)
-        speed = num(arg(m.words, 7))
+        speed = num(Commands.arg(m.words, 7))
         actual_tenths = speed * 10 * new_dia / old_dia
         "Old ${decimal1(old_dia)} mm | New ${decimal1(new_dia)} mm | Actual ${decimal1(actual_tenths)} km/h"
     }
@@ -607,8 +588,8 @@ expect {
     pin_gone = update(cleared, 1, "pin a 1")
     unpinned = update(cleared, 1, "pin clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 compare 225 65 17 235 60 17 100")
-        and Str.contains(arg(lines(h), 1), "#1 compare 205 55 16 225 45 17 100")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 compare 225 65 17 235 60 17 100")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 compare 205 55 16 225 45 17 100")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta (B - A): New dia +"))
         and cleared.ok and !pin_gone.ok

@@ -42,7 +42,7 @@
 //!
 //! # Examples
 //!
-//! ```rust,ignore
+//! ```text
 //! use id_cli::commands::{cmd_put_local_file, cmd_get_local, cmd_list};
 //!
 //! // Store a file

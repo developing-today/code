@@ -99,18 +99,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "BPM counts beats of the time signature's unit. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "BPM counts beats of the time signature's unit. ${help}", { reset: init, example, apply })
 
 init : U64 -> Model
 init = |_seed| { bpm: 12000, beats: 4, unit: 4, accents: [1], taps: [], show: 0, message: help, ok: Bool.True }
@@ -138,30 +128,30 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "bpm" and count == 2 {
-        value = Portions.amount(arg(words, 1), 2)
+        value = Portions.amount(Commands.arg(words, 1), 2)
         if value == Portions.invalid or value < min_bpm or value > max_bpm {
             refuse(model, "Enter a tempo from 20 to 300 BPM, with at most two decimals.")
         } else {
             settle({ ..model, bpm: value, taps: [] })
         }
     } else if command == "sig" and count == 2 {
-        match parse_sig(arg(words, 1)) {
+        match parse_sig(Commands.arg(words, 1)) {
             Ok(sig) => settle({ ..model, beats: sig.beats, unit: sig.unit, accents: [1] })
             Err(_) => refuse(model, "Write a time signature like 4/4, 3/4 or 6/8: 1 to 16 beats of a 1, 2, 4, 8, 16 or 32 note.")
         }
     } else if command == "accent" and count >= 2 {
         accent(model, List.drop_first(words, 1))
-    } else if command == "tap" and count == 2 and arg(words, 1) == "clear" {
+    } else if command == "tap" and count == 2 and Commands.arg(words, 1) == "clear" {
         settle({ ..model, taps: [] })
     } else if command == "tap" and count == 2 {
-        taps(model, [arg(words, 1)])
+        taps(model, [Commands.arg(words, 1)])
     } else if command == "taps" and count >= 2 and count <= 10 {
         taps(model, List.drop_first(words, 1))
     } else if command == "beats" and count == 2 {
-        shown = whole(arg(words, 1), 2) ?? (max_show + 1)
+        shown = whole(Commands.arg(words, 1), 2) ?? (max_show + 1)
         if shown <= max_show {
             settle({ ..model, show: shown })
         } else {

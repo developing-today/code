@@ -1,0 +1,19 @@
+# Shared Cargo configuration (#27013).
+#
+# Shared network resilience defaults for Cargo (#26947). Machine-specific
+# overrides belong in the user's CARGO_HOME/config.toml, not in this file.
+
+# CI network resilience baseline (#26947). Inventory 2026-12-24: the
+# only other config is pkgs/id/.cargo/config.toml (build/alias/env/
+# android rustflags, no [net]/[http]); Cargo merges parent configs,
+# so this baseline covers it too. Air-gapped verification stays a
+# per-run choice: CARGO_NET_OFFLINE=true cargo test --locked.
+[net]
+retry = 3
+git-fetch-with-cli = true
+
+[http]
+# Multiplexing off is the documented fallback when HTTP/2 stream
+# errors (PROTOCOL_ERROR) break registry/git fetches in CI; the
+# cost is more connections, the gain is fetches that complete.
+multiplexing = false

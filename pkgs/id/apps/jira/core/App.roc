@@ -498,10 +498,7 @@ decode_edge = |val| match RocJson.as_array(val) {
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

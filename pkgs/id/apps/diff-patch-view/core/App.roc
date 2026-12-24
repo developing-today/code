@@ -1,9 +1,9 @@
 import kit.Commands
 import kit.Panel
 import graph.Graph
-import hash.Blake3
 import lib.Line
 import lib.RocJson
+import graph.Backup
 
 App := {}.{
     State : Model
@@ -46,9 +46,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
-
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
 
 ## One hunk of a unified diff: its header ranges, what it adds and removes,
 ## and its lines as pasted, each with its leading mark.
@@ -146,7 +143,7 @@ update = |model, _pid, raw| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     count = List.len(words)
     if verb == "paste" and count == 1 {
         { ..model, pasting: Bool.True, pending: [], ok: Bool.True, message: "Pasting. Send each line of the diff, then end. cancel keeps the previous diff." }
@@ -161,7 +158,7 @@ apply = |model, words| {
     } else if (verb == "stats" or verb == "summary") and count == 1 {
         shown(model, "summary", 0)
     } else if (verb == "hunk" or verb == "side") and count <= 2 {
-        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(arg(words, 1))) }
+        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(Commands.arg(words, 1))) }
         if n == 0 or n > List.len(model.hunks) {
             fail(model, "Choose a hunk from 1 to ${List.len(model.hunks).to_str()}.")
         } else {
@@ -396,9 +393,9 @@ scan = |s, line| {
 header : Scan, Str -> Scan
 header = |s, line| {
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
-    old = range(arg(words, 1), 45)
-    new = range(arg(words, 2), 43)
-    if arg(words, 0) != "@@" or arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
+    old = range(Commands.arg(words, 1), 45)
+    new = range(Commands.arg(words, 2), 43)
+    if Commands.arg(words, 0) != "@@" or Commands.arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
         { ..s, error: "Line ${s.line_no.to_str()} is not a hunk header of the form @@ -a,b +c,d @@." }
     } else if old.len == 0 and new.len == 0 {
         { ..s, error: "Line ${s.line_no.to_str()} starts a hunk with no lines." }
@@ -406,7 +403,7 @@ header = |s, line| {
         files = if List.is_empty(s.files) { ["(unnamed)"] } else { s.files }
         hunk = {
             file: List.len(files) - 1,
-            header: "@@ ${arg(words, 1)} ${arg(words, 2)} @@",
+            header: "@@ ${Commands.arg(words, 1)} ${Commands.arg(words, 2)} @@",
             old_start: old.start,
             old_len: old.len,
             new_start: new.start,
@@ -423,8 +420,8 @@ range : Str, U8 -> { ok : Bool, start : U64, len : U64 }
 range = |word, sign| {
     bytes = Str.to_utf8(word)
     parts = Str.split_on(Str.from_utf8_lossy(List.drop_first(bytes, 1)), ",")
-    start = number(Str.to_utf8(arg(parts, 0)))
-    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(arg(parts, 1))) }
+    start = number(Str.to_utf8(Commands.arg(parts, 0)))
+    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(Commands.arg(parts, 1))) }
     ok = (List.first(bytes) ?? 0) == sign and List.len(parts) <= 2 and start != bad and len != bad and len <= max_lines
     { ok: ok, start: start, len: len }
 }
@@ -570,14 +567,8 @@ persistence_hint = |model|
         "ephemeral"
     }
 
-jq : Str -> Str
-jq = |s| Line.json_quote(s)
-
 jbool : Bool -> Str
 jbool = |b| if b { "true" } else { "false" }
-
-jarr : List(Str) -> Str
-jarr = |items| "[${Str.join_with(items, ",")}]"
 
 jobj : List(Str) -> Str
 jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
@@ -768,83 +759,12 @@ build_graph_proposal = |model, ws_json| {
     }
 }
 
-u64_le : U64 -> List(U8)
-u64_le = |v| List.map([0, 8, 16, 24, 32, 40, 48, 56], |s| U64.shr_zf_wrap(v, s).to_u8_wrap())
-
-len_prefixed_str : Str -> List(U8)
-len_prefixed_str = |s| {
-    bs = Str.to_utf8(s)
-    List.concat(u64_le(List.len(bs)), bs)
-}
-
-str_slice_bytes : List(Str) -> List(U8)
-str_slice_bytes = |items|
-    List.fold(items, u64_le(List.len(items)), |acc, item| List.concat(acc, len_prefixed_str(item)))
-
 build_backup_manifest_json : Model, Str, Str -> Str
-build_backup_manifest_json = |model, gp_str, ws_str| {
-    gp_bs = Str.to_utf8(gp_str)
-    ws_bs = Str.to_utf8(ws_str)
-    e0 = {
-        name: "instances/${app_id}/graph-proposal.json",
-        media_type: "application/json",
-        length: List.len(gp_bs),
-        blake3: Blake3.hash_bytes(gp_bs),
-        kind: "instance_artifact",
-    }
-    e1 = {
-        name: "instances/${app_id}/workspace.json",
-        media_type: "application/json",
-        length: List.len(ws_bs),
-        blake3: Blake3.hash_bytes(ws_bs),
-        kind: "instance_artifact",
-    }
-    entries = [e0, e1]
-    schema = "id.backup/v2"
-    node_id = "local-node"
-    backup_id = "${app_id}-rev-${U64.to_str(model.rev)}"
-    domain = List.append(Str.to_utf8("developing-today/id/node-backup-manifest/v2"), 0)
-    hdr_chunks = [
-        domain,
-        len_prefixed_str(schema),
-        len_prefixed_str(node_id),
-        len_prefixed_str(backup_id),
-        u64_le(0),
-        str_slice_bytes([]),
-        str_slice_bytes([]),
-        str_slice_bytes([app_id]),
-        u64_le(List.len(entries)),
-    ]
-    ent_chunks = List.fold(entries, [], |acc, ent|
-        List.concat(acc, [
-            len_prefixed_str(ent.name),
-            len_prefixed_str(ent.media_type),
-            u64_le(ent.length),
-            len_prefixed_str(ent.blake3),
-            len_prefixed_str(ent.kind),
-        ])
-    )
-    digest_input = List.fold(List.concat(hdr_chunks, ent_chunks), [], |acc, c| List.concat(acc, c))
-    manifest_digest = Blake3.hash_bytes(digest_input)
-    entries_json = jarr(List.map(entries, |ent| jobj([
-        "\"name\":${jq(ent.name)}",
-        "\"media_type\":${jq(ent.media_type)}",
-        "\"length\":${U64.to_str(ent.length)}",
-        "\"blake3\":${jq(ent.blake3)}",
-        "\"kind\":${jq(ent.kind)}",
-    ])))
-    jobj([
-        "\"schema\":${jq(schema)}",
-        "\"node_id\":${jq(node_id)}",
-        "\"backup_id\":${jq(backup_id)}",
-        "\"created_at_ms\":0",
-        "\"stores\":[]",
-        "\"worlds\":[]",
-        "\"instances\":[${jq(app_id)}]",
-        "\"entries\":${entries_json}",
-        "\"manifest_digest\":${jq(manifest_digest)}",
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
     ])
-}
 
 records : Model -> Str
 records = |model| {
@@ -1181,3 +1101,9 @@ expect {
     esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
     restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

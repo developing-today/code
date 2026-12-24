@@ -27,7 +27,8 @@ Per Microsoft's official release lifecycle, **`v2.5`** shipped May 16, 2025 (sup
 
 ## 3. Benchmarks & IEEE NOMS 2026 Kernel-Bypass Evaluation
 
-In **IEEE NOMS 2026** (*"Kernel Bypass Surgery: A Viable Procedure for Maximizing QUIC Bandwidth?"*), researchers integrated **DPDK** as a custom platform datapath into **MsQuic `v2.4.8`**, LSQUIC, `quiche`, and `picoquic` to quantify whether user-space kernel bypass solves QUIC's UDP packet-I/O overhead ([IEEE NOMS 2026 Paper](https://pure.mpg.de/rest/items/item_3705384_3/component/file_3705385/content)):
+In **IEEE NOMS 2026** (_"Kernel Bypass Surgery: A Viable Procedure for Maximizing QUIC Bandwidth?"_), researchers integrated **DPDK** as a custom platform datapath into **MsQuic `v2.4.8`**, LSQUIC, `quiche`, and `picoquic` to quantify whether user-space kernel bypass solves QUIC's UDP packet-I/O overhead ([IEEE NOMS 2026 Paper](https://pure.mpg.de/rest/items/item_3705384_3/component/file_3705385/content)):
+
 - **Architectural Finding**: MsQuic's platform datapath abstraction made plugging in DPDK cleaner than monolithic stacks, **but** tight coupling to MsQuic's internal datapath API means upstream MsQuic upgrades can break custom DPDK/bypass datapaths.
 - **Operational Trade-Off**: Active-polling DPDK and MsQuic's dedicated multithreading improve high-bandwidth packet throughput at the cost of burning dedicated CPU cores (making standard `pidstat` CPU accounting non-comparable and overkill for typical <10 Gbps workloads where UDP GSO/GRO suffices).
 
@@ -52,5 +53,5 @@ In **IEEE NOMS 2026** (*"Kernel Bypass Surgery: A Viable Procedure for Maximizin
 - [`microsoft/msquic` — `docs/Release.md` (`v2.5` & `v2.6` lifecycle)](https://github.com/microsoft/msquic/blob/main/docs/Release.md)
 - [`microsoft/msquic` — `src/inc/msquic.h` (API & perf counters, keying material export `#6134`)](https://github.com/microsoft/msquic/blob/main/src/inc/msquic.h)
 - [`microsoft/msquic` Issue #6472 — `release/2.6` Backport Tracking (Nov 10, 2026)](https://github.com/microsoft/msquic/issues/6472)
-- [IEEE NOMS 2026 — *Kernel Bypass Surgery: A Viable Procedure for Maximizing QUIC Bandwidth?*](https://pure.mpg.de/rest/items/item_3705384_3/component/file_3705385/content)
+- [IEEE NOMS 2026 — _Kernel Bypass Surgery: A Viable Procedure for Maximizing QUIC Bandwidth?_](https://pure.mpg.de/rest/items/item_3705384_3/component/file_3705385/content)
 - [MsQuic — Wikipedia (`v2.5.4`, `msquic.sys` vs. `msquic.dll`, Schannel 0-RTT)](https://en.wikipedia.org/wiki/MsQuic)

@@ -1,5 +1,5 @@
 ## The text commands that utility apps built on `Workspace` share: `export`,
-## `history`, `presets`, `undo` and `redo`, with one wording for each outcome.
+## `history`, `preset`, `presets`, `pin`, `compare`, `undo` and `redo`, with one wording for each outcome.
 ##
 ## Each function takes the app's own model and returns it updated. The model
 ## only needs the fields these commands touch: `workspace : Workspace.State`,
@@ -59,6 +59,86 @@ WorkspaceCommands := {}.{
             } else {
                 rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
                 { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
+            }
+        }
+    }
+
+    ## `preset save <name>`, `preset load <name>` and `preset del <name>`.
+    ## `current` and `summary` are the calculation to save, `current` empty
+    ## when there is none; `restore` is the app's step that re-runs the
+    ## loaded input, as for `undo`.
+    preset = |model, words, current, summary, restore| {
+        sub = word(words, 1)
+        name = Str.join_with(List.drop_first(words, 2), " ")
+        if sub == "save" {
+            if current == "" {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
+            } else {
+                match Workspace.save_preset(model.workspace, name, current, summary) {
+                    Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
+                    Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
+                }
+            }
+        } else if sub == "load" {
+            if List.len(words) < 3 {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
+            } else {
+                match Workspace.load_preset(model.workspace, name) {
+                    Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
+                    Ok(workspace) => restore(model, workspace, "Loaded preset ${Str.trim(name)}.")
+                }
+            }
+        } else if sub == "del" {
+            if List.len(words) < 3 {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
+            } else {
+                match Workspace.delete_preset(model.workspace, name) {
+                    Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
+                    Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
+                }
+            }
+        } else {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
+        }
+    }
+
+    ## `pin a` or `pin b` stores the current calculation, `current` and
+    ## `summary`, in that slot; `current` is empty when there is none.
+    pin = |model, words, current, summary| {
+        slot = word(words, 1)
+        if List.len(words) != 2 or (slot != "a" and slot != "b") {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a or pin b." }
+        } else if current == "" {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
+        } else {
+            entry = Workspace.current_entry(model.workspace, current, summary)
+            if slot == "a" {
+                workspace = Workspace.pin_slot_a(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
+            } else {
+                workspace = Workspace.pin_slot_b(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
+            }
+        }
+    }
+
+    ## `compare` lists both slots, and whether they hold the same input once
+    ## both are pinned.
+    compare = |model, words| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }
+        } else {
+            ws = model.workspace
+            row_a = Workspace.format_slot("A", ws.slot_a)
+            row_b = Workspace.format_slot("B", ws.slot_b)
+            if Workspace.has_comparison(ws) {
+                diff_line = match (ws.slot_a, ws.slot_b) {
+                    (Pinned(a), Pinned(b)) => if a.input == b.input { "Comparison: Same input" } else { "Comparison: Different inputs" }
+                    _ => "Comparison: Incomplete"
+                }
+                { ..model, ok: Bool.True, extra_lines: [row_a, row_b, diff_line], message: "Comparing pinned slots A and B." }
+            } else {
+                { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }
             }
         }
     }

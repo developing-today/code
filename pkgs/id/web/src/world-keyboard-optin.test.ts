@@ -185,7 +185,10 @@ describe("keyboard opt-in (#787 Slice F)", () => {
     { name: "dead acute then e", events: [{ key: "Dead" }, { key: "é" }], hex: ["c3a9"] },
     {
       name: "dead circumflex then Shift+E",
-      events: [{ key: "Dead", shiftKey: true }, { key: "Ê", shiftKey: true }],
+      events: [
+        { key: "Dead", shiftKey: true },
+        { key: "Ê", shiftKey: true },
+      ],
       hex: ["c38a"],
     },
     { name: "dead tilde then n", events: [{ key: "Dead" }, { key: "ñ" }], hex: ["c3b1"] },
@@ -197,12 +200,7 @@ describe("keyboard opt-in (#787 Slice F)", () => {
     { name: "decomposed e with combining acute", events: [{ key: "e\u0301" }], hex: ["65cc81"] },
     {
       name: "IME composition then committed key",
-      events: [
-        { key: "Process" },
-        { key: "n", isComposing: true },
-        { key: "Enter", isComposing: true },
-        { key: "日" },
-      ],
+      events: [{ key: "Process" }, { key: "n", isComposing: true }, { key: "Enter", isComposing: true }, { key: "日" }],
       hex: ["e697a5"],
     },
   ];

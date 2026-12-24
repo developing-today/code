@@ -28,17 +28,29 @@ Shut numbered wooden tiles to match each dice roll. Every closed tile adds its f
 
 Send one letter per input:
 
-| Keys | Tiles shut | Next target |
-| --- | --- | --- |
-| `aaaxz` | 7 | 8 |
-| `aaxz` | 8 | 7 |
-| `dxdddxz` | 2 and 5 | 10 |
-| `dddxddxz` | 4 and 6 | 3 |
-| `ddxz` | 3 | 9 |
-| `axz` | 9 | 3 |
+| Keys       | Tiles shut | Next target |
+| ---------- | ---------- | ----------- |
+| `aaaxz`    | 7          | 8           |
+| `aaxz`     | 8          | 7           |
+| `dxdddxz`  | 2 and 5    | 10          |
+| `dddxddxz` | 4 and 6    | 3           |
+| `ddxz`     | 3          | 9           |
+| `axz`      | 9          | 3           |
 
 Only tile `1` remains: `blocked` with `44/45` points in six turns. Shutting every tile gives `won` (`45/45` in `9-tile`, `78/78` in `12-tile`, up to `90/90` `DOUBLE SHUT!` in `double-round`).
 
 ## Portability & Saves
 
-This pure solo game needs no clock or network. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles, turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, and the current turn's undo stack. Legacy `S1` snapshots are still decoded strictly for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
+This pure solo game (`id = "shutter-nine"`, `version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/shutter-nine"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 32 inline `expect` tests in `game/Game.roc`) needs no clock or network and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/shutter-nine-web.wasm"`. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles, turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, and the current turn's undo stack. Legacy `S1` snapshots are still decoded strictly for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
+
+## Build and test
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+# Run the 32 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

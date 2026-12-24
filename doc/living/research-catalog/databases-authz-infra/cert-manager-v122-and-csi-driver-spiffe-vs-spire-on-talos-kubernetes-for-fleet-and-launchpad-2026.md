@@ -16,13 +16,14 @@
 
 Both `cert-manager` + `csi-driver-spiffe` and full SPIRE issue short-lived SPIFFE X.509 SVIDs to Kubernetes pods without storing private keys in etcd `Secret`s, but they optimize for different operational boundaries on Talos Linux.
 
-| Dimension | `cert-manager v1.22` + `csi-driver-spiffe v0.15.1` | SPIRE Server + Agent |
-| :--- | :--- | :--- |
-| **Operational Footprint** | Reuses existing `cert-manager` control plane + one CSI DaemonSet | Separate SPIRE Server, DB, Agent DaemonSet, Workload Registrar/Controller |
-| **Public Ingress / ACME TLS** | Native (Cloudflare DNS-01, Gateway API, ARI) | Not a public ACME issuer (still need `cert-manager` at edge) |
-| **Multi-Cluster / Bare-Metal Federation** | Limited to Kubernetes pods backed by `cert-manager` issuers | Native SPIFFE bundle federation + nested SPIRE across bare-metal/VMs/clusters |
-| **Talos Linux Caveat** | Requires `rshared` mount propagation for `Bidirectional` CSI mount; avoid co-installing `csi-driver` (`#668`) | Requires Workload API Unix socket hostPath / CSI driver configuration |
+| Dimension                                 | `cert-manager v1.22` + `csi-driver-spiffe v0.15.1`                                                            | SPIRE Server + Agent                                                          |
+| :---------------------------------------- | :------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------- |
+| **Operational Footprint**                 | Reuses existing `cert-manager` control plane + one CSI DaemonSet                                              | Separate SPIRE Server, DB, Agent DaemonSet, Workload Registrar/Controller     |
+| **Public Ingress / ACME TLS**             | Native (Cloudflare DNS-01, Gateway API, ARI)                                                                  | Not a public ACME issuer (still need `cert-manager` at edge)                  |
+| **Multi-Cluster / Bare-Metal Federation** | Limited to Kubernetes pods backed by `cert-manager` issuers                                                   | Native SPIFFE bundle federation + nested SPIRE across bare-metal/VMs/clusters |
+| **Talos Linux Caveat**                    | Requires `rshared` mount propagation for `Bidirectional` CSI mount; avoid co-installing `csi-driver` (`#668`) | Requires Workload API Unix socket hostPath / CSI driver configuration         |
 
 ## Recommendation Sketch
+
 - **Single Talos Cluster (`launchpad` / homelab)**: Standardize on `cert-manager v1.22` for edge Cloudflare DNS-01 + Gateway API TLS and `csi-driver-spiffe` for intra-cluster mTLS.
 - **Multi-Cluster / Hybrid (`fleet` spanning Talos + XCP-ng/IncusOS bare metal)**: Use `cert-manager` at the public ingress boundary and graduate workload identity to federated SPIRE once non-Kubernetes nodes need SVIDs.

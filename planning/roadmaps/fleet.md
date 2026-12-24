@@ -6,14 +6,14 @@ Written on 2026-11-23 from the programme's epics and checked against them on 202
 
 ## Now
 
-| Title                                                            | Status      | Intent                                                                                                                                      | Links                          |
-| ---------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| The queue lives in D1                                            | in-progress | The queue no longer stops when a Turso plan limit is hit. What is left: the timer host's install, the client cutover and the replica drill. | #22556, #14942, #14987, #23208 |
-| Disk headroom on the laptop                                      | in-progress | Builds and worktrees never fill the disk that every local lane depends on.                                                                  | #6797, #8988                   |
-| The fleet tool: one door for coordination, mirroring and backups | in-progress | One tool owns every coordination route and every fallback, so no agent reaches a database, a mirror or a backup by a road of its own.       | #8990, #8575                   |
-| Unification slice 5: a local coordination replica                | in-progress | Work goes on when the database cannot be reached.                                                                                           | #8583                          |
-| Queue fleet reliability                                          | in-progress | A lane worker for every queue and certified shift reports, so the fleet runs for a week at a time without an operator's repairs.            | #1233, #17145, #19567          |
-| OpenChamber session dispatch                                     | in-progress | Larger code tasks run as OpenChamber sessions with admission control, and scheduled jobs move there from their wrappers.                    | #1187, #2174, #1658            |
+| Title                                                            | Status      | Intent                                                                                                                                                         | Links                          |
+| ---------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| The queue lives in D1                                            | in-progress | Hosted and gateway bindings verified. Confirm the Hatch timer, three D1 refreshes with no Turso writes, priority-15 recovery and the supervised replica drill. | #22556, #14942, #14987, #23208 |
+| Disk headroom on the laptop                                      | in-progress | Builds and worktrees never fill the disk that every local lane depends on.                                                                                     | #6797, #8988                   |
+| The fleet tool: one door for coordination, mirroring and backups | in-progress | One tool owns every coordination route and every fallback, so no agent reaches a database, a mirror or a backup by a road of its own.                          | #8990, #8575                   |
+| Unification slice 5: a local coordination replica                | in-progress | Work goes on when the database cannot be reached.                                                                                                              | #8583                          |
+| Queue fleet reliability                                          | in-progress | A lane worker for every queue and certified shift reports, so the fleet runs for a week at a time without an operator's repairs.                               | #1233, #17145, #19567          |
+| OpenChamber session dispatch                                     | in-progress | Larger code tasks run as OpenChamber sessions with admission control, and scheduled jobs move there from their wrappers.                                       | #1187, #2174, #1658            |
 
 ## Next
 

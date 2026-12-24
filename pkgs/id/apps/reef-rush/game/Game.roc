@@ -5,9 +5,9 @@
 # around the shrinking reef into four kelp beds, one after another. Each X
 # swims ten simulation ticks, so play advances only on input.
 import rng.Rng
-import lib.RocText
 import kit.Record
 import lib.RocList
+import kit.Tape
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -272,20 +272,11 @@ budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } e
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 ## A seeded order for the four beds.
 bed_order : U64 -> List(U64)
 bed_order = |s| {
     dealt = List.fold([4, 3, 2, 1], { rng: s + 1, left: [0, 1, 2, 3], picked: [] }, |acc, span| {
-        pick = sample(acc.rng, span)
+        pick = Rng.park_miller_sample(acc.rng, span)
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |b| b != chosen), picked: List.append(acc.picked, chosen) }
     })
@@ -355,7 +346,7 @@ steer = |m, key| {
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -438,29 +429,18 @@ records = |m| Record.completion({
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, step_key)
+
+step_key : Model, Str -> Model
+step_key = |m, key| update(m, 1, key)
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore re-swims the school from the seed.
 snapshot : Model -> Str
-snapshot = |m| "RR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("RR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("RR1") {
-        new_game(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            new_game(0)
-        } else {
-            replayed_game = play(begin(seed - 10, difficulty), RocText.text_of(List.drop_first(bytes, 6)))
-            if snapshot(replayed_game) == text { replayed_game } else { new_game(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "RR1", { seeds: seed_count, levels: 3, budget: max_path }, begin, step_key, snapshot) ?? new_game(0)
 
 ## ---- playable-layer tests ------------------------------------------------------
 

@@ -22,14 +22,14 @@
 
 ## Key Findings from the Nov 2026 Trail of Bits Audit
 
-| Finding ID | Severity | Attack Vector | Resolution (`v7.0.0`–`v7.1.4`) |
-| :--- | :--- | :--- | :--- |
-| `TOB-SMPLXCHAT-33` | High | Compromised relay forged verified admin events by injecting a fake high-role member | Resolved: unauthorized privileged members introduced via relay are rejected |
-| `TOB-SMPLXCHAT-34` | High | Compromised relay installed a fake admin/moderator signing key via unsigned member introductions | Resolved: strict signature/authorization checks on member introductions |
-| `TOB-SMPLXCHAT-57` | Medium | Verified desktop remote controller bypassed `allowRemoteCommand`, gaining unrestricted host command execution | Resolved in `v7.x` |
-| `TOB-SMPLXCHAT-20` | Medium | Malicious proxy could replay forwarded commands to destination relay | Resolved + `TOB-SMPLXCHAT-7` (ratchet state no longer committed after failed body auth) |
-| `TOB-SMPLXCHAT-23` / `-48` | Low | Deleted queues leaked memory permanently in `queues`/`links` maps; `ipAddressProtected` ignored `socksMode` under SMOnion | Resolved (`v7.1.4` also fixed iOS per-session Tor circuit reset) |
-| PQ KEM Handshake Binding | Future Work | Binding KEM public key and ciphertext into handshake/security code | Accepted for a future breaking protocol-version upgrade |
+| Finding ID                 | Severity    | Attack Vector                                                                                                             | Resolution (`v7.0.0`–`v7.1.4`)                                                          |
+| :------------------------- | :---------- | :------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------- |
+| `TOB-SMPLXCHAT-33`         | High        | Compromised relay forged verified admin events by injecting a fake high-role member                                       | Resolved: unauthorized privileged members introduced via relay are rejected             |
+| `TOB-SMPLXCHAT-34`         | High        | Compromised relay installed a fake admin/moderator signing key via unsigned member introductions                          | Resolved: strict signature/authorization checks on member introductions                 |
+| `TOB-SMPLXCHAT-57`         | Medium      | Verified desktop remote controller bypassed `allowRemoteCommand`, gaining unrestricted host command execution             | Resolved in `v7.x`                                                                      |
+| `TOB-SMPLXCHAT-20`         | Medium      | Malicious proxy could replay forwarded commands to destination relay                                                      | Resolved + `TOB-SMPLXCHAT-7` (ratchet state no longer committed after failed body auth) |
+| `TOB-SMPLXCHAT-23` / `-48` | Low         | Deleted queues leaked memory permanently in `queues`/`links` maps; `ipAddressProtected` ignored `socksMode` under SMOnion | Resolved (`v7.1.4` also fixed iOS per-session Tor circuit reset)                        |
+| PQ KEM Handshake Binding   | Future Work | Binding KEM public key and ciphertext into handshake/security code                                                        | Accepted for a future breaking protocol-version upgrade                                 |
 
 ## Relevance to `developing-today/code`
 

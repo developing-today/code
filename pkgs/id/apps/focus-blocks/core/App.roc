@@ -2,6 +2,8 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import lib.RocText
+import util.WorkspaceView
 
 App := {}.{
     State : Model
@@ -48,20 +50,13 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help} ${ws_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => match handle_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match handle_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 ViewMode : [Calc, Lines(List(Str))]
@@ -104,8 +99,8 @@ example = |model| apply(model, ["focus", "09:00", "25", "5", "4"])
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -117,11 +112,11 @@ clock = |text| {
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    start = clock(arg(words, 1))
-    work = Portions.amount(arg(words, 2), 0)
-    rest = Portions.amount(arg(words, 3), 0)
-    blocks = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "focus" or List.len(words) != 5 {
+    start = clock(Commands.arg(words, 1))
+    work = Portions.amount(Commands.arg(words, 2), 0)
+    rest = Portions.amount(Commands.arg(words, 3), 0)
+    blocks = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "focus" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if start == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a start time from 00:00 to 23:59." }
@@ -151,34 +146,10 @@ apply = |model, words| {
 }
 
 handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-handle_workspace = |model, words| match words {
-    ["preset", "save", ..] => Handled(save_preset(model, join_from(words, 2)))
-    ["preset", "load", ..] => Handled(load_preset(model, join_from(words, 2)))
-    ["preset", "del", ..] => Handled(delete_preset(model, join_from(words, 2)))
-    ["preset", ..] => Handled({ ..model, ok: Bool.False, message: "Use: preset save|load|del <name>" })
-    ["presets"] => Handled(show_presets(model))
-    ["history"] => Handled(show_history(model))
-    ["history", "clear"] => Handled({ ..model, workspace: Workspace.clear_history(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared history." })
-    ["history", ..] => Handled({ ..model, ok: Bool.False, message: "Use: history | history clear" })
-    ["pin", "a"] => Handled(pin_slot(model, SlotA))
-    ["pin", "b"] => Handled(pin_slot(model, SlotB))
-    ["pin", ..] => Handled({ ..model, ok: Bool.False, message: "Use: pin a | pin b" })
-    ["compare"] => Handled(show_compare(model))
-    ["undo"] => Handled(do_undo(model))
-    ["redo"] => Handled(do_redo(model))
-    ["export", "csv"] => Handled(export_workspace(model, Csv))
-    ["export", "md"] => Handled(export_workspace(model, Md))
-    ["export", "json"] => Handled(export_workspace(model, Json))
-    ["export", "graph"] => Handled(export_workspace(model, Graph))
-    ["export", ..] => Handled({ ..model, ok: Bool.False, message: "Use: export csv | export md | export json | export graph" })
-    _ => NotWorkspace
-}
-
-join_from : List(Str), U64 -> Str
-join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
-summary_line = |model| arg(calc_lines(model), 0)
+summary_line = |model| Commands.arg(calc_lines(model), 0)
 
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
@@ -195,71 +166,6 @@ apply_snapshot = |model, next_ws, input, msg| {
     }
 }
 
-save_preset : Model, Str -> Model
-save_preset = |model, raw_name| {
-    cmd = snapshot(model)
-    name = Str.trim(raw_name)
-    if cmd == "" or !model.ok {
-        { ..model, ok: Bool.False, message: "Calculate a valid result before saving a preset." }
-    } else {
-        summary = summary_line(model)
-        match Workspace.save_preset(model.workspace, raw_name, cmd, summary) {
-            Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset save <name>" }
-            Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Calc, ok: Bool.True, message: "Saved preset \"${name}\"." }
-        }
-    }
-}
-
-load_preset : Model, Str -> Model
-load_preset = |model, raw_name| {
-    name = Str.trim(raw_name)
-    if name == "" {
-        { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset load <name>" }
-    } else {
-        match Workspace.load_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset not found: ${name}. Enter presets to list saved presets." }
-            Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Loaded preset \"${name}\".")
-        }
-    }
-}
-
-delete_preset : Model, Str -> Model
-delete_preset = |model, raw_name| {
-    name = Str.trim(raw_name)
-    if name == "" {
-        { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset del <name>" }
-    } else {
-        match Workspace.delete_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset not found: ${name}." }
-            Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." }
-        }
-    }
-}
-
-show_presets : Model -> Model
-show_presets = |model| {
-    saved = Workspace.list_presets(model.workspace)
-    if List.len(saved) == 0 {
-        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No saved presets. Use: preset save <name>" }
-    } else {
-        rows = List.map(saved, |p| "${p.name}: ${p.input} (${p.summary})")
-        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${(List.len(saved)).to_str()} preset(s). Use: preset load <name> | preset del <name>" }
-    }
-}
-
-show_history : Model -> Model
-show_history = |model| {
-    entries = Workspace.recent_entries(model.workspace)
-    count = List.len(entries)
-    if count == 0 {
-        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "History is empty." }
-    } else {
-        rows = List.map(entries, |e| "#${e.seq.to_str()} ${e.input} -> ${e.summary}")
-        noun = if count == 1 { "entry" } else { "entries" }
-        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${count.to_str()} recent ${noun} (newest first). Use: pin a | pin b | history clear" }
-    }
-}
-
 current_entry : Model, Str -> Workspace.Entry
 current_entry = |model, cmd| {
     summary = summary_line(model)
@@ -269,96 +175,10 @@ current_entry = |model, cmd| {
     }
 }
 
-pin_slot : Model, [SlotA, SlotB] -> Model
-pin_slot = |model, slot| {
-    cmd = snapshot(model)
-    slot_label = match slot {
-        SlotA => "A"
-        SlotB => "B"
-    }
-    if cmd == "" or !model.ok {
-        { ..model, ok: Bool.False, message: "Calculate a valid result before pinning slot ${slot_label}." }
-    } else {
-        entry = current_entry(model, cmd)
-        next_ws = match slot {
-            SlotA => Workspace.pin_slot_a(model.workspace, entry)
-            SlotB => Workspace.pin_slot_b(model.workspace, entry)
-        }
-        { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot ${slot_label}: ${entry.input} (${entry.summary})." }
-    }
-}
-
-show_compare : Model -> Model
-show_compare = |model| match (model.workspace.slot_a, model.workspace.slot_b) {
-    (Empty, Empty) => { ..model, workspace_view: Lines([]), ok: Bool.True, message: "Both comparison slots are empty. Use: pin a and pin b" }
-    (Pinned(a), Empty) => {
-        out = ["Slot A: ${a.input} -> ${a.summary}", "Slot B: (empty)"]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot B with: pin b" }
-    }
-    (Empty, Pinned(b)) => {
-        out = ["Slot A: (empty)", "Slot B: ${b.input} -> ${b.summary}"]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot A with: pin a" }
-    }
-    (Pinned(a), Pinned(b)) => {
-        relation = if a.input == b.input { "Same inputs" } else { "Different inputs" }
-        out = [
-            "Slot A: ${a.input} -> ${a.summary}",
-            "Slot B: ${b.input} -> ${b.summary}",
-            "Status: ${relation}",
-        ]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Comparing slot A and slot B." }
-    }
-}
-
-do_undo : Model -> Model
-do_undo = |model| match Workspace.undo(model.workspace) {
-    Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-    Ok(next_ws) => {
-        msg = if next_ws.active.input == "" { "Undid to empty state." } else { "Undid to ${next_ws.active.input}." }
-        apply_snapshot(model, next_ws, next_ws.active.input, msg)
-    }
-}
-
-do_redo : Model -> Model
-do_redo = |model| match Workspace.redo(model.workspace) {
-    Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-    Ok(next_ws) => {
-        msg = if next_ws.active.input == "" { "Redid to empty state." } else { "Redid to ${next_ws.active.input}." }
-        apply_snapshot(model, next_ws, next_ws.active.input, msg)
-    }
-}
-
-export_workspace : Model, [Csv, Md, Json, Graph] -> Model
-export_workspace = |model, format| match format {
-    Csv => {
-        text = Workspace.to_csv(model.workspace)
-        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as CSV." }
-    }
-    Md => {
-        text = Workspace.to_markdown(model.workspace)
-        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as Markdown." }
-    }
-    Json => {
-        text = Workspace.to_json(model.workspace)
-        { ..model, workspace_view: Lines([text]), ok: Bool.True, message: "Exported workspace as JSON." }
-    }
-    Graph => {
-        text = Workspace.to_graph_records(model.workspace, app_id)
-        if text == "" {
-            { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No graph records yet. Calculate a result or save a preset first." }
-        } else {
-            { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as ID-graph records." }
-        }
-    }
-}
-
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 stamp : U64 -> Str
 stamp = |n| {
     day = n / 1440
-    text = "${pair((n / 60) % 24)}:${pair(n % 60)}"
+    text = "${RocText.zero_pad((n / 60) % 24, 2)}:${RocText.zero_pad(n % 60, 2)}"
     if day == 0 { text }
     else if day == 1 { "${text} (+1 day)" }
     else { "${text} (+${day.to_str()} days)" }
@@ -417,7 +237,7 @@ expect lines(restore("focus 00:00 1 120 1")) == [
     "Finish at 00:01", "Focus for 1 min and rest for 0 min", "Block 1 from 00:00 to 00:01",
 ]
 expect stamp(4919) == "09:59 (+3 days)"
-expect arg(lines(restore("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
+expect Commands.arg(lines(restore("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
 expect List.all(["focus 1:30 1 0 1", "focus 24:00 1 0 1", "focus 00:60 1 0 1", "focus 00:00 181 0 1", "focus 00:00 1 121 1", "focus 00:00 1 0 13", "focus 00:00 0 0 1", "focus 00:00 1 0 0", "focus 00:00 1 0 3 x"], |text| !restore(text).ok)
 expect List.all([1, 2, 3, 6, 12], |n| {
     m = restore("focus 07:30 25 0 ${n.to_str()}")
@@ -445,9 +265,9 @@ expect {
     empty_list = update(deleted, 1, "presets")
     missing = update(empty_list, 1, "preset load morning")
     m2.ok
-    and arg(lines(listed), 0) == "morning: focus 09:00 25 5 4 (Finish at 10:55)"
+    and Commands.arg(lines(listed), 0) == "morning: focus 09:00 25 5 4 (Finish at 10:55)"
     and loaded.ok
-    and arg(lines(loaded), 0) == "Finish at 10:55"
+    and Commands.arg(lines(loaded), 0) == "Finish at 10:55"
     and deleted.ok
     and lines(empty_list) == []
     and !missing.ok
@@ -461,8 +281,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     after_clear = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 focus 14:00 50 10 2")
-    and Str.starts_with(arg(lines(hist), 1), "#1 focus 09:00 25 5 4")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 focus 14:00 50 10 2")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 focus 09:00 25 5 4")
     and cleared.ok
     and lines(after_clear) == []
 }
@@ -476,9 +296,9 @@ expect {
     cmp = update(m4, 1, "compare")
     m2.ok and m4.ok and cmp.ok
     and Workspace.has_comparison(m4.workspace)
-    and arg(lines(cmp), 0) == "Slot A: focus 09:00 25 5 4 -> Finish at 10:55"
-    and arg(lines(cmp), 1) == "Slot B: focus 14:00 50 10 2 -> Finish at 15:50"
-    and arg(lines(cmp), 2) == "Status: Different inputs"
+    and Commands.arg(lines(cmp), 0) == "Slot A: focus 09:00 25 5 4 -> Finish at 10:55"
+    and Commands.arg(lines(cmp), 1) == "Slot B: focus 14:00 50 10 2 -> Finish at 15:50"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
 }
 
 ## Workspace: undo and redo including empty state boundary.
@@ -512,8 +332,8 @@ expect {
     legacy = restore("focus 09:00 25 5 4")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:focus-blocks:preset:base")
-    and arg(lines(legacy), 0) == "Finish at 10:55"
+    and Commands.arg(lines(legacy), 0) == "Finish at 10:55"
     and snapshot(legacy) == "focus 09:00 25 5 4"
 }

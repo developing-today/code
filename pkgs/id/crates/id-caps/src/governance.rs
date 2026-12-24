@@ -163,7 +163,10 @@ impl GovernanceScopes {
     /// action) the holder does not already carry.
     #[must_use]
     pub const fn attenuate(self, requested: Self) -> Option<Self> {
-        if self.contains(Self::DELEGATE) && self.implied().contains(requested) {
+        if requested.0 & !Self::ALL_BITS == 0
+            && self.contains(Self::DELEGATE)
+            && self.implied().contains(requested)
+        {
             Some(requested)
         } else {
             None
@@ -287,5 +290,39 @@ mod tests {
         assert_eq!(json, scopes.bits().to_string());
         let back: GovernanceScopes = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, scopes);
+    }
+
+    #[test]
+    fn attenuate_rejects_unknown_bits_even_when_holder_deserialized_them() {
+        let unknown_bit: u16 = 0b10_0000_0000;
+        let holder_bits =
+            GovernanceScopes::DELEGATE.bits() | GovernanceScopes::FLAG.bits() | unknown_bit;
+        let holder: GovernanceScopes =
+            serde_json::from_str(&holder_bits.to_string()).expect("deserialize raw bits");
+        let requested_unknown: GovernanceScopes =
+            serde_json::from_str(&unknown_bit.to_string()).expect("deserialize unknown bit");
+
+        // Unknown bits cannot be minted via attenuation, even if present on the holder.
+        assert_eq!(holder.attenuate(requested_unknown), None);
+        assert_eq!(
+            holder.attenuate(GovernanceScopes::FLAG.union(requested_unknown)),
+            None
+        );
+        // Recognized bits held alongside DELEGATE still attenuate normally.
+        assert_eq!(
+            holder.attenuate(GovernanceScopes::FLAG),
+            Some(GovernanceScopes::FLAG)
+        );
+    }
+
+    #[test]
+    fn attenuate_and_from_names_reject_negative_edge_cases() {
+        assert_eq!(
+            GovernanceScopes::EMPTY.attenuate(GovernanceScopes::EMPTY),
+            None
+        );
+        assert_eq!(GovernanceScopes::from_names([""]), None);
+        assert_eq!(GovernanceScopes::from_names(["FLAG"]), None);
+        assert_eq!(GovernanceScopes::from_names([" flag "]), None);
     }
 }

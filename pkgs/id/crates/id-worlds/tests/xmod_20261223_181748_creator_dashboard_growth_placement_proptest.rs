@@ -7,9 +7,7 @@
 use std::io::Cursor;
 
 use ed25519_dalek::SigningKey;
-use id_worlds::creator_dashboard::{
-    AuthorDashboard, DASHBOARD_SCHEMA_VERSION, DashboardBuilder,
-};
+use id_worlds::creator_dashboard::{AuthorDashboard, DASHBOARD_SCHEMA_VERSION, DashboardBuilder};
 use id_worlds::creator_growth::{
     AuthorGrowth, BucketCount, GROWTH_SCHEMA_VERSION, GrowthBuilder, RETENTION_MIN_BUCKET,
 };

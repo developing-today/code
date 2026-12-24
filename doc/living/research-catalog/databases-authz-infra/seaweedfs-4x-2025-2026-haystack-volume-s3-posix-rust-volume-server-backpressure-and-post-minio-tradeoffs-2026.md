@@ -21,28 +21,31 @@ By December 2026 (`SeaweedFS 4.59`), SeaweedFS stands out as the most mature **A
 ## 2. Architecture & Storage Mechanics
 
 ### 2.1 Haystack Append-Only Volumes (O(1) Disk Seek)
+
 - **Small Files Packed into Volumes**: Instead of creating a host-filesystem inode + metadata file per object (which bottlenecks traditional S3 gateways on tiny objects), SeaweedFS appends small objects as needles inside large volume files with **~40 bytes of on-disk metadata per file** and a **16-byte in-memory index entry per blob** ([SeaweedFS GitHub](https://github.com/seaweedfs/seaweedfs)). Large files are split into multi-MB chunks, each stored as a blob.
 - **Master Out of the Read Path**: Raft-replicated `weed master` manages only volume-to-server topology (not file metadata). Clients cache volume locations and read directly from volume servers in a single disk seek — even for erasure-coded data.
 - **Background Erasure Coding**: Hot writes use fast replication; warm volumes are asynchronously converted to erasure coding (e.g., 10+4 Reed-Solomon) in the background so write latency never pays synchronous EC encoding overhead.
 
 ### 2.2 Filer Metadata Layer & `weed mini` vs. `weed server`
+
 - **Pluggable Filer Store**: Directory trees, S3 bucket/key namespaces, object tags, and POSIX attributes live in `weed filer`, backed by pluggable stores (embedded LevelDB for single node; PostgreSQL, MySQL, FoundationDB, TiKV, Cassandra, or Valkey/Redis for HA clusters). Backups must capture **both** volume data and filer metadata ([MinIO Alternatives for One Server — Dec 10, 2026](https://dev.to/thegdsks/minio-alternatives-for-one-server-rustfs-or-seaweedfs-14kd)).
 - **Single-Node Entry (`weed mini`)**: `weed mini` bundles master, volume, filer, and S3 into one command and can later grow horizontally by attaching additional `weed volume` servers pointing at its master, though it remains single-master by design (multi-master HA requires separate `master`/`volume`/`filer` processes) ([SeaweedFS Discussion #9259](https://github.com/seaweedfs/seaweedfs/discussions/9259)).
 
 ### 2.3 Rust Volume Server (`weed-volume`, 2026)
+
 SeaweedFS ships a drop-in **Rust volume server (`weed-volume`)** sharing the exact same on-disk volume format for higher throughput and lower tail latency ([SeaweedFS GitHub](https://github.com/seaweedfs/seaweedfs)). Early 2026 production testing uncovered a severe memory leak in `weed-volume 0.1.0` (tag `4.42`) where `redb`'s paged file cache grew linearly with bytes served (~3.3 GB/hr under 1 TB bulk ingest, causing 27 OOM kills in two days on 21 TB HDD hosts) ([Issue #11179](https://github.com/seaweedfs/seaweedfs/issues/11179)). Upstream fixed this in **Release `4.46`** by bounding `redb` cache per `--index` tier and checkpointing durably every 1,000 writes.
 
 ## 3. Benchmarks: Independent Dec 2026 Results vs. Vendor Claims
 
 An independent single-node test conducted **December 23, 2026** compared `SeaweedFS 4.59`, `RustFS 1.1.0`, `Garage 2.6.0`, `VersityGW 1.12.0`, and the MinIO fork `pgsty/silo` under identical limits ([MinIO Alternatives Tested — Dec 23, 2026](https://www.alekseialeinikov.com/en/blog/topics/devops/minio-alternatives-rustfs-garage-seaweedfs)):
 
-| Store (Dec 2026) | 4 KiB PUT (obj/s) | 4 KiB GET (obj/s) | Idle RAM | Peak RAM (Load) | Recovery After Kill |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **SeaweedFS `4.59`** | **12,974** | 25,754 | 114 MiB | **1,691 MiB** | 3.9 s |
-| **RustFS `1.1.0`** | 3,723 | **60,780** | 174 MiB | Lower | 0.4 s |
-| **VersityGW `1.12.0`** | 5,300 | 24,406 | 44 MiB | Lower | 0.4 s |
-| **Garage `2.6.0`** | — | — | **27 MiB** | Low | **0.1 s** |
-| **MinIO fork (`pgsty/silo`)** | 1,184 | 40,989 | — | — | — |
+| Store (Dec 2026)              | 4 KiB PUT (obj/s) | 4 KiB GET (obj/s) |  Idle RAM  | Peak RAM (Load) | Recovery After Kill |
+| :---------------------------- | :---------------: | :---------------: | :--------: | :-------------: | :-----------------: |
+| **SeaweedFS `4.59`**          |    **12,974**     |      25,754       |  114 MiB   |  **1,691 MiB**  |        3.9 s        |
+| **RustFS `1.1.0`**            |       3,723       |    **60,780**     |  174 MiB   |      Lower      |        0.4 s        |
+| **VersityGW `1.12.0`**        |       5,300       |      24,406       |   44 MiB   |      Lower      |        0.4 s        |
+| **Garage `2.6.0`**            |         —         |         —         | **27 MiB** |       Low       |      **0.1 s**      |
+| **MinIO fork (`pgsty/silo`)** |       1,184       |      40,989       |     —      |        —        |          —          |
 
 - **Verified Takeaway**: SeaweedFS `4.59` passed all 19 tested S3 compatibility calls (copy, batch delete, delimiter listing, user metadata, SHA-256 checksum, object tagging, conditional `If-None-Match` PUT) and crushed the MinIO fork by **~11x on 4 KiB PUTs** thanks to append-only volume packing.
 - **Trade-Off**: SeaweedFS peaked at **1,691 MiB RAM** under the mixed 4 KiB + 32 MiB workload (more than the other four stores combined) and took **3.9 s** to resume answering after a hard kill.

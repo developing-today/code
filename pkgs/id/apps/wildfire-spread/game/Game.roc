@@ -62,15 +62,6 @@ firebreak = 8
 ash : U64
 ash = 9
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 ## ---- the map -------------------------------------------------------------------
 
 width : U64 -> U64
@@ -101,9 +92,9 @@ grow = |count, g|
     if List.len(g.land) >= count {
         g
     } else {
-        f = sample(g.rng, 10)
-        d = sample(f.rng, 3)
-        t = sample(d.rng, 60)
+        f = Rng.park_miller_sample(g.rng, 10)
+        d = Rng.park_miller_sample(f.rng, 3)
+        t = Rng.park_miller_sample(d.rng, 60)
         fuel = if f.index == 0 { 0 } else if f.index < 4 { 1 } else if f.index < 7 { 2 } else { 3 }
         grow(count, { rng: t.rng, land: List.append(g.land, { fuel, damp: d.index, threshold: t.index }) })
     }
@@ -119,7 +110,7 @@ light = |difficulty, land, l|
         l
     } else {
         w = width(difficulty)
-        pick = sample(l.rng, w * height(difficulty))
+        pick = Rng.park_miller_sample(l.rng, w * height(difficulty))
         c = pick.index
         x = c % w
         y = c / w
@@ -132,8 +123,8 @@ start = |seed, difficulty| {
     s = seed % seed_count
     count = width(difficulty) * height(difficulty)
     grown = grow(count, { rng: s + 1, land: [] })
-    wd = sample(grown.rng, 4)
-    ws = sample(wd.rng, 2)
+    wd = Rng.park_miller_sample(grown.rng, 4)
+    ws = Rng.park_miller_sample(wd.rng, 2)
     lit = light(difficulty, grown.land, { rng: ws.rng, fires: [] })
     blank = List.repeat(0, count)
     {
@@ -282,7 +273,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Rock o, grass , brush " forest T, fire *, ash . and firebreak =. The
 ## cursor is a > before its square.

@@ -66,15 +66,6 @@ seed_count = 90
 capacity : U64
 capacity = 8
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 ## ---- the tower -----------------------------------------------------------------
 
 floors : U64 -> U64
@@ -100,16 +91,16 @@ make_riders = |difficulty, mk|
         mk
     } else {
         top = floors(difficulty) - 1
-        gap = sample(mk.rng, 2 * span_of(difficulty) / rider_count(difficulty) + 1)
-        kind = sample(gap.rng, 10)
-        a = sample(kind.rng, top)
+        gap = Rng.park_miller_sample(mk.rng, 2 * span_of(difficulty) / rider_count(difficulty) + 1)
+        kind = Rng.park_miller_sample(gap.rng, 10)
+        a = Rng.park_miller_sample(kind.rng, top)
         trip =
             if kind.index < 5 {
                 { rng: a.rng, origin: 0, dest: a.index + 1 }
             } else if kind.index < 8 {
                 { rng: a.rng, origin: a.index + 1, dest: 0 }
             } else {
-                b = sample(a.rng, top - 1)
+                b = Rng.park_miller_sample(a.rng, top - 1)
                 dest = if b.index + 1 >= a.index + 1 { b.index + 2 } else { b.index + 1 }
                 { rng: b.rng, origin: a.index + 1, dest }
             }
@@ -258,7 +249,7 @@ init : U64 -> Model
 init = |seed| start(seed, 2)
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 as_sim : Model -> Sim
 as_sim = |m| { riders: m.riders, cars: m.cars, clock: m.clock }

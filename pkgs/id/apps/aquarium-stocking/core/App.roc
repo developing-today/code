@@ -97,25 +97,19 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "${help} ${extra_help} ${workspace_help}" }
-    Reset => init(0)
-    Example => apply(model, ["change", "75", "40", "20"])
-    Submit(words) => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${extra_help} ${workspace_help}", { reset: init, example: |m| apply(m, ["change", "75", "40", "20"]), apply: route })
+
+## Workspace commands first, then the app's own.
+route : Model, List(Str) -> Model
+route = |model, words| match apply_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     if verb == "change" {
         apply_change(model, words)
     } else if verb == "mix" {
@@ -131,9 +125,9 @@ apply = |model, words| {
 
 apply_change : Model, List(Str) -> Model
 apply_change = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    target = Portions.amount(arg(words, 3), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    target = Portions.amount(Commands.arg(words, 3), 0)
     if List.len(words) != 4 {
         { ..model, ok: Bool.False, message: help }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -153,10 +147,10 @@ apply_change = |model, words| {
 
 apply_mix : Model, List(Str) -> Model
 apply_mix = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    target = Portions.amount(arg(words, 3), 0)
-    source = Portions.amount(arg(words, 4), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    target = Portions.amount(Commands.arg(words, 3), 0)
+    source = Portions.amount(Commands.arg(words, 4), 0)
     if List.len(words) != 5 {
         { ..model, ok: Bool.False, message: "Use mix <tank-L> <current-ppm> <target-ppm> <source-ppm>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -178,10 +172,10 @@ apply_mix = |model, words| {
 
 apply_series : Model, List(Str) -> Model
 apply_series = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    pct = Portions.amount(arg(words, 3), 0)
-    steps = Portions.amount(arg(words, 4), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    pct = Portions.amount(Commands.arg(words, 3), 0)
+    steps = Portions.amount(Commands.arg(words, 4), 0)
     if List.len(words) != 5 {
         { ..model, ok: Bool.False, message: "Use series <tank-L> <current-ppm> <pct> <steps>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -205,8 +199,8 @@ apply_series = |model, words| {
 
 apply_stock : Model, List(Str) -> Model
 apply_stock = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    fish_cm = Portions.amount(arg(words, 2), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    fish_cm = Portions.amount(Commands.arg(words, 2), 0)
     if List.len(words) != 3 {
         { ..model, ok: Bool.False, message: "Use stock <tank-L> <total-fish-cm>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -365,7 +359,7 @@ active_entry = |model| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = arg(words, 0)
+    cmd = Commands.arg(words, 0)
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -401,7 +395,7 @@ apply_workspace = |model, words| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| {
-    sub = arg(words, 1)
+    sub = Commands.arg(words, 1)
     name = Str.join_with(List.drop_first(words, 2), " ")
     if sub == "" {
         { ..model, ok: Bool.False, message: "Use preset <1-4|name>, preset save|load|del <name>, or presets." }
@@ -464,7 +458,7 @@ handle_history = |model, words| {
             "History (newest first): ${Str.join_with(rows, "; ")}"
         }
         { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
         { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
     } else {
         { ..model, ok: Bool.False, message: "Use history or history clear." }
@@ -473,7 +467,7 @@ handle_history = |model, words| {
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
     } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
@@ -540,7 +534,7 @@ handle_redo = |model, words| {
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| {
-    fmt = arg(words, 1)
+    fmt = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
     } else if fmt == "csv" {
@@ -565,10 +559,10 @@ format_slot = |label, slot| match slot {
 change_volume_cL : Str -> Try(U64, [NotChange])
 change_volume_cL = |cmd| {
     words = Str.split_on(cmd, " ")
-    if arg(words, 0) == "change" and List.len(words) == 4 {
-        tank_cL = Portions.amount(arg(words, 1), 2)
-        cur = Portions.amount(arg(words, 2), 0)
-        tgt = Portions.amount(arg(words, 3), 0)
+    if Commands.arg(words, 0) == "change" and List.len(words) == 4 {
+        tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+        cur = Portions.amount(Commands.arg(words, 2), 0)
+        tgt = Portions.amount(Commands.arg(words, 3), 0)
         if tank_cL != Portions.invalid and cur != Portions.invalid and tgt != Portions.invalid and cur > 0 and tgt <= cur {
             Ok((tank_cL * (cur - tgt) + cur / 2) / cur)
         } else {

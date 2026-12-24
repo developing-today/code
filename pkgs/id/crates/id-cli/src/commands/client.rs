@@ -9,7 +9,7 @@
 //!
 //! # Usage
 //!
-//! ```rust,ignore
+//! ```text
 //! use id_cli::commands::{get_serve_info, create_local_client_endpoint};
 //!
 //! if let Some(serve_info) = get_serve_info().await {
@@ -53,7 +53,7 @@ use crate::{CLIENT_KEY_FILE, load_or_create_keypair};
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// let (endpoint, endpoint_addr) = create_local_client_endpoint(&serve_info).await?;
 ///
 /// // Connect to meta protocol

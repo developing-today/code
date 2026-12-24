@@ -1,3 +1,7 @@
+// WebGPU compute probe comparing GPU readback against CPU `Flock` on `FLOCK1`
+// steering rows parsed by `../flock.mjs`; invokes no Wasm32 guest ABI exports
+// (`../../roc-web-wasm/ABI.md`, `../../roc-world/ABI.md`) or stdio callbacks
+// (`../../roc-stdio/platform.roc`) directly.
 import { Flock, parseRow } from "../flock.mjs";
 import { shader } from "./kernel.mjs";
 

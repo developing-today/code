@@ -973,7 +973,7 @@ records = |model| {
         { key: "replica", value: RocJson.String(model.current) },
         { key: "list", value: RocJson.String(model.list) },
         { key: "lists", value: RocJson.String(describe_lists(items)) },
-        { key: "list_names", value: RocJson.Array(List.map(names_of(items), |name| RocJson.String(name))) },
+        { key: "list_names", value: RocJson.from_strings(names_of(items)) },
         { key: "writers", value: RocJson.Array(List.map(model.replicas, |r| RocJson.String(r.name))) },
         { key: "selected_uid", value: RocJson.String(model.selected_uid) },
         { key: "editing", value: RocJson.Bool(model.editing) },
@@ -988,7 +988,7 @@ records = |model| {
                 { key: "text", value: RocJson.String(it.text) },
                 { key: "done", value: RocJson.Bool(it.done) },
                 { key: "author", value: RocJson.String(it.author) },
-                { key: "conflicts", value: RocJson.Array(List.map(conflict_kinds(it), |kind| RocJson.String(kind))) },
+                { key: "conflicts", value: RocJson.from_strings(conflict_kinds(it)) },
             ]))),
         },
         { key: "items", value: RocJson.Number(U64.to_str(List.len(live))) },
@@ -1283,13 +1283,7 @@ json_field = |obj, key| match RocJson.get(obj, key) {
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => RocText.digits_u64_or(s, 19, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

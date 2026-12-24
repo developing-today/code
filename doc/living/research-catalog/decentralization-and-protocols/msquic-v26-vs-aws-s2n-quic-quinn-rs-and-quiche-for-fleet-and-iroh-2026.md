@@ -14,9 +14,9 @@
 
 ## QUIC Stack Matrix
 
-| Stack | Language & License | Key Strength | Primary Limitation | Best Role for Us |
-| :--- | :--- | :--- | :--- | :--- |
-| **MsQuic `v2.6`** | C/C++ (MIT) | Windows kernel `msquic.sys`, SMB over QUIC, `.NET`, pluggable datapath | C memory-safety surface; Schannel kernel lacks 0-RTT; separate Linux `libmsquic` | Windows/homelab SMB over QUIC & `.NET` interop |
-| **`quinn-rs`** | Pure Rust (MIT/Apache-2.0) | First-class Rust async + Iroh P2P NAT traversal | No Windows kernel mode | `id` & Iroh P2P transport |
-| **AWS `s2n-quic 1.93`** | Pure Rust (Apache-2.0) | Kani formal verification harnesses | Watch Dec 2026 DoS advisories; narrower P2P ecosystem | Hardened Rust QUIC server/edge services |
-| **`cloudflare/quiche`** | Rust + BoringSSL (BSD-2) | Battle-tested Cloudflare HTTP/3 edge | BoringSSL C build coupling | Cloudflare Workers / HTTP/3 edge parity |
+| Stack                   | Language & License         | Key Strength                                                           | Primary Limitation                                                               | Best Role for Us                               |
+| :---------------------- | :------------------------- | :--------------------------------------------------------------------- | :------------------------------------------------------------------------------- | :--------------------------------------------- |
+| **MsQuic `v2.6`**       | C/C++ (MIT)                | Windows kernel `msquic.sys`, SMB over QUIC, `.NET`, pluggable datapath | C memory-safety surface; Schannel kernel lacks 0-RTT; separate Linux `libmsquic` | Windows/homelab SMB over QUIC & `.NET` interop |
+| **`quinn-rs`**          | Pure Rust (MIT/Apache-2.0) | First-class Rust async + Iroh P2P NAT traversal                        | No Windows kernel mode                                                           | `id` & Iroh P2P transport                      |
+| **AWS `s2n-quic 1.93`** | Pure Rust (Apache-2.0)     | Kani formal verification harnesses                                     | Watch Dec 2026 DoS advisories; narrower P2P ecosystem                            | Hardened Rust QUIC server/edge services        |
+| **`cloudflare/quiche`** | Rust + BoringSSL (BSD-2)   | Battle-tested Cloudflare HTTP/3 edge                                   | BoringSSL C build coupling                                                       | Cloudflare Workers / HTTP/3 edge parity        |

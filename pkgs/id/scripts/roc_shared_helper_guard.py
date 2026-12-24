@@ -19,6 +19,46 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "json_field_2": (
+        "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
+        "RocJson.get_or_null",
+    ),
+    "pointer_click": (
+        'click : Str, U64, U64 -> Str\nclick = |button, x, y| "{\\"type\\":\\"pointer\\",\\"event\\":\\"release\\",\\"button\\":\\"${button}\\",\\"is_click\\":true,\\"x\\":${x.to_str()},\\"y\\":${y.to_str()}}"\n',
+        "Pointer.click",
+    ),
+    "json_strings_field": (
+        "strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }\n",
+        "RocJson.get_strings_or",
+    ),
+    "json_string_value": (
+        'string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }\n',
+        "RocJson.as_string_or",
+    ),
+    "json_encode": (
+        'encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }\n',
+        "RocJson.encode_or",
+    ),
+    "json_field": (
+        "field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }\n",
+        "RocJson.get_or_null",
+    ),
+    "json_string_field": (
+        "string_field = |json, key| string_value(field(json, key))\n",
+        "RocJson.get_string_or",
+    ),
+    "json_bool_field": (
+        "bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }\n",
+        "RocJson.get_bool_or",
+    ),
+    "json_number_field": (
+        "number_field = |json, key| number_value(field(json, key))\n",
+        "RocJson.get_number_u64_or",
+    ),
+    "json_has_numeric_field": (
+        "has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {\n    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }\n    Err(_) => Bool.False\n}\n",
+        "RocJson.has_number_u64",
+    ),
     "pad_right_1": (
         "pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    len = List.len(Str.to_utf8(s))\n    if len >= target {\n        s\n    } else {\n        spaces = List.repeat(32, target - len)\n        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {\n            Ok(out) => out\n            Err(_) => s\n        }\n    }\n}\n",
         "RocText.pad_right",
@@ -258,6 +298,70 @@ CANON = {
     "sample": (
         "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    next_rng = (rng * 48271) % 2147483647\n    raw = next_rng - 1\n    if raw >= 2147483646 - (2147483646 % span) {\n        sample(next_rng, span)\n    } else { { rng: next_rng, index: raw % span } }\n}\n",
         "Rng.park_miller_draw",
+    ),
+    "str_field": (
+        'str_field : RocJson, Str -> Str\nstr_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocJson.get_string_or",
+    ),
+    "json_u64_or": (
+        "json_u64_or : RocJson, Str, U64 -> U64\njson_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {\n    Ok(v) => match RocJson.as_number(v) {\n        Ok(s) => RocText.digits_u64_or(s, 19, fallback)\n        Err(_) => fallback\n    }\n    Err(_) => fallback\n}\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "format_slot": (
+        'format_slot : Str, Workspace.Slot -> Str\nformat_slot = |label, slot| match slot {\n    Empty => "Slot ${label}: (empty)"\n    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"\n}\n',
+        "Workspace.format_slot",
+    ),
+    "pair": (
+        'pair : U64 -> Str\npair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
+    "pad2": (
+        'pad2 : U64 -> Str\npad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
+    "two": (
+        'two : U64 -> Str\ntwo = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
+    "level": (
+        'level : Model -> Str\nlevel = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }\n',
+        "Record.level_name",
+    ),
+    "capped": (
+        'capped : Model -> Model\ncapped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }\n',
+        "Tape.capped",
+    ),
+    "handle_pin": (
+        'handle_pin : Model, List(Str) -> Model\nhandle_pin = |model, words| {\n    slot = arg(words, 1)\n    if List.len(words) != 2 or (slot != "a" and slot != "b") {\n        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a or pin b." }\n    } else {\n        current = snapshot(model)\n        if current == "" {\n            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }\n        } else {\n            entry = active_entry(model, current, summary_text(model))\n            if slot == "a" {\n                workspace = Workspace.pin_slot_a(model.workspace, entry)\n                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }\n            } else {\n                workspace = Workspace.pin_slot_b(model.workspace, entry)\n                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }\n            }\n        }\n    }\n}\n',
+        "WorkspaceCommands.pin",
+    ),
+    "handle_compare": (
+        'handle_compare : Model, List(Str) -> Model\nhandle_compare = |model, words| {\n    if List.len(words) != 1 {\n        { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }\n    } else {\n        ws = model.workspace\n        row_a = format_slot("A", ws.slot_a)\n        row_b = format_slot("B", ws.slot_b)\n        if Workspace.has_comparison(ws) {\n            diff_line = match (ws.slot_a, ws.slot_b) {\n                (Pinned(a), Pinned(b)) => if a.input == b.input { "Comparison: Same input" } else { "Comparison: Different inputs" }\n                _ => "Comparison: Incomplete"\n            }\n            { ..model, ok: Bool.True, extra_lines: [row_a, row_b, diff_line], message: "Comparing pinned slots A and B." }\n        } else {\n            { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }\n        }\n    }\n}\n',
+        "WorkspaceCommands.compare",
+    ),
+    "active_entry": (
+        "active_entry : Model, Str, Str -> Workspace.Entry\nactive_entry = |model, current, summary| {\n    recent = Workspace.recent_entries(model.workspace)\n    match List.get(recent, 0) {\n        Ok(latest) if latest.input == current => latest\n        _ => { seq: 0, label: current, input: current, summary }\n    }\n}\n",
+        "Workspace.current_entry",
+    ),
+    "sample_draw": (
+        "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }\n    { rng: drawn.state, index: drawn.index }\n}\n",
+        "Rng.park_miller_sample",
+    ),
+    "tape_play_fold": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, RocText.text_of([b])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_2": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_3": (
+        "play : Model, Str -> Model\nplay = |start, tape|\n    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_4": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))\n",
+        "Tape.play",
     ),
 }
 

@@ -4,12 +4,12 @@
 - **Batch**: `21513-b606` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes KEP-5981 (*DRA Sharing Affinity*, SIG Scheduling / WG Device Management): https://www.kubernetes.dev/resources/keps/5981/
+  - Kubernetes KEP-5981 (_DRA Sharing Affinity_, SIG Scheduling / WG Device Management): https://www.kubernetes.dev/resources/keps/5981/
   - Enhancements Tracking Issue: https://github.com/kubernetes/enhancements/issues/5981
 
 ## 1. Problem Statement: Non-Fungible Device Sharing
 
-KEP-5075 (*DRA Consumable Capacity*) enabled multiple `ResourceClaim` allocations to share a single device via `allowMultipleAllocations` and capacity counters. However, KEP-5075 assumes all claims sharing a device are **fungible** -- any claim can share the device with any other claim as long as capacity remains.
+KEP-5075 (_DRA Consumable Capacity_) enabled multiple `ResourceClaim` allocations to share a single device via `allowMultipleAllocations` and capacity counters. However, KEP-5075 assumes all claims sharing a device are **fungible** -- any claim can share the device with any other claim as long as capacity remains.
 
 In practice, many shared hardware resources enforce **sharing affinity constraints** where a device can only be shared among claims that agree on a specific configuration dimension:
 
@@ -21,6 +21,7 @@ In practice, many shared hardware resources enforce **sharing affinity constrain
 ## 2. Limitations of the Driver-Side Placeholder Workaround
 
 Without native scheduler support for sharing affinity, DRA drivers must resort to a fragile dynamic-publishing workaround:
+
 1. Publish the device initially with `capacity=1` as a placeholder.
 2. Wait for the first claim to bind and determine the active affinity value (e.g., `subnet-X`).
 3. Dynamically update the `ResourceSlice` device attributes and expand capacity to allow subsequent matching claims.

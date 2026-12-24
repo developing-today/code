@@ -68,9 +68,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 num : Str -> U64
 num = |text| Portions.amount(text, 0)
 
@@ -105,20 +102,13 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 300 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Plan a staircase. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
 example = |model| apply(model, ["calc", "2600", "13", "250"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "templates" => handle_templates(model, words)
     "template" => handle_template(model, words)
     "preset" => handle_preset(model, words)
@@ -136,13 +126,13 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 parse_calc_words : List(Str) -> Try(Calc, Str)
 parse_calc_words = |words| {
-    if arg(words, 0) != "calc" or List.len(words) != 4 {
+    if Commands.arg(words, 0) != "calc" or List.len(words) != 4 {
         Err("Try calc 2600 13 250: total rise in mm, step count, going in mm.")
-    } else if num_ok(arg(words, 1), 100, 10000) and num_ok(arg(words, 2), 2, 100) and num_ok(arg(words, 3), 100, 600) and num(arg(words, 1)) % num(arg(words, 2)) == 0 {
+    } else if num_ok(Commands.arg(words, 1), 100, 10000) and num_ok(Commands.arg(words, 2), 2, 100) and num_ok(Commands.arg(words, 3), 100, 600) and num(Commands.arg(words, 1)) % num(Commands.arg(words, 2)) == 0 {
         Ok(Stair({
-            total_rise: num(arg(words, 1)),
-            steps: num(arg(words, 2)),
-            going: num(arg(words, 3)),
+            total_rise: num(Commands.arg(words, 1)),
+            steps: num(Commands.arg(words, 2)),
+            going: num(Commands.arg(words, 3)),
         }))
     } else {
         Err("Use a total rise of 100 to 10000 mm that divides evenly by 2 to 100 steps, and a going of 100 to 600 mm.")
@@ -200,7 +190,7 @@ handle_template = |model, words| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Usage: template <name> (see templates)." }
     } else {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         match find_template(name) {
             Err(_) => { ..model, ok: Bool.False, extra_lines: [], message: "Unknown template: ${name}. Run templates to list options." }
             Ok(t) => apply(model, Str.split_on(t.command, " "))
@@ -209,41 +199,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model.calc)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model.calc), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -252,22 +208,16 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a valid positive history sequence number." }
         } else {
@@ -298,10 +248,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 signed_delta : U64, U64 -> Str
 signed_delta = |a, b| {
@@ -589,8 +536,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 calc 2600 13 250")
-        and Str.contains(arg(lines(h), 1), "#1 calc 1800 9 250")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 calc 2600 13 250")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 calc 1800 9 250")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta rise/step: 0 mm"))
         and List.any(lines(cmp), |l| Str.contains(l, "Delta stringer: +1279 mm"))

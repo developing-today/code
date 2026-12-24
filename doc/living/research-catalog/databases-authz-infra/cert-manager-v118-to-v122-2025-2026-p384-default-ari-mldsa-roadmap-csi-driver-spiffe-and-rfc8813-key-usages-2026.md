@@ -21,26 +21,33 @@ Between `v1.17` (Feb 2025) / `v1.18` (Jun 2025) and **`v1.22.0` (Dec 2026)** (wi
 ## 2. Architecture & `v1.21`–`v1.22` Technical Changes
 
 ### 2.1 Default ECDSA Curve Shift: P-256 → P-384 & ML-DSA Roadmap (`v1.22`)
+
 In `v1.22.0`, any `Certificate` specifying `spec.privateKey.algorithm: ECDSA` without an explicit `spec.privateKey.size` now defaults to **P-384** instead of P-256 (`#9685`), aligning with Chrome's announced CA P-256 distrust trajectory ([Release 1.22 Notes](https://cert-manager.io/docs/releases/release-notes/release-notes-1.22/)).
+
 - **Non-Disruptive Cutover**: Upgrading does **not** trigger an immediate reissue storm; existing P-256 secrets remain `Ready` and migrate to P-384 at their next scheduled renewal.
 - **Safe Rollback Path**: `v1.21.4` was explicitly shipped on Dec 17, 2026 so clusters rolling back from `v1.22` accept P-384 keys when `size` is unset ([`cert-manager` Releases](https://github.com/cert-manager/cert-manager/releases)).
 - **Post-Quantum Direction**: The `v1.22` release notes explicitly frame P-384 as a stop-gap ahead of **ML-DSA** post-quantum signatures.
 
 ### 2.2 RFC 8813 & RFC 8410 Key Usage Compliance (`#9599`)
+
 Previously, `cert-manager` requested both `digital signature` and `key encipherment` on ECDSA and Ed25519 CSRs when `spec.usages` was omitted — violating RFC 8813 and RFC 8410 and causing strict CAs like AWS Certificate Manager to reject requests. `v1.22` requests **only `digital signature`** by default for ECDSA/Ed25519 keys ([Upgrading v1.21 → v1.22](https://cert-manager.io/docs/releases/upgrading/upgrading-1.21-1.22/)).
 
 ### 2.3 ACME Renewal Information (ARI) & DNS-01 Hardening
+
 - **Per-Issuer ARI Control (`#9060`, `#9203`)**: Under the alpha `ACMEUseARI` feature gate, ACME issuers now support `renewalInformationSource: ARI | None` and record `status.acme.ari.certID`, enabling automated early renewal when a CA flags an imminent mass revocation ([`cert-manager` Releases](https://github.com/cert-manager/cert-manager/releases)).
 - **Per-Solver DNS-01 Nameservers (`#8766`)**: Individual DNS-01 solvers can override the global `--dns01-recursive-nameservers` flag with plain DNS or **DNS-over-HTTPS (DoH)** endpoints — ideal for split-horizon homelab + Cloudflare DNS-01 setups.
 - **Wildcard CNAME Delegation Fix (`#8639`)**: `cnameStrategy: Follow` no longer follows a CNAME synthesized by a wildcard record (`*.example.com`); operators must create an explicit CNAME at `_acme-challenge.<domain>` pointing to a distinct target.
 - **HTTP-01 Solver Isolation (`#8976`, `#9428`)**: Solver pods support configurable `runtimeClassName` (useful for gVisor/Kata sandboxing) and inherit the controller's `--logging-format` (note: pinned solver images older than `v1.22` crash-loop if non-default JSON logging is enabled).
 
 ### 2.4 Stricter Webhook & PEM Validation (`v1.22`)
+
 `v1.22` hardens the admission webhook and PEM parsers to reject broken specs up front:
+
 - Rejects duplicate `dnsNames` / `ipAddresses` (`#9322`), effective `renewBefore` under 5 minutes (`#9129`), invalid `nameConstraints` CIDRs (`#9184`), non-positive `renewal.windows` `windowDuration` (`#9109`), and `acmeDNS` combined with another DNS-01 provider (`#9623`).
 - Rejects PEM blocks with mismatched labels everywhere `cert-manager` reads them (`#9156`), enforces stricter RFC 4514 parsing on `spec.literalSubject` (`#9127`), adds configurable webhook PEM limits (`#8971`), and bounds the internal DNS cache so it cannot grow unbounded (`#8973`).
 
 ### 2.5 Companion Ecosystem: `csi-driver-spiffe` (`v0.10`–`v0.15.1`) & `cmctl`
+
 - **`csi-driver-spiffe`**: Delivers ephemeral, memory-backed SPIFFE X.509 SVIDs directly to pods via a CSI volume without ever writing private keys to Kubernetes `Secret` objects in etcd ([`csi-driver-spiffe` Releases](https://github.com/cert-manager/csi-driver-spiffe/releases), [CyberArk Release Tracker](https://docs.cyberark.com/mis-saas/vaas/k8s-components/c-csispiffe-releases/)). `v0.15.1` (Oct 23, 2026) tracks `cert-manager v1.21.2`, `go-spiffe/v2 v2.9.0`, and Go `1.27.3` (`CVE-2026-111943` + eMudhra CA distrust `GO-2026-6809`).
 - **`cmctl`**: Updated to Go `1.27.3` in Oct 2026 to distrust compromised eMudhra intermediate CAs (`GO-2026-6809`) and harden `cmctl inspect secret` ([`cmctl` Releases](https://github.com/cert-manager/cmctl/releases)).
 

@@ -12,7 +12,7 @@ const DESK_NEAR = Object.freeze({ x: -550, y: 2910 });
 const REC_CARDS_NEAR = Object.freeze({ x: -980, y: 3120 });
 const ARCADE_BTN_NEAR = Object.freeze({ x: -304, y: 1930 });
 const ARCADE_INSIDE = Object.freeze({ x: -780, y: 1500 });
-const DEN_BTN_NEAR = Object.freeze({ x: 1990, y: 1380 });
+const DEN_BTN_NEAR = Object.freeze({ x: 884, y: 1380 });
 const DEN_INSIDE = Object.freeze({ x: 2430, y: 1000 });
 const HALL_BOOTH6_NEAR = Object.freeze({ x: 1180, y: 3060 });
 
@@ -47,9 +47,8 @@ const PATHS = Object.freeze({
     SPAWN,
     { x: -550, y: 3120 },
     { x: -550, y: 3200 },
-    { x: 1050, y: 3200 },
-    { x: 1950, y: 3200 },
-    { x: 1950, y: 1400 },
+    { x: 960, y: 3200 },
+    { x: 960, y: 1400 },
     DEN_BTN_NEAR,
   ],
   denInside: [
@@ -2785,6 +2784,8 @@ defineSuperCase(
       let fallbackOk = false;
       await withPage({}, async ({ page, pageErrors, consoleErrors }) => {
         await page.addInitScript(() => {
+          // Stay a guest: a first visit otherwise signs in with a device ID.
+          localStorage.setItem("id.launchpad.signed-out/v1", "yes");
           localStorage.setItem(
             "super.guest.wardrobe.v1",
             JSON.stringify({ theme: "missing_event_theme", stamps: [], sewn: [] }),
@@ -2806,6 +2807,8 @@ defineSuperCase(
 
       await withPage({}, async ({ page, pageErrors, consoleErrors }) => {
         await page.addInitScript(() => {
+          // Stay a guest: a first visit otherwise signs in with a device ID.
+          localStorage.setItem("id.launchpad.signed-out/v1", "yes");
           localStorage.setItem(
             "super.guest.wardrobe.v1",
             JSON.stringify({ theme: "frost", stamps: [], sewn: [] }),

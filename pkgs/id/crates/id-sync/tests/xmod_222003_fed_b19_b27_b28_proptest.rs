@@ -23,9 +23,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
 use id_sync::federation::slices::b27_claim_log::{
     ClaimError, ClaimLog, EventBody, EventKind, MAX_STATEMENT_BYTES, SignedEvent, sign_event,
 };
-use id_sync::federation::slices::b28_takeover_response::{
-    Cause, IncidentKind, TakeoverResponder,
-};
+use id_sync::federation::slices::b28_takeover_response::{Cause, IncidentKind, TakeoverResponder};
 use proptest::prelude::*;
 
 fn key_strategy() -> impl Strategy<Value = [u8; 32]> {

@@ -17,11 +17,11 @@ Solving scores 500, plus 10 for every `x` or `f` press under twice the number of
 
 Declared in `app.toml` (`id = "tents-and-trees"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/tents-and-trees`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tents-and-trees-web.wasm"`, `purity = "pure"`, `permissions = []`, all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; 18 inline `expect` tests in `game/Game.roc`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/tents-and-trees.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/tents-and-trees-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/tents-and-trees-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                         |
+| -------------- | ------------------ | ----------------------- | ------------------------------ |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/tents-and-trees.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/tents-and-trees-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/tents-and-trees-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
 

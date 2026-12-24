@@ -4,6 +4,7 @@ import shared.Portions
 import foundation.Ratio
 import util.Workspace
 import lib.RocText
+import util.WorkspaceLine
 
 App := {}.{
     State : Model
@@ -58,20 +59,13 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "The diagonal is the visible panel, not the bezel. Scaling changes the pixel grid, not the panel size. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The diagonal is the visible panel, not the bezel. Scaling changes the pixel grid, not the panel size. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match apply_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 Model : {
@@ -101,11 +95,11 @@ example = |model| apply(model, ["screen", "1920", "1080", "24", "50"])
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     count = List.len(words)
-    px = Portions.amount(arg(words, 1), 0)
-    py = Portions.amount(arg(words, 2), 0)
-    diagonal = Portions.amount(arg(words, 3), 2)
-    scale = if count == 4 { 100 } else { Portions.amount(arg(words, 4), 0) }
-    if arg(words, 0) != "screen" or (count != 4 and count != 5) {
+    px = Portions.amount(Commands.arg(words, 1), 0)
+    py = Portions.amount(Commands.arg(words, 2), 0)
+    diagonal = Portions.amount(Commands.arg(words, 3), 2)
+    scale = if count == 4 { 100 } else { Portions.amount(Commands.arg(words, 4), 0) }
+    if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) {
         { ..model, ok: Bool.False, message: help }
     } else if px < 1 or px > 16384 or py < 1 or py > 16384 {
         { ..model, ok: Bool.False, message: "Width and height must be 1 to 16384 whole pixels." }
@@ -219,11 +213,11 @@ apply_domain_only = |model, text| {
     } else {
         words = Str.split_on(text, " ")
         count = List.len(words)
-        px = Portions.amount(arg(words, 1), 0)
-        py = Portions.amount(arg(words, 2), 0)
-        diagonal = Portions.amount(arg(words, 3), 2)
-        scale = if count == 4 { 100 } else { Portions.amount(arg(words, 4), 0) }
-        if arg(words, 0) != "screen" or (count != 4 and count != 5) or px < 1 or px > 16384 or py < 1 or py > 16384 or diagonal < 1 or diagonal > 100000 or scale < 1 or scale > 400 {
+        px = Portions.amount(Commands.arg(words, 1), 0)
+        py = Portions.amount(Commands.arg(words, 2), 0)
+        diagonal = Portions.amount(Commands.arg(words, 3), 2)
+        scale = if count == 4 { 100 } else { Portions.amount(Commands.arg(words, 4), 0) }
+        if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) or px < 1 or px > 16384 or py < 1 or py > 16384 or diagonal < 1 or diagonal > 100000 or scale < 1 or scale > 400 {
             Err(BadState)
         } else {
             Ok({
@@ -253,143 +247,7 @@ active_entry = |model| {
 }
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-apply_workspace = |model, words| {
-    cmd = arg(words, 0)
-    if cmd == "presets" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
-        } else {
-            items = Workspace.list_presets(model.workspace)
-            msg = if List.is_empty(items) {
-                "No presets saved yet. Try preset save <name>."
-            } else {
-                formatted = List.map(items, |p| "${p.name} (${p.summary})")
-                "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        }
-    } else if cmd == "preset" {
-        sub = arg(words, 1)
-        name = Str.join_with(List.drop_first(words, 2), " ")
-        if sub == "save" {
-            input = legacy_snapshot(model)
-            if input == "" {
-                Handled({ ..model, ok: Bool.False, message: "Run a calculation before saving a preset." })
-            } else {
-                match Workspace.save_preset(model.workspace, name, input, calc_summary(model)) {
-                    Err(EmptyPresetName) => Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." })
-                }
-            }
-        } else if sub == "load" {
-            if name == "" {
-                Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset load <name>." })
-            } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                        Ok(loaded) => Handled({ ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${name}\"." })
-                        Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" contains invalid input." })
-                    }
-                }
-            }
-        } else if sub == "del" {
-            if name == "" {
-                Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." })
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." })
-                }
-            }
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." })
-        }
-    } else if cmd == "history" {
-        if List.len(words) == 1 {
-            recent = Workspace.recent_entries(model.workspace)
-            msg = if List.is_empty(recent) {
-                "History is empty."
-            } else {
-                rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} [${e.input}] -> ${e.summary}")
-                "History (newest first): ${Str.join_with(rows, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-            next_ws = Workspace.clear_history(model.workspace)
-            Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "History cleared." })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use history or history clear." })
-        }
-    } else if cmd == "pin" {
-        slot = arg(words, 1)
-        if List.len(words) != 2 or (slot != "a" and slot != "b") {
-            Handled({ ..model, ok: Bool.False, message: "Use pin a or pin b." })
-        } else {
-            match active_entry(model) {
-                Err(NoActive) => Handled({ ..model, ok: Bool.False, message: "Run a calculation before pinning a slot." })
-                Ok(entry) => {
-                    if slot == "a" {
-                        next_ws = Workspace.pin_slot_a(model.workspace, entry)
-                        Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot A: ${entry.input} (${entry.summary})." })
-                    } else {
-                        next_ws = Workspace.pin_slot_b(model.workspace, entry)
-                        Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot B: ${entry.input} (${entry.summary})." })
-                    }
-                }
-            }
-        }
-    } else if cmd == "compare" and List.len(words) == 1 {
-        Handled(compare_slots(model))
-    } else if cmd == "undo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use undo with no arguments." })
-        } else {
-            match Workspace.undo(model.workspace) {
-                Err(NothingToUndo) => Handled({ ..model, ok: Bool.False, message: "Nothing to undo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${next_ws.active.input}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore previous state." })
-                }
-            }
-        }
-    } else if cmd == "redo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use redo with no arguments." })
-        } else {
-            match Workspace.redo(model.workspace) {
-                Err(NothingToRedo) => Handled({ ..model, ok: Bool.False, message: "Nothing to redo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${next_ws.active.input}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore next state." })
-                }
-            }
-        }
-    } else if cmd == "export" {
-        fmt = arg(words, 1)
-        if List.len(words) != 2 {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        } else if fmt == "csv" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) })
-        } else if fmt == "md" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) })
-        } else if fmt == "json" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) })
-        } else if fmt == "graph" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        }
-    } else {
-        NotWorkspace
-    }
-}
+apply_workspace = |model, words| WorkspaceLine.apply(model, words, app_id, { snapshot: legacy_snapshot, summary: calc_summary, active: active_entry, replay: apply_domain_only, compare: compare_slots })
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| match slot {
@@ -537,7 +395,7 @@ expect lines(restore("screen 3 4 5")) == [
 ]
 expect lines(init(0)) == [] and snapshot(init(0)) == ""
 expect snapshot(restore("screen 16384 16384 1000.00 400")) == "screen 16384 16384 1000.00 400"
-expect arg(lines(restore("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
+expect Commands.arg(lines(restore("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
 expect List.all(["screen 0 1 1", "screen 1 16385 1", "screen 1.5 12 2", "screen 1 1 0", "screen 1 1 1000.01", "screen 1 1 2.123", "screen 1 1 2 0", "screen 1 1 2 401", "screen 1 nope 2", "screen 1 1"], |text| !restore(text).ok)
 expect {
     m = example(init(3))
@@ -649,4 +507,4 @@ expect !update(init(0), 1, "pin c").ok
 expect !update(init(0), 1, "history extra").ok
 expect !update(init(0), 1, "undo extra").ok
 expect !update(init(0), 1, "redo extra").ok
-expect Str.contains(arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")
+expect Str.contains(Commands.arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")

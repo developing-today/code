@@ -22,7 +22,7 @@ Modern Rust performance engineering increasingly splits **authoring ergonomics**
 - **CPU Instrumentation vs. Walltime**:
   - **CPU Instrumentation**: Executes under Valgrind/cache simulation to produce sub-1% noise repeatable scores on multi-tenant GitHub Actions VMs, catching algorithmic, allocation, and cache-miss regressions reliably.
   - **Walltime Mode**: Runs on isolated/dedicated hardware to capture real microarchitectural effects (SIMD throughput, branch predictor behavior, I/O, multi-threaded contention, and PGO/BOLT binary layout gains) that instruction simulation cannot see.
-- **2026 Runner Variance Findings**: CodSpeed's engineering blog documented subtle cloud-CI pitfalls — including *Why glibc is faster on some GitHub Actions Runners* (Mar 3, 2026) and *Benchmarks in CI: Escaping the Cloud Chaos* (Jul 30, 2025) — explaining why naive wall-clock benchmarks on shared runners produce false positives/negatives ([CodSpeed Blog](https://codspeed.io/blog)).
+- **2026 Runner Variance Findings**: CodSpeed's engineering blog documented subtle cloud-CI pitfalls — including _Why glibc is faster on some GitHub Actions Runners_ (Mar 3, 2026) and _Benchmarks in CI: Escaping the Cloud Chaos_ (Jul 30, 2025) — explaining why naive wall-clock benchmarks on shared runners produce false positives/negatives ([CodSpeed Blog](https://codspeed.io/blog)).
 
 ## 3. Trade-Offs & Failure Modes
 

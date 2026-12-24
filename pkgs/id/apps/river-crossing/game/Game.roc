@@ -118,24 +118,15 @@ bay_at = |col| if col == 1 { 0 } else if col == 5 { 1 } else if col == 9 { 2 } e
 
 ## ---- seeded start --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
     lanes = List.fold(RocList.indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
-        pick = sample(acc.rng, columns)
+        pick = Rng.park_miller_sample(acc.rng, columns)
         { rng: pick.rng, picks: List.append(acc.picks, pick.index) }
     })
-    dive = sample(lanes.rng, 12)
-    fly = sample(dive.rng, 3)
+    dive = Rng.park_miller_sample(lanes.rng, 12)
+    fly = Rng.park_miller_sample(dive.rng, 3)
     {
         seed: s, difficulty, phases: lanes.picks, dive: dive.index, fly: fly.index,
         beat: 0, x: start_x, y: start_y, best: start_y, lives: full_lives, clock: 0,
@@ -150,7 +141,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 respawn : Model -> Model
 respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }

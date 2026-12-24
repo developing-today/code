@@ -1,5 +1,6 @@
 import sudoku.Grid
 import lib.RocText
+import midway.CommandLog
 
 ## Cage Sudoku: pure-Roc logic puzzle suite (4x4 KenKen/Calcudoku, 4x4 Killer,
 ## 9x9 Classic Sudoku, and 9x9 Cage Sudoku) wrapping id-cage-sudoku.
@@ -1216,6 +1217,9 @@ records = |m| {
     solved_n = List.len(m.solved_ids)
     confs = conflict_count(p, m.board)
     pts = score_of(m)
+    squares = List.map_with_index(m.board, |_, i| i)
+    clashes = List.keep_if(squares, |i| cell_has_conflict(p, m.board, i))
+    listed = |parts| "[${Str.join_with(parts, ",")}]"
     summary = "Cage Sudoku ${m.phase}, puzzle #${p.id.to_str()} ${p.name}, solved ${solved_n.to_str()}/4, hints ${m.hints_used.to_str()}, moves ${m.moves.to_str()}"
     app_result = Str.join_with([
         "{\"app_id\":\"cage-sudoku\"",
@@ -1236,6 +1240,10 @@ records = |m| {
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"moves\":${m.moves.to_str()}",
         "\"conflicts\":${confs.to_str()}",
+        "\"cells\":\"${Str.join_with(List.map(m.board, |d| d.to_str()), "")}\"",
+        "\"notes\":${listed(List.map(m.notes, |marks| json_quote(Str.join_with(List.map(marks, |d| d.to_str()), ""))))}",
+        "\"clashes\":${listed(List.map(clashes, |i| i.to_str()))}",
+        "\"cages\":${listed(List.map(p.cages, |c| "{\"goal\":${json_quote(cage_tag(c))},\"cells\":${listed(List.map(c.cells, |i| i.to_str()))}}"))}",
         "\"score\":${pts.to_str()}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1246,38 +1254,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "CS1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("CS1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["CS1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "CS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers & Authored Expect Tests (34 tests)
@@ -1620,4 +1600,13 @@ expect {
         all_lines_fit(vn, 78) and
         layout(init(0), 80, 24) == view(init(0)) and
         Str.contains(wants(init(0)), "\"v\":1")
+}
+
+# 35. Records carry the whole board, so a screen can draw it without parsing text.
+expect {
+    m = play(init(0), ["set 1 1 2", "set 1 2 2", "note 2 1 3", "note 2 1 4"])
+    r = records(m)
+    p = puzzle_by_id(m.puzzle_id)
+    Str.contains(r, "\"cells\":\"22") and Str.contains(r, "\"clashes\":[0,1") and Str.contains(r, "\"34\"") and
+        List.all(p.cages, |c| Str.contains(r, "{\"goal\":\"${cage_tag(c)}\",\"cells\":["))
 }

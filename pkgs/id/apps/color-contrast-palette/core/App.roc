@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -70,9 +71,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
     TooLong => fail(model, "Use at most 160 UTF-8 bytes. Enter help for the formats.")
@@ -88,17 +86,17 @@ fail = |model, text| { ..model, ok: Bool.False, message: text }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = lower_text(arg(words, 0))
+    verb = lower_text(Commands.arg(words, 0))
     count = List.len(words)
     if (verb == "contrast" or verb == "check") and count == 3 {
-        fg = parse_color(arg(words, 1))
-        bg = parse_color(arg(words, 2))
-        if !fg.ok { fail(model, bad_color(arg(words, 1))) }
-        else if !bg.ok { fail(model, bad_color(arg(words, 2))) }
+        fg = parse_color(Commands.arg(words, 1))
+        bg = parse_color(Commands.arg(words, 2))
+        if !fg.ok { fail(model, bad_color(Commands.arg(words, 1))) }
+        else if !bg.ok { fail(model, bad_color(Commands.arg(words, 2))) }
         else { { ..model, mode: "contrast", first: fg.color, second: bg.color, ok: Bool.True, message: "Large text is 18pt, or 14pt bold. Ratios are rounded to two decimals; passes use the exact ratio." } }
     } else if (verb == "convert" or verb == "palette") and count == 2 {
-        parsed = parse_color(arg(words, 1))
-        if !parsed.ok { fail(model, bad_color(arg(words, 1))) }
+        parsed = parse_color(Commands.arg(words, 1))
+        if !parsed.ok { fail(model, bad_color(Commands.arg(words, 1))) }
         else if verb == "convert" { { ..model, mode: "convert", first: parsed.color, ok: Bool.True, message: "HSL values are rounded to whole degrees and percents." } }
         else {
             grey = saturation(parsed.color) == 0
@@ -240,7 +238,7 @@ at_least : Ratio, U64, U64 -> Bool
 at_least = |q, top, bottom| q.hi * bottom >= q.lo * top
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 ratio_text : Ratio -> Str
 ratio_text = |q| {

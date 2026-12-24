@@ -4,7 +4,7 @@
 - **Batch**: `21513-b608` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - The Rust Reference, *Preludes* (`[names.preludes.no_implicit_prelude]`): https://doc.rust-lang.org/reference/names/preludes.html
+  - The Rust Reference, _Preludes_ (`[names.preludes.no_implicit_prelude]`): https://doc.rust-lang.org/reference/names/preludes.html
 
 ## 1. Purpose and Syntax
 
@@ -20,6 +20,7 @@ The `no_implicit_prelude` attribute (`#![no_implicit_prelude]` or `#[no_implicit
 ## 3. Excluded vs. Remaining Preludes
 
 When `no_implicit_prelude` is active on a crate or module, it prevents four preludes from being brought into scope:
+
 1. **Standard library prelude** (`std::prelude::*` or `core::prelude::*`),
 2. **Extern prelude** (external crates passed via `--extern`),
 3. **`macro_use` prelude** (macros imported via `#[macro_use] extern crate`), and
