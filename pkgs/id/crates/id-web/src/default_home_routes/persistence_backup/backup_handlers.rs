@@ -102,6 +102,7 @@ fn insert_bounded_backup(
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BackupCreateReq {
     backup_id: Option<String>,
 }
