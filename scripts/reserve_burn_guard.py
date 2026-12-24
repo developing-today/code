@@ -19,6 +19,13 @@ CLI: ``reserve_burn_guard.py readings.json [--threshold-pp 5]`` where
 the JSON object carries ``held_reserves`` (pool names), ``previous``
 and ``current`` (lists of ``{"pool": ..., "weekly_used_pct": ...}``).
 Findings print as JSON; exit 1 when any reserve burned, else 0.
+
+Both windows are checked when present: the 2026-11-11 burn walled
+the five-hour window (1% -> 100%) while weekly moved 81% -> 97%,
+and a reserve already near its weekly ceiling can wall on the
+five-hour window with a weekly move under the threshold. A
+``five_hour_used_pct`` present in only one of the two readings is
+drift and fails closed, exactly like a missing weekly reading.
 """
 
 from __future__ import annotations
@@ -35,44 +42,56 @@ DEFAULT_THRESHOLD_PP = 5.0
 @dataclass(frozen=True)
 class Finding:
     pool: str
-    previous_weekly_used_pct: float
-    current_weekly_used_pct: float
+    previous_used_pct: float
+    current_used_pct: float
     delta_pp: float
     action: str = "file_issue_same_pass"
+    window: str = "weekly"
 
     def as_dict(self) -> dict:
         return {
             "pool": self.pool,
-            "previous_weekly_used_pct": self.previous_weekly_used_pct,
-            "current_weekly_used_pct": self.current_weekly_used_pct,
+            "window": self.window,
+            "previous_used_pct": self.previous_used_pct,
+            "current_used_pct": self.current_used_pct,
             "delta_pp": self.delta_pp,
             "action": self.action,
         }
 
 
-def _readings_by_pool(readings, label: str) -> dict[str, float]:
+def _pct(entry, field, label, pool, *, required):
+    pct = entry.get(field)
+    if pct is None and not required:
+        return None
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        raise ValueError(f"{label} reading for {pool!r} has no numeric {field}")
+    pct = float(pct)
+    if not math.isfinite(pct) or not 0.0 <= pct <= 100.0:
+        raise ValueError(f"{label} {field} for {pool!r} out of range: {pct}")
+    return pct
+
+
+def _readings_by_pool(readings, label: str) -> dict[str, dict]:
     if not isinstance(readings, list):
         raise ValueError(f"{label} readings must be a list")
-    by_pool: dict[str, float] = {}
+    by_pool: dict[str, dict] = {}
     for entry in readings:
         if not isinstance(entry, dict):
             raise ValueError(f"{label} reading must be an object: {entry!r}")
         pool = entry.get("pool")
         if not isinstance(pool, str) or not pool.strip():
             raise ValueError(f"{label} reading has no pool name: {entry!r}")
+        # Normalize: " openai.alternate " is the same pool, and must
+        # neither evade the duplicate check nor miss the held list.
+        pool = pool.strip()
         if pool in by_pool:
             raise ValueError(f"{label} readings name pool {pool!r} twice")
-        pct = entry.get("weekly_used_pct")
-        if isinstance(pct, bool) or not isinstance(pct, (int, float)):
-            raise ValueError(
-                f"{label} reading for {pool!r} has no numeric weekly_used_pct"
-            )
-        pct = float(pct)
-        if not math.isfinite(pct) or not 0.0 <= pct <= 100.0:
-            raise ValueError(
-                f"{label} weekly_used_pct for {pool!r} out of range: {pct}"
-            )
-        by_pool[pool] = pct
+        by_pool[pool] = {
+            "weekly": _pct(entry, "weekly_used_pct", label, pool, required=True),
+            "five_hour": _pct(
+                entry, "five_hour_used_pct", label, pool, required=False
+            ),
+        }
     return by_pool
 
 
@@ -91,6 +110,7 @@ def evaluate(
     for pool in held_reserves:
         if not isinstance(pool, str) or not pool.strip():
             raise ValueError(f"held reserve name must be a non-empty string: {pool!r}")
+        pool = pool.strip()
         if pool not in held:
             held.append(pool)
     before = _readings_by_pool(previous, "previous")
@@ -101,9 +121,20 @@ def evaluate(
             raise ValueError(
                 f"held reserve {pool!r} missing from previous or current readings"
             )
-        delta = after[pool] - before[pool]
-        if delta >= threshold_pp:
-            findings.append(Finding(pool, before[pool], after[pool], round(delta, 6)))
+        for window in ("weekly", "five_hour"):
+            start, end = before[pool][window], after[pool][window]
+            if (start is None) != (end is None):
+                raise ValueError(
+                    f"held reserve {pool!r} {window} reading present in "
+                    "only one of previous/current"
+                )
+            if start is None:
+                continue
+            delta = end - start
+            if delta >= threshold_pp:
+                findings.append(
+                    Finding(pool, start, end, round(delta, 6), window=window)
+                )
     return findings
 
 
