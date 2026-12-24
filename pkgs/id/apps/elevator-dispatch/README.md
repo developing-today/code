@@ -31,3 +31,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.sh
 ```
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `elevator-dispatch` (`Elevator Dispatch`, `0.1.0`), web adapter route `/elevator-dispatch`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/elevator-dispatch-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`; 20 `expect` tests in `game/Game.roc`)

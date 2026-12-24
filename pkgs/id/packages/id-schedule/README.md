@@ -87,3 +87,59 @@ needed to complete a target number of work seconds, including completed
 intervening breaks. At the end of a block it returns the instant before
 the following break. An impossible target is refused. This reads no
 clock and does not start a timer.
+
+### Worked example: availability across midnight
+
+A window starting at Sunday 23:00 (day 6, minute 1380) with length
+120 covers Sunday 23:00 through Monday 01:00, excluding 01:00 itself.
+
+- `open_ranges` shows two pieces: `[0, 60)` and `[10020, 10080)`.
+  `closed_ranges` shows the remaining gap, `[60, 10020)`.
+- `covered_by_day` counts 60 minutes on Monday and 60 on Sunday.
+  `longest_span` still reports one continuous span starting at minute
+  10020 with length 120.
+- At Sunday 23:30, `next_slot` for 90 minutes returns `Wait(0)`:
+  the slot ends exactly at Monday 01:00. For 91 minutes it returns
+  `Wait(10050)`, because fitting it requires waiting for Sunday 23:00
+  in the next weekly cycle.
+
+These values are for a civil-week preview. The host is responsible for
+mapping the selected slot to real instants if it wants to set a timer.
+
+### Resume a focus timer during a break
+
+A two-block plan with ten seconds of work and a four-second break runs
+for 24 seconds: work at `[0, 10)`, break at `[10, 14)`, and work
+at `[14, 24)`. There is no break after the last block.
+
+At elapsed second 11:
+
+- `Focus.position` reports three seconds left in the break after block 1.
+- `Focus.progress` reports ten seconds of work, one second of break, one
+  completed block, and thirteen seconds left in the plan.
+- `Focus.remaining_timeline` reports the break at `[0, 3)` and block
+  2 at `[3, 13)`, relative to the resume point. Do not use these
+  offsets as absolute elapsed values.
+
+Save the plan and its elapsed seconds together. While paused, retain the
+saved elapsed value. On resume, add only the time the host has chosen to
+count since that resume, and derive all three views from that same value.
+If the host wants laptop sleep to advance the timer, it must record and
+apply that policy itself.
+
+`WeekWindow.longest_gap(windows)` reports the longest continuous
+closed span in the repeating civil week, joining Sunday to Monday
+when needed. The start is a minute since Monday midnight; equal
+lengths choose the earliest start. Fully covered weeks return
+`NoGap`. This is a preview and does not schedule anything.
+
+### Exported API and nominal types
+
+- **`Focus`**:
+  - Nominal types: `Plan` (`{ work_seconds, break_seconds, blocks }`), `Phase` (`Working`, `Resting`, `Finished`), `Failure` (`InvalidWork`, `InvalidBreak`, `InvalidBlockCount`), `WorkTargetFailure` (`InvalidPlan(Failure)`, `BeyondWorkTotal`), `BlockFailure` (`InvalidPlan(Failure)`, `InvalidBlock`), `Progress` (`{ work_elapsed, break_elapsed, completed_blocks, remaining }`), `SegmentKind` (`Work`, `Break`), `Segment` (`{ block, start_seconds, end_seconds, kind }`).
+  - Duration, predicate, & completion helpers: `total_seconds`, `work_total_seconds`, `break_total_seconds`, `remaining_seconds`, `is_finished`, `is_working`, `is_resting`, `completion_permille` (`0..=1000`, clamped at `1000` once finished), `work_completion_permille` (`0..=1000`, excluding breaks), `next_transition_seconds` (seconds until the next phase boundary, or `0` once finished), `block_start_seconds` (elapsed second where 1-indexed `block` begins its working interval; returns `Try(U64, BlockFailure)`).
+  - Position, progress, & timeline queries: `position`, `progress`, `timeline`, `remaining_timeline`, `elapsed_for_work`.
+- **`WeekWindow`**:
+  - Nominal types: `Time` (`{ day, minute }`), `Window` (`{ starts, length }`), `Position` (`Open(U64)`, `Closed(U64)`, `Always`), `Failure` (`InvalidStart`, `InvalidLength`, `InvalidNow`), `ManyFailure` (`InvalidCount`, `InvalidWindow(Failure)`, `InvalidCurrent`), `Slot` (`Wait(U64)`, `NoSlot`), `SlotFailure` (`Window(ManyFailure)`, `InvalidDuration`), `Range` (`{ start, stop }`), `Span` (`{ start, length }`), `Gap` (`NoGap`, `ClosedSpan(Span)`).
+  - Constants & civil-time/position helpers: `minutes_per_day` (`1440`), `minutes_per_week` (`10080`), `max_windows` (`64`), `is_valid_time`, `to_week_minute`, `from_week_minute`, `shift_time` (`Try(Time, [InvalidTime])`), `is_open`, `is_always`, `minutes_until_change` (`Try(U64, [NoChange])`).
+  - Coverage, ranges, & slot queries: `position`, `combined`, `covered_minutes`, `uncovered_minutes`, `is_fully_covered`, `covered_by_day`, `next_slot`, `open_ranges`, `closed_ranges`, `longest_span`, `longest_gap`.

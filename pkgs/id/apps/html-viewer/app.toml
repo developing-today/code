@@ -3,6 +3,8 @@ id = "html-viewer"
 name = "HTML Viewer"
 version = "0.1.0"
 description = "Lynx/w3m-style semantic TUI and sanitized HTML viewer with XSS/scheme neutralization, embed-slot containment, and markup validation."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -1,15 +1,24 @@
 # Prism Match terminal example
 
 Build with `bash build.sh` in ID's Roc tooling environment and run
-`./prism-match`. Enter swap <from> <to> using the displayed cell indices. Valid matching swaps clear, drop and refill, and update the total cleared tiles. Continue resolves another bounded batch if the display says pending.
+`./prism-match`. Enter `swap <from> <to>` using the `6x6` row-major cell
+indices (`0`–`35`). Valid matching swaps clear, drop and refill (up to
+`16` cascade waves per turn), and update the total cleared tiles.
+`continue` resolves another bounded batch of up to `16` waves if the
+display says `pending`.
 
-Type `help`, `restart`, or `quit` at the prompt. Run the transcript with
-`python3 -B smoke.py ./prism-match` after building. This example is not registered
-in the Launchpad catalog and does not deploy anything.
+Type `help`, `restart`, or `quit` (`BYE prism-match`) at the prompt.
+Run the transcript with `python3 -B smoke.py ./prism-match` after building
+(prints `ID_PRISM_STDIO_OK`, `ID_PRISM_NATIVE_SHUFFLE_OK`,
+`ID_PRISM_NATIVE_UNDO_OK`, `ID_PRISM_CHECKPOINT_OK`,
+`ID_PRISM_UNDO_HISTORY_OK`, and `ID_PRISM_NATIVE_MOVES_OK`). This example
+is not registered in the Launchpad catalog and does not deploy anything.
 
-Hint suggests the first legal matching swap without changing the board,
-clear count or random seed. If no match-producing swaps are left it
-suggests restart.
+`hint` (`HINT swap <from> <to>`) suggests the first legal matching swap
+without changing the board, clear count or random seed. If no
+match-producing swaps are left it replies `No legal swaps. Type shuffle or restart.`
+(while `pending` cascades exist, `hint`, `moves`, and `shuffle` reply
+`Resolve pending matches first.`).
 
 Use shuffle when no legal swaps remain. It preserves the existing tile
 counts and cleared total, and changes nothing if a legal swap already
@@ -22,12 +31,18 @@ latest accepted swap, including any pending cascade steps. It keeps the
 last 32 swaps in memory; an invalid move does not use up an undo. A new
 layout, restart, or successful shuffle clears the undo history.
 
-`save` prints a `PM1` token. Paste it after `load` to restore the board, refill
-seed, restart seed, cleared count and pending cascades. Successful loads clear
-undo history; rejected loads leave everything intact. This is a local practice
-checkpoint, not a verified score or public leaderboard submission.
+`save` prints `SAVE PM1:...`. Paste the `PM1:...` token after `load`
+(replies `RESTORED` or `ERROR invalid checkpoint`) to restore the board,
+refill seed, restart seed, cleared count and pending cascades. Successful
+loads clear undo history; rejected loads leave everything intact. This is
+a local practice checkpoint, not a verified score or public leaderboard
+submission.
 
-Use `moves` for a text list of legal cell pairs and how many tiles each
-would clear in its first wave. It marks the highest immediate clear,
-breaking ties by list order; it doesn't predict refills or later cascades.
-This is read-only, unlike `swap`, and `hint` still shows the first move.
+Use `moves` (`MOVES first wave: <from> <to>=<count>; ... | best <from> <to>=<count>`)
+for a text list of legal cell pairs and how many tiles each would clear in
+its first wave. It marks the highest immediate clear, breaking ties by
+list order; it doesn't predict refills or later cascades. This is
+read-only, unlike `swap`, and `hint` still shows the first move.
+
+Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
+[`smoke.py`](smoke.py).

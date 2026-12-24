@@ -21,14 +21,23 @@ progress or save data. `?` is shorthand for the command list.
 Use undo to step back up to 32 state-changing actions in the current
 episode. Failed moves and read-only commands (such as hints) do not
 consume history. Restarting, changing episodes or successfully restoring
-a checkpoint starts a new undo history. The BL1 and BL2 save formats
-continue to represent only the current puzzle state.
+a checkpoint starts a new undo history. The `BL1`, `BL2`, and `BL3` save formats
+represent only the current puzzle state (not undo history).
 
-Use `journal` to see completed, available, and pending objectives for the
-current episode. It tracks your progress without revealing puzzle
-solutions, adding an undo entry, or changing a BL1/BL2 checkpoint.
+Use `journal` to see `done`, `ready`, and `pending` objectives for the
+current episode (`3` in Signal Bell, `3` in Harbor Rescue, `4` in
+Floodgate Watch). It tracks your progress without revealing puzzle
+solutions, adding an undo entry, or changing a `BL1`/`BL2`/`BL3` checkpoint.
 
 Finish Harbor Rescue and type next to start chapter three, The
 Floodgate Watch. Restore the pump and escort the keeper. Use journal
 for four objectives, save/restore for portable BL3 progress, and undo
 to step back within the chapter. Earlier saves still load.
+
+## Host commands and checkpoint dispatch
+
+Implemented in [`main.roc`](main.roc):
+
+- Host commands: `save`, `restore <checkpoint>`, `undo`, `journal`, `chapters`, `next`, `restart`, `help` / `?`, and `quit` (`BYE brass-lantern`). Blank lines leave state unchanged; all other input forwards to the active episode.
+- Checkpoint dispatch: `restore` routes `BL3:<payload>` to `FloodgateCheckpoint.restore`, `BL2:<payload>` to `Harbor.restore`, and other tokens to `Checkpoint.restore` (`BL1`), replying `RESTORED <look>` or `ERROR invalid checkpoint`.
+- Host replies: `SAVE <token>` (or `ERROR invalid game state`), `UNDONE <look>` (or `No action to undo.` / `ERROR invalid undo history`), `CHAPTER <1|2|3>/3: ...`, and `JOURNAL <completed>/<total>: ...` (or `ERROR journal unavailable`).

@@ -1,6 +1,6 @@
 # Mastermind (mastermind)
 
-Mastermind, the code-breaking game, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26143).
+Mastermind, the code-breaking game, declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` (#26143).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 sets the secret code, so code 3 is always `PGGY`. The same seed and guesses give the same game on every platform.
 
