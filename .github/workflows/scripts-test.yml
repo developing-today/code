@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run otel-healthcheck/rfc9539/flsm/masstree tests (#27163 #27092 #27086 #27014 lane-EA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_healthcheck_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9539_unilateral_probe.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_flsm_compaction_bench.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_masstree_slice_index.py' -v
+          python3 scripts/otel_healthcheck_v2.py
+          python3 scripts/rfc9539_unilateral_probe.py
+          python3 scripts/flsm_compaction_bench.py
+          python3 scripts/masstree_slice_index.py
       - name: Run zippydb/logdevice/otel-delta/leasecandidate tests (#27481 #27450 #26556 #26573 lane-DU)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_zippydb_kv_model.py' -v
