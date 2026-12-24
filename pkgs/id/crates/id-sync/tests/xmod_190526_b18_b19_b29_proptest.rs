@@ -9,7 +9,6 @@ use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
@@ -18,6 +17,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
     Assertion, Issuer, ReceiptContext, ReceiptError, ReceiptLedger, SignedReceipt, check_presence,
     presence_response, verify as verify_receipt,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b29_receipt_contradiction::{
     COLLUSION_WINDOW, CommitmentBody, CommitmentError, Contradiction, ContradictionCase,
     ContradictionCounter, InsufficientReason, MismatchDimension, RecipientSet, Verdict,

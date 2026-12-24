@@ -27,15 +27,15 @@ fn arb_query_binding() -> impl Strategy<Value = QueryBinding> {
         1u64..=10_000,
         1u32..=16,
     )
-        .prop_map(|(query_digest, scope, issued_at, ttl, initial_max_hops)| {
-            QueryBinding {
+        .prop_map(
+            |(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
                 query_digest,
                 scope,
                 issued_at,
                 expires_at: issued_at + ttl,
                 initial_max_hops,
-            }
-        })
+            },
+        )
 }
 
 fn make_query_policy(peer_id: &str, class: PeerClass) -> PeerPolicy {

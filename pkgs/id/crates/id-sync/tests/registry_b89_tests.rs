@@ -88,7 +88,12 @@ fn registry_rejects_oversized_policy_and_imports_from_peer() {
 
     let mut dst = Registry::new(dst_key, "dst").unwrap();
     let report = dst
-        .import(&src_list, Some(&src_key.verifying_key().to_bytes()), 2_000, |_| true)
+        .import(
+            &src_list,
+            Some(&src_key.verifying_key().to_bytes()),
+            2_000,
+            |_| true,
+        )
         .unwrap();
     assert_eq!(report.included, vec![wid]);
     assert!(report.declined.is_empty());

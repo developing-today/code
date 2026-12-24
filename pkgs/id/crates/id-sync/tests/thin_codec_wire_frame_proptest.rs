@@ -7,8 +7,7 @@
 
 use id_sync::profile_negotiation::{QosTier, SyncState};
 use id_sync::thin_codec::{
-    THIN_MAX_DISPLAY_STRIP_BYTES, ThinCodecError, ThinMessage, decode_thin_frame,
-    encode_thin_frame,
+    THIN_MAX_DISPLAY_STRIP_BYTES, ThinCodecError, ThinMessage, decode_thin_frame, encode_thin_frame,
 };
 use id_sync::wire_frame::carrier::{CarrierClass, unwrap, wrap};
 use id_sync::wire_frame::{FrameError, FrameKind, FrameV1, SCHEMA_MAJOR};

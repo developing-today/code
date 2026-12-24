@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CapabilityChainV1,
-    CanonicalEnvelopeV1, ENV_VERSION, EnvelopeFieldsV1, PayloadV1, ReplyRouteV1,
+    Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
+    CapabilityChainV1, ENV_VERSION, EnvelopeFieldsV1, PayloadV1, ReplyRouteV1,
 };
 use id_sync::pio::{Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile};
 use id_sync::profile_negotiation::{QosTier, SyncState, WireProfile};

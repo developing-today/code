@@ -595,7 +595,10 @@ mod tests {
         };
         store.insert_account(acct.clone())?;
         assert_eq!(store.account_by_id("acct-hex-1"), Some(&acct));
-        assert_eq!(store.accounts_for_ledger(CURRENCY_RANGE_START), vec![acct.clone()]);
+        assert_eq!(
+            store.accounts_for_ledger(CURRENCY_RANGE_START),
+            vec![acct.clone()]
+        );
         assert_eq!(
             store.insert_account(AccountRecord {
                 account_id: "acct-hex-2".to_owned(),
@@ -607,7 +610,8 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_excludes_non_currency_allocations_and_mut_ref_delegates() -> Result<(), StoreError> {
+    fn snapshot_excludes_non_currency_allocations_and_mut_ref_delegates() -> Result<(), StoreError>
+    {
         let mut store = InMemoryStore::new();
         {
             let mut_ref: &mut InMemoryStore = &mut store;
