@@ -135,7 +135,7 @@ const courses = [
 //   + 16 platform seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs)
 //   = 405 visible listings on /try/store/api (389 kind:"app" + 16 kind:"platform").
 // Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
-// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (= 406).
+// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (the default: 406; 405 with includeFixtures=false).
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),

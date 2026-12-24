@@ -34,13 +34,13 @@ pub fn record(
     ]
     .iter()
     .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()));
-    // Only the leading positional words are recorded: the first flag
-    // ends them, so a flag's value (a token, a title, a path) never
-    // reaches the ledger.
+    // Only the leading positional command words are recorded: the first flag,
+    // key=value assignment, URI, or control/whitespace token ends them so
+    // secret values or credentialed URLs never reach the plaintext ledger.
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
-        .take_while(|arg| !arg.starts_with('-'))
+        .take_while(|arg| is_safe_command_word(arg))
         .take(3)
         .collect();
     let (command, subcommand, sub_subcommand) = match invoked_as {
@@ -91,7 +91,71 @@ fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Meta
     }
 }
 
+
+fn is_safe_command_word(arg: &str) -> bool {
+    !arg.is_empty()
+        && !arg.starts_with('-')
+        && !arg.contains('=')
+        && !arg.contains("://")
+        && !arg.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// Validate one JSONL line read from an invocation ledger during offline replay.
+pub fn verify_ledger_line(line: &str) -> Result<serde_json::Value, String> {
+    if line.contains('\n') || line.contains('\r') {
+        return Err("ledger line must not contain embedded CR/LF".to_string());
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(line).map_err(|e| format!("invalid ledger JSON: {e}"))?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "ledger record must be a JSON object".to_string())?;
+    let schema = obj
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "ledger record missing string 'schema'".to_string())?;
+    if schema != SCHEMA {
+        return Err(format!("unsupported ledger schema '{schema}'"));
+    }
+    if obj
+        .get("at_unix_ms")
+        .and_then(serde_json::Value::as_u64)
+        .is_none()
+    {
+        return Err("ledger record missing non-negative integer 'at_unix_ms'".to_string());
+    }
+    if obj
+        .get("invoked_as")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        return Err("ledger record missing non-empty string 'invoked_as'".to_string());
+    }
+    if obj
+        .get("exit_code")
+        .and_then(serde_json::Value::as_i64)
+        .is_none()
+    {
+        return Err("ledger record missing integer 'exit_code'".to_string());
+    }
+    if obj
+        .get("duration_ms")
+        .and_then(serde_json::Value::as_u64)
+        .is_none()
+    {
+        return Err("ledger record missing non-negative integer 'duration_ms'".to_string());
+    }
+    Ok(value)
+}
+
 pub fn append(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
+    if !value.is_object() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "ledger record must be a JSON object",
+        ));
+    }
     if path.file_name().is_none() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -220,6 +284,46 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn record_stops_before_key_value_and_uri_tokens() {
+        let kv = record(
+            "fleet",
+            &["queue".into(), "TOKEN=secret-val".into(), "list".into()],
+            0,
+            2,
+        );
+        assert_eq!(kv["command"], "queue");
+        assert!(kv["subcommand"].is_null());
+        assert!(!kv.to_string().contains("secret-val"));
+
+        let uri = record(
+            "fleet",
+            &["https://user:pass@example.com/repo".into()],
+            0,
+            2,
+        );
+        assert!(uri["command"].is_null());
+        assert!(!uri.to_string().contains("pass"));
+    }
+
+    #[test]
+    fn append_rejects_non_object_and_verify_ledger_line_enforces_schema() {
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-obj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(FILE);
+        let err = append(&path, &json!(["not", "an", "object"])).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!path.exists());
+
+        let valid = record("fleet", &["queue".into(), "list".into()], 0, 5);
+        assert!(verify_ledger_line(&valid.to_string()).is_ok());
+
+        assert!(verify_ledger_line("{"schema":"wrong/v9","at_unix_ms":1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}").is_err());
+        assert!(verify_ledger_line("{"schema":"fleet-invocation/v1","at_unix_ms":-1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}").is_err());
+        assert!(verify_ledger_line(&format!("{valid}\nextra")).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
