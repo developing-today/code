@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PF Astra tranche 20 guards (#26157 #26099 #26103 #26114)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_card_deck_shuffle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rng_distribution_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_commitment_binding_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_negotiation_guard.py' -v
+          python3 scripts/card_deck_shuffle_guard.py
+          python3 scripts/rng_distribution_guard.py
+          python3 scripts/hidden_commitment_binding_guard.py
+          python3 scripts/typed_cap_negotiation_guard.py
+          echo LANE-PF-VERIFY-PASS
       - name: Run routine-task/queue-claim-contention/serve-proxy/interrupted-effect tests (#8824 #13602 #22390 #22384 lane-PT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_routine_task_architecture_guard.py' -v
