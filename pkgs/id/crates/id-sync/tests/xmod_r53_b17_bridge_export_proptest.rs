@@ -83,7 +83,7 @@ proptest! {
         let g2 = RelayGrant::issue(&r2_sk, &query, Some(&g1), pk_leaf, g2_exp);
 
         let res = verify_chain(&query, &[g1, g2], 200);
-        if max_hops < 2 {
+        if max_hops <= 2 {
             prop_assert!(matches!(res, Err(ChainError::HopBoundExceeded { .. })), "expected Err");
         } else if g2_extends_expiry {
             prop_assert!(matches!(res, Err(ChainError::ExpiryWidened { .. })), "expected Err");

@@ -38,7 +38,13 @@ fn make_announcement(
         name,
         description: "proptest world".to_owned(),
         subject: Subject::Endpoint {
-            node_id: world_key.verifying_key().to_bytes(),
+            node_id: {
+                let mut endpoint_seed = world_key.to_bytes();
+                endpoint_seed[0] ^= 0xFF;
+                SigningKey::from_bytes(&endpoint_seed)
+                    .verifying_key()
+                    .to_bytes()
+            },
             relay: None,
         },
         occupancy,

@@ -106,7 +106,7 @@ proptest! {
         prop_assert_eq!(decoded.dns_packet, item.dns_packet);
 
         let resolved = resolve(&world_id, &payload, issued_at + 10).unwrap();
-        prop_assert_eq!(resolved.announcement.name, ann.name);
+        prop_assert_eq!(resolved.announcement.name, ann.name.clone());
         prop_assert_eq!(resolved.announcement.seq, ann.seq);
 
         let mut publisher = Publisher::new(key, DEFAULT_LIFETIME_SECONDS).unwrap();

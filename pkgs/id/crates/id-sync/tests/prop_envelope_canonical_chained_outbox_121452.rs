@@ -172,7 +172,8 @@ proptest! {
         let target = iroh::SecretKey::from_bytes(&other_seed).public().to_string();
         let key = Payload::Envelope(env.clone()).key(&target);
         outbox.enqueue(&target, env.clone()).expect("first enqueue");
-        outbox.enqueue(&target, env).expect("idempotent re-enqueue");
+        let dup = outbox.enqueue(&target, env);
+        prop_assert!(dup.is_err(), "duplicate enqueue must be refused: {dup:?}");
         prop_assert!(outbox.due(at).contains(&key));
 
         outbox

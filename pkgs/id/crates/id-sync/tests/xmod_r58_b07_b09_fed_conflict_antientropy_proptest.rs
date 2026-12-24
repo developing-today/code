@@ -38,9 +38,14 @@ proptest! {
         let decoded = VersionHeader::decode(&encoded).unwrap();
         prop_assert!(decoded == header);
 
-        // Truncating the encoded buffer fails decoding.
-        if !encoded.is_empty() {
+        // Truncating the encoded buffer drops the last body byte when a
+        // body is present; with no body it cuts the fixed header and fails.
+        if header.body.is_empty() {
             prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
+        } else {
+            let shortened = VersionHeader::decode(&encoded[..encoded.len() - 1])
+                .expect("body truncates cleanly");
+            prop_assert_eq!(shortened.body.len(), header.body.len() - 1);
         }
         // Trailing bytes are not garbage: they extend the body.
         let mut trailing = encoded;
