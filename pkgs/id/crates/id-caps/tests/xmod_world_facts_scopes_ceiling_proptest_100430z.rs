@@ -74,7 +74,7 @@ proptest! {
             operator,
             epoch,
             ruleset,
-            exercised_capabilities: Vec::new(),
+            exercised_capabilities: vec!["time.now".to_owned()],
             persistence_policy: policy,
             platform_digest: platform.digest(),
             issued_at,

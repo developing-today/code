@@ -129,9 +129,15 @@ proptest! {
                 prop_assert!(!applied.load_bearing_refusal);
             }
             NoticeChoice::ConnectOnce => {
-                prop_assert!(applied.connects);
-                prop_assert!(applied.remembered.is_none());
-                prop_assert!(!applied.load_bearing_refusal);
+                if deny_unknown {
+                    prop_assert!(!applied.connects);
+                    prop_assert!(applied.remembered.is_none());
+                    prop_assert!(applied.load_bearing_refusal);
+                } else {
+                    prop_assert!(applied.connects);
+                    prop_assert!(applied.remembered.is_none());
+                    prop_assert!(!applied.load_bearing_refusal);
+                }
             }
             NoticeChoice::ConnectAndRemember => {
                 if deny_unknown {
