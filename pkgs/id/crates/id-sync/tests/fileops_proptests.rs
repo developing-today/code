@@ -77,7 +77,7 @@ proptest! {
         let padded_left = format!(" {stem}");
         let padded_right = format!("{stem} ");
         let rooted_unix = format!("/{stem}");
-        let rooted_win = format!("\{stem}");
+        let rooted_win = format!("\\{stem}");
         let win_drive = format!("{drive}:{stem}");
         let double_slash = format!("{stem}//leaf");
         let trailing_slash = format!("{stem}/");
