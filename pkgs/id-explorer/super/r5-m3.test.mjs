@@ -997,3 +997,189 @@ test('R5-M3 i3 • createSuperBackHandler swallows throwing closeBtn.click() and
   })
   assert.equal(drawerHandler(), true)
 })
+
+test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions and persistLocalRun preserves synced/verified/verifyDone/verifyAttempts', async () => {
+  const vm = await import('node:vm')
+  const playerSrc = read('../player/player.mjs')
+
+  const extractBlock = (src, startMarker, endMarker) => {
+    const start = src.indexOf(startMarker)
+    assert.notEqual(start, -1, 'missing marker: ' + startMarker)
+    const end = src.indexOf(endMarker, start)
+    assert.notEqual(end, -1, 'missing end marker: ' + endMarker)
+    return src.slice(start, end)
+  }
+
+  const persistSrc = extractBlock(
+    playerSrc,
+    'async function persistLocalRun(finalized = false) {',
+    '// A private backup key alone cannot authorize replay writes.',
+  )
+  const trackSrc = extractBlock(
+    playerSrc,
+    'function trackLocalWrite(runId, writeFn) {',
+    'async function awaitLocalWrite(runId) {',
+  )
+  const hydrateSrc = extractBlock(
+    playerSrc,
+    'function hydrateVerifyState(runId, record) {',
+    'function recordVerifyFailure(',
+  )
+  const listenersSrc = extractBlock(
+    playerSrc,
+    'document.addEventListener("visibilitychange",()=>{',
+    'for (const tabBtn of document.querySelectorAll(',
+  )
+
+  const makeHarness = ({initialRecord = null, withGetRun = true, lifecycle = 'ended', runId = 'run-i4-1'} = {}) => {
+    let stored = initialRecord ? structuredClone(initialRecord) : null
+    let putCalls = 0
+    let flushCalls = 0
+    const docListeners = new Map()
+    const winListeners = new Map()
+    const runStore = {
+      ...(withGetRun ? {getRun: async id => (stored && stored.runId === id ? structuredClone(stored) : null)} : {}),
+      putRun: async rec => {
+        putCalls++
+        stored = structuredClone(rec)
+      },
+    }
+    const ctx = {
+      runStore,
+      runSession: {
+        lifecycle,
+        exportBundle: () => ({
+          header: {runId, appId: 'asteroids', startedAt: 1000, consent: {privateArchive: true, publicGraph: true}},
+          frames: [{seq: 1}],
+          summary: {offline: false, lifecycle},
+        }),
+      },
+      pair: null,
+      locked: false,
+      app: {},
+      activity: {flush() {}},
+      replayPanel: null,
+      immersive: false,
+      playerAudio: null,
+      table: null,
+      clearTimers() {},
+      syncClocks() {},
+      flushRunToServer: () => { flushCalls++; return Promise.resolve() },
+      syncedRunIds: new Set(),
+      verifiedRunIds: new Set(),
+      verifyDoneRunIds: new Set(),
+      verifyBackoff: new Map(),
+      pendingLocalWrites: new Map(),
+      document: {
+        hidden: true,
+        body: {dataset: {state: 'ready'}},
+        addEventListener(type, fn) { docListeners.set(type, fn) },
+      },
+      window: {
+        addEventListener(type, fn) { winListeners.set(type, fn) },
+        dispatchEvent() {},
+      },
+      Event,
+      Promise,
+      Map,
+      Set,
+      Math,
+      Number,
+      Date,
+    }
+    vm.createContext(ctx)
+    vm.runInContext(trackSrc + '\n' + hydrateSrc + '\n' + persistSrc + '\n' + listenersSrc, ctx)
+    return {
+      ctx,
+      docListeners,
+      winListeners,
+      get stored() { return stored },
+      get putCalls() { return putCalls },
+      get flushCalls() { return flushCalls },
+    }
+  }
+
+  // 1. Ended session: visibilitychange & pagehide must NOT call putRun and must preserve flags.
+  {
+    const h = makeHarness({
+      lifecycle: 'ended',
+      initialRecord: {
+        runId: 'run-i4-1',
+        appId: 'asteroids',
+        synced: true,
+        verified: true,
+        verifyDone: true,
+        verifyAttempts: 0,
+      },
+    })
+    h.docListeners.get('visibilitychange')()
+    h.winListeners.get('pagehide')({persisted: true})
+    await new Promise(r => setTimeout(r, 10))
+    assert.equal(h.putCalls, 0)
+    assert.equal(h.flushCalls, 2)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 0)
+
+    // Direct persistLocalRun call (e.g. post-end update or finishAndArchiveRun) also preserves IDB flags even with empty in-memory Sets.
+    await h.ctx.persistLocalRun(false)
+    assert.equal(h.putCalls, 1)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 0)
+  }
+
+  // 2. Exhausted unverified ended run (verified: false, verifyDone: true, verifyAttempts: 3) stays preserved.
+  {
+    const h = makeHarness({
+      lifecycle: 'ended',
+      runId: 'run-i4-2',
+      initialRecord: {
+        runId: 'run-i4-2',
+        appId: 'asteroids',
+        synced: true,
+        verified: false,
+        verifyDone: true,
+        verifyAttempts: 3,
+      },
+    })
+    await h.ctx.persistLocalRun(false)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, false)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 3)
+  }
+
+  // 3. Fallback without runStore.getRun preserves in-memory syncedRunIds/verifiedRunIds/verifyDoneRunIds/verifyBackoff.
+  {
+    const h = makeHarness({
+      lifecycle: 'ended',
+      runId: 'run-i4-3',
+      withGetRun: false,
+      initialRecord: null,
+    })
+    h.ctx.syncedRunIds.add('run-i4-3')
+    h.ctx.verifiedRunIds.add('run-i4-3')
+    h.ctx.verifyDoneRunIds.add('run-i4-3')
+    h.ctx.verifyBackoff.set('run-i4-3', {attempts: 2, nextAt: Date.now() + 60_000})
+    await h.ctx.persistLocalRun(false)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 2)
+  }
+
+  // 4. Active (non-ended) session still persists on visibilitychange & pagehide.
+  {
+    const h = makeHarness({lifecycle: 'playing', runId: 'run-i4-4', initialRecord: null})
+    h.docListeners.get('visibilitychange')()
+    h.winListeners.get('pagehide')({persisted: true})
+    await new Promise(r => setTimeout(r, 10))
+    assert.equal(h.putCalls, 2)
+    assert.equal(h.stored.synced, false)
+    assert.equal(h.stored.verified, false)
+  }
+})
+

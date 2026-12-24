@@ -503,19 +503,33 @@ function activeRunConsent() {
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
-  await trackLocalWrite(bundle.header.runId, () => runStore.putRun({
-    runId: bundle.header.runId,
-    appId: bundle.header.appId,
-    startedAt: bundle.header.startedAt,
-    updatedAt: Date.now(),
-    offline: bundle.summary.offline,
-    synced: false,
-    verified: false,
-    consent: bundle.header.consent,
-    header: bundle.header,
-    frames: bundle.frames,
-    summary: bundle.summary,
-  }));
+  const runId = bundle.header.runId;
+  await trackLocalWrite(runId, async () => {
+    const existing = typeof runStore.getRun === "function" ? await runStore.getRun(runId).catch(() => null) : null;
+    hydrateVerifyState(runId, existing);
+    const synced = existing?.synced === true || syncedRunIds.has(runId);
+    const verified = existing?.verified === true || verifiedRunIds.has(runId);
+    const verifyDone = existing?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+    const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+    const storedAttempts = Number.isInteger(existing?.verifyAttempts) ? existing.verifyAttempts : 0;
+    const verifyAttempts = Math.max(storedAttempts, memAttempts);
+    const record = {
+      runId,
+      appId: bundle.header.appId,
+      startedAt: bundle.header.startedAt,
+      updatedAt: Date.now(),
+      offline: bundle.summary.offline,
+      synced,
+      verified,
+      consent: bundle.header.consent,
+      header: bundle.header,
+      frames: bundle.frames,
+      summary: bundle.summary,
+    };
+    if (verifyDone) record.verifyDone = true;
+    if (verifyAttempts > 0 || existing?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+    await runStore.putRun(record);
+  });
   if (finalized) {
     void replayPanel?.refreshRunList?.();
     if (immersive && bundle.summary.lifecycle==="ended") {
@@ -3668,14 +3682,14 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (document.hidden) {
     activity?.flush();
-    void persistLocalRun(false);
+    if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
     void flushRunToServer({ keepalive: true });
   }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
   activity?.flush();
-  void persistLocalRun(false);
+  if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
