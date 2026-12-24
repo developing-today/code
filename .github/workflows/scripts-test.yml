@@ -34,6 +34,8 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run Rust refactor audit tests (#27038 #27064 #27091)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
       - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
