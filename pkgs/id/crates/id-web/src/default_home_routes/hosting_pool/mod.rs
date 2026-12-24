@@ -242,3 +242,18 @@ pub(crate) fn router() -> Router<AppState> {
             get(handlers::api_multi_node_sessions_get),
         )
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn persisted_hosting_pool_types_reject_unknown_fields() {
+        let pinned_extra = r#"{"host_key_hex":"abcd","label":"primary","injected":true}"#;
+        assert!(serde_json::from_str::<PersistedPinnedHost>(pinned_extra).is_err());
+
+        let inner_extra = r#"{"next_instance_seq":2,"unauthorized_cap":"all"}"#;
+        assert!(serde_json::from_str::<HostingPoolInner>(inner_extra).is_err());
+    }
+}
