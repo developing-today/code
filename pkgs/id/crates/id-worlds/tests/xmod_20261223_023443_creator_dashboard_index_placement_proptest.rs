@@ -155,7 +155,10 @@ proptest! {
             };
             prop_assert!(index.search(&q).is_empty());
         }
-        prop_assert!(index.by_world().is_empty());
+        // by_world seeds one (empty) group per world (creator_index.rs
+        // `by_world`): keys are exactly the index's worlds, all empty here.
+        prop_assert_eq!(index.by_world().len(), world_names.len());
+        prop_assert!(index.by_world().values().all(|v| v.is_empty()));
     }
 
     /// Invalid author keys and wrong-world / missing-header journals fail closed

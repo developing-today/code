@@ -44,6 +44,14 @@ proptest! {
             return Err(TestCaseError::fail("WorldCore::new must succeed for valid world_id"));
         };
 
+        // A journal's header version must cover every entry kind it
+        // contains (journal.rs upgrade contract): BlockRecorded entries
+        // require JOURNAL_VERSION_SAFETY_RECORDS, so the header rises.
+        let version = if block_count > 0 {
+            version.max(JOURNAL_VERSION_SAFETY_RECORDS)
+        } else {
+            version
+        };
         let mut entries = Vec::with_capacity(1 + block_count);
         entries.push(JournalEntry::Created {
             world_id: world_id.clone(),

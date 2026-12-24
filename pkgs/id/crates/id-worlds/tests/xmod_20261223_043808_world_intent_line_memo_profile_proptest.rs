@@ -162,11 +162,11 @@ proptest! {
         match on_missing {
             OnMissing::Repeat => {
                 prop_assert_eq!(next_eff.source, IntentSource::FallbackRepeat);
-                prop_assert_eq!(next_eff.action, eff.action);
+                prop_assert_eq!(&next_eff.action, &eff.action);
             }
             OnMissing::Hold => {
                 prop_assert_eq!(next_eff.source, IntentSource::FallbackHold);
-                prop_assert_eq!(next_eff.action, None);
+                prop_assert!(next_eff.action.is_none());
             }
         }
 

@@ -18,9 +18,10 @@ use id_worlds::creator_index::{
 use id_worlds::creator_org_views::{
     Grouping, ORG_VIEW_SCHEMA_VERSION, OrganizationView, Section, ViewRequest,
 };
-use id_worlds::program_publish_state::{ProgramIdentity, ProgramPublishState};
+use id_worlds::program_bundle::ProgramIdentity;
+use id_worlds::program_publish_state::ProgramPublishState;
 use id_worlds::world_session::encode_hex;
-use id_worlds::world_store::MAX_JOURNAL_VERSION;
+use id_worlds::world::MAX_JOURNAL_VERSION;
 use proptest::prelude::*;
 
 #[derive(Debug)]
@@ -216,7 +217,7 @@ proptest! {
         prop_assert_eq!(wg.undated_joins, undated_count);
         for bucket in &wg.buckets {
             if bucket.joins < RETENTION_MIN_BUCKET {
-                prop_assert_eq!(bucket.returning, BucketCount::Suppressed);
+                prop_assert_eq!(bucket.returning, BucketCount::BelowThreshold);
             }
         }
 
@@ -313,7 +314,7 @@ proptest! {
         prop_assert_eq!(view.totals.drafts, u64::try_from(draft_count).unwrap_or(0));
         prop_assert_eq!(view.totals.published, u64::try_from(pub_count).unwrap_or(0));
         prop_assert_eq!(
-            matches!(view.announcements, Section::Available(_)),
+            matches!(view.announcements, Section::Known(_)),
             include_schedule
         );
 
@@ -323,7 +324,7 @@ proptest! {
         let val: serde_json::Value = serde_json::from_str(&json_str)
             .map_err(|err| TestCaseError::fail(format!("json parse failed: {err}")))?;
         prop_assert_eq!(
-            OrganizationView::check_schema_version(&val),
+            id_worlds::creator_org_views::check_schema_version(&val),
             Ok(ORG_VIEW_SCHEMA_VERSION)
         );
         prop_assert!(!view.to_text().is_empty());

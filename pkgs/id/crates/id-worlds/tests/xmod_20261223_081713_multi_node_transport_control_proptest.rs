@@ -89,8 +89,11 @@ proptest! {
             write_carrier,
         };
 
+        // validate() checks BOTH carriers against the floor
+        // (multi_transport.rs AsymmetricRoutePolicy::validate).
         let expected_valid = write_carrier.supports_writes()
-            && write_carrier.security_tier() >= min_carrier.security_tier();
+            && write_carrier.security_tier() >= min_carrier.security_tier()
+            && read_carrier.security_tier() >= min_carrier.security_tier();
         prop_assert_eq!(policy.validate().is_ok(), expected_valid);
 
         let write_result = policy.authorize_write(proposed_write);
@@ -155,6 +158,13 @@ proptest! {
             let expected_ok = carrier.supports_writes()
                 && carrier.security_tier() >= min_carrier.security_tier();
             prop_assert_eq!(receipt.is_ok(), expected_ok);
+        } else if carrier.security_tier() < min_carrier.security_tier() {
+            // Reads are also floor-checked at receipt
+            // (verify_store_and_forward_receipt's non-write branch).
+            prop_assert!(matches!(
+                receipt,
+                Err(TransportError::CarrierDowngrade { .. })
+            ));
         } else {
             prop_assert_eq!(receipt, Ok(()));
         }

@@ -173,7 +173,7 @@ proptest! {
             now_secs,
             &DrillCadence::default(),
         );
-        prop_assert_eq!(plan.deleted, vec!["w-tomb".to_owned()]);
+        prop_assert_eq!(&plan.deleted, &vec!["w-tomb".to_owned()]);
         prop_assert!(plan.run_now.is_empty());
         prop_assert!(plan.deferred.is_empty());
         prop_assert!(plan.upcoming.is_empty());

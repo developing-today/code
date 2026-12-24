@@ -212,7 +212,7 @@ proptest! {
             PublisherStanding::Unknown
         };
         prop_assert_eq!(inspection.standing, expected_standing);
-        prop_assert_eq!(inspection.compatibility, Compatibility::Matches);
+        prop_assert_eq!(&inspection.compatibility, &Compatibility::Matches);
 
         let is_fresh = now.saturating_sub(observed_at) <= max_age_secs;
         let expected_freshness = if is_fresh {

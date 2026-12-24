@@ -377,8 +377,8 @@ proptest! {
             prop_assert_eq!(view.totals.installed, pub_count as u64);
             prop_assert_eq!(view.totals.active, u64::from(pub_count > 0));
             prop_assert_eq!(
-                view.announcements,
-                Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+                &view.announcements,
+                &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
             );
             if grouping == Grouping::Tag && (draft_count > 0 || (pub_count > 0 && !has_tag)) {
                 prop_assert!(view.groups.iter().any(|g| g.key == UNTAGGED_GROUP));

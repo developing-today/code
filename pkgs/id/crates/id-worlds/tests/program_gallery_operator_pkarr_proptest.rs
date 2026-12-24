@@ -30,7 +30,7 @@ proptest! {
     ) {
         let operator = SigningKey::from_bytes(&op_seed);
         let item = ProgramIdentity {
-            author: encode_hex(&author_bytes),
+            author: encode_hex(&SigningKey::from_bytes(&author_bytes).verifying_key().to_bytes()),
             name: "demo-app".to_owned(),
             version: 1,
             content_hash: encode_hex(&hash_bytes),
@@ -149,7 +149,7 @@ proptest! {
         version in any::<u64>(),
     ) {
         let pointer = GalleryPkarrPointer {
-            author: encode_hex(&author_bytes),
+            author: encode_hex(&SigningKey::from_bytes(&author_bytes).verifying_key().to_bytes()),
             name: name.clone(),
             version,
             content_hash: encode_hex(&hash_bytes),

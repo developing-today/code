@@ -80,7 +80,7 @@ proptest! {
         let pointer = GalleryPkarrPointer::from_manifest(bundle.manifest());
         let txt = pointer.encode().unwrap();
         prop_assert!(txt.len() <= PKARR_MAX_PACKET_BYTES);
-        prop_assert_eq!(GalleryPkarrPointer::decode(&txt).unwrap(), pointer);
+        prop_assert_eq!(&GalleryPkarrPointer::decode(&txt).unwrap(), &pointer);
 
         let item = sign_pointers(&author, std::slice::from_ref(&pointer), timestamp_us).unwrap();
         let (resolved_ts, resolved_ptrs) =

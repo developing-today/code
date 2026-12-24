@@ -42,13 +42,13 @@ fn unique_ring_path(tag: &str) -> PathBuf {
 
 fn make_sealer(secret: [u8; 32], journal_seed: &[u8]) -> (JournalId, SegmentSealer) {
     let key = SigningKey::from_bytes(&secret);
-    let graph = LogicalGraphId::from_content_id(raw_content_id(b"xmod-capture-graph"));
+    let graph = LogicalGraphId::new(raw_content_id(b"xmod-capture-graph"));
     let journal_id = EnvelopeId::from_content_id(raw_content_id(journal_seed));
     let writer_set = WriterSetSpec {
         epoch: 1,
-        writers: vec![key.verifying_key().to_bytes()],
+        writers: std::collections::BTreeSet::from([key.verifying_key().to_bytes()]),
     };
-    let sealer = SegmentSealer::new(graph, journal_id, JournalMode::SingleWriter, writer_set, key);
+    let sealer = SegmentSealer::new(graph, journal_id, JournalMode::StrictChain, writer_set, key);
     (journal_id, sealer)
 }
 

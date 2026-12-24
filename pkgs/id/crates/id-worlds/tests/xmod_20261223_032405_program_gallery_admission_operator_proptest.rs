@@ -131,7 +131,7 @@ proptest! {
 
         // Search query exceeding MAX_QUERY_BYTES fails cleanly with SearchError
         let oversized = SearchQuery {
-            text: Some("a".repeat(MAX_QUERY_BYTES + 1)),
+            text: "a".repeat(MAX_QUERY_BYTES + 1),
             ..SearchQuery::default()
         };
         prop_assert!(matches!(gallery.search(&oversized), Err(SearchError::QueryTooLong(..))));

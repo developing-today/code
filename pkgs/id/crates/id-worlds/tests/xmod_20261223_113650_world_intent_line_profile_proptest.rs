@@ -11,6 +11,15 @@ use id_worlds::world_line::{WorldLine, parse_line};
 use id_worlds::world_profile::{MAX_CACHED_ASSETS, RichReplicaTracker};
 use proptest::prelude::*;
 
+fn cadence() -> InterpolationCadence {
+    InterpolationCadence {
+        target_hz: 60,
+        tick_rate_hz: 60,
+        max_extrapolation_ms: 100,
+        jitter_buffer_frames: 2,
+    }
+}
+
 fn arb_blending() -> impl Strategy<Value = Blending> {
     prop_oneof![Just(Blending::HumanWins), Just(Blending::DelegateWins)]
 }
@@ -145,10 +154,10 @@ proptest! {
         priorities in prop::collection::vec(0u8..=255, 1..8),
         elapsed_ms in 0.0f64..1000.0f64,
     ) {
-        prop_assert!(RichReplicaTracker::new(String::new(), InterpolationCadence::default()).is_err());
+        prop_assert!(RichReplicaTracker::new(String::new(), cadence()).is_err());
 
         let room_id = format!("room-{room_suffix}");
-        let mut tracker = RichReplicaTracker::new(room_id.clone(), InterpolationCadence::default())
+        let mut tracker = RichReplicaTracker::new(room_id.clone(), cadence())
             .map_err(|err| TestCaseError::fail(format!("RichReplicaTracker::new failed: {err:?}")))?;
         prop_assert_eq!(tracker.room_id(), room_id.as_str());
         prop_assert!(!tracker.has_snapshot());

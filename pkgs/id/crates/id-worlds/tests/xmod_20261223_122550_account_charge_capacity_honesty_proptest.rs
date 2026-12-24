@@ -132,7 +132,7 @@ proptest! {
                         let Err(refusal) = res else {
                             return Err(TestCaseError::fail("expected AccountWorldRefusal"));
                         };
-                        prop_assert_eq!(refusal.account, acct);
+                        prop_assert_eq!(&refusal.account, &acct);
                         prop_assert_eq!(refusal.limit, max_worlds);
                         prop_assert_eq!(refusal.held, held);
                     } else {
@@ -185,7 +185,7 @@ proptest! {
                             let Err(refusal) = res else {
                                 return Err(TestCaseError::fail("expected AccountStorageRefusal"));
                             };
-                            prop_assert_eq!(refusal.account, acct);
+                            prop_assert_eq!(&refusal.account, &acct);
                             prop_assert_eq!(refusal.limit_bytes, max_bytes);
                             prop_assert_eq!(refusal.charged_bytes, prev);
                             prop_assert_eq!(refusal.requested_bytes, bytes);
@@ -289,7 +289,7 @@ proptest! {
                 if latest.value >= cap {
                     prop_assert_eq!(m.level, CapacityLevel::AtCap);
                     prop_assert_eq!(m.eta_secs, Some(0));
-                    prop_assert_eq!(m.reasons, vec![LevelReason::AtCap]);
+                    prop_assert_eq!(&m.reasons, &vec![LevelReason::AtCap]);
                 } else {
                     prop_assert_ne!(m.level, CapacityLevel::AtCap);
                     prop_assert_eq!(m.reasons.is_empty(), m.level == CapacityLevel::Ok);

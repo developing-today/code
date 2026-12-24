@@ -23,20 +23,28 @@ struct SingleWorldScope {
 }
 
 impl OperatorScope for SingleWorldScope {
-    fn covers(&self, target: &ReportTarget) -> bool {
-        match target {
-            ReportTarget::HostedWorld { world_id } => world_id == &self.world_id,
-            ReportTarget::ListedProgram { .. } | ReportTarget::HostedProgram { .. } => false,
-        }
+    fn lists_program(&self, _content_hash: &str) -> bool {
+        false
+    }
+
+    fn hosts_world(&self, world_id: &str) -> bool {
+        world_id == self.world_id
+    }
+
+    fn hosts_published(
+        &self,
+        _world_id: &str,
+        _program: &id_worlds::program_bundle::ProgramIdentity,
+    ) -> bool {
+        false
     }
 }
 
 fn arb_report_reason() -> impl Strategy<Value = ReportReason> {
     prop_oneof![
-        Just(ReportReason::Malicious),
-        Just(ReportReason::Harmful),
+        Just(ReportReason::Spam),
+        Just(ReportReason::Abuse),
         Just(ReportReason::Impersonation),
-        Just(ReportReason::Illegal),
         Just(ReportReason::Other),
     ]
 }
@@ -238,7 +246,7 @@ proptest! {
                 Err(err) => return Err(TestCaseError::fail(format!("project failed: {err}"))),
             };
             prop_assert_eq!(report.schema_version, OWNER_REPORT_SCHEMA_VERSION);
-            prop_assert_eq!(report.coverage.entries, 0);
+            prop_assert_eq!(report.journal.entries, 0);
             let serialized = match serde_json::to_value(&report) {
                 Ok(v) => v,
                 Err(err) => return Err(TestCaseError::fail(format!("serialize failed: {err}"))),

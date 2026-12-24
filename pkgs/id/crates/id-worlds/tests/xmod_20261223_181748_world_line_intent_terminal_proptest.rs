@@ -328,6 +328,9 @@ proptest! {
         prop_assert_eq!(presenter.mode(), mode);
         let first_delta = presenter.render_text_delta(&next);
         prop_assert_eq!(first_delta.apply(&[]), next);
-        prop_assert_eq!(presenter.counters().frames, 1);
+        // render_text_delta records a frame only for a non-empty delta
+        // (world_terminal.rs); from the presenter's empty initial state
+        // the delta is empty exactly when `next` is empty.
+        prop_assert_eq!(presenter.counters().frames, u64::from(!next.is_empty()));
     }
 }

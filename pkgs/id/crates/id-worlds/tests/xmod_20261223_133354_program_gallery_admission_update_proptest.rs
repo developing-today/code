@@ -12,7 +12,7 @@ use id_worlds::program_gallery::{
 use id_worlds::program_gallery_admission::{
     Admission, AdmissionConfig, AdmissionPosture, ReasonClass,
 };
-use id_worlds::program_registry::Registry;
+use id_worlds::program_registry::{AdmitAuthors, Registry};
 use id_worlds::program_update::{
     EnvelopeBreach, MigrationProbe, NO_CHANGELOG, RequiredCapabilities, UpdateDecision,
     UpdateRefusal, decide_update, discover, updated_install_record,
@@ -81,11 +81,14 @@ proptest! {
             response_hours: BTreeMap::new(),
             trusted_tombstone_keys: BTreeSet::new(),
         });
-        let mut gallery = Gallery::with_admission(Registry::new([key.verifying_key()]), admission);
+        let mut gallery = Gallery::with_admission(Registry::in_memory(AdmitAuthors::new([key.verifying_key()])), admission);
         let record = gallery
             .publish(&bytes)
             .map_err(|e| TestCaseError::fail(format!("publish failed: {e}")))?;
-        let hash = record.content_hash.clone();
+        let Ok(record_manifest) = record.verify() else {
+            return Err(TestCaseError::fail("published record must verify"));
+        };
+        let hash = record_manifest.content_hash.clone();
 
         match posture {
             AdmissionPosture::Open => {
@@ -115,7 +118,10 @@ proptest! {
         prop_assert!(hits.len() <= max_expected);
         if max_expected >= 1 {
             prop_assert_eq!(hits.len(), 1);
-            prop_assert_eq!(&hits[0].content_hash, &hash);
+            let Ok(hit_manifest) = hits[0].verify() else {
+                return Err(TestCaseError::fail("search hit must verify"));
+            };
+            prop_assert_eq!(&hit_manifest.content_hash, &hash);
         }
 
         let too_long = SearchQuery {

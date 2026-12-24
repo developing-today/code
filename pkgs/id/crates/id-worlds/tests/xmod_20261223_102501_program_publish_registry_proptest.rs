@@ -171,13 +171,13 @@ proptest! {
         let item = sign_pointers(&author, std::slice::from_ref(&ptr), timestamp_us)
             .map_err(|err| TestCaseError::fail(format!("sign_pointers failed: {err}")))?;
         let author_pub = author.verifying_key().to_bytes();
-        let (resolved_ts, resolved_ptrs) = resolve_pointers(&author_pub, &item.payload)
+        let (resolved_ts, resolved_ptrs) = resolve_pointers(&author_pub, &item.to_relay_payload())
             .map_err(|err| TestCaseError::fail(format!("resolve_pointers failed: {err}")))?;
         prop_assert_eq!(resolved_ts, timestamp_us);
         prop_assert_eq!(resolved_ptrs, vec![ptr]);
 
         // Verifying against a different author key must fail closed.
         let wrong_pub = wrong.verifying_key().to_bytes();
-        prop_assert!(resolve_pointers(&wrong_pub, &item.payload).is_err());
+        prop_assert!(resolve_pointers(&wrong_pub, &item.to_relay_payload()).is_err());
     }
 }

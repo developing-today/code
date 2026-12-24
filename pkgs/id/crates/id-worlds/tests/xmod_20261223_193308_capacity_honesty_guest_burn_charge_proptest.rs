@@ -119,7 +119,7 @@ proptest! {
             },
         ];
 
-        let report = capacity_report(&curves, now_unix, thresholds);
+        let report = capacity_report(&curves, now_unix, &thresholds);
         prop_assert_eq!(report.schema, CAPACITY_REPORT_SCHEMA);
         prop_assert_eq!(report.dimensions.len(), 3);
 
