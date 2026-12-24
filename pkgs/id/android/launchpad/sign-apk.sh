@@ -13,13 +13,13 @@ variant=$1 input=$2 output=$3
 [[ $input != -* && $input == *-unsigned.apk && $output != -* && $output == *.apk && $input != "$output" ]] || usage
 expected=today.developing.id.launchpad
 case "$variant" in
-  release) ;;
-  debug) expected+=.debug ;;
-  debug.slot.*)
-    [[ $variant =~ ^debug\.slot\.[a-z][a-z0-9]{0,15}$ ]] || usage
-    expected+=".$variant"
-    ;;
-  *) usage ;;
+release) ;;
+debug) expected+=.debug ;;
+debug.slot.*)
+  [[ $variant =~ ^debug\.slot\.[a-z][a-z0-9]{0,15}$ ]] || usage
+  expected+=".$variant"
+  ;;
+*) usage ;;
 esac
 fail() {
   printf 'Launchpad signing failed. %s\n' "$1" >&2

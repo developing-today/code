@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use id_sync::profile_negotiation::{SyncState, validate_room_id};
 use id_sync::rich_profile::{
-    AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS,
-    PrefetchHint, RichProfileError, RichReplicaEnvelope,
+    AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint,
+    RichProfileError, RichReplicaEnvelope,
 };
 use thiserror::Error;
 
@@ -212,11 +212,11 @@ impl RichReplicaTracker {
                 got: env.room_id,
             });
         }
-        let sync_state = env
-            .sync_state_enum()
-            .ok_or_else(|| WorldProfileError::Rich(RichProfileError::InvalidReplica(
+        let sync_state = env.sync_state_enum().ok_or_else(|| {
+            WorldProfileError::Rich(RichProfileError::InvalidReplica(
                 "invalid sync_state".to_owned(),
-            )))?;
+            ))
+        })?;
         if self.has_snapshot && env.epoch < self.epoch {
             return Err(WorldProfileError::EpochRegression {
                 current: self.epoch,
@@ -261,7 +261,9 @@ impl RichReplicaTracker {
             ));
         }
         if env.base_seq != self.head_seq {
-            return Err(WorldProfileError::Sequence("delta base_seq is non-contiguous"));
+            return Err(WorldProfileError::Sequence(
+                "delta base_seq is non-contiguous",
+            ));
         }
         let mut hasher = blake3::Hasher::new();
         hasher.update(&self.state_blake3);
@@ -274,7 +276,8 @@ impl RichReplicaTracker {
         if self.applied_deltas.len() == MAX_RETAINED_DELTAS {
             self.applied_deltas.pop_front();
         }
-        self.applied_deltas.push_back((env.head_seq, env.payload_blake3));
+        self.applied_deltas
+            .push_back((env.head_seq, env.payload_blake3));
         Ok(())
     }
 

@@ -3,6 +3,8 @@ id = "pinwheel-pier"
 name = "Pinwheel Pier"
 version = "0.1.0"
 description = "Tilt a seaside pin table and keep twin marbles out of the drain."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

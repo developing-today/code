@@ -262,3 +262,103 @@ expect {
     List.all(years, |year| List.all(months, |month| List.all(starts, |week_start|
         month_position_agrees_with_cells(year, month, week_start, days))))
 }
+
+expect {
+    sunday = Recurrence.Weekday.Sunday
+    match (
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 0, column: 0 }),
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 4, column: 4 }),
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 4, column: 6 }),
+    ) {
+        (Ok(left), Ok(leap), Ok(right)) =>
+            left.date.month == 1 and left.date.day == 28 and !left.in_month
+            and leap.date.month == 2 and leap.date.day == 29 and leap.in_month
+            and right.date.month == 3 and right.date.day == 2 and !right.in_month
+        _ => Bool.False
+    }
+}
+
+expect {
+    monday = Recurrence.Weekday.Monday
+    match (
+        CivilDay.month_cell_at(2021, 2, monday, { row: 4, column: 0 }),
+        CivilDay.month_cell_at(2021, 2, monday, { row: 0, column: 7 }),
+        CivilDay.month_cell_at(2021, 0, monday, { row: 0, column: 0 }),
+        CivilDay.month_cell_at(9999, 12, monday, { row: 0, column: 0 }),
+    ) {
+        (Err(InvalidPosition), Err(InvalidPosition), Err(InvalidDate), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+direct_cell_lookup_agrees_with_grid : U64, U64, Recurrence.Weekday -> Bool
+direct_cell_lookup_agrees_with_grid = |year, month, first_weekday|
+    match CivilDay.month_cells(year, month, first_weekday) {
+        Err(_) => Bool.False
+        Ok(cells) => {
+            checked = List.fold(cells, { index: 0.U64, ok: Bool.True }, |acc, expected| {
+                position = { row: acc.index / 7, column: acc.index % 7 }
+                equal = match CivilDay.month_cell_at(year, month, first_weekday, position) {
+                    Ok(actual) => actual.date.year == expected.date.year and actual.date.month == expected.date.month
+                        and actual.date.day == expected.date.day and actual.in_month == expected.in_month
+                    Err(_) => Bool.False
+                }
+                { index: acc.index + 1, ok: acc.ok and equal }
+            })
+            checked.ok and checked.index >= 28 and checked.index <= 42
+        }
+    }
+
+expect {
+    years = [4.U64, 100, 400, 1900, 2000, 2024]
+    months = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    starts = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday,
+        Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday, Recurrence.Weekday.Saturday, Recurrence.Weekday.Sunday]
+    List.all(years, |year| List.all(months, |month| List.all(starts, |start|
+        direct_cell_lookup_agrees_with_grid(year, month, start))))
+}
+
+expect match CivilDay.next_day({ year: 2024, month: 2, day: 28 }) {
+    Ok(d) => d.year == 2024 and d.month == 2 and d.day == 29
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.prev_day({ year: 2024, month: 3, day: 1 }) {
+    Ok(d) => d.year == 2024 and d.month == 2 and d.day == 29
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.prev_day({ year: 1, month: 1, day: 1 }) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match CivilDay.next_day({ year: 9999, month: 12, day: 31 }) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match CivilDay.is_before({ year: 2026, month: 12, day: 21 }, { year: 2026, month: 12, day: 22 }) {
+    Ok(result) => result
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.is_before({ year: 2026, month: 12, day: 22 }, { year: 2026, month: 12, day: 22 }) {
+    Ok(result) => !result
+    Err(_) => Bool.False
+}
+
+expect {
+    # 2024-01-07 is Sunday; 2024-01-08 is Monday.
+    sun = { year: 2024, month: 1, day: 7 }
+    mon = { year: 2024, month: 1, day: 8 }
+    mon_anchored = match CivilDay.is_same_week(sun, mon, Recurrence.Weekday.Monday) {
+        Ok(same) => !same
+        Err(_) => Bool.False
+    }
+    sun_anchored = match CivilDay.is_same_week(sun, mon, Recurrence.Weekday.Sunday) {
+        Ok(same) => same
+        Err(_) => Bool.False
+    }
+    mon_anchored and sun_anchored
+}

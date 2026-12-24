@@ -19,3 +19,5 @@ mv bookmarks-web.wasm.opt bookmarks-web.wasm
 mv bookmarks-web.wasm.s bookmarks-web.wasm
 "$WASM_TOOLS" validate bookmarks-web.wasm
 echo "Built bookmarks-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget bookmarks bookmarks-web.wasm

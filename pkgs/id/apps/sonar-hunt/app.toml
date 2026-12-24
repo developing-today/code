@@ -1,0 +1,23 @@
+[app]
+id = "sonar-hunt"
+name = "Sonar Hunt"
+version = "0.1.0"
+description = "Dual-mode submarine sonar warfare: solo hidden-submarine patrol hunt with range-band pings, thermal ridges, and depth charges, plus 2-player LAN/hosted Ping Duel with hidden-info projection and commitment reveal."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/sonar-hunt"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/sonar-hunt-web.wasm"
+purity = "impure"
+permissions = ["players"]

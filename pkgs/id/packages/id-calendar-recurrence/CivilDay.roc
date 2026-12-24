@@ -128,6 +128,49 @@ CivilDay := {}.{
         } }
     }
 
+    ## Look up one display cell without building the list of all dates.
+    month_cell_at : U64, U64, Recurrence.Weekday, MonthPosition -> Try(MonthCell, [InvalidDate, Outside, InvalidPosition])
+    month_cell_at = |year, month, first_weekday, position| match month_grid(year, month, first_weekday) {
+        Err(InvalidDate) => Err(InvalidDate)
+        Err(Outside) => Err(Outside)
+        Ok(grid) => if position.row >= grid.weeks or position.column >= 7 {
+            Err(InvalidPosition)
+        } else { match Recurrence.day_index(grid.first) {
+            Err(_) => Err(InvalidDate)
+            Ok(first) => {
+                date = Ordinal.date_at(first + position.row * 7 + position.column)
+                Ok({ date, in_month: date.month == month })
+            }
+        } }
+    }
+
+    ## Advance by one civil day, rejecting invalid dates and the 9999-12-31 boundary.
+    next_day : Recurrence.Date -> Try(Recurrence.Date, [InvalidDate, Outside])
+    next_day = |date| add_days(date, 1)
+
+    ## Rewind by one civil day, rejecting invalid dates and the 0001-01-01 boundary.
+    prev_day : Recurrence.Date -> Try(Recurrence.Date, [InvalidDate, Outside])
+    prev_day = |date| add_days(date, -1)
+
+    ## True when first strictly precedes second in civil calendar order.
+    is_before : Recurrence.Date, Recurrence.Date -> Try(Bool, [InvalidDate])
+    is_before = |first, second| match days_between(first, second) {
+        Err(err) => Err(err)
+        Ok(span) => Ok(span > 0)
+    }
+
+    ## True when both dates fall in the same seven-day week anchored on first_weekday.
+    is_same_week : Recurrence.Date, Recurrence.Date, Recurrence.Weekday -> Try(Bool, [InvalidDate, Outside])
+    is_same_week = |first, second, first_weekday| match (week_range(first, first_weekday), week_range(second, first_weekday)) {
+        (Ok(left), Ok(right)) => Ok(
+            left.first.year == right.first.year
+                and left.first.month == right.first.month
+                and left.first.day == right.first.day,
+        )
+        (Err(err), _) => Err(err)
+        (_, Err(err)) => Err(err)
+    }
+
 }
 
 collect_cells : U64, U64, U64 -> List(CivilDay.MonthCell)
