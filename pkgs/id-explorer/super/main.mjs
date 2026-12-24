@@ -5,6 +5,7 @@ import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
 import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
+import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
@@ -1294,7 +1295,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1400,6 +1401,7 @@ if (HAS_DOM) {
     }))
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
+    button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
