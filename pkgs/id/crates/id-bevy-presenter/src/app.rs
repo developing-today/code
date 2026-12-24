@@ -635,7 +635,7 @@ pub fn drawn_sprites(world: &mut World) -> Vec<(String, [f32; 2])> {
 }
 
 #[cfg(test)]
-mod tests {
+mod sprite_lookup_tests {
     use std::{hint::black_box, time::Instant};
 
     use super::*;
