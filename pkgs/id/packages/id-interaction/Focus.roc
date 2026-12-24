@@ -120,6 +120,27 @@ Focus := {}.{
         None => Bool.False
         At(index) => List.get(enabled, index) ?? Bool.False
     }
+
+    ## Return the ordered list of all enabled control indices in `enabled`.
+    enabled_indices : List(Bool) -> List(U64)
+    enabled_indices = |enabled| collect_enabled(enabled, 0, [])
+
+    ## Return the 0-based `n`-th enabled control index, or None if fewer than `n + 1` exist.
+    nth_enabled : List(Bool), U64 -> [None, At(U64)]
+    nth_enabled = |enabled, n| find_nth_enabled(enabled, 0, n)
+
+    ## Map a valid enabled cursor to its 0-based ordinal among enabled controls.
+    position_in_enabled : List(Bool), [None, At(U64)] -> [None, At(U64)]
+    position_in_enabled = |enabled, current| match current {
+        None => None
+        At(target) => {
+            if !(List.get(enabled, target) ?? Bool.False) {
+                None
+            } else {
+                At(count_enabled_before(enabled, 0, target, 0))
+            }
+        }
+    }
 }
 
 retain : List(Bool), U64 -> [None, At(U64)]
@@ -136,6 +157,37 @@ backward = |enabled, end| {
     if end == 0 { None }
     else if (List.get(enabled, end - 1) ?? Bool.False) { At(end - 1) }
     else { backward(enabled, end - 1) }
+}
+
+collect_enabled : List(Bool), U64, List(U64) -> List(U64)
+collect_enabled = |enabled, index, acc| match List.get(enabled, index) {
+    Err(_) => acc
+    Ok(active) => {
+        next_acc = if active { List.append(acc, index) } else { acc }
+        collect_enabled(enabled, index + 1, next_acc)
+    }
+}
+
+find_nth_enabled : List(Bool), U64, U64 -> [None, At(U64)]
+find_nth_enabled = |enabled, index, remaining| match List.get(enabled, index) {
+    Err(_) => None
+    Ok(active) => {
+        if active {
+            if remaining == 0 { At(index) }
+            else { find_nth_enabled(enabled, index + 1, remaining - 1) }
+        } else {
+            find_nth_enabled(enabled, index + 1, remaining)
+        }
+    }
+}
+
+count_enabled_before : List(Bool), U64, U64, U64 -> U64
+count_enabled_before = |enabled, index, target, acc| {
+    if index >= target { acc }
+    else {
+        next_acc = if (List.get(enabled, index) ?? Bool.False) { acc + 1 } else { acc }
+        count_enabled_before(enabled, index + 1, target, next_acc)
+    }
 }
 
 expect Focus.is_focused(None) == Bool.False
@@ -166,3 +218,11 @@ expect Focus.is_valid_cursor([Bool.False, Bool.True], At(1)) == Bool.True
 expect Focus.is_valid_cursor([Bool.False, Bool.True], At(0)) == Bool.False
 expect Focus.is_valid_cursor([Bool.False, Bool.True], At(5)) == Bool.False
 expect Focus.is_valid_cursor([Bool.False, Bool.True], None) == Bool.False
+expect Focus.enabled_indices([Bool.False, Bool.True, Bool.False, Bool.True]) == [1, 3]
+expect Focus.enabled_indices([Bool.False, Bool.False]) == []
+expect Focus.nth_enabled([Bool.False, Bool.True, Bool.False, Bool.True], 0) == At(1)
+expect Focus.nth_enabled([Bool.False, Bool.True, Bool.False, Bool.True], 1) == At(3)
+expect Focus.nth_enabled([Bool.False, Bool.True, Bool.False, Bool.True], 2) == None
+expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], At(3)) == At(1)
+expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], At(0)) == None
+expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], None) == None

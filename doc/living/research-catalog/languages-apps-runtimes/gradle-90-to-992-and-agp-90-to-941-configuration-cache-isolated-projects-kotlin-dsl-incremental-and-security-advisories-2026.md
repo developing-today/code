@@ -17,12 +17,12 @@ Between August 2025 and late 2026, **Gradle `9.0` through `9.9.2`** and **Androi
 
 ## Gradle `9.0` -> `9.9.2` Platform Evolution
 
-| Release | Date | Platform & Performance Milestones |
-| :--- | :--- | :--- |
-| **`9.0.0`** | Aug 2025 | Java 17+ required; Kotlin 2 & Groovy 4; Semantic Versioning; Configuration Cache promoted to preferred execution mode (default in `gradle init`, graceful auto-downgrade for incompatible plugins); removed `--build-file` (`-b`) |
-| **`9.8.0`** | Sep 24, 2026 | Java 27 daemon & toolchain support; Maven mirror reuse; Plugin Portal **Isolated Projects** compatibility declarations; Problems API with RFC 9457 dependency details & clickable terminal hyperlinks; automatic slow system-clock detection |
-| **`9.9.0`** | Nov 6, 2026 | Embedded **Kotlin `2.4.21`**; **incremental Kotlin DSL script compilation** (up to **65% faster** recompilation after `buildSrc`/included-build changes); non-method JUnit Platform `--tests` filtering (ArchUnit/Spek); wrapper preserves customized `gradle-wrapper.properties`; Eclipse Buildship Isolated Projects support; Markdown User Manual & Securing Gradle Builds chapter |
-| **`9.8.1` / `9.9.1` / `9.9.2`** | Late 2026 | Security patch train closing daemon-registry, stale-daemon, TLS-fallback, and transitive snapshot dependency-verification vulnerabilities |
+| Release                         | Date         | Platform & Performance Milestones                                                                                                                                                                                                                                                                                                                                                     |
+| :------------------------------ | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`9.0.0`**                     | Aug 2025     | Java 17+ required; Kotlin 2 & Groovy 4; Semantic Versioning; Configuration Cache promoted to preferred execution mode (default in `gradle init`, graceful auto-downgrade for incompatible plugins); removed `--build-file` (`-b`)                                                                                                                                                     |
+| **`9.8.0`**                     | Sep 24, 2026 | Java 27 daemon & toolchain support; Maven mirror reuse; Plugin Portal **Isolated Projects** compatibility declarations; Problems API with RFC 9457 dependency details & clickable terminal hyperlinks; automatic slow system-clock detection                                                                                                                                          |
+| **`9.9.0`**                     | Nov 6, 2026  | Embedded **Kotlin `2.4.21`**; **incremental Kotlin DSL script compilation** (up to **65% faster** recompilation after `buildSrc`/included-build changes); non-method JUnit Platform `--tests` filtering (ArchUnit/Spek); wrapper preserves customized `gradle-wrapper.properties`; Eclipse Buildship Isolated Projects support; Markdown User Manual & Securing Gradle Builds chapter |
+| **`9.8.1` / `9.9.1` / `9.9.2`** | Late 2026    | Security patch train closing daemon-registry, stale-daemon, TLS-fallback, and transitive snapshot dependency-verification vulnerabilities                                                                                                                                                                                                                                             |
 
 ### Configuration Cache Performance & Trade-Offs
 
@@ -38,13 +38,13 @@ AGP `9.4.0`/`9.4.1` requires **Gradle `9.6.0` minimum**, **Build Tools `36.0.0`*
 
 ## 2026 Gradle Security Advisories (Why `9.9.2+` Is Required)
 
-| Advisory Class | Severity | Fixed In | Impact |
-| :--- | :--- | :--- | :--- |
-| Version catalog accessor code injection | Critical | 9.x security fix | Malicious version-catalog publishers could execute arbitrary code during build |
-| Repository TLS handshake failure fallback | High | `9.8.1` | Silent fallback to next repository on TLS failure enables downgrade/substitution |
-| Project-supplied daemon registry & stale daemon addresses | High | `9.9.1` | Attacker host deserialization or local build-secret theft / code execution |
-| Transitive snapshot dependency-verification bypass | High | `9.9.2` | Dependency verification skipped transitive snapshots, admitting unverified artifacts |
-| SFTP host-key non-verification & TestKit predictable temp dir | High | 9.x security train | Server impersonation/credential theft and local TestKit code execution |
+| Advisory Class                                                | Severity | Fixed In           | Impact                                                                               |
+| :------------------------------------------------------------ | :------- | :----------------- | :----------------------------------------------------------------------------------- |
+| Version catalog accessor code injection                       | Critical | 9.x security fix   | Malicious version-catalog publishers could execute arbitrary code during build       |
+| Repository TLS handshake failure fallback                     | High     | `9.8.1`            | Silent fallback to next repository on TLS failure enables downgrade/substitution     |
+| Project-supplied daemon registry & stale daemon addresses     | High     | `9.9.1`            | Attacker host deserialization or local build-secret theft / code execution           |
+| Transitive snapshot dependency-verification bypass            | High     | `9.9.2`            | Dependency verification skipped transitive snapshots, admitting unverified artifacts |
+| SFTP host-key non-verification & TestKit predictable temp dir | High     | 9.x security train | Server impersonation/credential theft and local TestKit code execution               |
 
 ## Relevance to `developing-today/code`
 

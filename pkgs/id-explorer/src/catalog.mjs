@@ -516,9 +516,16 @@ export class Catalog {
         (started === current.started && session <= current.session))) return false;
     if (current.session === null && this.#visitOrderSize() >= MAX_VISITS) {
       // At capacity, recycle closed rows that can no longer admit a replay.
-      const evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+      let evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
         SELECT rowid FROM visit_order WHERE revision IS NULL AND started < ? LIMIT 32
       ) RETURNING id`, now - START_WINDOW);
+      // A tab that closes without its leave keeps an open row. Once its lease
+      // has expired and its start is past the admission window, no ping or
+      // leave from that session can apply again, so recycle it too (#29589).
+      if (!evicted.length) evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+        SELECT o.rowid FROM visit_order o WHERE o.started < ? AND NOT EXISTS (
+          SELECT 1 FROM visits v WHERE v.id = o.id AND v.actor = o.actor AND v.seen > ?) LIMIT 32
+      ) RETURNING id`, now - START_WINDOW, now - TTL);
       requireValue(evicted.length, "Visitor capacity reached.", 409);
     }
     this.rows(`INSERT INTO visit_order(id, actor, session, started, revision) VALUES (?, ?, ?, ?, ?)

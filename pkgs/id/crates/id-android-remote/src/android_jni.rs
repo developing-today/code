@@ -20,6 +20,7 @@ use zeroize::{Zeroize, Zeroizing};
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
     RESUME_BACKOFF, RemoteSessionUpdate, RemoteView, RemoteWorldSession,
@@ -40,6 +41,10 @@ struct SessionSnapshot {
     /// example a second finger), so the shell can say why nothing
     /// happened instead of leaving the user to guess.
     notice: Option<String>,
+    /// The view's `screen` surface as rows of styled runs (#29663), or
+    /// `None` when the view has no well-formed screen; the shell then
+    /// shows the view's text projection.
+    styled: Option<Vec<Vec<StyledRun>>>,
 }
 
 struct SessionControl {
@@ -112,6 +117,7 @@ fn update(control: &SessionControl, status: &str, view: Option<RemoteView>, erro
     if let Ok(mut snapshot) = control.snapshot.lock() {
         snapshot.status = status.to_owned();
         if let Some(view) = view {
+            snapshot.styled = view.surface.as_ref().and_then(styled_rows);
             snapshot.view = Some(view);
         }
         snapshot.error = error;
@@ -135,6 +141,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             view: None,
             error: None,
             notice: None,
+            styled: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -382,6 +389,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 view: None,
                 error: None,
                 notice: None,
+                styled: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"

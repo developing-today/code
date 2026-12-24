@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 
@@ -215,9 +216,10 @@ answer = |model, choice| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and string_field(event, "button") == "primary" and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        if !valid or number_field(event, "y") != 0 or x > 2 {
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        if !valid or tap.y != 0 or x > 2 {
             model
         } else {
             answer(model, List.get(["nd", "dt", "dp"], x) ?? "")
@@ -272,7 +274,7 @@ board_row : Str, List(U64) -> Str
 board_row = |label, counts| {
     cells = List.map([5, 4, 3, 2, 1, 0], |i| {
         n = List.get(counts, i) ?? 0
-        if n == 0 { "  ." } else { pad_left(n.to_str(), 3) }
+        if n == 0 { "  ." } else { RocText.pad_left(n.to_str(), 3) }
     })
     "${label}${Str.join_with(cells, "")}  pips ${pips(counts).to_str()}"
 }
@@ -423,17 +425,9 @@ put = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = Str.count_utf8_bytes(text)
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False

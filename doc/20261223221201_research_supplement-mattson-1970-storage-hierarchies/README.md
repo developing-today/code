@@ -7,7 +7,7 @@
 
 ## 1. Paper Summary & Core Contribution
 
-Published in *IBM Systems Journal*, Vol. 9, No. 2 (1970, pp. 78-117; DOI `10.1147/sj.92.0078`), Richard L. Mattson, Jan Gecsei, Donald R. Slutz, and Irving L. Traiger introduce **stack processing**, an exact single-pass trace-driven evaluation method for determining hit ratios and access frequencies across all cache/buffer capacities simultaneously for a broad class of demand-paged, multilevel linear storage hierarchies.
+Published in _IBM Systems Journal_, Vol. 9, No. 2 (1970, pp. 78-117; DOI `10.1147/sj.92.0078`), Richard L. Mattson, Jan Gecsei, Donald R. Slutz, and Irving L. Traiger introduce **stack processing**, an exact single-pass trace-driven evaluation method for determining hit ratios and access frequencies across all cache/buffer capacities simultaneously for a broad class of demand-paged, multilevel linear storage hierarchies.
 
 ## 2. Analytical Model & Key Invariants
 
@@ -22,5 +22,5 @@ Published in *IBM Systems Journal*, Vol. 9, No. 2 (1970, pp. 78-117; DOI `10.114
 
 ## 3. Primary References
 
-- R. L. Mattson, J. Gecsei, D. R. Slutz, and I. L. Traiger, "Evaluation Techniques for Storage Hierarchies", *IBM Systems Journal*, Vol. 9, No. 2, 1970, pp. 78-117: https://www.semanticscholar.org/paper/Evaluation-Techniques-for-Storage-Hierarchies-Mattson-Gecsei/4a58e3066f12bb86d7aef2776e9d8a2a4e4daf3e
+- R. L. Mattson, J. Gecsei, D. R. Slutz, and I. L. Traiger, "Evaluation Techniques for Storage Hierarchies", _IBM Systems Journal_, Vol. 9, No. 2, 1970, pp. 78-117: https://www.semanticscholar.org/paper/Evaluation-Techniques-for-Storage-Hierarchies-Mattson-Gecsei/4a58e3066f12bb86d7aef2776e9d8a2a4e4daf3e
 - DBLP Record (IBM Systems Journal Vol. 9, 1970): https://dblp.org/db/journals/ibmsj/ibmsj9

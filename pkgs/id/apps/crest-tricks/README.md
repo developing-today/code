@@ -15,13 +15,13 @@ The low six seed bits select the teaching deal or a shuffled pack. In seed zero 
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "crest-tricks"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/crest-tricks`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "crest-tricks"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/crest-tricks`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`), `crest-tricks` supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) and includes 12 inline `expect` tests in `game/Game.roc`:
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/crest-tricks.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/crest-tricks-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/crest-tricks-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                      |
+| -------------- | ------------------ | ----------------------- | --------------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/crest-tricks.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/crest-tricks-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/crest-tricks-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text table view. Run unit tests with:
 

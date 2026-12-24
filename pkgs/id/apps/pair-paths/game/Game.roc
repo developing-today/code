@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import lib.RocText
@@ -335,10 +336,11 @@ letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(lette
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        button = press.button
+        valid = press.release and press.is_click and (button == "primary" or button == "secondary")
+        x = press.x
+        y = press.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -388,8 +390,8 @@ view : Model -> Str
 view = |model| {
     n = model.size
     own = owners(model)
-    numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| pad_left((c + 1).to_str(), 2)), "")}"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
+    numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 2)), "")}"
+    row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
     title = "PAIR PATHS ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} pairs=${model.pairs.to_str()}"
     active = if model.active > 0 { " - drawing ${letter(model.active)}" } else { "" }
     status = if model.won { "SOLVED: every pair joined and every cell filled" } else { "Joined ${connected_count(model).to_str()}/${model.pairs.to_str()} - filled ${filled(model).to_str()}/${(n * n).to_str()} - moves ${List.len(model.history).to_str()}${active}" }
@@ -479,12 +481,6 @@ reverse = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 index_in : List(U64), U64 -> U64
 index_in = |list, x| List.fold(RocList.range(0, List.len(list)), List.len(list), |found, k| if found == List.len(list) and List.get(list, k) == Ok(x) { k } else { found })
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 upper : Str -> Str
 upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })) {
     Ok(t) => t
@@ -493,7 +489,6 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }

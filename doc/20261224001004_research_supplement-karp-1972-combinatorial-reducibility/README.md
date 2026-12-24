@@ -1,10 +1,10 @@
-# Research Supplement: Richard M. Karp (1972) -- *Reducibility Among Combinatorial Problems*
+# Research Supplement: Richard M. Karp (1972) -- _Reducibility Among Combinatorial Problems_
 
 - **Track / Cells**: Track A (`A805-A807`)
 - **Batch**: `21513-b607` (`code-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Richard M. Karp, *Reducibility Among Combinatorial Problems*, in Raymond E. Miller and James W. Thatcher (eds.), *Complexity of Computer Computations*, The IBM Research Symposia Series, Plenum Press, New York, 1972, pp. 85-103: https://www2.eecs.berkeley.edu/Faculty/Homepages/karp.html
+  - Richard M. Karp, _Reducibility Among Combinatorial Problems_, in Raymond E. Miller and James W. Thatcher (eds.), _Complexity of Computer Computations_, The IBM Research Symposia Series, Plenum Press, New York, 1972, pp. 85-103: https://www2.eecs.berkeley.edu/Faculty/Homepages/karp.html
   - Bibliographic Reference (IISc DSA): https://gtl.csa.iisc.ac.in/dsa/node234.html
 
 ## 1. Formalizing P, NP, and Many-One Reducibility
@@ -16,6 +16,7 @@ Karp also tightened Cook's oracle-based polynomial-time Turing reducibility to *
 ## 2. Polynomial Completeness and the 21 Canonical Problems
 
 Karp defines a language `L` to be **(polynomial) complete** (Definition 5, modern **NP-complete**) if:
+
 1. `L in NP`, and
 2. `SATISFIABILITY <= L`.
 

@@ -27,14 +27,14 @@ Use your own nonempty Study Cards deck instead of the example to study
 different material. Add a third path to restore your matching private
 progress on startup. Use only a known build of the Study Cards guest.
 
-| Key | Action |
-| --- | --- |
-| N | Select the first due card |
-| R | Reveal or hide its answer |
+| Key    | Action                                        |
+| ------ | --------------------------------------------- |
+| N      | Select the first due card                     |
+| R      | Reveal or hide its answer                     |
 | M or K | Mark a revealed due card missed or remembered |
-| D | Advance the practice clock one day |
-| C | Copy the deck including answers |
-| S | Copy private progress |
+| D      | Advance the practice clock one day            |
+| C      | Copy the deck including answers               |
+| S      | Copy private progress                         |
 
 Use the buttons or plain letter keys. Before closing, press **S**, paste
 into a separate private UTF-8 file and save it. The app writes nothing to

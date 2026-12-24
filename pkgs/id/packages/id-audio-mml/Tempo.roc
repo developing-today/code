@@ -1,6 +1,16 @@
 ## Map monotonic tick boundaries at one constant tempo.
 Tempo := {}.{
-    Failure := [InvalidTempo, OutsideTrackLimit, ReversedSpan].{}
+    Failure := [InvalidTempo, OutsideTrackLimit, ReversedSpan].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidTempo => 0
+            OutsideTrackLimit => 1
+            ReversedSpan => 2
+        }
+    }
 
     ## Microseconds from track start, rounded down once at the boundary.
     at : U64, U64 -> Try(U64, Failure)

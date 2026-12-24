@@ -16,7 +16,6 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
 
-
 ## Platforms and build
 
 `app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/focus-blocks` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/focus-blocks-web.wasm"`.

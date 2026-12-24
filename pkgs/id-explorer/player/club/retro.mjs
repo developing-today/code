@@ -256,6 +256,34 @@ function geode(c,x,y,r) {
   }
   c.restore();
 }
+// Both modes use object-fit:contain. Portrait rotates the court a
+// quarter-turn beneath the upright score bar.
+export function rockPoint(rect,clientX,clientY,portrait) {
+  const width=portrait ? 260 : 480, height=portrait ? 500 : 288;
+  const scale=Math.min(rect.width/width,rect.height/height);
+  if (!(scale>0)) return;
+  const x=(clientX-rect.left-rect.width/2)/scale+width/2;
+  const y=(clientY-rect.top-rect.height/2)/scale+height/2;
+  const u=portrait ? 1-(y-30)/W : (x-X)/W;
+  const v=portrait ? (x-10)/H : (y-Y)/H;
+  if (u>=0 && u<=1 && v>=0 && v<=1) return {u,v};
+}
+
+function interceptor(c,x,y,ufo,ticks) {
+  c.save();
+  c.translate(x,y);
+  c.rotate(Math.atan2(ufo.vy,Math.abs(ufo.vx))*Math.sign(ufo.vx));
+  const small=ufo.kind==="small", flash=ufo.fire_cd<=6 && ticks%4<2;
+  const rim=flash ? white : small ? gold : "#ff72b6";
+  if (small) c.scale(.8,.8);
+  disk(c,0,-2,5,rim);
+  disk(c,0,-2,3.6,"#582454");
+  poly(c,rim,-10,1,-5,-2,5,-2,10,1,5,5,-5,5);
+  box(c,-8,0,16,2,"#321831");
+  for(let i=-1;i<=1;i++) disk(c,i*5,1,1,(Math.floor(ticks/3)%3===i+1)?white:coral);
+  if (flash) ring(c,0,0,12,"#ff85bd",1);
+  c.restore();
+}
 function field(c,s,vertical=false) {
   // Render directly in the Roc arena. In particular, shots never "snap"
   // onto a nearby geode on the more coarsely quantized text screen.
@@ -308,6 +336,29 @@ function field(c,s,vertical=false) {
       geode(c,0,0,radius);
       c.restore();
     });
+  }
+  if (s.ufo?.active) wrap(s.ufo.x,s.ufo.y,14,(x,y)=>interceptor(c,x,y,s.ufo,time));
+  // Incoming rounds outlive the saucer and can cross both seams.
+  for (const [x,y,vx,vy] of s.ufo_shots ?? []) {
+    wrap(x,y,14,(u,v)=>{
+      c.save();
+      c.translate(u,v);
+      c.rotate(Math.atan2(vy,vx));
+      poly(c,"#ff367c99",-13,0,0,-3,0,3);
+      disk(c,0,0,5,"#ff327d66");
+      disk(c,0,0,3,"#ff327d");
+      disk(c,0,0,1.5,white);
+      c.restore();
+    });
+  }
+  const aim=c.canvas?.rockTarget;
+  if (aim && s.phase==="playing") {
+    const x=X+W*aim.u, y=Y+H*aim.v;
+    ring(c,x,y,9,"#91ffe1bf",1);
+    for (const d of [-1,1]) {
+      box(c,x+d*10-2,y-.5,4,1,mint);
+      box(c,x-.5,y+d*10-2,1,4,mint);
+    }
   }
   for (const [x,y,vx,vy] of s.shots) {
     wrap(x,y,17,(u,v)=>{
@@ -732,6 +783,12 @@ export function drawRetro(ctx,id,view,state,_bind,vertical=false) {
 // Map through object-fit:contain, including letterboxing on wide screens.
 const wired=new WeakSet();
 export function wireRetro(canvas,id,send) {
+  if (id==="asteroids") {
+    canvas.style.touchAction="none";
+    canvas.style.cursor="crosshair";
+    canvas.title="Tap to aim and fire. Hold and drag to track a target.";
+    return;
+  }
   if ((id!=="bricks" && id!=="paddle-ball") || wired.has(canvas)) return;
   wired.add(canvas);
   canvas.style.touchAction="none";

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 
 # Wireworld Lab: a 24 by 12 circuit board on the Wireworld rules. Each cell is
@@ -209,9 +210,10 @@ index_of = |args, offset| {
 pointer : Str -> Command
 pointer = |raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and string_field(event, "button") == "primary" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        valid = press.release and press.button == "primary" and press.is_click
+        x = press.x
+        y = press.y
         if valid and x < width and y < height { Cycle(y * width + x) } else { Invalid }
     }
     Err(_) => Invalid
@@ -436,7 +438,6 @@ field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => 
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False

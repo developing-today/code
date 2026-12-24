@@ -16,15 +16,15 @@ In every case, an entry in `pg_shdepend` indicates that the referenced shared ob
 
 `pg_shdepend` defines seven columns (Table 52.48):
 
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `dbid` | `oid` | OID of the database (`pg_database.oid`) containing the dependent object, or `0` if the dependent object is itself shared. |
-| `classid` | `oid` | OID of the system catalog (`pg_class.oid`) containing the dependent object. |
-| `objid` | `oid` | OID of the specific dependent object. |
-| `objsubid` | `int4` | Table column number when the dependency is on a specific column; `0` for all other object types. |
-| `refclassid` | `oid` | OID of the shared system catalog (`pg_class.oid`) containing the referenced object. |
-| `refobjid` | `oid` | OID of the referenced shared object. |
-| `deptype` | `char` | Single-character code classifying the dependency semantics. |
+| Column       | Type   | Description                                                                                                               |
+| :----------- | :----- | :------------------------------------------------------------------------------------------------------------------------ |
+| `dbid`       | `oid`  | OID of the database (`pg_database.oid`) containing the dependent object, or `0` if the dependent object is itself shared. |
+| `classid`    | `oid`  | OID of the system catalog (`pg_class.oid`) containing the dependent object.                                               |
+| `objid`      | `oid`  | OID of the specific dependent object.                                                                                     |
+| `objsubid`   | `int4` | Table column number when the dependency is on a specific column; `0` for all other object types.                          |
+| `refclassid` | `oid`  | OID of the shared system catalog (`pg_class.oid`) containing the referenced object.                                       |
+| `refobjid`   | `oid`  | OID of the referenced shared object.                                                                                      |
+| `deptype`    | `char` | Single-character code classifying the dependency semantics.                                                               |
 
 ## 3. Dependency Types (`deptype`) and Pinned Objects
 

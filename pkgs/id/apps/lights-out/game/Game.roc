@@ -1,6 +1,8 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -58,13 +60,6 @@ Game := {}.{
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> List(U64)
@@ -75,7 +70,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
@@ -128,7 +123,7 @@ init = |seed| deal(seed, 3 + seed % 8)
 
 deal : U64, U64 -> Model
 deal = |seed, count| {
-    pressed = List.take_first(shuffle(RocList.range(0, 25), rng_next(U64.bitwise_xor(seed, 11400714819323198485))), count)
+    pressed = List.take_first(shuffle(RocList.range(0, 25), Rng.step(U64.bitwise_xor(seed, 11400714819323198485))), count)
     start = press_all(List.repeat(Bool.False, 25), pressed)
     base = List.keep_if(RocList.range(0, 25), |i| List.contains(pressed, i))
     solution = List.fold(quiet, base, |best, q| {
@@ -224,9 +219,10 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= 5 or y >= 5 { model } else { apply_move(model, "press ${(y + 1).to_str()} ${(x + 1).to_str()}") }
     }
     Err(_) => model
@@ -331,7 +327,6 @@ restore = |text| match RocJson.decode(text) {
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }

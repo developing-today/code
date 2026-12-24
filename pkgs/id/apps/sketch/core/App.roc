@@ -463,7 +463,7 @@ restore = |text| match RocJson.decode(text) {
 decode_stroke : RocJson -> Stroke
 decode_stroke = |item| {
     id: str_field(item, "id"),
-    author: u64_field(item, "author"),
+    author: RocJson.get_number_u64_or(item, "author", 0),
     shape: normalize_shape(str_field(item, "shape")),
     points: List.map(RocJson.get_array_or(item, "points", []), decode_point),
     label: str_field(item, "label"),
@@ -525,24 +525,12 @@ append_if_nonempty : List(Str), Str -> List(Str)
 append_if_nonempty = |xs, s| if s == "" { xs } else { List.append(xs, s) }
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 as_i64_or : RocJson, I64 -> I64

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash build-release.sh (no arguments). CI builds inputs only, never signs.
 set -euo pipefail
-if (($#)); then echo 'Usage: bash build-release.sh' >&2; exit 2; fi
+if (($#)); then
+  echo 'Usage: bash build-release.sh' >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Android SDK required}"
 if [[ -n ${JAVA_HOME_17_X64:-} ]]; then export JAVA_HOME="$JAVA_HOME_17_X64"; fi
