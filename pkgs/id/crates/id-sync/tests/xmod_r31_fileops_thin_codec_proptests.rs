@@ -139,7 +139,9 @@ proptest! {
     #[test]
     fn thin_codec_rejects_oversized_frames(extra in 1usize..128) {
         let oversized = vec![0u8; THIN_MAX_FRAME_BYTES + extra];
-        let err = decode_thin_frame(&oversized).expect_err("oversized thin frame must fail");
-        prop_assert_eq!(err, ThinCodecError::Oversized(THIN_MAX_FRAME_BYTES + extra));
+        prop_assert_eq!(
+            decode_thin_frame(&oversized).err(),
+            Some(ThinCodecError::Oversized(oversized.len())),
+        );
     }
 }
