@@ -6,10 +6,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::{Signer as _, SigningKey};
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
 };
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
 use id_sync::registry::{RegistryEntry, RegistryList, SignedRegistryList};
 use id_sync::registry_query::{attributed_search, fresh_search, list_freshness, staleness_bound};
 use id_sync::registry_signals::{HistoryState, SignalLists};

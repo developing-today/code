@@ -39,7 +39,9 @@ fn negotiate_pair(
     )
     .unwrap();
     let hello = cli.start_hello([1u8; 32], None, 100, nonce).unwrap();
-    let (srv_active, accept_frame) = srv.accept_hello_frame(&hello, [2u8; 32], None, 101).unwrap();
+    let (srv_active, accept_frame) = srv
+        .accept_hello_frame(&hello, [2u8; 32], None, 101)
+        .unwrap();
     let cli_active = cli.handle_response_frame(&accept_frame).unwrap();
     (cli_active, srv_active)
 }

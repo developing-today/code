@@ -1797,11 +1797,7 @@ mod tests {
                         ]),
                         None,
                     ),
-                    el(
-                        "field",
-                        BTreeMap::from([("name".into(), " ".into())]),
-                        None,
-                    ),
+                    el("field", BTreeMap::from([("name".into(), " ".into())]), None),
                 ],
             },
             actions: vec![

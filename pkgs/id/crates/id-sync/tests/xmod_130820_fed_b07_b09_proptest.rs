@@ -21,7 +21,7 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b08_sync_scope::SyncScopeConfig;
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, Replica, divergence, diverged_objects, object_digest, reconcile,
+    Inventory, Replica, diverged_objects, divergence, object_digest, reconcile,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     Envelope, EventId, FreshnessWindow, SignerAuthorization, payload_digest,

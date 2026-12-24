@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b17_query_grants::{
     HOP_CEILING, ORIGIN_QUERY_DOMAIN, RECEIPT_DOMAIN, RELAY_GRANT_DOMAIN, RESPONSE_DOMAIN,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
 proptest! {

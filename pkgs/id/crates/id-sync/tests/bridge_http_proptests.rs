@@ -32,7 +32,16 @@ fn arb_valid_record() -> impl Strategy<Value = RevocationRecord> {
         0_u64..100_000_u64,
     )
         .prop_map(
-            |(record_id, is_key, key_bytes, peer_id, effective_from, ttl_opt, reason, recorded_at)| {
+            |(
+                record_id,
+                is_key,
+                key_bytes,
+                peer_id,
+                effective_from,
+                ttl_opt,
+                reason,
+                recorded_at,
+            )| {
                 let subject = if is_key {
                     RevocationSubject::Key(key_bytes)
                 } else {

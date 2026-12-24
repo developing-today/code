@@ -4,9 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
+use id_core::hex::hex_encode;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
 use id_sync::forwarding_sink::{DropLocal, LocalSink, NextPeers};
-use id_core::hex::hex_encode;
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, RelayIngestMetrics};
 use iroh::EndpointAddr;
