@@ -21,7 +21,7 @@ const snap = app.snapshot();
 const rec = app.records();
 assert.equal(rec.score, 600);
 assert.equal(rec.marks, 38);
-assert.equal(rec.blanks, 0);
+assert.equal(rec.blanks, 24); // blanks counts the deal's blank givens, not remaining cells
 assert.equal(rec.app_result.app_id, "binairo");
 assert.equal(rec.app_result.outcome, "won");
 assert.ok(app.view().includes("Solved!"));
