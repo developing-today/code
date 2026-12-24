@@ -739,6 +739,7 @@ pub(super) fn fold_task_events(rows: &[Value], kinds: &[&str]) -> Vec<TimelineEv
         .filter_map(timeline_event)
         .collect();
     events.sort_by_key(|event| event.id);
+    events.dedup_by(|a, b| a.id > 0 && a.id == b.id);
     events
 }
 
@@ -1322,7 +1323,10 @@ pub(super) fn collapse_timeline(events: Vec<TimelineEvent>) -> Vec<TimelineEvent
                 && prev.model == ev.model
                 && prev.variant == ev.variant
                 && prev.trigger == ev.trigger;
-            if same && ev.created_us - prev.created_us <= 120_000_000 {
+            let within_window = prev.created_us > 0
+                && ev.created_us > 0
+                && ev.created_us.abs_diff(prev.created_us) <= 120_000_000;
+            if same && within_window {
                 continue;
             }
         }
@@ -1626,7 +1630,7 @@ pub(super) fn rollup_served(rows: &[(i64, ModelKey, i64)]) -> Vec<(ModelKey, Ser
         let r = map.entry(key.clone()).or_default();
         r.tasks.insert(*task_id);
         r.windows += 1;
-        r.calls += calls;
+        r.calls = r.calls.saturating_add((*calls).max(0));
     }
     map.into_iter().collect()
 }
@@ -2492,4 +2496,94 @@ fn parse_link_target(value: &str, label: &str) -> (String, i64) {
         die(2, &format!("link: --{label} must be owner/repo#number"));
     }
     (repo.to_owned(), number)
+}
+
+#[cfg(test)]
+mod offline_replay_guard_tests {
+    use super::{
+        ModelKey, TimelineEvent, collapse_timeline, fold_task_events, rollup_served,
+    };
+    use serde_json::json;
+
+    fn sample_event(id: i64, created_us: i64) -> TimelineEvent {
+        TimelineEvent {
+            id,
+            kind: "session_bound".to_string(),
+            session_id: Some("ses_abc123".to_string()),
+            provider: None,
+            model: None,
+            variant: None,
+            trigger: Some("claim".to_string()),
+            created_at: format!("ts-{id}"),
+            created_us,
+        }
+    }
+
+    #[test]
+    fn collapse_timeline_preserves_out_of_order_and_unparseable_timestamps() {
+        // Out-of-order / clock-skewed event more than 120s earlier must NOT be silently dropped.
+        let events = vec![
+            sample_event(1, 500_000_000),
+            sample_event(2, 100_000_000),
+            // Duplicate within 120s of event 2 collapses.
+            sample_event(3, 160_000_000),
+            // Unparseable timestamp (created_us == 0) must never collapse with a valid event.
+            sample_event(4, 0),
+            sample_event(5, 0),
+        ];
+        let collapsed = collapse_timeline(events);
+        let ids: Vec<i64> = collapsed.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn fold_task_events_deduplicates_replayed_positive_ids() {
+        let rows = vec![
+            json!({
+                "id": 42,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:00:00Z",
+                "detail": {"session_id": "ses_replay1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 42,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:00:00Z",
+                "detail": {"session_id": "ses_replay1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 0,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:01:00Z",
+                "detail": {"session_id": "ses_zero1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 0,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:02:00Z",
+                "detail": {"session_id": "ses_zero2", "trigger": "claim"}
+            }),
+        ];
+        let folded = fold_task_events(&rows, &["session_bound"]);
+        assert_eq!(folded.len(), 3);
+        assert_eq!(folded.iter().filter(|e| e.id == 42).count(), 1);
+    }
+
+    #[test]
+    fn rollup_served_clamps_negative_calls_and_saturates_overflow() {
+        let key = ModelKey {
+            provider: "anthropic".to_string(),
+            model: "claude".to_string(),
+            variant: None,
+        };
+        let rows = vec![
+            (1, key.clone(), i64::MAX - 2),
+            (2, key.clone(), -50),
+            (3, key.clone(), 10),
+        ];
+        let rolled = rollup_served(&rows);
+        assert_eq!(rolled.len(), 1);
+        assert_eq!(rolled[0].1.calls, i64::MAX);
+        assert_eq!(rolled[0].1.windows, 3);
+    }
 }
