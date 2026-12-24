@@ -68,7 +68,6 @@ fn model_canonical(
     out.extend_from_slice(receipt_id);
     out.push(kind);
     match kind {
-        1 => {}
         2 => out.extend_from_slice(&until.to_be_bytes()),
         3 => {
             out.extend_from_slice(challenge);

@@ -48,11 +48,6 @@ at = |xs, i| List.get(xs, i) ?? 0
 put : List(U64), U64, U64 -> List(U64)
 put = |xs, i, v| List.set(xs, i, v) ?? xs
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 Deck : { cards : List(U64), rng : U64 }
 
@@ -60,7 +55,7 @@ shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
     order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
     List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = sample(prev.rng, i + 1)
+        pick = Rng.park_miller_sample(prev.rng, i + 1)
         j = pick.index
         swapped = put(put(prev.cards, i, at(prev.cards, j)), j, at(prev.cards, i))
         { cards: swapped, rng: pick.rng }

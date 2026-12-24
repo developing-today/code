@@ -162,8 +162,8 @@ export function mountPicker(button,options) {
   const retry=makeButton('skin-retry','Retry',()=>refresh());
   paging.append(back,status,retry,forward);
   const foot=element('footer','skin-row');
-  const studio=element('a','skin-draw','Draw in Studio ↗');
-  studio.href='/try/sprites/';studio.target='_blank';studio.rel='noopener noreferrer';
+  const studio=element('a','skin-draw','Draw in Studio');
+  studio.href='/try/sprites/';
   const reset=makeButton('skin-reset','Use default',()=>equip(null));
   const use=makeButton('skin-use','Use '+label,()=>equip(selected));
   foot.append(studio,reset,use);
@@ -220,7 +220,7 @@ export function mountPicker(button,options) {
       }
       const caption=pages.length || next!=null ? 'Page '+(pages.length+1) :
         items.length+(items.length===1?' choice':' choices');
-      status.textContent=source==='device' && !globalThis.idSaveStorage ? caption+' · Only on this device' : caption;
+      status.textContent=source==='device' && !globalThis.idSaveStorage ? caption+' · Cached locally' : caption;
       const rows=items.map(item=>{
         const canvas=element('canvas','');
         canvas.setAttribute('aria-hidden','true');
@@ -309,8 +309,8 @@ export function mountPicker(button,options) {
       installed=row ? choice : null;
       const saved=remember(installed);
       modal.close();
-      notify(!saved?'Applied for this session. Device preferences are unavailable.':
-        !row?'Default '+label+' restored.':title(sprite.name)+' selected. Saved on this device.');
+      notify(!saved?'Applied for this session. Local cache unavailable.':
+        !row?'Default '+label+' restored.':title(sprite.name)+' selected. Cached locally.');
     } catch (error) {
       if (signal.aborted) return;
       busy(false);retry.hidden=false;

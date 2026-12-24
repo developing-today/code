@@ -13,7 +13,7 @@ import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
-import { mountScorebook } from "./club/scores.mjs";
+import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
 import { atlas } from "./club/atlas.mjs";
@@ -481,7 +481,12 @@ async function persistLocalRun(finalized = false) {
     frames: bundle.frames,
     summary: bundle.summary,
   }).catch(() => null);
-  if (finalized) void replayPanel?.refreshRunList?.();
+  if (finalized) {
+    void replayPanel?.refreshRunList?.();
+    if (immersive && bundle.summary.lifecycle==="ended") {
+      window.dispatchEvent(new Event("id-cabinet-finished"));
+    }
+  }
   void replayPanel?.refreshCacheMeter?.();
 }
 
@@ -3101,6 +3106,33 @@ async function start() {
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
   });
+  if (immersive && !isNonGameUtility) {
+    // Same-origin Super cabinets can request a bounded summary, never the
+    // participant list or raw inputs. Re-check identity after async reads.
+    const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
+    window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
+      async recent(appId,owner) {
+        if (appId!==id || !owner || owner!==current()) return [];
+        const list=await runStore.listRuns({appId:id,limit:100});
+        if (owner!==current()) return [];
+        return list.map(row=>cabinetHistoryRow(row,id,owner)).filter(Boolean);
+      },
+      async watch(appId,owner,runId) {
+        if (appId!==id || !owner || owner!==current()) return false;
+        const record=await runStore.getRun(runId);
+        if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        replayPanel.details.open=true;
+        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        return replayPanel.isReplaying();
+      },
+    };
+    window.dispatchEvent(new Event("id-cabinet-ready"));
+  }
   if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
   void replayPanel?.refreshCacheMeter?.().then(m => {
     const statusEl = $("cache-status");

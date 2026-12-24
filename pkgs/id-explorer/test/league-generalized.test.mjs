@@ -1804,3 +1804,232 @@ test("materialized top-100 board cache (#27962 item 5 / #28328 item 3): hits ano
   assert.equal(afterLegacyGet.rows[0].displayName, "LegacyAlias");
   assert.equal(d1QueryCount, beforeLegacy + 1, "legacy POST must invalidate generalized board cache");
 });
+
+test("R5-M1 oracle: 9,420-row full ranking, viewerRank #9,420, pagination, aroundViewer, trust=all, validation, cache separation, and Pool veto", async (t) => {
+  const storage = catalogDb();
+  const d1 = d1Shim();
+  t.after(() => {
+    storage.close();
+    d1.close();
+  });
+
+  // Track D1 queries to verify pagination/limit cache separation and zero extra queries.
+  let d1QueryCount = 0;
+  const origPrepare = d1.env.GRAPH.prepare.bind(d1.env.GRAPH);
+  const env = {
+    ...d1.env,
+    GRAPH: {
+      prepare(sql) {
+        d1QueryCount++;
+        return origPrepare(sql);
+      },
+    },
+  };
+  const ask = (viewer, data, params, status = 200) => {
+    const req = new Request(endpoint + params, data === undefined ? undefined : send(data));
+    return read(leagueResponse(req, storage, viewer, () => true, env), status);
+  };
+
+  // Seed display_profiles & player profile via leagueResponse so tables exist first.
+  const viewerBottom = actor(9420);
+  const viewerPortrait = encodePortrait(portraitFor(viewerBottom.id));
+  await ask(viewerBottom, profile("BottomRunner", viewerPortrait), "scope=bricks");
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
+
+  // Bulk insert 9,419 runs_public rows (1..9419) in a single transaction, plus:
+  // - viewer #9420 via league_entries (proves mixed runs_public + entries ranking)
+  // - a deliberate tie at rank #9418/#9419 (both score 2)
+  // - top rows include verified (Ed25519 receipt), step-assisted, and self-reported rows
+  const insert = d1.db.prepare(`
+    INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'1','default',1000,2000,'ended',10,100,10,1,0,?,0,0,?,?,?,'points',?,NULL,?,?)
+  `);
+  d1.db.exec("BEGIN");
+  for (let i = 1; i <= 9418; i++) {
+    const score = i === 9418 ? 2 : i === 9417 ? 2 : 10000 - i;
+    insert.run(
+      `r9420_${String(i).padStart(5, "0")}`,
+      actor(i).id,
+      "bricks",
+      "1.0.0",
+      "a".repeat(64),
+      "standard",
+      0,
+      "self_reported",
+      0,
+      score,
+      "c".repeat(64),
+      "{}",
+      2000 + i,
+    );
+  }
+  d1.db.exec("COMMIT");
+
+  // Add one real Ed25519-signed verified row (highest score -> #1 under trust=all)
+  d1.insertRun({
+    run_id: "r9420_verified_01",
+    owner: actor(99999).id,
+    app_id: "bricks",
+    settings_hash: "default",
+    score: 12000,
+    updated_at: 1500,
+  });
+  // Total distinct players across runs_public (9418 + 1 = 9419) + viewer #9420 in league_entries = 9,420!
+  storage.sql.exec(
+    "INSERT INTO league_entries(id, scope, cohort, score, metric, trust, next_tick_assisted, adjusted, offline, run_id, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    viewerBottom.id,
+    "bricks",
+    "default",
+    1,
+    "points",
+    "self_reported",
+    0,
+    0,
+    0,
+    null,
+    99999,
+  );
+  // Step-assisted run on a separate check (so main board count stays exact 9,420 with viewer at #9,420)
+  d1.insertRun({
+    run_id: "r9420_step_01",
+    owner: actor(50).id,
+    app_id: "bricks-step",
+    settings_hash: "default",
+    trust: "self_reported",
+    replayed: 0,
+    next_tick_assisted: 1,
+    score: 500,
+    header_json: "{}",
+    updated_at: 5000,
+  });
+  const stepBoard = await ask(null, undefined, "scope=bricks-step&trust=all");
+  assert.equal(stepBoard.rows.length, 1);
+  assert.equal(stepBoard.rows[0].nextTickAssisted, true);
+  assert.equal(stepBoard.rows[0].badge, "step-assisted");
+
+  // 1. Default page with trust=all for viewer at exact bottom rank #9,420
+  const page1 = await ask(viewerBottom, undefined, "scope=bricks&trust=all");
+  assert.equal(page1.rows.length, 100);
+  assert.equal(page1.totalPlayers, 9420);
+  assert.equal(page1.offset, 0);
+  assert.equal(page1.hasMore, true);
+  assert.equal(page1.nextCursor, "100");
+  assert.equal(page1.rows[0].trust, "verified");
+  assert.equal(page1.rows[0].rank, 1);
+  assert.equal(page1.rows[0].score, 12000);
+  assert.equal(page1.rows[1].trust, "self_reported");
+  assert.equal(page1.rows[1].badge, "self-reported");
+  assert.equal(page1.rows[1].rank, 2);
+  assert.ok(page1.viewerRank, "viewerRank must be present for ranked viewer at #9,420");
+  assert.equal(page1.viewerRank.rank, 9420);
+  assert.equal(page1.viewerRank.totalPlayers, 9420);
+  assert.equal(page1.viewerRank.score, 1);
+  assert.equal(page1.viewerRank.trust, "self_reported");
+  assert.equal(page1.viewerRank.row.playerId, viewerBottom.id);
+  assert.equal(page1.viewerRank.row.displayName, "BottomRunner");
+  assert.equal(validPortrait(page1.viewerRank.row.avatarP2), true);
+  assert.equal(page1.viewerRank.row.rank, 9420);
+  assert.equal(page1.viewerWindow, undefined, "viewerWindow omitted when aroundViewer is not set");
+
+  // 2. Deep offset page at bottom: offset=9400&limit=50 -> ranks ending at 9420, hasMore=false, nextCursor=null
+  const tail = await ask(viewerBottom, undefined, "scope=bricks&trust=all&offset=9400&limit=50");
+  assert.equal(tail.offset, 9400);
+  assert.equal(tail.totalPlayers, 9420);
+  assert.equal(tail.rows.length, 20);
+  assert.equal(tail.hasMore, false);
+  assert.equal(tail.nextCursor, null);
+  assert.equal(tail.rows.at(-1).playerId, viewerBottom.id);
+  assert.equal(tail.rows.at(-1).rank, 9420);
+  assert.equal(tail.rows.at(-1).displayName, "BottomRunner");
+  // Tied rows right above #9,420 share the exact same competition rank (9418)
+  assert.equal(tail.rows.at(-2).score, 2);
+  assert.equal(tail.rows.at(-3).score, 2);
+  assert.equal(tail.rows.at(-2).rank, 9418);
+  assert.equal(tail.rows.at(-3).rank, 9418);
+
+  // 3. Cursor pagination: cursor=100&limit=25 -> exact rows 101..125, offset=100, nextCursor="125"
+  const cur = await ask(null, undefined, "scope=bricks&trust=all&cursor=100&limit=25");
+  assert.equal(cur.offset, 100);
+  assert.equal(cur.rows.length, 25);
+  assert.equal(cur.hasMore, true);
+  assert.equal(cur.nextCursor, "125");
+  assert.equal(cur.totalPlayers, 9420);
+  assert.equal(cur.rows[0].rank, 101, "page 2 must preserve true global rank, never reset to 1");
+  assert.equal(cur.viewerRank, null, "guest viewer must have viewerRank === null");
+
+  // 4. Unranked signed-in viewer -> viewerRank === null
+  const unranked = actor(888888);
+  const unrankedRes = await ask(unranked, undefined, "scope=bricks&trust=all&aroundViewer=1");
+  assert.equal(unrankedRes.viewerRank, null);
+  assert.deepEqual(unrankedRes.viewerWindow, []);
+
+  // 5. aroundViewer=1 returns surrounding window ending at #9,420 with enriched identities
+  const around = await ask(viewerBottom, undefined, "scope=bricks&trust=all&aroundViewer=1");
+  assert.ok(Array.isArray(around.viewerWindow));
+  assert.equal(around.viewerWindow.length, 6); // 5 above + viewer at bottom
+  assert.equal(around.viewerWindow.at(-1).playerId, viewerBottom.id);
+  assert.equal(around.viewerWindow.at(-1).rank, 9420);
+  assert.equal(around.viewerWindow.at(-1).displayName, "BottomRunner");
+  assert.equal(validPortrait(around.viewerWindow.at(-1).avatarP2), true);
+  assert.ok(around.viewerWindow.every((r) => r.displayName && validPortrait(r.avatarP2)));
+
+  // 6. limit=500 safely caps to MAX_PAGE_LIMIT (250)
+  const capped = await ask(null, undefined, "scope=bricks&trust=all&limit=500");
+  assert.equal(capped.rows.length, 250);
+  assert.equal(capped.hasMore, true);
+  assert.equal(capped.nextCursor, "250");
+
+  // 7. Pagination & aroundViewer parameter validation -> 400
+  for (const badQuery of [
+    "scope=bricks&limit=0",
+    "scope=bricks&limit=-5",
+    "scope=bricks&limit=abc",
+    "scope=bricks&offset=-1",
+    "scope=bricks&offset=1.5",
+    "scope=bricks&cursor=abc",
+    "scope=bricks&offset=0&cursor=10",
+    "scope=bricks&aroundViewer=yes",
+  ]) {
+    await ask(null, undefined, badQuery, 400);
+  }
+
+  // 8. Cache key separation (offset=0 vs offset=100, limit=10 vs limit=100) and aroundViewer=1 bypasses cache
+  invalidateLeagueCache(storage);
+  const c0 = d1QueryCount;
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10");
+  assert.equal(d1QueryCount, c0 + 1);
+  // Warm hit on identical params -> 0 extra D1 queries
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10");
+  assert.equal(d1QueryCount, c0 + 1);
+  // Different offset -> cache miss (+1)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=100&limit=10");
+  assert.equal(d1QueryCount, c0 + 2);
+  // Different limit -> cache miss (+1)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=100");
+  assert.equal(d1QueryCount, c0 + 3);
+  // aroundViewer=1 -> bypasses anonymous cache (+1 every call)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10&aroundViewer=1");
+  assert.equal(d1QueryCount, c0 + 4);
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10&aroundViewer=1");
+  assert.equal(d1QueryCount, c0 + 5);
+
+  // 9. Pool-excluded scope with offset/limit/aroundViewer still vetoes immediately with zero D1 queries
+  const beforePool = d1QueryCount;
+  const poolRes = await ask(viewerBottom, undefined, "scope=super-backroom-pool&offset=0&limit=50&aroundViewer=1");
+  assert.deepEqual(poolRes, {
+    format: "id.leaderboard/v1",
+    scope: "super-backroom-pool",
+    disabled: true,
+    reason: "pool_has_no_score",
+    rows: [],
+    selfReportedRows: [],
+    stepAssistedRows: [],
+    offlineRows: [],
+  });
+  assert.equal(d1QueryCount, beforePool);
+});
+

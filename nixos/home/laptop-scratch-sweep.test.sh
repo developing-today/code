@@ -119,6 +119,46 @@ case "$out" in
 *) fail "home-root run should refuse the sweep: $out" ;;
 esac
 
+# A leading-zero threshold is decimal, not octal: 010 means ten
+# hours, so a 9-hour entry survives (octal would reap it at 8h).
+mkdir -p "$OC_TMP/nine-hour"
+printf 'x\n' >"$OC_TMP/nine-hour/payload"
+touch -d '9 hours ago' "$OC_TMP/nine-hour/payload" "$OC_TMP/nine-hour"
+out="$(OPENCODE_TMP_DIR="$OC_TMP" OPENCODE_TMP_MAX_AGE_HOURS=010 \
+  MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+  echo "FAIL: leading-zero sweep exited non-zero: $out" >&2
+  exit 1
+}
+check_kept "$OC_TMP/nine-hour/payload"
+
+# A root that canonicalizes to $HOME (trailing slashes, .., symlink)
+# is refused exactly like $HOME itself.
+ln -s "$TMP_ROOT/fakehome" "$TMP_ROOT/home-link"
+for sneaky_root in "$TMP_ROOT/fakehome//" "$TMP_ROOT/fakehome/../fakehome" "$TMP_ROOT/home-link"; do
+  out="$(HOME="$TMP_ROOT/fakehome" OPENCODE_TMP_DIR="$sneaky_root" \
+    MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+    echo "FAIL: sneaky-root sweep exited non-zero: $out" >&2
+    exit 1
+  }
+  check_kept "$TMP_ROOT/fakehome/keepme"
+  case "$out" in
+  *"refusing opencode sweep"*) ;;
+  *) fail "sneaky root $sneaky_root should refuse the sweep: $out" ;;
+  esac
+done
+
+# A broken .git symlink still marks a durable clone: never reaped.
+mkdir -p "$OC_TMP/broken-clone"
+ln -s "$TMP_ROOT/no-such-gitdir" "$OC_TMP/broken-clone/.git"
+printf 'x\n' >"$OC_TMP/broken-clone/payload"
+touch -h -d '100 hours ago' "$OC_TMP/broken-clone/.git"
+touch -d '100 hours ago' "$OC_TMP/broken-clone/payload" "$OC_TMP/broken-clone"
+out="$(OPENCODE_TMP_DIR="$OC_TMP" MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+  echo "FAIL: broken-clone sweep exited non-zero: $out" >&2
+  exit 1
+}
+check_kept "$OC_TMP/broken-clone/payload"
+
 if [ "$failures" -gt 0 ]; then
   echo "laptop-scratch-sweep.test: $failures failure(s)" >&2
   exit 1

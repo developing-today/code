@@ -18,6 +18,7 @@ import struct
 import shutil
 import subprocess
 import sys
+import tempfile
 
 UNDEFINED = 0xFFFFFFFF
 ACL = "system.posix_acl_access"
@@ -140,6 +141,14 @@ def check_acl(path, gid, perm, user):
 
 def check_store(db, watermark):
     # URI mode=ro must never create or mutate db.sqlite, even when absent.
+    # O_NOFOLLOW guards only the final component: a symlinked
+    # parent directory would redirect both the watermark read
+    # and write outside the state dir. A symlinked grandparent
+    # (the state dir above fleet/) redirects it just as surely
+    # while the parent itself reads as a plain directory.
+    # Refuse either outright.
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     with sqlite3.connect(
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
@@ -190,21 +199,28 @@ def check_store(db, watermark):
     if count * 4 < high * 3:
         return f"nix-store-collapse-FAILED(validpaths={count},watermark={high})"
     watermark.parent.mkdir(parents=True, exist_ok=True)
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     # Keeper invocations are serialized by the integration's flock.
-    temp = watermark.with_suffix(".tmp")
-    # The temp name is predictable: never follow a pre-planted symlink
-    # there (write_text would overwrite its target), and create the
-    # file exclusively so a race cannot substitute one either.
-    temp.unlink(missing_ok=True)
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(str(max(high, count)) + "\n")
-        # Flush to storage before the rename: without this a crash can
-        # leave the renamed watermark empty, which then reads as
-        # corruption and disables collapse detection until repaired.
-        handle.flush()
-        os.fsync(handle.fileno())
-    temp.replace(watermark)
+    # The temp name is unique (mkstemp, O_EXCL): a pre-planted
+    # symlink or directory at the old predictable ".tmp" name can
+    # neither redirect the write nor block the update forever.
+    fd, temp_name = tempfile.mkstemp(
+        dir=watermark.parent, prefix=watermark.name + ".", suffix=".tmp"
+    )
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(str(max(high, count)) + "\n")
+            # Flush to storage before the rename: without this a crash can
+            # leave the renamed watermark empty, which then reads as
+            # corruption and disables collapse detection until repaired.
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp.replace(watermark)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
     # And make the rename itself durable.
     dir_fd = os.open(watermark.parent, os.O_RDONLY)
     try:

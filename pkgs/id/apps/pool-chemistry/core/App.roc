@@ -58,9 +58,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 num : Str -> U64
 num = |text| Portions.amount(text, 0)
 
@@ -105,9 +102,9 @@ example = |model| apply(model, ["dose", "30000", "10", "30"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) != "dose" or List.len(words) != 4 {
+    if Commands.arg(words, 0) != "dose" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Try dose 30000 10 30: litres, current chlorine in tenths of a ppm, target in tenths." }
-    } else if num_ok(arg(words, 1), 100, 1000000) and num_ok(arg(words, 2), 0, 100) and num_ok(arg(words, 3), 0, 100) {
+    } else if num_ok(Commands.arg(words, 1), 100, 1000000) and num_ok(Commands.arg(words, 2), 0, 100) and num_ok(Commands.arg(words, 3), 0, 100) {
         base = { words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace }
         input = legacy_snapshot(base)
         summary = calc_summary(base)
@@ -129,9 +126,9 @@ lines = |model| {
     if List.is_empty(model.words) {
         []
     } else {
-        litres = num(arg(model.words, 1))
-        current = num(arg(model.words, 2))
-        target = num(arg(model.words, 3))
+        litres = num(Commands.arg(model.words, 1))
+        current = num(Commands.arg(model.words, 2))
+        target = num(Commands.arg(model.words, 3))
         if target <= current {
             [
                 "Free chlorine to add: 0.0 ppm",
@@ -158,9 +155,9 @@ calc_label = |m| {
     if List.is_empty(m.words) {
         ""
     } else {
-        litres = num(arg(m.words, 1))
-        current = num(arg(m.words, 2))
-        target = num(arg(m.words, 3))
+        litres = num(Commands.arg(m.words, 1))
+        current = num(Commands.arg(m.words, 2))
+        target = num(Commands.arg(m.words, 3))
         "${litres.to_str()}L ${decimal1(current)}->${decimal1(target)}ppm"
     }
 }
@@ -177,9 +174,9 @@ apply_domain_only = |model, text| {
         Ok({ words: [], message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        if arg(words, 0) != "dose" or List.len(words) != 4 {
+        if Commands.arg(words, 0) != "dose" or List.len(words) != 4 {
             Err(BadState)
-        } else if num_ok(arg(words, 1), 100, 1000000) and num_ok(arg(words, 2), 0, 100) and num_ok(arg(words, 3), 0, 100) {
+        } else if num_ok(Commands.arg(words, 1), 100, 1000000) and num_ok(Commands.arg(words, 2), 0, 100) and num_ok(Commands.arg(words, 3), 0, 100) {
             Ok({ words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace })
         } else {
             Err(BadState)
