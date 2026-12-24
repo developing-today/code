@@ -5222,7 +5222,7 @@ mod tests {
         // The passphrase receipt records word count/separator/wordlist
         // identity only, never the words.
         let mut e = CountingEntropy::new(0x07);
-        let p = generate_passphrase(&mut e, &PassphrasePolicy::default()).unwrap();
+        let p = generate_passphrase(&PassphrasePolicy::default(), &mut e).unwrap();
         let words = String::from_utf8(p.secret().unwrap().expose().to_vec()).unwrap();
         let receipt = p.receipt().to_string();
         assert!(!receipt.contains(&words), "passphrase in receipt: {receipt}");
