@@ -51,6 +51,9 @@
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
 //!   compact      Reclaim live-class event bytes with one retention pass
+//!   backup       Whole-node streaming IDBUNDLE/2 online backup, verification, restore, and hosted sync
+//!   restore      Atomically verify and restore an IDBUNDLE/2 whole-node backup archive
+//!   instance     Manage persistent game and utility instances (policies, auto-saves, deterministic replays)
 //!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
@@ -120,6 +123,7 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
+pub mod backup;
 pub mod claim;
 pub mod doc;
 pub mod gallery;
@@ -142,6 +146,7 @@ pub mod walk;
 pub mod world;
 pub mod writer_sets;
 
+pub use backup::{BackupCommand, InstanceCommand, RestoreArgs};
 pub use claim::{ClaimCommand, ClaimScope};
 pub use doc::DocCommand;
 pub use gallery::{GalleryArgs, GalleryCommand};
@@ -1730,6 +1735,26 @@ pub enum Command {
         /// How many of each author's most recent applied events are always kept.
         #[arg(long, default_value_t = crate::commands::compact::DEFAULT_RETAIN_RECENT)]
         retain_recent: u32,
+        /// Compact all node `redb` store files in place using `redb::Database::compact()`.
+        #[arg(long)]
+        redb: bool,
+        /// Node data directory to compact when `--redb` is set (defaults to `.`).
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Whole-node streaming `IDBUNDLE/2` online backup, verification, restore, and hosted sync (`#22035`).
+    Backup {
+        /// Backup action to perform.
+        #[command(subcommand)]
+        command: BackupCommand,
+    },
+    /// Atomically verify and restore an `IDBUNDLE/2` whole-node backup archive (`#22035`).
+    Restore(RestoreArgs),
+    /// Manage persistent game and utility instances (policies, auto-saves, deterministic replays).
+    Instance {
+        /// Instance persistence action to perform.
+        #[command(subcommand)]
+        command: InstanceCommand,
     },
     /// Walk a typed graph snapshot: neighbors, backlinks, threads,
     /// history, or a bounded path (native graph navigation, #7612).

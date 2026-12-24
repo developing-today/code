@@ -117,6 +117,37 @@ SimSnapshot := {}.{
     ## Return Bool.True iff two snapshots carry identical state values and checksums.
     same_state : Snapshot, Snapshot -> Bool
     same_state = |left, right| left.checksum == right.checksum and left.values == right.values
+
+    ## Canonical wire format version tag emitted by encode_envelope.
+    format_version : Str
+    format_version = "sim1"
+
+    ## Maximum raw UTF-8 byte length accepted by decode_envelope.
+    max_envelope_bytes : U64
+    max_envelope_bytes = 65536
+
+    ## Maximum number of U64 state values accepted by decode_envelope.
+    max_values : U64
+    max_values = 2048
+
+    ## Number of U64 state values carried by a decoded snapshot.
+    value_count : Snapshot -> U64
+    value_count = |snap| List.len(snap.values)
+
+    ## Return Bool.True iff a decoded snapshot carries zero state values.
+    is_empty_state : Snapshot -> Bool
+    is_empty_state = |snap| List.is_empty(snap.values)
+
+    ## Re-encode a decoded snapshot back into its canonical wire envelope.
+    reencode : Snapshot -> Str
+    reencode = |snap| encode_envelope(snap.tick, snap.seed, snap.values)
+
+    ## Derive up to max_values deterministic child seeds for sequential salts 0..count.
+    derive_seeds : U64, U64 -> List(U64)
+    derive_seeds = |base_seed, count| {
+        capped = if count > max_values { max_values } else { count }
+        derive_seeds_step(base_seed, 0, capped, List.with_capacity(capped))
+    }
 }
 
 feed_u32_le : U64, U64 -> U64
@@ -203,6 +234,14 @@ bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Err(_) => ""
 }
 
+derive_seeds_step : U64, U64, U64, List(U64) -> List(U64)
+derive_seeds_step = |base_seed, index, limit, acc|
+    if index >= limit {
+        acc
+    } else {
+        derive_seeds_step(base_seed, index + 1, limit, List.append(acc, SimSnapshot.mix_seed(base_seed, index)))
+    }
+
 expect {
     SimSnapshot.fnv1a64([]) == SimSnapshot.fnv_offset
         and SimSnapshot.checksum_str("") == SimSnapshot.fnv_offset
@@ -250,6 +289,30 @@ expect {
                 and !SimSnapshot.same_state(a, c)
                 and !SimSnapshot.is_valid_envelope(bad_sum)
                 and !SimSnapshot.is_valid_envelope(bad_fmt)
+        _ => Bool.False
+    }
+}
+
+expect {
+    raw = SimSnapshot.encode_envelope(42, 777, [11, 22, 33])
+    empty_raw = SimSnapshot.encode_envelope(0, 1, [])
+    seeds = SimSnapshot.derive_seeds(777, 3)
+    match (SimSnapshot.decode_envelope(raw), SimSnapshot.decode_envelope(empty_raw)) {
+        (Ok(snap), Ok(empty_snap)) =>
+            SimSnapshot.format_version == "sim1"
+                and SimSnapshot.max_envelope_bytes == 65536
+                and SimSnapshot.max_values == 2048
+                and SimSnapshot.value_count(snap) == 3
+                and !SimSnapshot.is_empty_state(snap)
+                and SimSnapshot.value_count(empty_snap) == 0
+                and SimSnapshot.is_empty_state(empty_snap)
+                and SimSnapshot.reencode(snap) == raw
+                and List.len(seeds) == 3
+                and seeds == [
+                    SimSnapshot.mix_seed(777, 0),
+                    SimSnapshot.mix_seed(777, 1),
+                    SimSnapshot.mix_seed(777, 2),
+                ]
         _ => Bool.False
     }
 }

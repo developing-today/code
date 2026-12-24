@@ -44,12 +44,21 @@ if any of that fails or a check field disagrees. `records` shows the givens,
 your digits and candidates, the conflicting cells and the mistake count. The
 solution is never included.
 
+## Manifest contract (`app.toml`)
+
+- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/sudoku"`
+- **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sudoku-web.wasm"`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
+
 ## Build and test
 
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 21 inline expects in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/stdio/build.sh

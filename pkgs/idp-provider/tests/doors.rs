@@ -371,6 +371,7 @@ async fn harness_policy_store(allowlist: Vec<String>, saml: bool, unavailable: b
         },
         allowlist,
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![RP_REDIRECT.to_string()],

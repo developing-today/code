@@ -334,6 +334,26 @@ Currency := {}.{
         }
     }
 
+    ## Number of registered currency specifications in the bank.
+    currency_count : Bank -> U64
+    currency_count = |bank| List.len(bank.specs)
+
+    ## Registered currency codes in registration order.
+    currency_codes : Bank -> List(Str)
+    currency_codes = |bank| List.map(bank.specs, |spec| spec.code)
+
+    ## Number of immutable entries currently recorded in the ledger.
+    ledger_len : Bank -> U64
+    ledger_len = |bank| List.len(bank.ledger)
+
+    ## Report whether an account holds a strictly positive balance in a currency.
+    has_balance : Bank, Str, Str -> Bool
+    has_balance = |bank, account, currency| balance_of(bank, account, currency) > 0
+
+    ## Report whether an account holds at least `amount` minor units of a currency.
+    can_afford : Bank, Str, Str, U64 -> Bool
+    can_afford = |bank, account, currency, amount| balance_of(bank, account, currency) >= amount
+
     ## Format minor units using a currency registered in the bank.
     format_amount : Bank, Str, U64 -> Try(Str, [UnknownCurrency])
     format_amount = |bank, currency, amount| {
@@ -450,4 +470,23 @@ pad_left_zero = |text, width| {
     } else {
         pad_left_zero("0${text}", width)
     }
+}
+
+# Unit expectations for Currency bank queries, ledger conservation, and formatting.
+expect {
+    usd = { code: "USD", decimals: 2, symbol: "$" }
+    b1 = Currency.register_currency(Currency.empty, usd) ?? Currency.empty
+    b2 = Currency.mint(b1, "USD", "alice", 1234, "seed") ?? b1
+    b3 = Currency.transfer(b2, "USD", "alice", "bob", 234, "split") ?? b2
+    b4 = Currency.burn(b3, "USD", "bob", 34, "fee") ?? b3
+    Currency.currency_count(b4) == 1
+        and Currency.currency_codes(b4) == ["USD"]
+        and Currency.ledger_len(b4) == 3
+        and Currency.has_balance(b4, "alice", "USD")
+        and !Currency.has_balance(b4, "carol", "USD")
+        and Currency.can_afford(b4, "alice", "USD", 1000)
+        and !Currency.can_afford(b4, "alice", "USD", 1001)
+        and Currency.balance_of(b4, "bob", "USD") == 200
+        and Currency.conserved(b4)
+        and Currency.format_amount(b4, "USD", 1234) == Ok("$12.34")
 }

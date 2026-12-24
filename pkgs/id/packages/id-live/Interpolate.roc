@@ -82,6 +82,25 @@ Interpolate := {}.{
         if thousandths >= 1000 { 1000 }
         else { (thousandths * thousandths * (3000 - 2 * thousandths)) / 1000000 }
     }
+
+    ## Return true when elapsed time since the latest arrival has caught up with delay_ms.
+    is_settled : U64, U64 -> Bool
+    is_settled = |since_arrival_ms, delay_ms| since_arrival_ms >= delay_ms
+
+    ## Blend between first and last using smoothstep easing on thousandths [0, 1000].
+    smooth_blend : U64, U64, U64 -> U64
+    smooth_blend = |first, last, thousandths| blend(first, last, smoothstep(thousandths))
+
+    ## Overflow-safe integer midpoint between two unsigned positions or timestamps.
+    midpoint : U64, U64 -> U64
+    midpoint = |first, last| {
+        if first <= last { first + (last - first) / 2 }
+        else { last + (first - last) / 2 }
+    }
+
+    ## Unsigned absolute difference between two positions or timestamps.
+    distance : U64, U64 -> U64
+    distance = |first, last| if first <= last { last - first } else { first - last }
 }
 
 scaled : U64, U64 -> U64
@@ -98,4 +117,24 @@ find_phase = |part, whole, low, high| {
         if threshold <= part { find_phase(part, whole, mid, high) }
         else { find_phase(part, whole, low, mid) }
     }
+}
+
+expect Interpolate.is_settled(100, 100) and Interpolate.is_settled(120, 100) and !Interpolate.is_settled(99, 100)
+
+expect Interpolate.playhead(1000, 25, 100) == 925 and Interpolate.playhead(1000, 100, 100) == 1000
+
+expect Interpolate.distance(10, 42) == 32 and Interpolate.distance(42, 10) == 32 and Interpolate.distance(7, 7) == 0
+
+expect {
+    hi = 18_446_744_073_709_551_615
+    Interpolate.midpoint(10, 20) == 15
+    and Interpolate.midpoint(20, 10) == 15
+    and Interpolate.midpoint(hi - 2, hi) == hi - 1
+}
+
+expect {
+    Interpolate.smooth_blend(0, 1000, 0) == 0
+    and Interpolate.smooth_blend(0, 1000, 500) == 500
+    and Interpolate.smooth_blend(0, 1000, 1000) == 1000
+    and Interpolate.smooth_blend(0, 1000, 250) == 156
 }
