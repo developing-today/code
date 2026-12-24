@@ -92,9 +92,9 @@ proptest! {
             sync_state,
             &sub,
         )
-        .expect("encode SubscribeRoom");
+        .map_err(|err| TestCaseError::fail(format!("encode SubscribeRoom: {err:?}")))?;
         prop_assert!(encoded.len() <= THIN_MAX_FRAME_BYTES);
-        let (frame, meta, decoded) = decode_thin_frame(&encoded).expect("decode SubscribeRoom");
+        let (frame, meta, decoded) = decode_thin_frame(&encoded).map_err(|err| TestCaseError::fail(format!("decode SubscribeRoom: {err:?}")))?;
         prop_assert_eq!(frame.sender, sender);
         prop_assert_eq!(frame.stream_id, stream_id);
         prop_assert_eq!(frame.sequence, sequence);
@@ -119,8 +119,8 @@ proptest! {
             sync_state,
             &head,
         )
-        .expect("encode JournalHead");
-        let (_, _, decoded_head) = decode_thin_frame(&head_bytes).expect("decode JournalHead");
+        .map_err(|err| TestCaseError::fail(format!("encode JournalHead: {err:?}")))?;
+        let (_, _, decoded_head) = decode_thin_frame(&head_bytes).map_err(|err| TestCaseError::fail(format!("decode JournalHead: {err:?}")))?;
         prop_assert_eq!(decoded_head, head.clone());
 
         // BulkBackfill QoS is forbidden on the thin profile.
