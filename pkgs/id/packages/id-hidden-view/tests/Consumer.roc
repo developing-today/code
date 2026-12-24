@@ -93,3 +93,25 @@ expect {
         HiddenView.count_face_up(slots) == 2 and
         HiddenView.all_face_down([["A"], [], ["K", "Q"]]) == [[FaceDown], [], [FaceDown, FaceDown]]
 }
+
+## Commitment framing (#26103): a toy hash (byte reversal) is enough to
+## prove the framing; production callers pass a real digest.
+toy_hash : List(U8) -> List(U8)
+toy_hash = |bytes| List.reverse(bytes)
+
+expect {
+    commitment = HiddenView.commit([9, 9], [1, 2, 3], toy_hash)
+    HiddenView.verify_commitment(commitment, [1, 2, 3], toy_hash)
+    and !HiddenView.verify_commitment(commitment, [1, 2, 4], toy_hash)
+    and !HiddenView.verify_commitment(commitment, [1, 2], toy_hash)
+    and !HiddenView.verify_commitment({ digest: commitment.digest, salt: [9, 8] }, [1, 2, 3], toy_hash)
+}
+
+## Boundary shift cannot forge: salt [9] + payload [9, 1] frames
+## differently from salt [9, 9] + payload [1].
+expect {
+    a = HiddenView.commit([9], [9, 1], toy_hash)
+    b = HiddenView.commit([9, 9], [1], toy_hash)
+    a.digest != b.digest
+    and !HiddenView.verify_commitment(a, [1], toy_hash)
+}

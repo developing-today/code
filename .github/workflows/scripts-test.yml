@@ -34,6 +34,14 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run rustc release-flag audit (#27647)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_release_flag_audit.py' -v
+          python3 scripts/rustc_release_flag_audit.py .
+      - name: Run flake input audit (#8926)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_flake_input_audit.py' -v
+          python3 scripts/flake_input_audit.py flake.nix
       - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
