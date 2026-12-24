@@ -479,6 +479,6 @@ mod tests {
         let too_many: Vec<SocketAddr> = (0..17)
             .map(|i| SocketAddr::from(([127, 0, 0, 1], 4000 + i)))
             .collect();
-        assert!(TicketTarget::decode(&encoded, &too_many).is_err());
+        assert!(super::TicketTarget::decode(&encoded, &too_many).is_err());
     }
 }

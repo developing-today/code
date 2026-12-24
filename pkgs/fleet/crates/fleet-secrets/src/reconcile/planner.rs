@@ -431,7 +431,7 @@ id".to_string(),
         assert_eq!(
             try_plan_fields(
                 &[FieldSpec {
-                    field_id: "badid".to_string(),
+                    field_id: "bad\rid".to_string(),
                     protected: false,
                 }],
                 &[inp.clone()],
