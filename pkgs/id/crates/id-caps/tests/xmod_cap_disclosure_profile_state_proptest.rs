@@ -32,7 +32,7 @@ proptest! {
 
         // The requirements TOML format requires the schema_version
         // header line first.
-        let toml_input = format!("schema_version = 1\nrequired = \"{known}\"\n");
+        let toml_input = format!("schema_version = 1\nrequired = {{ cap = \"{known}\" }}\n");
         let profile = TypedCapProfile::parse_toml(&toml_input)
             .map_err(|err| TestCaseError::fail(format!("valid toml failed: {err}")))?;
         prop_assert!(profile.names().contains(&parsed));

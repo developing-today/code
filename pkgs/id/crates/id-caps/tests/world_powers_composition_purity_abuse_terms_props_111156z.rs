@@ -108,7 +108,7 @@ proptest! {
         let embed = evaluate(CompositionMode::Embed, &empty, &child_profile, registry);
         prop_assert_eq!(embed.mode, CompositionMode::Embed);
         prop_assert!(embed.parent_effective.is_pure());
-        prop_assert_eq!(embed.child_effective, child_profile);
+        prop_assert_eq!(embed.child_effective, child_profile.clone());
         prop_assert_eq!(embed.unified, None);
         prop_assert!(!embed.allow_direct_ipc);
         prop_assert_eq!(embed.unified_disclosure, None);

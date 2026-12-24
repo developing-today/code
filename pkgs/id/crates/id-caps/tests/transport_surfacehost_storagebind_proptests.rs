@@ -89,9 +89,12 @@ proptest! {
         let has = |k: TransportWarningKind| pf.warnings.iter().any(|w| w.kind == k);
 
         prop_assert_eq!(has(TransportWarningKind::PollingLatency), !carrier.pushes() && lat.needs_push());
+        // An async declaration carries no tick, so the poll-vs-tick
+        // comparison uses an effective tick of 0 there.
+        let effective_tick = if lat == LatencyClass::Async { 0 } else { tick_hz };
         prop_assert_eq!(
             has(TransportWarningKind::PollSlowerThanTick),
-            !carrier.pushes() && u64::from(poll_ms) * u64::from(tick_hz) > 1000
+            !carrier.pushes() && u64::from(poll_ms) * u64::from(effective_tick) > 1000
         );
         prop_assert_eq!(
             has(TransportWarningKind::AsymmetricCarrier),

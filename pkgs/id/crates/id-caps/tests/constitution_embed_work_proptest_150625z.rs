@@ -271,7 +271,9 @@ proptest! {
             EditOp::Append {
                 text: chunk_a.clone(),
             },
-            surfaces.revision(),
+            // The seen revision is the document's own revision
+            // (0 for a freshly defined document).
+            0,
             t0 + 5,
         );
         prop_assert!(rev1.is_ok());

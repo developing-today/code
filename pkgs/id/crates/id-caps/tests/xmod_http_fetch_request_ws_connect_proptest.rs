@@ -100,7 +100,7 @@ proptest! {
         prop_assert!(check_negotiated_protocol(&requested, Some(proto.as_str())).is_ok());
         prop_assert!(check_negotiated_protocol(&requested, Some(other_proto.as_str())).is_err());
 
-        let close_args = serde_json::json!({ "socket_id": socket_id });
+        let close_args = serde_json::json!({ "socket": socket_id });
         prop_assert_eq!(validate_ws_close(&close_args), Ok(socket_id));
     }
 }

@@ -81,7 +81,7 @@ proptest! {
         let decl = surface.declaration(default_surface_identity(surface), epoch, issued_at);
         // The current doc format requires an explicit `required`
         // expression; an empty AllOf is the empty requirement.
-        let empty_req = parse_requirements_toml("schema_version = 1\nrequired = []\n")
+        let empty_req = parse_requirements_toml("schema_version = 1\nrequired = { op = \"all_of\", items = [] }\n")
             .expect("empty schema v1 requirements must parse");
         let _ = &empty_req;
         let report = preflight(
