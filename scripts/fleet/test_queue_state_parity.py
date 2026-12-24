@@ -233,9 +233,7 @@ class MainTests(unittest.TestCase):
                         for table in tables
                     ]
                 )
-            return turso_response(
-                [[table, counts[table]] for table in tables]
-            )
+            return turso_response([[table, counts[table]] for table in tables])
 
         report = parity.build_report(
             secret_get=secret_get,
@@ -437,8 +435,7 @@ class ClassificationReceiptTests(unittest.TestCase):
         root = SCRIPT.parents[2]
         snapshot = __import__("json").loads(
             (
-                root
-                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-key-snapshot.json"
+                root / "doc/evidence/2026-12-13_fleet-queue-d1-turso-key-snapshot.json"
             ).read_text()
         )
         receipt = (

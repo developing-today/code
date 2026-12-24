@@ -147,7 +147,12 @@ fn test_cli_parse_compact_retention() {
             let cli = try_parse_on_big_stack(["id", "compact"]).unwrap();
             assert!(matches!(
                 cli.command,
-                Some(Command::Compact { json: false, retain_recent })
+                Some(Command::Compact {
+                    json: false,
+                    retain_recent,
+                    redb: false,
+                    data_dir: None,
+                })
                     if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
             ));
             let cli = try_parse_on_big_stack([
@@ -165,7 +170,9 @@ fn test_cli_parse_compact_retention() {
                 cli.command,
                 Some(Command::Compact {
                     json: true,
-                    retain_recent: 0
+                    retain_recent: 0,
+                    redb: false,
+                    data_dir: None,
                 })
             ));
             for invalid in ["-1", "not-a-number", "4294967296"] {
@@ -4435,6 +4442,9 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
+            HostedCommand::Sync { .. } | HostedCommand::Custody { .. } => {
+                unreachable!("unexpected hosted subcommand: {action}")
+            }
         };
         assert_eq!(index, expect, "{action}");
         let target = command.target();
@@ -4442,6 +4452,46 @@ fn test_cli_parse_hosted_actions() {
         assert_eq!(target.binding, HOSTED_BINDING);
         assert_eq!(target.key_file, Some(std::path::PathBuf::from("k.key")));
     }
+}
+
+#[test]
+fn test_cli_parse_hosted_pull_log_options() {
+    let base = [
+        "id",
+        "hosted",
+        "pull",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+    ];
+    let parse = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        parse_hosted(&args).map(|(_, command)| command)
+    };
+    match parse(&[]).expect("pull parses") {
+        HostedCommand::Pull {
+            log_group,
+            per_author,
+            ..
+        } => {
+            assert_eq!(log_group, None);
+            assert!(!per_author);
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--log-group", "peer:desk"]).expect("pull parses") {
+        HostedCommand::Pull { log_group, .. } => {
+            assert_eq!(log_group.as_deref(), Some("peer:desk"))
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--per-author"]).expect("pull parses") {
+        HostedCommand::Pull { per_author, .. } => assert!(per_author),
+        other => panic!("expected pull, got {other:?}"),
+    }
+    assert!(parse(&["--per-author", "--log-group", "peer:desk"]).is_err());
 }
 
 #[test]

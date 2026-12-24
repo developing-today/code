@@ -30,3 +30,7 @@ bash pkgs/id/apps/gopher-viewer/program/build.sh
 bash pkgs/id/apps/gopher-viewer/web/build.sh
 bash pkgs/id/apps/gopher-viewer/stdio/build.sh
 ```
+
+## Platforms and manifest
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/gopher-viewer` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["net.connect", "net.send"]`, and `wasm_bundle = "web/gopher-viewer-web.wasm"`.

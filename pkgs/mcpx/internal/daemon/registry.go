@@ -1747,9 +1747,9 @@ func (r *Registry) SaveCache() error {
 	}
 	r.mu.RUnlock()
 
-	if len(cf.Servers) == 0 {
-		return nil
-	}
+	// Persist an empty cache too. If every current catalogue is private
+	// (or otherwise ineligible), leaving an older file in place would let
+	// loadCache resurrect a superseded public catalogue after restart.
 	b, err := json.Marshal(cf)
 	if err != nil {
 		return err

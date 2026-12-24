@@ -1,6 +1,6 @@
 # Checklist (checklist)
 
-Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the everyday utility gap suite (#21554).
+Offline shared checklists for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, and the first app of the everyday utility gap suite (#21554).
 
 ## Features
 

@@ -27,13 +27,13 @@ no custom rules, the standard programme below is the whole brief.
 
 Priorities are set at enqueue, only from the named scale:
 
-| value | name | value | name |
-|---|---|---|---|
-| 5 | immediate | 50 | high |
-| 10 | now | 60 | medium |
-| 20 | critical | 70 | low |
-| 30 | urgent | 80 | very low |
-| 40 | very high | 90 | minimal |
+| value | name      | value | name     |
+| ----- | --------- | ----- | -------- |
+| 5     | immediate | 50    | high     |
+| 10    | now       | 60    | medium   |
+| 20    | critical  | 70    | low      |
+| 30    | urgent    | 80    | very low |
+| 40    | very high | 90    | minimal  |
 
 **Higher number = LOWER priority.** Only scale values are allowed.
 
@@ -102,9 +102,9 @@ client-side assembly over `/list` pages. The pack, per census element:
 
 1. **Counts and bands** (SQL on the queue store): counts by
    queue × status; the actionable set = queued + claimed + handed_off
-   + parked + blocked; per-queue, per-kind, per-band tables from the
-   same scan. Terminal audit: terminal-status rows with
-   `resolution IS NULL` are a finding, not a fact (Q2 columns).
+   - parked + blocked; per-queue, per-kind, per-band tables from the
+     same scan. Terminal audit: terminal-status rows with
+     `resolution IS NULL` are a finding, not a fact (Q2 columns).
 2. **Claims audit:** `fleet queue staleness --lease-cap-seconds 900`
    — the response's `claims_near_lease_cap` names every claim at or
    past its lease cap against the response's own `now`; a claimed task
@@ -131,26 +131,26 @@ client-side assembly over `/list` pages. The pack, per census element:
    design §9 and land with Q6 (`queue_links`/`task_deps`). Until
    then this element — and only this element — keeps the client-side
    assembly the 2026-11-24 census used.
-4. **Named-error sweep** (check for each, every run):
-   - *Off-scale priorities* — any priority not in the named scale
+7. **Named-error sweep** (check for each, every run):
+   - _Off-scale priorities_ — any priority not in the named scale
      (2026-11-24: task 21435 at 15, quarantined; fixed to the band
      its own packet recorded).
-   - *Malformed deps* — dep entries with null refs (`task:None`);
+   - _Malformed deps_ — dep entries with null refs (`task:None`);
      scan the full table, not just blocked tasks (2026-11-24: tasks
      16024/20343, found already repaired — verify, don't assume).
-   - *Orphaned `handed_off`* — handed_off with no worker: verify the
+   - _Orphaned `handed_off`_ — handed_off with no worker: verify the
      handoff target from the task's own record before any action; a
      designated claimant makes it a correct resting state
      (2026-11-24: task 20708, verified legitimate; cancelled later
      only because its issue closed).
-   - *The no-dep blocked pile* — blocked tasks with NO open dep
+   - _The no-dep blocked pile_ — blocked tasks with NO open dep
      (computed from the census-pack element 6 assembly until Q6's
      canned cleanup query lands). 2026-11-24: 165 of 343 blocked.
      Expect the composition found
      there: stale environmental blocks, questions already answered
      by standing statements, expired ready conditions, quota-moment
      readings, mis-typed packets, and a minority of genuine holds.
-   - *Residue piles* — one band holding a programme-era bulk intake
+   - _Residue piles_ — one band holding a programme-era bulk intake
      (2026-11-24: 276 tasks at urgent/30 from the November intake,
      most of them belonging at 70). A band whose population is mostly
      one era's default is a finding, not a fact.
@@ -196,7 +196,7 @@ In this order:
      issue queue, and the PRs with queue relevance are those named
      as blockers (dep kind `pr`) — record the PR counts and this
      disposition.
-   - *Tracker detection warning:* in this estate `epic/*` labels mark
+   - _Tracker detection warning:_ in this estate `epic/*` labels mark
      programme membership, not parenthood (2026-11-24: 614 open code
      issues carried one; only 92 had sub-issues — the rest were leaf
      work). Classify trackers by sub-issue presence or tracker
@@ -218,7 +218,7 @@ In this order:
    merits). Genuinely-user questions collect into ONE short list on
    the tracking issue, each with its specific question — never
    manufacture entries the standing statements already answer.
-   - *Mis-typed / mis-sized packets:* cancel and re-packetise as
+   - _Mis-typed / mis-sized packets:_ cancel and re-packetise as
      verify-and-route with the corrected instruction in the packet
      text. **Known pattern — the terminal-key wall:** the canonical
      triage key is held by the terminal (done) bulk-intake task, the
@@ -231,7 +231,7 @@ In this order:
      family keys: `fix` → `repo-health:v1:fix:<repo>:issue:<n>` (the
      segment is `fix`, not `small_fix`), `slice:<repo>:issue:<n>:slice-<k>`,
      `pr:<repo>:pr:<n>`. Standard timeboxes: 20 triage / 45 standard.
-   - *Deferred work:* a recorded future date becomes a second-pass or
+   - _Deferred work:_ a recorded future date becomes a second-pass or
      triage packet parked with `not_before` (SQL on the queue row —
      `park` and `revive --not-before` do not cover unclaimed/terminal
      tasks).
@@ -250,10 +250,10 @@ In this order:
    queue-row-first; then sync GitHub `priority/*` labels for moved
    items whose issues carry one (the repo's label set may be coarser
    than the scale — map to the nearest label and record the mapping).
-   - *Held-adjacent caution:* an unlocker whose implementing tasks
+   - _Held-adjacent caution:_ an unlocker whose implementing tasks
      are user-held gets no push-up (2026-11-24: #1080, 6 unlocks,
      both implementers held).
-   - *Re-block vignette:* unblocking a stale hold is safe even when
+   - _Re-block vignette:_ unblocking a stale hold is safe even when
      a real gate remains — the claiming lane's gate check re-blocks
      precisely with formal deps (2026-11-24: task 15982, unblocked
      when #9241 closed; a lane re-blocked it within the hour on

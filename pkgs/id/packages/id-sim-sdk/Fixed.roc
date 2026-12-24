@@ -178,6 +178,45 @@ Fixed := { raw : I32 }.{
         }
     }
 
+    ## Canonical Q16.16 one-half (`0.5`) and negative one (`-1.0`).
+    half : Fixed
+    half = { raw: 32768 }
+
+    neg_one : Fixed
+    neg_one = { raw: -65536 }
+
+    ## True when the value is exactly zero.
+    is_zero : Fixed -> Bool
+    is_zero = |value| value.raw == 0
+
+    ## True when the value is strictly greater than zero.
+    is_positive : Fixed -> Bool
+    is_positive = |value| value.raw > 0
+
+    ## True when the value is strictly less than zero.
+    is_negative : Fixed -> Bool
+    is_negative = |value| value.raw < 0
+
+    ## Signed fractional component toward zero (`value - to_int(value)`).
+    frac : Fixed -> Fixed
+    frac = |value| {
+        whole = to_int(value)
+        match checked(wide(value) - whole * scale) {
+            Ok(part) => part
+            Err(Overflow) => zero
+        }
+    }
+
+    ## Checked linear interpolation `a + (b - a) * t` in Q16.16 fixed point.
+    lerp : Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    lerp = |a, b, t| match sub(b, a) {
+        Err(Overflow) => Err(Overflow)
+        Ok(delta) => match mul(delta, t) {
+            Err(Overflow) => Err(Overflow)
+            Ok(step) => add(a, step)
+        }
+    }
+
     wide : Fixed -> I64
     wide = |value| I32.to_i64(value.raw)
 
@@ -186,4 +225,14 @@ Fixed := { raw : I32 }.{
         Ok(bits) => Ok({ raw: bits })
         Err(OutOfRange) => Err(Overflow)
     }
+}
+
+expect Fixed.is_zero(Fixed.zero) == Bool.True
+expect Fixed.is_positive(Fixed.one) == Bool.True
+expect Fixed.is_negative(Fixed.neg_one) == Bool.True
+expect Fixed.to_raw(Fixed.frac({ raw: 98304 })) == 32768
+expect Fixed.to_raw(Fixed.frac({ raw: -98304 })) == -32768
+expect match Fixed.lerp(Fixed.zero, { raw: 655360 }, Fixed.half) {
+    Ok(mid) => Fixed.to_int(mid) == 5
+    Err(_) => Bool.False
 }

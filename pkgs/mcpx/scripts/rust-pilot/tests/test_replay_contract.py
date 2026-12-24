@@ -25,35 +25,52 @@ class PilotReplayContractTest(unittest.TestCase):
         self.assertIn("resource-read", WORKLOAD["request_classes"])
         self.assertIn("prompt-get", WORKLOAD["request_classes"])
         self.assertEqual(WORKLOAD["transport_coverage"]["required"], ["stdio", "http"])
-        self.assertEqual(WORKLOAD["transport_coverage"]["implemented"], ["stdio", "http"])
+        self.assertEqual(
+            WORKLOAD["transport_coverage"]["implemented"], ["stdio", "http"]
+        )
         self.assertEqual(REPLAY.missing_required_transports(WORKLOAD), [])
         self.assertEqual(
             REPLAY.missing_acceptance_requirements(WORKLOAD, "debug"),
             ["transport:normal-lane-day-ratio", "rust:optimized-release-build"],
         )
-        self.assertEqual(REPLAY.missing_acceptance_requirements(WORKLOAD, "release"), ["transport:normal-lane-day-ratio"])
+        self.assertEqual(
+            REPLAY.missing_acceptance_requirements(WORKLOAD, "release"),
+            ["transport:normal-lane-day-ratio"],
+        )
 
     def test_mixed_schedule_is_versioned_and_provisional(self):
         # Oracle: deterministic alternating client transports, NOT a measured lane-day ratio.
-        self.assertEqual([REPLAY.transport_for(i) for i in range(6)], ["stdio", "http"] * 3)
-        self.assertEqual(WORKLOAD["transport_coverage"]["ratio_source"], "provisional-unmeasured")
+        self.assertEqual(
+            [REPLAY.transport_for(i) for i in range(6)], ["stdio", "http"] * 3
+        )
+        self.assertEqual(
+            WORKLOAD["transport_coverage"]["ratio_source"], "provisional-unmeasured"
+        )
 
     def test_fixed_stub_golden_answers_match_both_framings(self):
         # Oracle: committed golden envelopes; strings remain application bytes.
         fixture = json.loads(REPLAY_PATH.with_name("stub-contract.json").read_text())
         for case in fixture:
             self.assertEqual(REPLAY.stub_response(case["request"]), case["response"])
-            self.assertEqual(json.loads(REPLAY.stdio_frame(case["request"])), case["response"])
+            self.assertEqual(
+                json.loads(REPLAY.stdio_frame(case["request"])), case["response"]
+            )
 
     def test_mixed_pool_retains_http_control(self):
         # Oracle: identical generated config for Go and Rust, with both upstream transports.
-        config = REPLAY.upstream_config({"stub": "http://stub", "alpha": "http://alpha"})
+        config = REPLAY.upstream_config(
+            {"stub": "http://stub", "alpha": "http://alpha"}
+        )
         self.assertIn("url", config["stub"])
         self.assertIn("command", config["beta"])
         self.assertEqual(config["beta"]["args"][-1], "--stdio-stub")
 
     def test_tool_call_p99_pools_every_tool_class(self):
-        latencies = {"tool-echo-small": list(range(1, 51)), "tool-fanout": list(range(51, 101)), "resource-read": [1000]}
+        latencies = {
+            "tool-echo-small": list(range(1, 51)),
+            "tool-fanout": list(range(51, 101)),
+            "resource-read": [1000],
+        }
         self.assertEqual(REPLAY.tool_call_p99(latencies), 99)
 
     def test_request_corpus_is_deterministic_and_exercises_client_policy(self):
@@ -63,7 +80,9 @@ class PilotReplayContractTest(unittest.TestCase):
         kind, request = REPLAY.corpus(7, "full")
         self.assertEqual(kind, "tool-policy-denied")
         self.assertEqual(request["params"]["_meta"][REPLAY.META_KEY], "limited")
-        self.assertEqual(request["params"]["_meta"][REPLAY.META_PROTOCOL], REPLAY.PROTOCOL)
+        self.assertEqual(
+            request["params"]["_meta"][REPLAY.META_PROTOCOL], REPLAY.PROTOCOL
+        )
         self.assertEqual(request["params"]["_meta"][REPLAY.META_CAPABILITIES], {})
 
     def test_canonical_json_sorts_nested_keys(self):
@@ -72,8 +91,12 @@ class PilotReplayContractTest(unittest.TestCase):
 
     def test_response_equivalence_preserves_embedded_text_bytes(self):
         go = {"result": {"content": [{"type": "text", "text": '{"a":1,"b":2}'}]}}
-        same_with_object_key_reordering = {"result": {"content": [{"text": '{"a":1,"b":2}', "type": "text"}]}}
-        different_embedded_text = {"result": {"content": [{"type": "text", "text": '{"b":2,"a":1}'}]}}
+        same_with_object_key_reordering = {
+            "result": {"content": [{"text": '{"a":1,"b":2}', "type": "text"}]}
+        }
+        different_embedded_text = {
+            "result": {"content": [{"type": "text", "text": '{"b":2,"a":1}'}]}
+        }
         self.assertFalse(REPLAY.compare_results(go, same_with_object_key_reordering))
         self.assertTrue(REPLAY.compare_results(go, different_embedded_text))
 
@@ -94,24 +117,41 @@ class PilotReplayContractTest(unittest.TestCase):
 
     def test_cli_rejects_unknown_arguments_before_execution(self):
         with self.assertRaises(SystemExit) as raised:
-            REPLAY.parse_args(["--go-bin", "/bin/true", "--rust-bin", "/bin/true", "--unknown"])
+            REPLAY.parse_args(
+                ["--go-bin", "/bin/true", "--rust-bin", "/bin/true", "--unknown"]
+            )
         self.assertEqual(raised.exception.code, 2)
 
     def test_source_commit_override_rejects_non_sha_before_execution(self):
         # Oracle: the CLI's full lowercase SHA contract.
         with self.assertRaises(SystemExit) as raised:
-            REPLAY.parse_args([
-                "--go-bin", str(REPLAY_PATH), "--rust-bin", str(REPLAY_PATH),
-                "--go-source-commit", "not-a-sha",
-            ])
+            REPLAY.parse_args(
+                [
+                    "--go-bin",
+                    str(REPLAY_PATH),
+                    "--rust-bin",
+                    str(REPLAY_PATH),
+                    "--go-source-commit",
+                    "not-a-sha",
+                ]
+            )
         self.assertEqual(raised.exception.code, 2)
 
     def test_contract_only_mode_allows_small_request_limits(self):
         executable = str(Path(__file__).resolve())
-        args = REPLAY.parse_args([
-            "--go-bin", executable, "--rust-bin", executable,
-            "--contract-only", "--warmup", "1", "--requests", "2",
-        ])
+        args = REPLAY.parse_args(
+            [
+                "--go-bin",
+                executable,
+                "--rust-bin",
+                executable,
+                "--contract-only",
+                "--warmup",
+                "1",
+                "--requests",
+                "2",
+            ]
+        )
         self.assertTrue(args.contract_only)
         self.assertEqual(args.requests, 2)
 

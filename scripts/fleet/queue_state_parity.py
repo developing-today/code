@@ -302,7 +302,9 @@ def _keys_from_turso(rows: list[list[object]]) -> list[int]:
         try:
             keys.append(int(row[0]))
         except (TypeError, ValueError):
-            raise ParityError("Turso key query returned a malformed integer key") from None
+            raise ParityError(
+                "Turso key query returned a malformed integer key"
+            ) from None
     return keys
 
 
@@ -317,10 +319,10 @@ def _fetch_all_keys(
     out: list[int] = []
     after = 0
     while True:
-        where = f" WHERE \"{column}\" > {after}" if after else ""
+        where = f' WHERE "{column}" > {after}' if after else ""
         sql = (
-            f"SELECT \"{column}\" AS key FROM \"{table}\""
-            f"{where} ORDER BY \"{column}\" LIMIT {page_size}"
+            f'SELECT "{column}" AS key FROM "{table}"'
+            f'{where} ORDER BY "{column}" LIMIT {page_size}'
         )
         page = read_fn(sql)
         if not page:
@@ -365,7 +367,9 @@ def compare_ledger_identity(
         "turso_only_keys": len(turso_only),
         "d1_only_keys_on_d1_only_tasks": len(d1_only & (d1_tasks - turso_tasks)),
         "d1_only_keys_on_tasks_present_in_turso": len(d1_only & turso_tasks),
-        "turso_only_keys_on_turso_only_tasks": len(turso_only & (turso_tasks - d1_tasks)),
+        "turso_only_keys_on_turso_only_tasks": len(
+            turso_only & (turso_tasks - d1_tasks)
+        ),
         "values_compared": False,
     }
 
@@ -403,7 +407,9 @@ def build_report(
             "tasks", "id", lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post))
         )
         turso_task_ids = _fetch_all_keys(
-            "tasks", "id", lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post))
+            "tasks",
+            "id",
+            lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
         )
         task_identity = compare_task_ids(d1_task_ids, turso_task_ids)
         d1_ledger_keys = _fetch_all_keys(
