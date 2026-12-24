@@ -107,7 +107,35 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   moved=0
   while IFS= read -r -d '' path; do
     dest="$qdir/$path"
-    if ! mkdir -p "$(dirname "$dest")" || ! mv -n -- "$path" "$dest" || [ -e "$path" ]; then
+    # The quarantine path is predictable (stamp + pid): a pre-planted
+    # symlink at the root, the stamp dir, or any destination directory
+    # component would redirect the move outside the quarantine. Refuse
+    # instead of following it.
+    dest_dir="$(dirname "$dest")"
+    prefix="$QUARANTINE_ROOT"
+    symlink_found=""
+    if [ -L "$prefix" ] || [ -L "$qdir" ]; then
+      symlink_found=1
+    else
+      rel_dir="${dest_dir#"$qdir"}"
+      rel_dir="${rel_dir#/}"
+      if [ -n "$rel_dir" ] && [ "$rel_dir" != "." ]; then
+        prefix="$qdir"
+        IFS='/' read -r -a components <<<"$rel_dir"
+        for component in "${components[@]}"; do
+          prefix="$prefix/$component"
+          if [ -L "$prefix" ]; then
+            symlink_found=1
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -n "$symlink_found" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked '$path' passes through a symlink ($dest_dir) — not moving or pulling; merged changes stop deploying until this is resolved"
+      exit 1
+    fi
+    if ! mkdir -p "$dest_dir" || ! mv -n -- "$path" "$dest" || [ -e "$path" ] || [ -L "$path" ]; then
       echo "pm-git-sync: ALERT (#12520) FAIL could not move untracked '$path' to $dest — not pulling; merged changes stop deploying until this is resolved"
       exit 1
     fi

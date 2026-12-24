@@ -28,6 +28,26 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run expand-contract/fetch-allow/determinism-profile/membrane-revocation tests (#22023 #21999 #21993 #21479 lane-ES)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_expand_contract_migration.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fetch_allow_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_determinism_profile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_membrane_revocation.py' -v
+          python3 scripts/expand_contract_migration.py
+          python3 scripts/fetch_allow_policy.py
+          python3 scripts/determinism_profile.py
+          python3 scripts/membrane_revocation.py
+      - name: Run filelog/tokenreview/rats/accept-vary tests (#25953 #25952 #25947 #25928 lane-EW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_filelog_checkpoint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_tokenreview_audiences.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rats_attestation_topology.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_accept_vary_contract.py' -v
+          python3 scripts/otel_filelog_checkpoint.py
+          python3 scripts/k8s_tokenreview_audiences.py
+          python3 scripts/rats_attestation_topology.py
+          python3 scripts/http_accept_vary_contract.py
       - name: Run PSS-hostUsers/QUIC-CID/Bigtable-lease/Spanner-commit-wait tests (#26555 #26506 #26505 #26479 lane-EO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_pss_hostusers.py' -v
