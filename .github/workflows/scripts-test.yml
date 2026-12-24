@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PR priority/normal mid tranche 40 guards (#25898 #25901 #25905 #25912)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_deployed_census_registry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_build_dirty_discipline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_actions_fleet_bootstrap_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_r2_drive_pipeline_guard.py' -v
+          python3 scripts/deployed_census_registry_guard.py
+          python3 scripts/fleet_build_dirty_discipline_guard.py
+          python3 scripts/actions_fleet_bootstrap_guard.py
+          python3 scripts/r2_drive_pipeline_guard.py
+          echo LANE-PR-VERIFY-PASS
       - name: lane-PV priority/high tranche 33 guards (#9201 #9198 #14084 #14107)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pm_projection_staleness_guard.py' -v
