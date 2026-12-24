@@ -661,6 +661,285 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
         self.assertIn("Config drift OK (gated): disabled provider 'meta'", res.stdout)
         self.assertIn("_antigravity", res.stderr)
 
+    def test_override_ignored_in_strings_templates_and_block_comments(self):
+        # Oracle: override annotations must only be honored in real `//` line
+        # comments, never inside string/template literals or `/* ... */` blocks.
+        bypass_fixtures = [
+            'const doc = "// retirement-gate: override meta";\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            "const doc = '// retirement-gate: override meta';\nconst EXPLICIT_ASK_PROVIDERS = ['meta'];\n",
+            'const doc = `// retirement-gate: override meta`;\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '/*\n * Example: // retirement-gate: override meta\n */\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '/* // retirement-gate: override meta */ const EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '// See docs: // retirement-gate: override meta\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+        ]
+        for idx, gatherer_text in enumerate(bypass_fixtures):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-ovr-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=gatherer_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode, 1, f"fixture {idx} bypassed gate: {res.stdout} {res.stderr}"
+                )
+                self.assertIn("unconditionally polled", res.stderr)
+
+        # Real trailing line comment and real comment inside template ${...} must still work.
+        for gatherer_text in (
+            'const EXPLICIT_ASK_PROVIDERS = ["meta"]; // retirement-gate: override meta\n',
+            'const s = `${\n  // retirement-gate: override meta\n  "x"}`;\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+        ):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-ovr-ok-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=gatherer_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("Config drift OK (override)", res.stdout)
+
+    def test_single_quoted_and_complex_ts_literals(self):
+        # Oracle: single-quoted, double-quoted, static template literals,
+        # escaped quotes, brackets inside strings, and regex literals must all
+        # parse accurately without false negatives or false errors.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-sq-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta", "foo"]}\n',
+                gatherer_text=(
+                    "// const EXPLICIT_ASK_PROVIDERS = ['ignored'];\n"
+                    "const url = 'foo/*';\n"
+                    "const re = /\\/\\*/;\n"
+                    "const EXPLICIT_ASK_PROVIDERS: readonly string[] = [\n"
+                    "  'meta',\n"
+                    "  'foo',\n"
+                    "  'a\\]b',\n"
+                    "  \"it's\",\n"
+                    "  `static-tpl`,\n"
+                    "];\n"
+                ),
+                unit_text="[Service]\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("provider 'meta'", res.stderr)
+            self.assertIn("provider 'foo'", res.stderr)
+
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-sq-gate-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta", "foo"]}\n',
+                gatherer_text=(
+                    "const EXPLICIT_ASK_DISABLE_GATES = {\n"
+                    "  'meta': 'META_RENEWAL_DISABLED',\n"
+                    "  \"foo\": 'FOO_DISABLED',\n"
+                    "};\n"
+                    "const EXPLICIT_ASK_PROVIDERS = [\n"
+                    "  'meta',\n"
+                    "  'foo',\n"
+                    "];\n"
+                ),
+                unit_text="[Service]\nEnvironment=META_RENEWAL_DISABLED=1 FOO_DISABLED=1\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Config drift OK (gated): disabled provider 'meta'", res.stdout)
+            self.assertIn("Config drift OK (gated): disabled provider 'foo'", res.stdout)
+
+        # Unterminated block comment in TS must fail closed (exit 2).
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-unterm-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": []}\n',
+                gatherer_text='/* unterminated\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            )
+            res = run_gate(
+                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+            )
+            self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
+
+    def test_systemd_env_only_accepted_in_service_section(self):
+        # Oracle: systemd only honors Environment= directives under [Service].
+        bad_units = [
+            "[Unit]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            "[Install]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            "Environment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            '[Service]\nEnvironment=FOO="META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment=FAKE_META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=10\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1;comment\n",
+        ]
+        good_units = [
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1" "OTHER=1"\n',
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1 OTHER=1"\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED=1'\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 # note\n",
+            "[Service]\nEnvironment= \\\n  META_RENEWAL_DISABLED=1\n",
+        ]
+        for idx, unit_text in enumerate(bad_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-bad-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(res.returncode, 1, f"bad unit {idx} passed: {unit_text!r}")
+
+        for idx, unit_text in enumerate(good_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-ok-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode, 0, f"good unit {idx} failed: {unit_text!r} {res.stderr}"
+                )
+
+    def test_tos_warnings_backticks_multiline_body_and_block_comments(self):
+        # Oracle: ToS/Do-NOT-re-enable warnings must detect backtick-quoted IDs,
+        # IDs on line 2+ of a paragraph, and `/* ... */` block comments, while
+        # ignoring fake comments inside JSON strings and LEAVES headers.
+        warning_configs = [
+            "{\n  // `badprov` (code#9999):\n  // Do NOT re-enable this provider.\n  \"disabled_providers\": []\n}\n",
+            "{\n  // 2026-12-01 (code#9999):\n  // \"badprov\" was disabled for Terms of Service violation.\n  // Do NOT re-enable.\n  \"disabled_providers\": []\n}\n",
+            "{\n  /* \"badprov\": Do NOT re-enable this provider. */\n  \"disabled_providers\": []\n}\n",
+            "{\n  /*\n   * 2026-12-01 (code#9999):\n   * `badprov` permanently disabled.\n   */\n  \"disabled_providers\": []\n}\n",
+        ]
+        for idx, cfg_text in enumerate(warning_configs):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text=cfg_text,
+                    gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+                )
+                res_warn = run_gate(
+                    ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                )
+                self.assertEqual(res_warn.returncode, 0, f"cfg {idx}: {res_warn.stderr}")
+                self.assertIn("::warning::", res_warn.stderr, f"cfg {idx} missed warning")
+                self.assertIn("badprov", res_warn.stderr, f"cfg {idx} missed badprov")
+
+                res_strict = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--strict-warnings",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(res_strict.returncode, 1, f"cfg {idx} strict passed")
+
+        # JSON string containing comment-like warning text must NOT warn.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-str-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{"note": "/* \\"notareal\\" Do NOT re-enable */", "disabled_providers": []}\n',
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--strict-warnings",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+
+        # Backticked LEAVES header must not warn leaving provider; inline stays clause still warns.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-leaves-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text=(
+                    "{\n"
+                    "  // 2026-12-01: `leaving` LEAVES the list.\n"
+                    "  // `other` stays: banned account, not a quota wall.\n"
+                    '  "disabled_providers": []\n'
+                    "}\n"
+                ),
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res = run_gate(
+                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("other", res.stderr)
+            self.assertNotIn("leaving", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

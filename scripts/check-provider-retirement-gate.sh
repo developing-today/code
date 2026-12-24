@@ -225,152 +225,676 @@ extract_disabled_providers() {
     }' "$1"
 }
 
-# Extract string entries from `const EXPLICIT_ASK_PROVIDERS = [ ... ]` in
-# a comment-stripped gather-quota.ts file. Fails non-zero if the array
-# declaration is missing or unterminated (fail closed).
+# Tokenize a TypeScript source file and extract EXPLICIT_ASK_PROVIDERS,
+# EXPLICIT_ASK_DISABLE_GATES, or real `// retirement-gate: override <id>`
+# line comments (never matching inside strings, template literals, regex
+# literals, or `/* ... */` block comments). Fails non-zero on unreadable
+# files, unterminated comments/strings, or missing/unterminated
+# EXPLICIT_ASK_PROVIDERS (fail closed).
+ts_drift_extract() {
+  local mode="$1"
+  local ts_file="$2"
+  python3 - "$mode" "$ts_file" <<'PY'
+import re
+import sys
+
+mode = sys.argv[1]
+path = sys.argv[2]
+
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+except OSError as exc:
+    sys.stderr.write(f"error reading {path}: {exc}\n")
+    sys.exit(1)
+
+REGEX_PREV_KEYWORDS = frozenset(
+    {
+        "return",
+        "case",
+        "throw",
+        "in",
+        "of",
+        "typeof",
+        "void",
+        "delete",
+        "new",
+        "yield",
+        "await",
+        "else",
+        "do",
+    }
+)
+REGEX_NON_PREFIX_PUNCT = frozenset({")", "]", "}", "++", "--"})
+ESC_SIMPLE = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "`": "`",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "0": "\0",
+}
+
+
+def decode_js_string(raw: str) -> str:
+    out = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            break
+        nxt = raw[i]
+        if nxt == "\n":
+            i += 1
+        elif nxt == "\r":
+            i += 2 if (i + 1 < n and raw[i + 1] == "\n") else 1
+        elif nxt in ESC_SIMPLE:
+            out.append(ESC_SIMPLE[nxt])
+            i += 1
+        elif nxt == "x" and i + 2 < n:
+            hx = raw[i + 1 : i + 3]
+            try:
+                out.append(chr(int(hx, 16)))
+                i += 3
+            except ValueError:
+                out.append(nxt)
+                i += 1
+        elif nxt == "u":
+            if i + 1 < n and raw[i + 1] == "{":
+                end = raw.find("}", i + 2)
+                if end != -1:
+                    try:
+                        out.append(chr(int(raw[i + 2 : end], 16)))
+                        i = end + 1
+                        continue
+                    except ValueError:
+                        pass
+            elif i + 4 < n:
+                hx = raw[i + 1 : i + 5]
+                try:
+                    out.append(chr(int(hx, 16)))
+                    i += 5
+                    continue
+                except ValueError:
+                    pass
+            out.append(nxt)
+            i += 1
+        else:
+            out.append(nxt)
+            i += 1
+    return "".join(out)
+
+
+def can_start_regex(prev_tok):
+    if prev_tok is None:
+        return True
+    kind, val = prev_tok
+    if kind == "punct":
+        return val not in REGEX_NON_PREFIX_PUNCT
+    if kind == "ident":
+        return val in REGEX_PREV_KEYWORDS
+    return False
+
+
+def tokenize_ts(text: str):
+    code_tokens = []
+    line_comments = []
+    n = len(text)
+    i = 0
+    prev_sig = None
+    # Stack entries are ("template",) or ("brace", depth)
+    mode_stack = []
+
+    def emit_code(kind: str, val: str):
+        nonlocal prev_sig
+        tok = (kind, val)
+        code_tokens.append(tok)
+        prev_sig = tok
+
+    while i < n:
+        ch = text[i]
+
+        # Continuing inside a template literal chunk (after ` or after closing } of ${...})
+        if mode_stack and mode_stack[-1][0] == "template":
+            buf = []
+            start = i
+            has_expr = mode_stack[-1][1]
+            while i < n:
+                c = text[i]
+                if c == "\\":
+                    if i + 1 >= n:
+                        raise ValueError("unterminated escape in template literal")
+                    buf.append(text[i : i + 2])
+                    i += 2
+                    continue
+                if c == "`":
+                    i += 1
+                    _, prev_has_expr, prev_buf = mode_stack.pop()
+                    if not prev_has_expr and not has_expr:
+                        emit_code("str", decode_js_string("".join(prev_buf) + "".join(buf)))
+                    else:
+                        emit_code("tpl", "")
+                    break
+                if c == "$" and i + 1 < n and text[i + 1] == "{":
+                    i += 2
+                    mode_stack[-1] = ("template", True, mode_stack[-1][2] + buf)
+                    mode_stack.append(("brace", 1))
+                    emit_code("punct", "${")
+                    break
+                buf.append(c)
+                i += 1
+            else:
+                raise ValueError(f"unterminated template literal near offset {start}")
+            continue
+
+        if ch in " \t\r\n\f\v":
+            i += 1
+            continue
+
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if ch == "/" and nxt == "/":
+            i += 2
+            end = text.find("\n", i)
+            if end == -1:
+                line_comments.append(text[i:])
+                i = n
+            else:
+                line_comments.append(text[i:end])
+                i = end + 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            i += 2
+            end = text.find("*/", i)
+            if end == -1:
+                raise ValueError("unterminated block comment")
+            i = end + 2
+            continue
+
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            buf = []
+            while i < n:
+                c = text[i]
+                if c == "\\":
+                    if i + 1 >= n:
+                        raise ValueError("unterminated escape in string literal")
+                    buf.append(text[i : i + 2])
+                    i += 2
+                    continue
+                if c == quote:
+                    i += 1
+                    emit_code("str", decode_js_string("".join(buf)))
+                    break
+                if c == "\n":
+                    raise ValueError("unterminated string literal at newline")
+                buf.append(c)
+                i += 1
+            else:
+                raise ValueError("unterminated string literal")
+            continue
+
+        if ch == "`":
+            i += 1
+            mode_stack.append(("template", False, []))
+            continue
+
+        if ch == "/" and can_start_regex(prev_sig):
+            i += 1
+            in_class = False
+            while i < n:
+                c = text[i]
+                if c == "\\":
+                    if i + 1 >= n:
+                        raise ValueError("unterminated escape in regex literal")
+                    i += 2
+                    continue
+                if c == "[":
+                    in_class = True
+                    i += 1
+                    continue
+                if c == "]":
+                    in_class = False
+                    i += 1
+                    continue
+                if c == "/" and not in_class:
+                    i += 1
+                    while i < n and text[i].isalpha():
+                        i += 1
+                    emit_code("regex", "")
+                    break
+                if c == "\n":
+                    raise ValueError("unterminated regex literal")
+                i += 1
+            else:
+                raise ValueError("unterminated regex literal")
+            continue
+
+        if ch.isalpha() or ch in "_$":
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in "_$"):
+                i += 1
+            emit_code("ident", text[start:i])
+            continue
+
+        if ch.isdigit():
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in "._"):
+                i += 1
+            emit_code("num", text[start:i])
+            continue
+
+        if mode_stack and mode_stack[-1][0] == "brace":
+            if ch == "{":
+                mode_stack[-1] = ("brace", mode_stack[-1][1] + 1)
+            elif ch == "}":
+                depth = mode_stack[-1][1] - 1
+                if depth == 0:
+                    mode_stack.pop()
+                    i += 1
+                    continue
+                mode_stack[-1] = ("brace", depth)
+
+        three = text[i : i + 3]
+        two = text[i : i + 2]
+        if three in ("===", "!==", ">>>", "..."):
+            emit_code("punct", three)
+            i += 3
+        elif two in ("==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "=>", "+=", "-="):
+            emit_code("punct", two)
+            i += 2
+        else:
+            emit_code("punct", ch)
+            i += 1
+
+    if mode_stack:
+        raise ValueError("unterminated template interpolation")
+    return code_tokens, line_comments
+
+
+def find_const_init(tokens, name: str, open_punct: str):
+    close_punct = "]" if open_punct == "[" else "}"
+    n = len(tokens)
+    for idx in range(n - 1):
+        if tokens[idx] != ("ident", "const") or tokens[idx + 1] != ("ident", name):
+            continue
+        j = idx + 2
+        angle = 0
+        paren = 0
+        bracket = 0
+        brace = 0
+        while j < n:
+            k, v = tokens[j]
+            if k == "punct":
+                if v == "=" and angle == 0 and paren == 0 and bracket == 0 and brace == 0:
+                    if j + 1 < n and tokens[j + 1] == ("punct", open_punct):
+                        start = j + 2
+                        depth = 1
+                        m = start
+                        while m < n and depth > 0:
+                            mk, mv = tokens[m]
+                            if mk == "punct":
+                                if mv == open_punct:
+                                    depth += 1
+                                elif mv == close_punct:
+                                    depth -= 1
+                            m += 1
+                        if depth != 0:
+                            return None, False  # unterminated
+                        return tokens[start : m - 1], True
+                    break
+                elif v == "<":
+                    angle += 1
+                elif v == ">" and angle > 0:
+                    angle -= 1
+                elif v == "(":
+                    paren += 1
+                elif v == ")" and paren > 0:
+                    paren -= 1
+                elif v == "[":
+                    bracket += 1
+                elif v == "]" and bracket > 0:
+                    bracket -= 1
+                elif v == "{":
+                    brace += 1
+                elif v == "}" and brace > 0:
+                    brace -= 1
+                elif v == ";" and angle == 0 and paren == 0 and bracket == 0 and brace == 0:
+                    break
+            j += 1
+    return None, None  # absent
+
+
+try:
+    tokens, line_comments = tokenize_ts(src)
+except ValueError as exc:
+    sys.stderr.write(f"error parsing {path}: {exc}\n")
+    sys.exit(1)
+
+if mode == "overrides":
+    override_re = re.compile(
+        r"^[ \t]*retirement-gate:[ \t]*override[ \t]+([A-Za-z0-9_.:-]+)"
+    )
+    for comment in line_comments:
+        m = override_re.match(comment)
+        if m:
+            print(m.group(1))
+elif mode == "providers":
+    body, found = find_const_init(tokens, "EXPLICIT_ASK_PROVIDERS", "[")
+    if not found:
+        sys.exit(1)
+    for k, v in body:
+        if k == "str" and v != "":
+            print(v)
+elif mode == "gates":
+    body, found = find_const_init(tokens, "EXPLICIT_ASK_DISABLE_GATES", "{")
+    if found is None:
+        sys.exit(0)
+    if found is False:
+        sys.exit(1)
+    env_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    i = 0
+    m = len(body)
+    depth = 0
+    while i < m:
+        k, v = body[i]
+        if k == "punct":
+            if v in ("{", "[", "("):
+                depth += 1
+            elif v in ("}", "]", ")"):
+                depth = max(0, depth - 1)
+            i += 1
+            continue
+        if (
+            depth == 0
+            and k in ("ident", "str")
+            and i + 2 < m
+            and body[i + 1] == ("punct", ":")
+            and body[i + 2][0] == "str"
+        ):
+            key = v
+            val = body[i + 2][1]
+            if key != "" and env_re.match(val):
+                print(f"{key}\t{val}")
+            i += 3
+            continue
+        i += 1
+else:
+    sys.stderr.write(f"unknown ts_drift_extract mode: {mode}\n")
+    sys.exit(2)
+PY
+}
+
+# Extract string entries from `const EXPLICIT_ASK_PROVIDERS = [ ... ]`.
 extract_explicit_ask_providers() {
-  awk '
-    { buf = buf $0 "\n" }
-    END {
-      if (!match(buf, /const[ \t]+EXPLICIT_ASK_PROVIDERS([^=]*)=[ \t]*\[/)) exit 1
-      rest = substr(buf, RSTART + RLENGTH)
-      close_idx = index(rest, "]")
-      if (close_idx == 0) exit 1
-      body = substr(rest, 1, close_idx - 1)
-      while (match(body, /"[^"]+"/)) {
-        item = substr(body, RSTART + 1, RLENGTH - 2)
-        if (item != "") print item
-        body = substr(body, RSTART + RLENGTH)
-      }
-    }' "$1"
+  ts_drift_extract providers "$1"
 }
 
 # Extract `provider<TAB>ENV_VAR` pairs from
-# `const EXPLICIT_ASK_DISABLE_GATES ... = { ... }` in a comment-stripped
-# gather-quota.ts file. Prints nothing if the map is absent.
+# `const EXPLICIT_ASK_DISABLE_GATES ... = { ... }`.
 extract_explicit_ask_gates() {
-  awk '
-    { buf = buf $0 "\n" }
-    END {
-      if (!match(buf, /const[ \t]+EXPLICIT_ASK_DISABLE_GATES[^=]*=[ \t]*\{/)) exit 0
-      rest = substr(buf, RSTART + RLENGTH)
-      close_idx = index(rest, "}")
-      if (close_idx == 0) exit 1
-      body = substr(rest, 1, close_idx - 1)
-      while (match(body, /("[^"]+"|[A-Za-z0-9_.-]+)[ \t]*:[ \t]*"[A-Za-z_][A-Za-z0-9_]*"/)) {
-        pair = substr(body, RSTART, RLENGTH)
-        body = substr(body, RSTART + RLENGTH)
-        colon = index(pair, ":")
-        key = substr(pair, 1, colon - 1)
-        val = substr(pair, colon + 1)
-        gsub(/^[ \t"]+|[ \t"]+$/, "", key)
-        gsub(/^[ \t"]+|[ \t"]+$/, "", val)
-        if (key != "" && val != "") print key "\t" val
-      }
-    }' "$1"
+  ts_drift_extract gates "$1"
 }
 
 # Extract explicit override annotations of the form:
 #   // retirement-gate: override <provider-id>
+# Only real line comments outside string/template/regex literals and
+# `/* ... */` block comments are honored.
 extract_explicit_ask_overrides() {
-  awk '
-    match($0, /\/\/[ \t]*retirement-gate:[ \t]*override[ \t]+[A-Za-z0-9_.:-]+/) {
-      s = substr($0, RSTART, RLENGTH)
-      sub(/^.*override[ \t]+/, "", s)
-      print s
-    }' "$1"
+  ts_drift_extract overrides "$1"
 }
 
 # Extract ENV variable names set to `1` via active `Environment=VAR=1`
-# lines in a systemd unit file.
+# lines inside the `[Service]` section of a systemd unit file.
 extract_systemd_env_ones() {
-  awk '
-    /^[ \t]*[#;]/ { next }
-    /^[ \t]*Environment[ \t]*=/ {
-      line = $0
-      sub(/^[ \t]*Environment[ \t]*=[ \t]*/, "", line)
-      while (match(line, /"?[A-Za-z_][A-Za-z0-9_]*=1"?([ \t]|$)/)) {
-        tok = substr(line, RSTART, RLENGTH)
-        line = substr(line, RSTART + RLENGTH)
-        gsub(/^[ \t"]+|[ \t"]+$/, "", tok)
-        sub(/=1$/, "", tok)
-        print tok
-      }
-    }' "$1"
+  python3 - "$1" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        raw_lines = fh.read().splitlines()
+except OSError as exc:
+    sys.stderr.write(f"error reading systemd unit {path}: {exc}\n")
+    sys.exit(1)
+
+# Join systemd backslash line continuations (skipping comment lines).
+logical_lines = []
+buf = ""
+for raw in raw_lines:
+    stripped = raw.lstrip(" \t")
+    if not buf and (stripped.startswith("#") or stripped.startswith(";")):
+        continue
+    if raw.endswith("\\") and not raw.endswith("\\\\"):
+        buf += raw[:-1] + " "
+        continue
+    logical_lines.append(buf + raw)
+    buf = ""
+if buf:
+    logical_lines.append(buf)
+
+SECTION_RE = re.compile(r"^[ \t]*\[([^][]*)\][ \t]*$")
+ENV_RE = re.compile(r"^[ \t]*Environment[ \t]*=(.*)$")
+ASSIGN_ONE_RE = re.compile(
+    r"""(?:^|(?<=[ \t"']))([A-Za-z_][A-Za-z0-9_]*)=1(?=[ \t"']|$)"""
+)
+
+in_service = False
+for line in logical_lines:
+    sec_m = SECTION_RE.match(line)
+    if sec_m:
+        in_service = sec_m.group(1) == "Service"
+        continue
+    if not in_service:
+        continue
+    env_m = ENV_RE.match(line)
+    if not env_m:
+        continue
+    rhs = env_m.group(1).strip()
+    for m in ASSIGN_ONE_RE.finditer(rhs):
+        start = m.start()
+        # Reject nested assignment values such as FOO="BAR=1" or FOO='BAR=1'.
+        if start > 0 and rhs[start - 1] in ("'", '"') and start >= 2 and rhs[start - 2] == "=":
+            continue
+        print(m.group(1))
+PY
 }
 
-# Scan comment paragraphs in a raw JSONC config for permanent /
-# Do-NOT-re-enable / Terms-of-Service ban warnings whose subject provider
-# is absent from disabled_providers. Emits `<start>-<end>\t<provider>\t<hit>`.
+# Scan line (`//`) and block (`/* ... */`) comment paragraphs in a raw
+# JSONC config (string-aware) for permanent / Do-NOT-re-enable /
+# Terms-of-Service ban warnings whose subject provider is absent from
+# disabled_providers. Emits `<start>-<end>\t<provider>\t<hit>`.
 find_tos_warnings() {
   local raw_cfg="$1"
   local disabled_file="$2"
-  awk -v disabled_file="$disabled_file" '
-    function load_disabled(    line) {
-      while ((getline line < disabled_file) > 0) {
-        if (line != "") disabled[line] = 1
-      }
-      close(disabled_file)
-    }
-    function is_warning_text(t) {
-      return (t ~ /do not re-enable/ || t ~ /terms of service/ || t ~ /banned account/ || t ~ /disable is permanent/ || t ~ /permanently disabled/)
-    }
-    function emit(pid, sline, eline, reason) {
-      if (pid == "" || (pid in disabled) || (pid in seen)) return
-      seen[pid] = 1
-      print sline "-" eline "\t" pid "\t" reason
-    }
-    function flush_para(    low, head_low, s, rest, pid) {
-      if (!in_para) return
-      low = tolower(para_text)
-      head_low = tolower(para_head)
-      if (is_warning_text(low)) {
-        # Only attribute the paragraph to quoted provider IDs on its
-        # opening line when that header is not a removal ("LEAVES the list").
-        if (head_low !~ /(^|[^a-z0-9_-])(leave|leaves|left|removed|re-enabled|restored)([^a-z0-9_-]|$)/) {
-          rest = para_head
-          while (match(rest, /"[A-Za-z0-9_.-]+"/)) {
-            pid = substr(rest, RSTART + 1, RLENGTH - 2)
-            rest = substr(rest, RSTART + RLENGTH)
-            if (pid != "" && pid != "disabled_providers") {
-              emit(pid, para_start, para_end, "comment paragraph carries Do-NOT-re-enable/ToS warning")
-            }
-          }
-        }
-        # Also catch explicit inline clauses like `_antigravity stays: banned account`
-        rest = low
-        while (match(rest, /(_[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)[ \t]+stays:[ \t]+banned account/)) {
-          pid = substr(rest, RSTART, RLENGTH)
-          rest = substr(rest, RSTART + RLENGTH)
-          sub(/[ \t]+stays:.*$/, "", pid)
-          emit(pid, para_start, para_end, "inline banned-account note")
-        }
-      }
-      in_para = 0; para_head = ""; para_text = ""; para_start = 0; para_end = 0
-    }
-    BEGIN { load_disabled(); in_para = 0; para_head = ""; para_text = ""; para_start = 0; para_end = 0 }
-    {
-      if ($0 ~ /^[ \t]*\/\//) {
-        c = $0
-        sub(/^[ \t]*\/\/[ \t]?/, "", c)
-        # Split paragraphs on date-stamped comment headers (e.g. `2026-11-14 ...`)
-        if (in_para && c ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}([^0-9]|$)/) {
-          flush_para()
-        }
-        if (!in_para) {
-          in_para = 1
-          para_start = NR
-          para_head = c
-          para_text = c
-        } else {
-          para_text = para_text " " c
-        }
-        para_end = NR
-      } else {
+  python3 - "$raw_cfg" "$disabled_file" <<'PY'
+import re
+import sys
+
+raw_cfg = sys.argv[1]
+disabled_file = sys.argv[2]
+
+try:
+    with open(disabled_file, "r", encoding="utf-8") as fh:
+        disabled = {line.strip() for line in fh if line.strip()}
+    with open(raw_cfg, "r", encoding="utf-8") as fh:
+        src = fh.read()
+except OSError as exc:
+    sys.stderr.write(f"error scanning {raw_cfg}: {exc}\n")
+    sys.exit(1)
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[^\d]|$)")
+WARN_RE = re.compile(
+    r"do not re-enable|terms of service|banned account|disable is permanent|permanently disabled"
+)
+REMOVAL_RE = re.compile(
+    r"(^|[^a-z0-9_-])(leave|leaves|left|removed|re-enabled|restored)([^a-z0-9_-]|$)"
+)
+QUOTED_ID_RE = re.compile(r'"([A-Za-z0-9_.-]+)"|`([A-Za-z0-9_.-]+)`')
+STAYS_RE = re.compile(
+    r'(?:"(_?[a-z0-9][a-z0-9._-]*)"|`(_?[a-z0-9][a-z0-9._-]*)`|(_?[a-z0-9][a-z0-9._-]*))[ \t]+stays:[ \t]+banned account'
+)
+
+# Extract comment entries: list of (kind, start_line, end_line, lines_list)
+# where kind is "line" or "block".
+comments = []
+n = len(src)
+i = 0
+line = 1
+in_str = False
+esc = False
+
+while i < n:
+    ch = src[i]
+    if in_str:
+        if esc:
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == '"':
+            in_str = False
+        if ch == "\n":
+            line += 1
+        i += 1
+        continue
+    if ch == '"':
+        in_str = True
+        i += 1
+        continue
+    nxt = src[i + 1] if i + 1 < n else ""
+    if ch == "/" and nxt == "/":
+        start_line = line
+        i += 2
+        end = src.find("\n", i)
+        if end == -1:
+            body = src[i:]
+            i = n
+        else:
+            body = src[i:end]
+            i = end + 1
+            line += 1
+        comments.append(("line", start_line, start_line, [body.lstrip(" \t")]))
+        continue
+    if ch == "/" and nxt == "*":
+        start_line = line
+        i += 2
+        end = src.find("*/", i)
+        if end == -1:
+            sys.stderr.write(f"error scanning {raw_cfg}: unterminated block comment\n")
+            sys.exit(1)
+        body = src[i:end]
+        end_line = start_line + body.count("\n")
+        line = end_line
+        raw_lines = body.split("\n")
+        cleaned_lines = []
+        for idx, bl in enumerate(raw_lines):
+            t = bl.strip(" \t")
+            if idx > 0 and t.startswith("*"):
+                t = t[1:].lstrip(" \t")
+            cleaned_lines.append((start_line + idx, t))
+        comments.append(("block", start_line, end_line, cleaned_lines))
+        i = end + 2
+        continue
+    if ch == "\n":
+        line += 1
+    i += 1
+
+# Group comments into paragraphs, splitting on date-stamped headers and non-adjacent lines.
+paragraphs = []
+cur_lines = []
+cur_start = 0
+cur_end = 0
+
+
+def flush_para():
+    global cur_lines, cur_start, cur_end
+    if cur_lines:
+        paragraphs.append((cur_start, cur_end, cur_lines))
+        cur_lines = []
+        cur_start = 0
+        cur_end = 0
+
+
+for kind, sline, eline, payload in comments:
+    if kind == "line":
+        text = payload[0]
+        if cur_lines and (sline != cur_end + 1 or DATE_RE.match(text)):
+            flush_para()
+        if not cur_lines:
+            cur_start = sline
+        cur_lines.append(text)
+        cur_end = sline
+    else:
         flush_para()
-      }
-    }
-    END { flush_para() }' "$raw_cfg"
+        for bline, btext in payload:
+            if not btext:
+                flush_para()
+                continue
+            if cur_lines and DATE_RE.match(btext):
+                flush_para()
+            if not cur_lines:
+                cur_start = bline
+            cur_lines.append(btext)
+            cur_end = bline
+        flush_para()
+flush_para()
+
+seen = set()
+
+
+def emit(pid: str, sline: int, eline: int, reason: str):
+    if not pid or pid in disabled or pid in seen:
+        return
+    seen.add(pid)
+    print(f"{sline}-{eline}\t{pid}\t{reason}")
+
+
+for sline, eline, plines in paragraphs:
+    para_head = plines[0]
+    para_text = " ".join(plines)
+    low = para_text.lower()
+    if not WARN_RE.search(low):
+        continue
+    head_low = para_head.lower()
+    if not REMOVAL_RE.search(head_low):
+        for m in QUOTED_ID_RE.finditer(para_text):
+            pid = m.group(1) or m.group(2)
+            if (
+                pid
+                and pid != "disabled_providers"
+                and any(c.isalnum() for c in pid)
+                and not pid.endswith(".")
+            ):
+                emit(
+                    pid,
+                    sline,
+                    eline,
+                    "comment paragraph carries Do-NOT-re-enable/ToS warning",
+                )
+    for m in STAYS_RE.finditer(low):
+        emit(
+            m.group(1) or m.group(2) or m.group(3),
+            sline,
+            eline,
+            "inline banned-account note",
+        )
+PY
 }
 
 # Resolve symlinks before anchoring (#23949): dirname of the
@@ -606,20 +1130,14 @@ if [[ $check_config_drift -eq 1 ]]; then
   fi
   trap 'rm -rf "$drift_tmp"' EXIT
 
-  gatherer_stripped="$drift_tmp/gatherer.stripped"
-  if ! strip_jsonc_comments "$gatherer_path" >"$gatherer_stripped"; then
-    echo "::error::Gatherer file '$gatherer_path' could not be stripped/read; failing closed (exit 2)." >&2
-    exit 2
-  fi
-
   ask_list_file="$drift_tmp/ask_providers"
-  if ! extract_explicit_ask_providers "$gatherer_stripped" >"$ask_list_file"; then
+  if ! extract_explicit_ask_providers "$gatherer_path" >"$ask_list_file"; then
     echo "::error::Could not parse EXPLICIT_ASK_PROVIDERS in '$gatherer_path'; failing closed (exit 2)." >&2
     exit 2
   fi
 
   gates_file="$drift_tmp/gates"
-  if ! extract_explicit_ask_gates "$gatherer_stripped" >"$gates_file"; then
+  if ! extract_explicit_ask_gates "$gatherer_path" >"$gates_file"; then
     echo "::error::Could not parse EXPLICIT_ASK_DISABLE_GATES in '$gatherer_path'; failing closed (exit 2)." >&2
     exit 2
   fi
