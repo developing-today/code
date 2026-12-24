@@ -242,7 +242,6 @@ const RESULT_KIND_BY_ID = new Map([
     "tents-and-trees", "tidal-abbey", "tower-defense-grid", "traffic-jam", "twin-banco",
     "vaultbreak", "velvet-twenty-one", "volt-vault", "wildfire-spread", "window-tax",
     "word-search",
-    "missile-command", "quiet-march",
   ].map(id => [id, "completion"])),
   ...([
     "backgammon", "battleship", "brass-darts", "bulls-and-cows", "cairn", "checkers", "chess",
@@ -323,7 +322,6 @@ const HAS_SEED_IDS = new Set([
   "traffic-jam", "trio-drop", "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
   "vault-dice", "vaultbreak", "vector-tank", "velvet-twenty-one", "volt-vault",
   "wildfire-spread", "window-tax", "wireworld-lab", "word-search", "yacht",
-  "missile-command", "quiet-march",
 ]);
 const HAS_SETTINGS_IDS = new Set([
   "pacifism",
@@ -334,7 +332,7 @@ const HAS_PAUSE_NEXT_TICK_IDS = new Set([
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
-  "missile-command", "ant-colony-sim", "asteroids", "atc-sequencing", "bellhop-peak", "berzerk-rooms", "boids-flock", "bomber-arena", "bricks",
+  "ant-colony-sim", "asteroids", "atc-sequencing", "bellhop-peak", "berzerk-rooms", "boids-flock", "bomber-arena", "bricks",
   "bridge-builder", "burrow-bell", "cal-personal", "cave-copter", "centipede-trail", "checkers",
   "chess", "comet-rally", "core-graph", "crank-castle", "defender-scroll", "dockyard-dash",
   "domino-topple", "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
