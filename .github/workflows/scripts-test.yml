@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run idp-sso/pm-console-edge/pm-push/pm-cloudflare tests (#13658 #12518 #14084 #14107 lane-KK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_idp_sso_onboarding_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_console_edge_offline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_push_unification_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_cloudflare_migration_guard.py' -v
+          python3 scripts/idp_sso_onboarding_guard.py
+          python3 scripts/pm_console_edge_offline_guard.py
+          python3 scripts/pm_push_unification_guard.py
+          python3 scripts/pm_cloudflare_migration_guard.py
       - name: Run shell-capability/writer-lease/atlas-cache/two-factor policy tests (#6279 #12831 #9092 #13974 lane-KL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_shell_capability_conformance.py' -v
