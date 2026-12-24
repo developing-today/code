@@ -55,3 +55,10 @@ values are discarded in an expression statement.
   https://doc.rust-lang.org/reference/attributes/diagnostics.html
 - Rust Standard Library Documentation -- `#[must_use]` Attribute:
   https://doc.rust-lang.org/beta/std/attribute.must_use.html
+| Target | Syntax Example | When `unused_must_use` Fires |
+| --- | --- | --- |
+| **Composite Type (`struct`, `enum`, `union`)** | `#[must_use = "this Result may be an Err"] enum Result<T, E>` | Any expression statement whose type is that type (e.g., `write_message();`) |
+| **Function / Method / Trait Method** | `#[must_use = "call .finish()"] fn start() -> Op` | Any call expression to that function/method whose return value is ignored (inherited by trait `impl`s when placed on a trait method) |
+| **Trait Declaration** | `#[must_use = "futures do nothing unless polled"] trait Future` | Any call to a function returning an opaque `impl Trait` or `dyn Trait` whose bounds include that trait (how `async fn` warns when not `.await`ed) |
+  actionable hint directly to the compiler warning, telling callers *why* the
+- **Not a Hard Correctness Guarantee**: `#[must_use]` is a *lint*

@@ -54,3 +54,5 @@ Because generating Ed25519 keypairs is free, any open-join world faces **Sybil a
 - **S4.** Sybil attack overview (identity-farming threat model in P2P networks): <https://en.wikipedia.org/wiki/Sybil_attack>
 - **S5.** Hashcash proof-of-work anti-spam mechanism: <https://en.wikipedia.org/wiki/Hashcash>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§4).
+- **ATProto Labels Specification (source S2)** decouples *content hosting* from *moderation judgment*: independent **labeler services** publish signed, content-addressed `label` records (`src`, `uri`, `cid`, `val`, `neg`, `cts`) that clients subscribe to and evaluate locally according to each user's chosen filter policy (`hide`, `warn`, `ignore`).
+- **Practical hybrid for ID:** Combine (1) **zero-friction read-only guest access**; (2) **progressive trust via social vouching / capability delegation** (a world member stakes a slice of their own quota to vouch for a newcomer, creating natural accountability); and (3) **optional adaptive Hashcash / proof-of-work** strictly as a backstop on *unvouched* anonymous write endpoints during active spam surges.
