@@ -47,7 +47,9 @@ use id_core::graph::cursor::Frontier;
 use id_core::graph::query::{
     GraphReadPolicy, Profile, Query, QueryError, QueryPage, Snapshot, run,
 };
-use id_core::graph::query_budget::{BudgetedError, BudgetedSession, ExhaustionJournal, QueryBudget};
+use id_core::graph::query_budget::{
+    BudgetedError, BudgetedSession, ExhaustionJournal, QueryBudget,
+};
 use id_core::signed_envelope::LogicalGraphId;
 
 use crate::query_policy::ClassifiedQueryContext;
@@ -559,10 +561,12 @@ impl fmt::Display for BudgetedServeError {
 
 impl std::error::Error for BudgetedServeError {}
 
-/// Serve the read `cap` names under its declared budget: the cap checks of
-/// [`serve`] run first, then the page runs through `session` (made with
-/// [`budget_session`]), which narrows the engine's limits to what is left
-/// of the budget and journals any exhaustion in `journal`.
+/// Serve the read `cap` names under its declared budget.
+///
+/// The cap checks of [`serve`] run first, then the page runs through
+/// `session` (made with [`budget_session`]), which narrows the engine's
+/// limits to what is left of the budget and journals any exhaustion in
+/// `journal`.
 ///
 /// # Errors
 ///
