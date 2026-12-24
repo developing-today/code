@@ -95,19 +95,20 @@ closure of #16840. No live dispatch or identity check is performed.
 
 ## Wiring
 
-The shipped systemd user timer (`systemd/`) runs the probe every
-30 minutes, so a silence surfaces within ~2.5h (threshold + one
-tick) instead of 33h. It is repo-shipped, **not yet installed**:
-installing it is
+The shipped systemd user timer (`systemd/conductor-silence.timer`:
+`OnBootSec=5m`, `OnUnitActiveSec=30m`, `RandomizedDelaySec=30s`) runs
+the probe every 30 minutes, so a silence surfaces within ~2.5h
+(threshold + one tick) instead of 33h. It was installed on the laptop
+on 2026-11-26 (PR #15161, apply mode; registered in
+`doc/fleet-schedule-registry.md` Surface 2b). Re-installing or
+installing on a fresh host is
 `cp systemd/conductor-silence.{service,timer} ~/.config/systemd/user/`
 plus `systemctl --user enable --now conductor-silence.timer`, and
 installing the door caller token at
 `~/.config/fleet/conductor-door-token` (0600; plaintext in Bitwarden
 Secrets by the name `fleet.conductor-hosted-token` — the probe only
-ever calls `GET /cycles` with it). The timer is registered in
-`doc/fleet-schedule-registry.md` (Surface 2b) in the same pass, per
-the registry's same-pass rule. The probe is observe-only until
-`~/.config/conductor-silence/mode` reads `apply`.
+ever calls `GET /cycles` with it). The probe defaults to observe-only
+until `~/.config/conductor-silence/mode` reads `apply`.
 
 Repoint history: as installed 2026-11-26 (PR #15161) the probe read
 the laptop-local `conductor-log.md`; the 2026-12-01 repoint

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv data-schema-format-web.wasm.opt data-schema-format-web.wasm
 $WASM_TOOLS strip data-schema-format-web.wasm -o data-schema-format-web.wasm.stripped
 mv data-schema-format-web.wasm.stripped data-schema-format-web.wasm
 $WASM_TOOLS validate data-schema-format-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget data-schema-format data-schema-format-web.wasm

@@ -59,7 +59,9 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
     let id = NodeId(index as u64);
     let role = role_for_node(&source.kind, &source.role);
     let mut node = Node::new(role);
-    if role == Role::Heading && let Some(level) = source.heading_level {
+    if role == Role::Heading
+        && let Some(level) = source.heading_level
+    {
         node.set_level(level.into());
     }
     if role == Role::Status {
@@ -74,7 +76,11 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         }
     }
     nodes.push((id, node));
-    let children: Vec<_> = source.children.iter().map(|child| collect(child, nodes)).collect();
+    let children: Vec<_> = source
+        .children
+        .iter()
+        .map(|child| collect(child, nodes))
+        .collect();
     nodes[index].1.set_children(children);
     id
 }

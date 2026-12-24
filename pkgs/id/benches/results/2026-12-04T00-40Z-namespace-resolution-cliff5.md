@@ -27,14 +27,14 @@ curve's shape on this host class; they are not latency commitments.
 Every case resolved all 200 lookups to the declared winner
 (`oracle_ok=200`).
 
-| Entries | Mode | Lookup p50 / p90 / p99 (ms) | Search p50 / p99 (ms) | Arbitrate p50 / p99 (ms) |
-| ---: | --- | --- | --- | --- |
-| 1,000 | all up | 0.239 / 0.249 / 0.261 | 0.127 / 0.142 | 0.111 / 0.124 |
-| 1,000 | first layer down | 0.201 / 0.209 / 0.215 | 0.127 / 0.137 | 0.074 / 0.084 |
-| 10,000 | all up | 1.486 / 1.550 / 1.649 | 1.299 / 1.469 | 0.187 / 0.266 |
-| 10,000 | first layer down | 1.425 / 1.472 / 1.498 | 1.301 / 1.345 | 0.128 / 0.185 |
-| 100,000 | all up | 14.231 / 14.864 / 15.426 | 13.330 / 14.524 | 0.877 / 1.606 |
-| 100,000 | first layer down | 13.867 / 14.249 / 14.949 | 13.259 / 14.036 | 0.589 / 1.003 |
+| Entries | Mode             | Lookup p50 / p90 / p99 (ms) | Search p50 / p99 (ms) | Arbitrate p50 / p99 (ms) |
+| ------: | ---------------- | --------------------------- | --------------------- | ------------------------ |
+|   1,000 | all up           | 0.239 / 0.249 / 0.261       | 0.127 / 0.142         | 0.111 / 0.124            |
+|   1,000 | first layer down | 0.201 / 0.209 / 0.215       | 0.127 / 0.137         | 0.074 / 0.084            |
+|  10,000 | all up           | 1.486 / 1.550 / 1.649       | 1.299 / 1.469         | 0.187 / 0.266            |
+|  10,000 | first layer down | 1.425 / 1.472 / 1.498       | 1.301 / 1.345         | 0.128 / 0.185            |
+| 100,000 | all up           | 14.231 / 14.864 / 15.426    | 13.330 / 14.524       | 0.877 / 1.606            |
+| 100,000 | first layer down | 13.867 / 14.249 / 14.949    | 13.259 / 14.036       | 0.589 / 1.003            |
 
 Fixture build (signing 3N announcements, including them and publishing
 three lists, untimed): 180 ms at 10³, 1.8 s at 10⁴, 18.9 s at 10⁵.

@@ -126,7 +126,7 @@ fn tv_tampered_payload_refused_before_commit() {
 
     assert!(matches!(
         err,
-        LifecycleRejection::Gate(AdmissionRejection::Malformed(_))
+        LifecycleRejection::Gate(AdmissionRejection::Payload(_))
     ));
     assert!(!*committed.lock().unwrap());
 }

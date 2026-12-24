@@ -230,6 +230,8 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             }
             Ok(())
         }
+        HostCommand::Lan { command } => crate::commands::host_lan::cmd_host_lan(command),
+        HostCommand::Pool { command } => crate::commands::host_pool::cmd_host_pool(command),
     }
 }
 
