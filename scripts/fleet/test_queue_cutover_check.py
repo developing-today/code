@@ -65,6 +65,14 @@ class TimerEvidence(unittest.TestCase):
             self.db.execute("UPDATE events SET detail=? WHERE id=3", (json.dumps(bad),))
             self.assertFalse(self.series(), field)
 
+    def test_oracle_malformed_detail_is_failed_tick_not_crash(self):
+        # #30093: malformed/non-object detail JSON must fail the
+        # series by name, not raise out of evidence().
+        for bad in ("not json", "[]", '"text"', '{"repos": []}',
+                    '{"repos": {"developing-today/code": "x"}}'):
+            self.db.execute("UPDATE events SET detail=? WHERE id=3", (bad,))
+            self.assertFalse(self.series(), bad)
+
     def test_oracle_missed_tick_and_recent_legacy_writes(self):
         self.assertEqual(self.read(check.LEGACY)[0]["count(*)"], 4)
         self.db.execute("DELETE FROM events WHERE id=3")

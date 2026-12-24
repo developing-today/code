@@ -883,8 +883,9 @@ body:has(#compose:not([hidden])) .goto-banner {
 .cabinet-drawer-runs {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   margin-left: auto;
-  padding: 4px 10px;
+  padding: 0 10px;
   border: 1px solid var(--hot);
   border-radius: 8px;
   font-size: 13px;
@@ -1212,4 +1213,7 @@ html[data-id-theme][data-id-theme] body a.active {
 html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
 html[data-id-theme][data-id-theme] body :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
   outline: 3px solid var(--hot);
+}
+#world:focus-visible {
+  outline-offset: -3px;
 }

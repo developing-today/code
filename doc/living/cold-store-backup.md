@@ -34,7 +34,10 @@ lost laptop or a dead cloud database is a restore, not a loss.
 `pkgs/cold-store-reaper/scripts/nightly-backup.sh` runs six isolated steps in
 order (a failing step records its failure without starving downstream steps,
 and the script exits non-zero at the end if any step failed; guarded skips are
-not failures):
+not failures). The laptop scheduler reaches it through
+`scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
+`origin/main` first, so a scheduled run is never pinned to the branch the
+shared development checkout happens to sit on (#6581).
 
 1. `cold-store backup-d1` — exports the `cold-store-manifest` D1 database into
    Drive `db-backups/d1/`.
