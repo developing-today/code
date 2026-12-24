@@ -274,6 +274,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run parked-singleflight/queue-priority-rejection/binary-freshness/rebuild-receipt tests (#16006 #23208 #16088 #12520 lane-NX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_parked_revalidation_singleflight_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_rejection_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_laptop_agent_binary_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_git_sync_rebuild_receipt_guard.py' -v
+          python3 scripts/parked_revalidation_singleflight_guard.py
+          python3 scripts/queue_priority_rejection_guard.py
+          python3 scripts/laptop_agent_binary_freshness_guard.py
+          python3 scripts/pm_git_sync_rebuild_receipt_guard.py
+          echo LANE-NX-VERIFY-PASS
       - name: Run http-416/421-422/accept-encoding/vary-trailer tests (#25855 #25865 #25774 #25758 lane-NS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_http_416_range_guard.py' -v
