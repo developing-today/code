@@ -33,6 +33,7 @@ import type { Jurisdiction } from "./routing.ts";
  * `unknown_enablement_mode`. */
 export const HOSTED_PRODUCTION_MODES = ["signup", "migration"] as const;
 export type HostedProductionMode = (typeof HOSTED_PRODUCTION_MODES)[number];
+const HOSTED_PRODUCTION_MODE_SET: ReadonlySet<string> = new Set(HOSTED_PRODUCTION_MODES);
 
 /** An active production enablement: the gate's plan plus the modes
  * it authorizes. Frozen at creation along with its plan; enabling a
@@ -67,7 +68,10 @@ export function createProductionEnablement(plan: unknown, modes: readonly string
       "production enablement requires the provisioning gate's validated plan, not a re-spelled configuration",
     );
   }
-  const unknown = modes.filter((m): m is string => !(HOSTED_PRODUCTION_MODES as readonly string[]).includes(m));
+  if (!Array.isArray(modes)) {
+    throw new FailClosed(503, "no_enablement_mode", "production enablement requires a mode list");
+  }
+  const unknown = modes.filter((m): m is string => typeof m !== "string" || !HOSTED_PRODUCTION_MODE_SET.has(m));
   if (unknown.length > 0) {
     throw new FailClosed(
       503,
@@ -93,8 +97,18 @@ export function createProductionEnablement(plan: unknown, modes: readonly string
  * and with `mode_not_enabled` when this enablement does not cover
  * the requested mode. Returns the enablement for callers that need
  * its plan details. */
+/** Non-throwing check for whether a value is a live enablement issued by this module. */
+export function isProductionEnablement(value: unknown): value is ProductionEnablement {
+  return typeof value === "object" && value !== null && issuedEnablements.has(value);
+}
+
+/** Non-throwing check for whether a specific production mode is enabled. */
+export function isProductionModeEnabled(enablement: unknown, mode: HostedProductionMode): boolean {
+  return isProductionEnablement(enablement) && enablement.modes.includes(mode);
+}
+
 export function requireProductionEnablement(enablement: unknown, mode: HostedProductionMode): ProductionEnablement {
-  if (typeof enablement !== "object" || enablement === null || !issuedEnablements.has(enablement)) {
+  if (!isProductionEnablement(enablement)) {
     throw new FailClosed(
       503,
       "production_disabled",
@@ -106,4 +120,64 @@ export function requireProductionEnablement(enablement: unknown, mode: HostedPro
     throw new FailClosed(503, "mode_not_enabled", `production ${mode} is not enabled; failing closed`);
   }
   return active;
+}
+
+/** Non-throwing type guard for a supported hosted production mode. */
+export function isSupportedProductionMode(mode: unknown): mode is HostedProductionMode {
+  return typeof mode === "string" && HOSTED_PRODUCTION_MODE_SET.has(mode);
+}
+
+export interface ProductionEnablementSummary {
+  readonly active: boolean;
+  readonly jurisdiction: Jurisdiction | null;
+  readonly durableObjectBinding: string | null;
+  readonly bucketName: string | null;
+  readonly enabledModes: readonly HostedProductionMode[];
+  readonly disabledModes: readonly HostedProductionMode[];
+}
+
+/** Return a frozen, non-throwing operator telemetry snapshot. Forged look-alike
+ *  objects always report `active: false` with zero enabled modes. */
+export function describeProductionEnablement(enablement: unknown): ProductionEnablementSummary {
+  if (!isProductionEnablement(enablement)) {
+    return Object.freeze({
+      active: false,
+      jurisdiction: null,
+      durableObjectBinding: null,
+      bucketName: null,
+      enabledModes: Object.freeze([]),
+      disabledModes: Object.freeze([...HOSTED_PRODUCTION_MODES]),
+    });
+  }
+  const enabledModes = orderModes(enablement.modes);
+  const disabledModes = HOSTED_PRODUCTION_MODES.filter((m) => !enabledModes.includes(m));
+  return Object.freeze({
+    active: true,
+    jurisdiction: enablement.jurisdiction,
+    durableObjectBinding: enablement.durableObjectBinding,
+    bucketName: enablement.bucket.bucketName,
+    enabledModes: Object.freeze(enabledModes),
+    disabledModes: Object.freeze(disabledModes),
+  });
+}
+
+/** Fail-closed guard verifying that every requested production mode is enabled. */
+export function requireAllProductionModes(enablement: unknown, modes: readonly string[]): ProductionEnablement {
+  if (!Array.isArray(modes) || modes.length === 0) {
+    throw new FailClosed(503, "no_enablement_mode", "production enablement check requires at least one mode");
+  }
+  for (const mode of modes) {
+    if (!isSupportedProductionMode(mode)) {
+      throw new FailClosed(
+        503,
+        "unknown_enablement_mode",
+        `unknown production enablement mode "${String(mode)}"; failing closed`,
+      );
+    }
+  }
+  let active: ProductionEnablement | null = null;
+  for (const mode of modes as readonly HostedProductionMode[]) {
+    active = requireProductionEnablement(enablement, mode);
+  }
+  return active!;
 }

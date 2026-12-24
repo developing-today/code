@@ -178,12 +178,16 @@ pub fn run(args: GraphArgs) -> Result<()> {
     if matches!(args.command, Cmd::Eval) {
         return run_eval(&args);
     }
+    if let Cmd::QueryIr(opts) = args.command {
+        return id_cli::commands::graph_query::cmd_graph_query(&opts);
+    }
     let root = args
         .store
         .context("choose a private collection with id graph --store PATH")?;
     let mut store = GraphStore::open(&root, args.inline)?;
     match args.command {
         Cmd::Eval => anyhow::bail!("eval cannot use storage"),
+        Cmd::QueryIr(_) => anyhow::bail!("query-ir is dispatched before opening GraphStore"),
         Cmd::Apply => {
             let raw = input(io::stdin().lock())?;
             ensure!(raw.is_object(), "expected a graph proposal");

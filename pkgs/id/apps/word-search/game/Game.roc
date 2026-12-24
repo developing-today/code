@@ -194,8 +194,8 @@ records = |model| encode(RocJson.Object([
     { key: "app_id", value: RocJson.String("word-search") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "board", value: RocJson.String(model.board) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "placements", value: json_placements(model.placements) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
@@ -214,12 +214,12 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "requested_words", value: json_strings(model.requested_words) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "requested_words", value: RocJson.from_strings(model.requested_words) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
-    { key: "history", value: json_strings(model.history) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "won", value: RocJson.Bool(model.won) },
 ]))
 
@@ -229,6 +229,7 @@ restore = |text| match RocJson.decode(text) {
         seed = number_field(doc, "seed")
         requested_words = strings_field(doc, "requested_words")
         words = strings_field(doc, "words")
+        found_types_valid = strings_field_valid(doc, "found")
         found = strings_field(doc, "found")
         selected = numbers_field(doc, "selected")
         anchor = number_field(doc, "anchor")
@@ -242,7 +243,7 @@ restore = |text| match RocJson.decode(text) {
         fields_valid = List.all(["version", "seed", "requested_words", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
         arrays_valid = List.all(["requested_words", "words", "found", "selected", "history"], |key| has_array_field(doc, key))
         numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "anchor")
-        valid = fields_valid and arrays_valid and numbers_valid and number_field(doc, "version") == 1 and requested_words == base.requested_words and words == base.words and unique_found and paths_valid and selection_valid and won == complete
+        valid = fields_valid and arrays_valid and numbers_valid and number_field(doc, "version") == 1 and requested_words == base.requested_words and words == base.words and found_types_valid and unique_found and paths_valid and selection_valid and won == complete
         if !valid { init(0) } else {
             { ..base, found: found, selected: selected, anchor: anchor, history: history, won: complete }
         }
@@ -344,9 +345,6 @@ anchor_selection_valid = |model, selected, anchor, found|
 
 reverse_cells : List(U64) -> List(U64)
 reverse_cells = |cells| List.fold(cells, [], |acc, cell| List.prepend(acc, cell))
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |n| RocJson.Number(n.to_str())))
 json_placements : List(Placement) -> RocJson
@@ -367,6 +365,10 @@ has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Err(_) => Bool.False
 }
 has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
+strings_field_valid = |json, key| match RocJson.as_array(field(json, key)) {
+    Ok(values) => List.all(values, |value| match RocJson.as_string(value) { Ok(_) => Bool.True Err(_) => Bool.False })
+    Err(_) => Bool.False
+}
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
 strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
@@ -423,4 +425,43 @@ expect restore("not json").seed == 0
 expect {
     played = select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100)
     restore(snapshot(played)) == played
+}
+
+snapshot_with_found = |found, won| encode(RocJson.Object([
+    { key: "version", value: RocJson.Number("1") },
+    { key: "seed", value: RocJson.Number(fixture.seed.to_str()) },
+    { key: "requested_words", value: RocJson.from_strings(fixture.requested_words) },
+    { key: "words", value: RocJson.from_strings(fixture.words) },
+    { key: "found", value: found },
+    { key: "selected", value: json_numbers(fixture.selected) },
+    { key: "anchor", value: RocJson.Number(fixture.anchor.to_str()) },
+    { key: "history", value: RocJson.from_strings(fixture.history) },
+    { key: "won", value: RocJson.Bool(won) },
+]))
+
+## Non-string found entries reject the corrupt snapshot instead of producing impossible counts.
+expect {
+    malformed = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("DOG"), RocJson.Number("123"),
+    ]), Bool.False)
+    restored = restore(malformed)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
+}
+
+## Duplicate found targets reject the snapshot even when its raw length implies a win.
+expect {
+    duplicate = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("CAT"),
+    ]), Bool.True)
+    restored = restore(duplicate)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
+}
+
+## Unknown found targets reject the snapshot rather than trusting the raw completion count.
+expect {
+    unknown = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("NOT-A-TARGET"),
+    ]), Bool.True)
+    restored = restore(unknown)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
 }

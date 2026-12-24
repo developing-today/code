@@ -101,3 +101,63 @@ expect match Bastion.replay(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wai
     }
     _ => Bool.False
 }
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal, Bastion.Order.Wait, south, Bastion.Order.Wait, west, west]) {
+    Ok(state) => state.turn == 11 and state.cell == 12 and match Bastion.phase(state) {
+        Bastion.Phase.Evacuated => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal]) {
+    Ok(state) => Bastion.next_flood(state) == [9,14] and match (Bastion.play(state, west), Bastion.play(state, south)) {
+        (Err(Bastion.Failure.Flooded), Err(Bastion.Failure.Flooded)) => state.turn == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Bastion.legal(Bastion.start(Bastion.Mission.Canal)) {
+    [Bastion.Order.Step(Bastion.Direction.South), Bastion.Order.Wait] => Bool.True
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal]) {
+    Ok(state) => match Bastion.legal(state) {
+        [Bastion.Order.Step(Bastion.Direction.North), Bastion.Order.Wait] => state.turn == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Canal, List.repeat(Bastion.Order.Wait, 14)) {
+    Ok(late) => List.len(Bastion.legal(late)) == 0
+    _ => Bool.False
+}
+
+expect List.all([Bastion.Mission.Canal, Bastion.Mission.Relay, Bastion.Mission.Tidegate], |mission|
+    match Bastion.route(Bastion.start(mission)) {
+        Ok(orders) => match Bastion.replay(mission, orders) {
+            Ok(done) => match Bastion.phase(done) {
+                Bastion.Phase.Evacuated => List.len(orders) == done.turn and done.turn <= Bastion.layout(mission).limit
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    })
+
+expect {
+    start = Bastion.start(Bastion.Mission.Relay)
+    near_exit = { ..start, cell: 14, turn: 12, first: Bool.True, second: Bool.True }
+    match (Bastion.route(near_exit), Bastion.route({ ..near_exit, cell: 15 }),
+        Bastion.route({ ..near_exit, second: Bool.False }), Bastion.route({ ..start, cell: 16 })) {
+        (Ok([Bastion.Order.Step(Bastion.Direction.East)]), Ok([]),
+            Err(Bastion.RouteFailure.NoRoute), Err(Bastion.RouteFailure.InvalidState)) => Bool.True
+        _ => Bool.False
+    }
+}

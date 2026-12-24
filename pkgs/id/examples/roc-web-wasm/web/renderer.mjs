@@ -8,6 +8,10 @@
  * string injection).
  */
 
+// ABI contract (`../ABI.md`, `web_view`/`web_layout`; `../../roc-world/ABI.md`,
+// `plaza_view`/`plaza_layout`): consumes UTF-8 view payloads parsed by
+// `./runtime.mjs` (`parseView`) and caps nested semantic trees at
+// `MAX_SEMANTIC_DEPTH = 64` (matching `RocJson.max_nesting_depth`).
 import { parseView } from "./runtime.mjs";
 
 const MAX_SEMANTIC_DEPTH = 64;
@@ -230,11 +234,17 @@ export function isSafeUrl(url) {
     return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
   }
   const lower = trimmed.toLowerCase();
-  return (
-    lower.startsWith("https:") ||
-    lower.startsWith("http:") ||
-    lower.startsWith("id:")
-  );
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    const rest = trimmed.slice(lower.indexOf("://") + 3);
+    const authority = rest.split(/[/?#]/, 1)[0];
+    return authority.length > 0 && !authority.includes("\\");
+  }
+  if (lower.startsWith("id:")) {
+    const body = trimmed.slice(3);
+    if (!body || body === "//") return false;
+    return !body.startsWith("\\");
+  }
+  return false;
 }
 
 /**

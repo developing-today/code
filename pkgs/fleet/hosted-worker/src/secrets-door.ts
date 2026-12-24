@@ -203,13 +203,93 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
 
 const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
-const ACTIONS_SECRET_NAME = "turso.platform-api-token-muse-cli";
-const ACTIONS_WORKFLOW_REF = "developing-today/code/.github/workflows/pm-turso-admin.yml@refs/heads/main";
+const ACTIONS_REPOSITORY = "developing-today/code";
 
-/** GET /v1/secrets/actions/lookup — one GitHub Actions job may read
- * the Turso org token by name. Verify GitHub's signature, then bind
- * the job to this repository, workflow on main, manual dispatch, and
- * the one allowed secret name. */
+/** Door names for the credentials the Actions grants below hand out:
+ * the Cloudflare account token the deploy workflows run wrangler
+ * with, the Bitwarden Secrets machine token, and the 1Password
+ * service-account token. */
+const CF_DEPLOY_TOKEN = "cloudflare.api-token-account-wide";
+const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
+const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
+
+/** One Actions grant: a workflow in this repository, running on
+ * refs/heads/main under one of the listed events, may read the
+ * named secrets. The table is the whole policy (#28783, generalizing
+ * the original single pm-turso-admin grant): a job that matches no
+ * grant, or asks for a name outside its grant, fails closed.
+ *
+ * Every grant pins the ref to refs/heads/main — push, schedule and
+ * workflow_dispatch runs on main satisfy it; pull-request refs
+ * (refs/pull/*) never do. For a job in a reusable workflow, the
+ * OIDC workflow_ref names the CALLER workflow, so deploy wrappers
+ * are granted under their own file names. Grants follow secret
+ * consumption, not mere references: fleet-hosted-worker-tests.yml
+ * mentions the release workflow but consumes no Cloudflare token
+ * and is deliberately not granted. Add a grant by adding one entry
+ * here, in a PR, so every grant stays reviewable in code. */
+interface ActionsGrant {
+  workflow: string;
+  events: string[];
+  names: string[];
+}
+
+const ACTIONS_GRANTS: ActionsGrant[] = [
+  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: ["turso.platform-api-token-muse-cli"] },
+  { workflow: "atlas-search-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "bedside-and-away-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "cf-container-hello-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "cf-worker-versions-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "cold-store-rehydrator-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "d1-gateway-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "decision-events-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "decision-events-worker-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "developing-today-backup-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "drift-census.yml", events: ["workflow_dispatch", "schedule"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "drive-door-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "fleet-conductor-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "fleet-git-rehost-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "fleet-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "fleet-hosted-kv-nonprod.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "github-backup-hosted-freshness.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [CF_DEPLOY_TOKEN],
+  },
+  { workflow: "github-ci-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "id-explorer-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "lab-ops-hub-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "message-bridge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "pm-console-edge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "pm-dispatch-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "pm-notify-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "pm-service-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
+  { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
+  {
+    workflow: "fleet-delivery.yml",
+    events: ["push", "workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "fleet-self-release.yml",
+    events: ["workflow_dispatch"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "fleet-two-secret-proof.yml",
+    events: ["workflow_dispatch"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+];
+
+/** GET /v1/secrets/actions/lookup — a GitHub Actions job may read
+ * the secrets its grant names. Verify GitHub's signature, then bind
+ * the job to a grant in ACTIONS_GRANTS (repository, workflow, ref
+ * and event must all match), and serve only that grant's names.
+ * One name answers in the original single-entry shape; several
+ * names answer with an entries list. */
 export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): Promise<Response> {
   const token = req.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) throw new FailClosed(401, "missing_token", "a GitHub Actions OIDC bearer token is required");
@@ -224,32 +304,38 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
     deps.now?.(),
   );
   const p = claims.raw;
-  if (
-    p.repository !== "developing-today/code" ||
-    p.workflow_ref !== ACTIONS_WORKFLOW_REF ||
-    p.ref !== "refs/heads/main" ||
-    p.event_name !== "workflow_dispatch"
-  ) {
-    throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the Turso admin policy");
+  const grant = ACTIONS_GRANTS.find(
+    (g) =>
+      p.repository === ACTIONS_REPOSITORY &&
+      p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
+      p.ref === "refs/heads/main" &&
+      typeof p.event_name === "string" &&
+      g.events.includes(p.event_name),
+  );
+  if (!grant) {
+    throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the secrets door policy");
   }
   const url = new URL(req.url);
-  const names = url.searchParams.getAll("name");
+  const names = [...new Set(url.searchParams.getAll("name"))];
   if (
-    names.length !== 1 ||
-    names[0] !== ACTIONS_SECRET_NAME ||
+    names.length === 0 ||
+    names.some((n) => !grant.names.includes(n)) ||
     [...url.searchParams.keys()].some((k) => k !== "name")
   ) {
     throw new FailClosed(
       403,
       "secret_name_denied",
-      "this GitHub Actions identity may read only the Turso platform token",
+      "this GitHub Actions identity may read only its granted secret names",
     );
   }
-  const value = await requireStore(deps).get(ACTIONS_SECRET_NAME);
+  const store = requireStore(deps);
+  const entries: { name: string; found: boolean; value?: string }[] = [];
+  for (const name of names) {
+    const value = await store.get(name);
+    entries.push(value === null ? { name, found: false } : { name, found: true, value });
+  }
   const body =
-    value === null
-      ? { name: ACTIONS_SECRET_NAME, found: false, route: SECRETS_ROUTE_NAME }
-      : { name: ACTIONS_SECRET_NAME, found: true, route: SECRETS_ROUTE_NAME, value };
+    entries.length === 1 ? { ...entries[0], route: SECRETS_ROUTE_NAME } : { route: SECRETS_ROUTE_NAME, entries };
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },

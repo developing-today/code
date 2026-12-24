@@ -26,6 +26,10 @@ def check(cond, message):
         failures.append(message)
 
 
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def load(name):
     with open(HERE / name, "rb") as fh:
         return tomllib.load(fh)
@@ -39,11 +43,11 @@ def check_format(decl, label):
         f"{label}: provenance must be 'host-attested-catalogue'",
     )
     check(
-        isinstance(decl.get("version"), int) and decl["version"] >= 1,
+        is_int(decl.get("version")) and decl["version"] >= 1,
         f"{label}: version must be a positive integer (forward-only)",
     )
     check(
-        isinstance(decl.get("epoch"), int) and decl["epoch"] >= 1,
+        is_int(decl.get("epoch")) and decl["epoch"] >= 1,
         f"{label}: epoch must be a positive integer (forward-only)",
     )
     check(
@@ -51,14 +55,29 @@ def check_format(decl, label):
         f"{label}: at least three components must be declared",
     )
     caps = decl.get("capabilities", {})
+    req_caps = caps.get("required")
+    opt_caps = caps.get("optional")
     check(
-        isinstance(caps.get("required"), list) and len(caps["required"]) >= 1,
+        isinstance(req_caps, list) and len(req_caps) >= 1,
         f"{label}: capabilities.required must be a non-empty list",
     )
     check(
-        isinstance(caps.get("optional"), list),
+        isinstance(opt_caps, list),
         f"{label}: capabilities.optional must be a list",
     )
+    if isinstance(req_caps, list) and isinstance(opt_caps, list):
+        check(
+            len(req_caps) == len(set(req_caps)),
+            f"{label}: capabilities.required must not contain duplicates",
+        )
+        check(
+            len(opt_caps) == len(set(opt_caps)),
+            f"{label}: capabilities.optional must not contain duplicates",
+        )
+        check(
+            set(req_caps).isdisjoint(opt_caps),
+            f"{label}: capabilities.required and capabilities.optional must be disjoint",
+        )
     check(
         isinstance(decl.get("companions"), list),
         f"{label}: companions must be a list (empty when the shape has none)",
@@ -83,7 +102,7 @@ def check_profile(profile):
     check(profile.get("format_version") == 1, "profile: format_version must be 1")
     check(profile.get("kind") == "profile", "profile: kind must be 'profile'")
     check(
-        isinstance(profile.get("version"), int) and profile["version"] >= 1,
+        is_int(profile.get("version")) and profile["version"] >= 1,
         "profile: version must be a positive integer (forward-only)",
     )
     caps = profile.get("capabilities", {})
@@ -117,9 +136,9 @@ def check_profile(profile):
             not any(cap.startswith(p) for p in prefixes),
             f"profile: required capability {cap} falls in a forbidden family",
         )
+    fallback = profile.get("presentation", {}).get("terminal_fallback")
     check(
-        profile.get("presentation", {}).get("terminal_fallback", [None])[-1]
-        == "braille",
+        isinstance(fallback, list) and len(fallback) >= 1 and fallback[-1] == "braille",
         "profile: the last terminal fallback must be braille (works in any Unicode terminal)",
     )
 
@@ -141,10 +160,14 @@ def profile_gaps(profile, decl):
     comps = decl.get("components", {})
     b = profile["bounds"]
     disp = comps.get("display", {})
+    w, h, colors = disp.get("width"), disp.get("height"), disp.get("palette_colors")
     if disp.get("kind") != "framebuffer" or not (
-        disp.get("width", 0) <= b["framebuffer_max_width"]
-        and disp.get("height", 0) <= b["framebuffer_max_height"]
-        and disp.get("palette_colors", 0) <= b["framebuffer_max_colors"]
+        is_int(w)
+        and is_int(h)
+        and is_int(colors)
+        and 0 < w <= b["framebuffer_max_width"]
+        and 0 < h <= b["framebuffer_max_height"]
+        and 0 < colors <= b["framebuffer_max_colors"]
     ):
         gaps.append("display outside the framebuffer bounds")
     if disp.get("frame_rate_hz") != profile["step"]["hz"]:
@@ -163,9 +186,14 @@ def profile_gaps(profile, decl):
         or store.get("bytes", b["save_slot_max_bytes"] + 1) > b["save_slot_max_bytes"]
     ):
         gaps.append("save slot missing or larger than the bound")
-    state_bytes = comps.get("memory", {}).get("bytes", 0) + store.get("bytes", 0)
-    if state_bytes > profile["snapshot"]["max_bytes"]:
-        gaps.append(f"machine state of {state_bytes} bytes exceeds one snapshot")
+    mem_bytes = comps.get("memory", {}).get("bytes", 0)
+    store_bytes = store.get("bytes", 0)
+    if not (is_int(mem_bytes) and is_int(store_bytes) and mem_bytes >= 0 and store_bytes >= 0):
+        gaps.append("memory or storage bytes invalid")
+    else:
+        state_bytes = mem_bytes + store_bytes
+        if state_bytes > profile["snapshot"]["max_bytes"]:
+            gaps.append(f"machine state of {state_bytes} bytes exceeds one snapshot")
     return gaps
 
 

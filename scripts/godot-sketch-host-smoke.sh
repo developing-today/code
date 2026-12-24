@@ -134,16 +134,45 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
-if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
-  echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
-  exit 1
+if [[ -n ${ID_GODOT_HOST_BIN:-} ]]; then
+  id_bin="$ID_GODOT_HOST_BIN"
+else
+  id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+  if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
+    echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
+    exit 1
+  fi
+  id_bin="$id_package/bin/id"
 fi
-id_bin="$id_package/bin/id"
 test -x "$id_bin" || {
   echo "godot-sketch-host-smoke: pinned ID runtime output has no executable id binary" >&2
   exit 1
 }
+
+# Preserve the exact runtime closure before any credentials enter a process.
+# Fleet publishes this directory even if the later presenter oracle fails.
+if [[ ${ID_GODOT_SAVE_RUNTIME:-0} == 1 ]]; then
+  host_source_sha="${ID_GODOT_HOST_SOURCE_SHA:-$(git rev-parse HEAD)}"
+  if [[ ! $host_source_sha =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'godot-sketch-host-smoke: runtime source SHA must be 40 lowercase hexadecimal characters' >&2
+    exit 1
+  fi
+  runtime_artifact="$repo_root/fleet-output/godot-runtime"
+  mkdir -p "$runtime_artifact"
+  runtime_package="$(dirname "$(dirname "$(readlink -f "$id_bin")")")"
+  if [[ $runtime_package != /nix/store/* ]]; then
+    echo 'godot-sketch-host-smoke: runtime artifact requires a Nix store binary' >&2
+    exit 1
+  fi
+  mapfile -t closure < <(nix-store --query --requisites "$runtime_package")
+  nix-store --export "${closure[@]}" | gzip >"$runtime_artifact/host-closure.nar.gz"
+  printf '%s\n' "$runtime_package" >"$runtime_artifact/host-store-path.txt"
+  printf '%s\n' "$host_source_sha" >"$runtime_artifact/host-source-sha.txt"
+  # The workflow uploader runs outside the root-owned build container. These
+  # files contain binaries/provenance only; never broaden the private host dir.
+  chmod 755 "$repo_root/fleet-output" "$runtime_artifact"
+  chmod 644 "$runtime_artifact/host-closure.nar.gz" "$runtime_artifact/host-store-path.txt" "$runtime_artifact/host-source-sha.txt"
+fi
 
 host_data="$tmp/host"
 guest_data="$tmp/guest"
@@ -289,6 +318,16 @@ report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
   ID_WORLD_CAPABILITY="$capability" \
   ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
+
+# Opt-in actual Godot export/GUI verification while this same fixture is live.
+# The callback receives credentials only in its environment, never its argv.
+if [[ ${ID_GODOT_PRESENTER_SMOKE:-0} == 1 ]]; then
+  ID_GODOT_PRESENTER_CALLBACK=1 \
+    ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
+    ID_WORLD_CAPABILITY="$capability" ID_WORLD_NAME="$world" \
+    ID_GODOT_HOST_REPORT="$report_json" \
+    bash "$repo_root/scripts/godot-sketch-presenter-smoke.sh"
+fi
 
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"

@@ -692,6 +692,78 @@ impl FileJournal {
         self.unsynced_appends = 0;
         Ok(())
     }
+
+    pub(super) fn compact_with_directory_sync(
+        &mut self,
+        entries: &[JournalEntry],
+        sync_directory: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            !self.broken,
+            "world journal is unusable after a failed compaction"
+        );
+        // One lifetime-held lock per journal path makes concurrent compaction
+        // of the same journal unreachable; the sibling temp can therefore be
+        // shared safely between sequential compactions.
+        let tmp = self.path.with_extension("jsonl.tmp");
+        // Build the replacement beside the journal; the live file is untouched
+        // until the rename, so any failure before it leaves the old journal.
+        let built = (|| -> Result<(File, u64)> {
+            let mut options = OpenOptions::new();
+            options.read(true).append(true).create(true).truncate(false);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options
+                .open(&tmp)
+                .with_context(|| format!("create {}", tmp.display()))?;
+            file.set_len(0)?;
+            // Stream the replacement into a fixed-size writer. Flush before
+            // file sync so the rename can never expose unflushed JSON lines.
+            {
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+                for entry in entries {
+                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
+                    writer.write_all(b"\n").context("write journal newline")?;
+                }
+                writer.flush().context("flush compacted journal")?;
+            }
+            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
+            file.sync_all().context("sync compacted journal")?;
+            Ok((file, compacted_bytes))
+        })();
+        let (file, compacted_bytes) = match built {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(error);
+            }
+        };
+        if let Err(error) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(anyhow::Error::from(error).context("replace world journal"));
+        }
+        // The new file is now the journal, and the open handle follows its
+        // inode. If the directory entry cannot be made durable, a crash could
+        // resurrect the old journal and lose later appends: refuse them.
+        self.file = file;
+        let synced = self.path.parent().map_or(Ok(()), sync_directory);
+        if let Err(error) = synced {
+            self.broken = true;
+            return Err(anyhow::Error::from(error).context("sync world directory"));
+        }
+        if let Some(JournalEntry::Created { version, .. }) = entries.first() {
+            self.version = *version;
+        }
+        // The rewrite IS the journal now: re-baseline the tracked size
+        // (this is how a checkpoint trim brings an over-cap journal back
+        // under its cap, and how transactions account for their bytes).
+        self.bytes = compacted_bytes;
+        // The replacement was built, synced and renamed before this
+        // point, so every entry it holds is durable: a compaction is a
+        // sync point in every ack mode.
+        self.unsynced_appends = 0;
+        Ok(())
+    }
 }
 
 impl WorldJournal for FileJournal {
@@ -881,72 +953,8 @@ impl WorldJournal for FileJournal {
     }
 
     fn compact(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        ensure!(
-            !self.broken,
-            "world journal is unusable after a failed compaction"
-        );
-        // One lifetime-held lock per journal path makes concurrent compaction
-        // of the same journal unreachable; the sibling temp can therefore be
-        // shared safely between sequential compactions.
-        let tmp = self.path.with_extension("jsonl.tmp");
-        // Build the replacement beside the journal; the live file is untouched
-        // until the rename, so any failure before it leaves the old journal.
-        let built = (|| -> Result<(File, u64)> {
-            let mut options = OpenOptions::new();
-            options.read(true).append(true).create(true).truncate(false);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options
-                .open(&tmp)
-                .with_context(|| format!("create {}", tmp.display()))?;
-            file.set_len(0)?;
-            // Stream the replacement into a fixed-size writer. Flush before
-            // file sync so the rename can never expose unflushed JSON lines.
-            {
-                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
-                for entry in entries {
-                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
-                    writer.write_all(b"\n").context("write journal newline")?;
-                }
-                writer.flush().context("flush compacted journal")?;
-            }
-            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
-            file.sync_all().context("sync compacted journal")?;
-            Ok((file, compacted_bytes))
-        })();
-        let (file, compacted_bytes) = match built {
-            Ok(pair) => pair,
-            Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(error);
-            }
-        };
-        if let Err(error) = std::fs::rename(&tmp, &self.path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(anyhow::Error::from(error).context("replace world journal"));
-        }
-        // The new file is now the journal, and the open handle follows its
-        // inode. If the directory entry cannot be made durable, a crash could
-        // resurrect the old journal and lose later appends: refuse them.
-        self.file = file;
-        let synced = self.path.parent().map_or(Ok(()), |parent| {
+        self.compact_with_directory_sync(entries, |parent| {
             File::open(parent).and_then(|dir| dir.sync_all())
-        });
-        if let Err(error) = synced {
-            self.broken = true;
-            return Err(anyhow::Error::from(error).context("sync world directory"));
-        }
-        if let Some(JournalEntry::Created { version, .. }) = entries.first() {
-            self.version = *version;
-        }
-        // The rewrite IS the journal now: re-baseline the tracked size
-        // (this is how a checkpoint trim brings an over-cap journal back
-        // under its cap, and how transactions account for their bytes).
-        self.bytes = compacted_bytes;
-        // The replacement was built, synced and renamed before this
-        // point, so every entry it holds is durable: a compaction is a
-        // sync point in every ack mode.
-        self.unsynced_appends = 0;
-        Ok(())
+        })
     }
 }

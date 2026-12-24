@@ -3,6 +3,8 @@ id = "shift-hours"
 name = "Shift Hours"
 version = "0.1.0"
 description = "Total repeated work shifts, including unpaid breaks and overnight hours."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

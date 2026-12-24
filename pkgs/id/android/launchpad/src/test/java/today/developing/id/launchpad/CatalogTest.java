@@ -63,8 +63,9 @@ public class CatalogTest {
         // text, the tab filter and the scroll position for empty, filtered
         // and unfiltered catalogs.
         JSONObject chess = listing("chess").put("featured", true);
-        JSONObject chat = listing("irc");
-        List<JSONObject> all = List.of(chess, chat);
+        // Chat is now a Featured pick. Keep one ordinary listing in this fixture.
+        JSONObject ordinary = listing("notes-example");
+        List<JSONObject> all = List.of(chess, ordinary);
         // Empty catalog: nothing to scroll to, whatever was saved.
         assertEquals(-1, new Catalog.ViewState("chess", "Apps", 3, -12).restorePosition(0));
         // Unfiltered: the exact position and pixel offset survive.
@@ -224,5 +225,94 @@ public class CatalogTest {
         assertFalse(Catalog.matches(burrowFixture, "", "Games"));
         assertFalse(Catalog.matches(hiddenChess, "", "Games"));
         assertFalse(Catalog.matches(thirdParty, "", "Games"));
+    }
+
+    @Test public void nullInputsFailClosedAcrossCatalogHelpers() throws JSONException {
+        JSONObject chess = listing("chess");
+        assertFalse(Catalog.matches(null, "chess", "All"));
+        assertTrue(Catalog.matches(chess, null, null));
+        assertTrue(Catalog.matches(chess, "chess", null));
+        assertEquals("", Catalog.values(null, "platforms"));
+        assertEquals("", Catalog.values(chess, null));
+        assertNull(Catalog.discussion(null));
+        assertNull(Catalog.shared(null, Catalog.STORE + "?id=chess"));
+        assertThrows(JSONException.class, () -> Catalog.publicSnapshot(null, 0L));
+        assertThrows(JSONException.class, () -> Catalog.bundled(null));
+    }
+
+    @Test public void publicLinkAndParametersFailClosedOnMalformedInputs() throws Exception {
+        assertNull(Catalog.publicLink(null));
+        assertNull(Catalog.publicLink("not a valid uri [bad]"));
+        assertNull(Catalog.publicLink("https://id.developing.today/try/store/?id=%zz"));
+        assertNull(Catalog.publicLink("https://id.developing.today/try/store/?id=chess#frag"));
+        assertNotNull(Catalog.publicLink("  " + Catalog.STORE + "?id=chess  "));
+        assertNull(Catalog.parameters(null));
+    }
+
+    @Test public void launchOptionsViewStateAndTargetExposeValueSemanticsAndQueries() throws JSONException {
+        Catalog.LaunchOptions local = new Catalog.LaunchOptions(listing("chess"), null, true);
+        assertTrue(local.hasOfflineOption());
+        assertFalse(local.requiresStoreReview());
+        assertFalse(local.isRoomLaunch());
+
+        Catalog.LaunchOptions review = new Catalog.LaunchOptions(listing("chess").put("namespace", "g-studio"), null, true);
+        assertFalse(review.hasOfflineOption());
+        assertTrue(review.requiresStoreReview());
+        assertFalse(review.isRoomLaunch());
+
+        Catalog.LaunchOptions room = new Catalog.LaunchOptions(listing("irc"), "books", true);
+        assertFalse(room.hasOfflineOption());
+        assertFalse(room.requiresStoreReview());
+        assertTrue(room.isRoomLaunch());
+
+        Catalog.ViewState def1 = new Catalog.ViewState(null, "", -1, 5);
+        Catalog.ViewState def2 = new Catalog.ViewState("", "All", 0, 0);
+        assertTrue(def1.isDefault());
+        assertFalse(def1.hasActiveQuery());
+        assertFalse(def1.hasActiveFilter());
+        assertEquals(def1, def2);
+        assertEquals(def1.hashCode(), def2.hashCode());
+
+        Catalog.ViewState filtered = new Catalog.ViewState(" chess ", "Games", 2, -8);
+        assertFalse(filtered.isDefault());
+        assertTrue(filtered.hasActiveQuery());
+        assertTrue(filtered.hasActiveFilter());
+        assertNotEquals(def1, filtered);
+
+        Catalog.Target plain = new Catalog.Target("chess", null);
+        Catalog.Target withRoom = new Catalog.Target("irc", "books");
+        assertFalse(plain.hasRoom());
+        assertTrue(withRoom.hasRoom());
+        assertEquals(new Catalog.Target("irc", "books"), withRoom);
+        assertEquals(new Catalog.Target("irc", "books").hashCode(), withRoom.hashCode());
+        assertNotEquals(plain, withRoom);
+    }
+    @Test public void racingRoutesRoundTripThroughAndroidWithoutPrivateState() throws JSONException {
+        String path = "/try/live/races/?game=";
+        for (String id : new String[]{"summit-circuit","powder-gates","windward","skyline-roll"}) {
+            JSONObject item = listing(id).put("launch", path + id);
+            for (String filter : new String[]{"Racing", "Featured", "Games"}) {
+                assertTrue(Catalog.matches(item, "", filter));
+            }
+            String url = Catalog.ORIGIN + path + id;
+            assertEquals(url, Catalog.destination(item, null));
+            assertEquals(url, HostedLinks.incoming(url + "&token=redacted#private"));
+            assertEquals(url, HostedLinks.share(url + "&cabinet=1"));
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item.put("launch", path + "unknown"), null));
+            item.put("namespace", "publisher").put("launch", path + id);
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item, null));
+            assertFalse(Catalog.matches(item, "", "Featured"));
+            assertFalse(Catalog.matches(item, "", "Racing"));
+        }
+    }
+
+    @Test public void editorialPicksRankAboveUnknownsAndGenreQueriesUseTags() throws JSONException {
+        JSONObject unknown = listing("other");
+        JSONObject sailing = listing("windward").put("tags", new JSONArray().put("sailing"));
+        assertTrue(Catalog.priority(sailing) < Catalog.priority(unknown));
+        assertTrue(Catalog.featured(listing("irc")));
+        assertTrue(Catalog.featured(listing("phpbb")));
+        assertTrue(Catalog.matches(sailing, "sailing", "Games"));
+        assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
     }
 }

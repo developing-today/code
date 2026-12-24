@@ -361,13 +361,23 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
-			if !legacy && alreadyAttachedRefusal(err) {
+			if !legacy {
 				// A supervisor can still have the previous transport attached
-				// briefly after its pool entry was retired. That refusal is
-				// transient: retry before recording a pool-wide start failure
-				// and making the next caller trip over restart cooldown.
+				// briefly after its pool entry was retired. Once it detaches, its
+				// stdin pump may report a partial write and mark the child dirty.
+				// Retry that refusal by restarting the child; both refusals are
+				// transient handoff states, not pool-wide start failures.
 				deadline := time.Now().Add(probeRedialBudget)
-				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+				for time.Now().Before(deadline) {
+					if stdinContaminatedRefusal(err) {
+						in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
+						if err == nil {
+							break
+						}
+					}
+					if !alreadyAttachedRefusal(err) {
+						break
+					}
 					select {
 					case <-ctx.Done():
 					case <-time.After(probeRedialInterval):
@@ -455,6 +465,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 func alreadyAttachedRefusal(err error) bool {
 	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
 		strings.Contains(err.Error(), "already attached")
+}
+
+func stdinContaminatedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "child stdin stream contaminated")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only

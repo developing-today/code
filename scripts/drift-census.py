@@ -5,8 +5,11 @@ Argument contract (#3352): this script declares its whole command line —
 `--plane {laptop,sandbox,cloudflare}` (repeatable, default all three),
 `--fixture PATH` (a JSON observation snapshot; tests use this instead of
 live collection), `--format {json,text}`, `--root PATH`, `--window-s`
-and `--now`. It parses strictly against that declaration before it runs
-any collector. Anything unaccounted for is a usage error with exit 2.
+and `--now`. A sandbox fixture is keyed by binary and supplies `pinned`,
+`running`, optional `lag_s`, `overrides`, and `held`; absent observations
+stay visible as unreadable rows. The script parses strictly against that
+declaration before it runs any collector. Anything unaccounted for is a
+usage error with exit 2.
 
 Oracle: the design of record
 `doc/2026-11-24T06-25-30Z_design_auto-update-system/` section 4 —
@@ -230,31 +233,53 @@ def laptop_pin(root: Path) -> str:
 
 
 def sandbox_pins(root: Path) -> dict[str, str]:
-    """Bootstrap pin per binary, read from the URLs scripts/muse/bootstrap.sh fetches."""
+    """Read Fleet's pin from bootstrap and other binary pins from its TSV."""
     try:
-        text = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
+        bootstrap = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
     except OSError:
         return {}
+
     pinned: dict[str, str] = {}
-    for name, url_key in (
-        ("fleet", "FLEET_URL"),
-        ("bws", "BWS_URL"),
-        ("restic", "RESTIC_URL"),
-        ("tailscale", "TS_URL"),
-    ):
-        match = re.search(
-            rf'{url_key}="\$\{{{url_key}:-([^}}]+)\}}"', text
-        ) or re.search(rf'{url_key}="([^"]+)"', text)
-        if match:
-            url = match.group(1)
-            if name == "fleet":
-                fleet_pin = re.search(
-                    r"/releases/download/fleet-static-([0-9a-f]{7,40})/", url
-                )
-                if fleet_pin:
-                    pinned[name] = fleet_pin.group(1)
-            else:
-                pinned[name] = _pin_of(url)
+    fleet_match = re.search(
+        r'FLEET_URL="\$\{FLEET_URL:-([^}]+)\}"', bootstrap
+    ) or re.search(r'FLEET_URL="([^"]+)"', bootstrap)
+    if fleet_match:
+        fleet_pin = re.search(
+            r"/releases/download/fleet-static-([0-9a-f]{7,40})/",
+            fleet_match.group(1),
+        )
+        if fleet_pin:
+            pinned["fleet"] = fleet_pin.group(1)
+
+    table_path = root / "scripts" / "muse" / "pinned-binaries.tsv"
+    try:
+        lines = [
+            line
+            for line in table_path.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+    except OSError:
+        return pinned
+
+    header = "binary\tversion\turl\tsha256\tformat\tversion_args"
+    table_pins: dict[str, str] = {}
+    valid = bool(lines) and lines[0] == header
+    seen: set[str] = set()
+    for line in lines[1:] if valid else ():
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields) or fields[0] in seen:
+            valid = False
+            break
+        name, version = fields[0], fields[1]
+        seen.add(name)
+        if name not in SANDBOX_BINARIES or version == "-":
+            continue
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+            valid = False
+            break
+        table_pins[name] = version
+    if valid:
+        pinned.update(table_pins)
     return pinned
 
 
@@ -465,14 +490,57 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
     return rows
 
 
-def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only version probes)."""
-    pinned = sandbox_pins(root)
+def collect_sandbox(
+    root: Path, window_s: int, fixture: dict | None = None
+) -> list[Row]:
+    """Seat binaries vs their bootstrap pins, or caller-supplied observations.
+
+    A sandbox fixture maps each binary name to the same pinned/running/lag
+    fields used by the laptop fixture, with optional overrides and held
+    updates. Supplying any fixture selects fixture mode: missing sandbox
+    observations stay visible as unreadable rows and no seat binaries are
+    probed.
+    """
+    sandbox_fixture = (fixture or {}).get("sandbox")
+    fixture_mode = fixture is not None
+    if fixture_mode and not isinstance(sandbox_fixture, dict):
+        sandbox_fixture = {}
+    pinned = {} if fixture_mode else sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
-        pin = pinned.get(name, "unreadable")
-        running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
-        rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
+        observation = sandbox_fixture.get(name) if fixture_mode else None
+        if fixture_mode:
+            if isinstance(observation, dict):
+                pin = observation.get("pinned", "unreadable")
+                running = observation.get("running", "unreadable")
+                lag = observation.get("lag_s")
+                overrides = observation.get("overrides", [])
+                held = observation.get("held", [])
+            else:
+                pin, running, lag, overrides, held = (
+                    "unreadable",
+                    "unreadable",
+                    None,
+                    [],
+                    [],
+                )
+        else:
+            pin = pinned.get(name, "unreadable")
+            running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
+            lag, overrides, held = None, [], []
+        if not isinstance(pin, str) or not pin:
+            pin = "unreadable"
+        if not isinstance(running, str) or not running:
+            running = "unreadable"
+        if not isinstance(lag, int) or isinstance(lag, bool):
+            lag = None
+        if not isinstance(overrides, list):
+            overrides = []
+        if not isinstance(held, list):
+            held = []
+        rows.append(
+            evaluate("sandbox", name, pin, running, lag, window_s, overrides, held)
+        )
     return rows
 
 
@@ -549,7 +617,7 @@ def build(
     if "laptop" in planes:
         rows += collect_laptop(root, now, window_s, fixture)
     if "sandbox" in planes:
-        rows += collect_sandbox(root, window_s)
+        rows += collect_sandbox(root, window_s, fixture)
     if "cloudflare" in planes:
         rows += collect_cloudflare(
             root, now, (fixture or {}).get("cloudflare"), window_s

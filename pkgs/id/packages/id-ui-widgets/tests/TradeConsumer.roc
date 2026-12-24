@@ -69,3 +69,31 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match TradeReview.review(offer) {
+    Ok(snapshot) => {
+        fresh_offer = { ..offer, revision: 5,
+            give: [{ ..herb, units: 5 }, { item: "map", units: 2 }], receive: [{ ..water, units: 4 }] }
+        match TradeReview.difference(snapshot, fresh_offer) {
+            Ok(diff) => diff.revision_changed
+                and List.map(diff.give, |row| (row.item, row.previous, row.current)) == [("lamp", 1, 0), ("herb", 2, 5), ("map", 0, 2)]
+                and List.map(diff.receive, |row| (row.item, row.previous, row.current)) == [("water", 3, 4)]
+                and !TradeReview.matches(snapshot, fresh_offer)
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
+
+expect match TradeReview.review(offer) {
+    Ok(snapshot) => match (TradeReview.difference(snapshot, { ..offer, give: [herb, lamp] }),
+        TradeReview.difference(snapshot, { ..offer, revision: 5 }),
+        TradeReview.difference(snapshot, { ..offer, trade_id: "not-stall-7" }),
+        TradeReview.difference(snapshot, { ..offer, receive: [] })) {
+        (Ok(reordered), Ok(bumped), Err(TradeReview.Failure.ChangedOffer), Err(TradeReview.Failure.EmptySide)) =>
+            !reordered.revision_changed and List.is_empty(reordered.give) and List.is_empty(reordered.receive)
+            and bumped.revision_changed and List.is_empty(bumped.give) and List.is_empty(bumped.receive)
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

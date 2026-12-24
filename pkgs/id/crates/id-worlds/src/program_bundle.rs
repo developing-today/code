@@ -37,7 +37,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use sha2::{Digest, Sha256};
 
 use crate::world_session::{
@@ -114,8 +114,8 @@ pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
 /// derive it from the authenticated world session before calling a guest.
 /// The explicit tagged JSON shape keeps the wire contract independent of Roc's
 /// internal tag representation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Viewer {
     /// A participant seat identified by its world participant id.
     Seat { pid: u64 },
@@ -127,6 +127,110 @@ pub enum Viewer {
     /// from a live spectator.
     PublicArchive,
 }
+
+// Custom Deserialize avoids serde's silent ignoring of unknown fields on unit
+// variants of internally tagged enums (serde-rs/serde#1703).
+impl<'de> Deserialize<'de> for Viewer {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Kind,
+            Pid,
+            Role,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Kind {
+            Seat,
+            Role,
+            Spectator,
+            PublicArchive,
+        }
+
+        struct ViewerVisitor;
+
+        impl<'de> de::Visitor<'de> for ViewerVisitor {
+            type Value = Viewer;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tagged Viewer object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut kind: Option<Kind> = None;
+                let mut pid: Option<u64> = None;
+                let mut role: Option<String> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Kind => {
+                            if kind.is_some() {
+                                return Err(de::Error::duplicate_field("kind"));
+                            }
+                            kind = Some(map.next_value::<Kind>()?);
+                        }
+                        Field::Pid => {
+                            if pid.is_some() {
+                                return Err(de::Error::duplicate_field("pid"));
+                            }
+                            pid = Some(map.next_value::<u64>()?);
+                        }
+                        Field::Role => {
+                            if role.is_some() {
+                                return Err(de::Error::duplicate_field("role"));
+                            }
+                            role = Some(map.next_value::<String>()?);
+                        }
+                    }
+                }
+
+                match kind.ok_or_else(|| de::Error::missing_field("kind"))? {
+                    Kind::Seat => {
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind", "pid"]));
+                        }
+                        Ok(Viewer::Seat {
+                            pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        })
+                    }
+                    Kind::Role => Ok(Viewer::Role {
+                        pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        role: role.ok_or_else(|| de::Error::missing_field("role"))?,
+                    }),
+                    Kind::Spectator => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::Spectator)
+                    }
+                    Kind::PublicArchive => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::PublicArchive)
+                    }
+                }
+            }
+        }
+
+        deserializer.deserialize_map(ViewerVisitor)
+    }
+}
+
 /// Guest ABI value returned by `plaza_state_codec_version` for
 /// [`PLAZA_STATE_CODEC`].
 pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
@@ -523,6 +627,9 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
+    /// The bundle matches an active tombstone and cannot be installed.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
@@ -1326,6 +1433,22 @@ mod tests {
             r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
             r#"{"kind":"spectator","pid":1}"#,
             r#"{"kind":"administrator"}"#,
+            r#"{"kind":"public_archive","pid":1}"#,
+            r#"{"kind":"public_archive","role":"dealer"}"#,
+            r#"{"kind":"spectator","role":"dealer"}"#,
+            r#"{"kind":"spectator","extra":true}"#,
+            r#"{"pid":1,"kind":"spectator"}"#,
+            r#"{"kind":"spectator","kind":"spectator"}"#,
+            r#"{"kind":"seat","pid":1,"pid":2}"#,
+            r#"{"kind":"role","pid":7,"role":"a","role":"b"}"#,
+            r#"{"kind":"seat","pid":"1"}"#,
+            r#"{"kind":"role","pid":7,"role":42}"#,
+            r#"{"kind":"seat"}"#,
+            r#"{"kind":"role","pid":7}"#,
+            r#"{"pid":1}"#,
+            r#"{}"#,
+            r#"[]"#,
+            r#""spectator""#,
         ] {
             assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
         }

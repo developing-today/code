@@ -88,8 +88,10 @@ impl Host {
 
     /// Fill a prepared world in stable ID order before it becomes visible.
     #[cfg(feature = "live")]
-    pub(super) fn load(&mut self, state: &State) {
-        assert_eq!(state.len(), self.count);
+    pub(super) fn load(&mut self, state: &State) -> Result<(), (usize, usize)> {
+        if state.len() != self.count {
+            return Err((self.count, state.len()));
+        }
         match &mut self.store {
             Storage::Bevy(w) => {
                 for (id, mut p, mut v) in
@@ -109,6 +111,7 @@ impl Host {
                 }
             }
         }
+        Ok(())
     }
 
     pub fn snapshot(&mut self) -> State {

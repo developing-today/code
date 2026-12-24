@@ -1,1 +1,7 @@
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+package [Game] {
+    kit: "../../../packages/id-midway-kit/package.roc",
+    json: "../../../packages/id-json/package.roc",
+    lib: "../../../examples/roc-world/package.roc",
+    roguelike: "../../../packages/id-roguelike/package.roc",
+    graph: "../../../packages/id-graph/package.roc",
+}
