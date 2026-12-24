@@ -165,6 +165,18 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
+# 8b. A path inside another checkout is not this clone: pointing
+#     PM_GIT_SYNC_REPO at a subdirectory must refuse, not sync the
+#     enclosing clone (#13126).
+mkdir -p "$clone/subdir"
+head_before="$(head_of "$clone")"
+if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then fail "a subdirectory repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "subdirectory refusal not named: $out"
+[ "$(head_of "$clone")" = "$head_before" ] || fail "enclosing clone moved despite subdirectory refusal"
+rmdir "$clone/subdir"
+if out="$(PM_GIT_SYNC_REPO="$tmp" bash "$sync" 2>&1)"; then fail "a non-clone repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "non-clone refusal not named: $out"
+
 # 9. A dirty tree or a clone parked off main stalls deployment the same
 #    way divergence does (#12520): both failures carry the ALERT marker
 #    the journal watch greps for, and neither pulls.
@@ -235,5 +247,45 @@ out="$(bash "$sync" 2>&1)" || fail "both-names-taken marker exited non-zero: $ou
 [ "$(git -C "$clone" rev-parse "rebuild-marker/$short5^{commit}")" = "$marker2" ] || fail "short-sha tag was overwritten: $out"
 [ "$(git -C "$clone" rev-parse "rebuild-marker/$marker5^{commit}")" = "$marker5" ] || fail "marker not kept under full sha: $out"
 [ "$(cat "$clone/tracked.txt")" = thirteen ] || fail "pull after both-names-taken marker did not land"
+
+# 14. The unexpected-commit tag name already keeps another commit:
+# it is not force-moved either; the late commit is kept under its
+# full sha and the earlier tag still points where it did (#12520).
+fresh fourteen
+mkdir -p "$tmp/bin2"
+cat >"$tmp/bin2/git" <<SHIM2
+#!/usr/bin/env bash
+if [ "\${1:-}" = "reset" ] && [ ! -e "$tmp/shim2-done" ]; then
+  : >"$tmp/shim2-done"
+  "$real_git" -C "$clone" commit -q --allow-empty -m "amd 601"
+  late_sha="\$("$real_git" -C "$clone" rev-parse HEAD)"
+  "$real_git" -C "$clone" tag "rebuild-marker/unexpected-\$("$real_git" -C "$clone" rev-parse --short=12 "\$late_sha")" "$marker2"
+  printf '%s' "\$late_sha" >"$tmp/late-sha"
+fi
+exec "$real_git" "\$@"
+SHIM2
+chmod +x "$tmp/bin2/git"
+rm -f "$tmp/shim2-done"
+if out="$(PATH="$tmp/bin2:$PATH" bash "$sync" 2>&1)"; then fail "a commit at the move with a taken tag name did not fail: $out"; fi
+late_sha="$(cat "$tmp/late-sha")"
+late_short="$(git -C "$clone" rev-parse --short=12 "$late_sha")"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_short^{commit}")" = "$marker2" ] || fail "taken unexpected tag was force-moved: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_sha^{commit}")" = "$late_sha" ] || fail "late commit not kept under full sha: $out"
+printf '%s\n' "$out" | grep -q 'is NOT on main' || fail "wrong message for taken unexpected tag: $out"
+out="$(bash "$sync" 2>&1)" || fail "run after taken unexpected tag exited non-zero: $out"
+
+# 15. The slug tag name is free but uncreatable: a tag beneath it
+# (rebuild-marker/amd-702/sub) makes it a directory/file conflict.
+# Creation failure walks to the short-sha candidate instead of
+# failing with main unmoved (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 702"
+marker6="$(head_of "$clone")"
+git -C "$clone" tag "rebuild-marker/amd-702/sub" "$marker2"
+upstream fifteen
+out="$(bash "$sync" 2>&1)" || fail "D/F-blocked slug marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$(git -C "$clone" rev-parse --short=12 "$marker6")^{commit}")" = "$marker6" ] ||
+  fail "D/F-blocked marker not kept under short sha: $out"
+[ "$(cat "$clone/tracked.txt")" = fifteen ] || fail "pull after D/F-blocked marker did not land"
 
 echo "pm-git-sync markers suite passed."

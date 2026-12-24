@@ -86,9 +86,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${extra_help} ${workspace_help}", { reset: init, example: |m| apply_convert(m, "Hello, World App!"), apply: route })
 
@@ -104,7 +101,7 @@ init = |_seed| { input: "", saved: [], message: help, ok: Bool.True, workspace: 
 
 submit : Model, List(Str) -> Model
 submit = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     if verb == "convert" {
         apply_convert(model, join_tail(words, 1))
     } else if verb == "save" and List.len(words) == 1 {
@@ -156,7 +153,7 @@ apply_save = |model| {
 
 apply_preview : Model, List(Str) -> Model
 apply_preview = |model, words| {
-    max_raw = arg(words, 1)
+    max_raw = Commands.arg(words, 1)
     text = join_tail(words, 2)
     if text == "" {
         { ..model, ok: Bool.False, message: "Use preview <max-bytes> <text>." }
@@ -188,7 +185,7 @@ apply_check = |model, text| {
 
 apply_join : Model, List(Str) -> Model
 apply_join = |model, words| {
-    sep = arg(words, 1)
+    sep = Commands.arg(words, 1)
     text = join_tail(words, 2)
     if sep == "" or text == "" {
         { ..model, ok: Bool.False, message: "Use join <sep> <text>." }
@@ -293,7 +290,7 @@ apply_domain_only = |model, text| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = arg(words, 0)
+    cmd = Commands.arg(words, 0)
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -329,7 +326,7 @@ apply_workspace = |model, words| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| {
-    sub = arg(words, 1)
+    sub = Commands.arg(words, 1)
     name = join_tail(words, 2)
     if sub == "" {
         { ..model, ok: Bool.False, message: "Use preset <1-4|name>, preset save|load|del <name>, or presets." }
@@ -390,7 +387,7 @@ handle_history = |model, words| {
             "History (newest first): ${Str.join_with(rows, "; ")}"
         }
         { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
         { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
     } else {
         { ..model, ok: Bool.False, message: "Use history or history clear." }
@@ -399,7 +396,7 @@ handle_history = |model, words| {
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
     } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
@@ -466,7 +463,7 @@ handle_redo = |model, words| {
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| {
-    fmt = arg(words, 1)
+    fmt = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
     } else if fmt == "csv" {
@@ -542,9 +539,9 @@ restore_legacy = |text| {
     step = |model, line| {
         words = Str.split_on(line, " ")
         rest = join_tail(words, 1)
-        if arg(words, 0) == "saved" and rest != "" {
+        if Commands.arg(words, 0) == "saved" and rest != "" {
             { ..model, saved: List.append(model.saved, rest) }
-        } else if arg(words, 0) == "input" and rest != "" {
+        } else if Commands.arg(words, 0) == "input" and rest != "" {
             { ..model, input: rest }
         } else {
             model
@@ -613,19 +610,19 @@ decode_ws_snapshot = |text| {
                 acc
             } else {
                 cols = Str.split_on(line, "\t")
-                tag = arg(cols, 0)
+                tag = Commands.arg(cols, 0)
                 if tag == "state" and List.len(cols) == 2 {
-                    match RocText.unescape_line(arg(cols, 1)) {
+                    match RocText.unescape_line(Commands.arg(cols, 1)) {
                         Ok(inp) => { ..acc, input: inp, saw_state: Bool.True }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "saved" and List.len(cols) == 2 {
-                    match RocText.unescape_line(arg(cols, 1)) {
+                    match RocText.unescape_line(Commands.arg(cols, 1)) {
                         Ok(item) => { ..acc, saved: List.append(acc.saved, item) }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "caps" and List.len(cols) == 4 {
-                    match (parse_u64(arg(cols, 1)), parse_u64(arg(cols, 2)), parse_u64(arg(cols, 3))) {
+                    match (parse_u64(Commands.arg(cols, 1)), parse_u64(Commands.arg(cols, 2)), parse_u64(Commands.arg(cols, 3))) {
                         (Ok(hcap), Ok(ucap), Ok(nseq)) => {
                             ws = acc.ws
                             { ..acc, ws: { ..ws, history_cap: hcap, undo_cap: ucap, next_seq: nseq }, saw_caps: Bool.True }
@@ -633,7 +630,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "active" and List.len(cols) == 3 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
+                    match (RocText.unescape_line(Commands.arg(cols, 1)), RocText.unescape_line(Commands.arg(cols, 2))) {
                         (Ok(inp), Ok(sum)) => {
                             ws = acc.ws
                             { ..acc, ws: { ..ws, active: { input: inp, summary: sum } }, saw_active: Bool.True }
@@ -641,7 +638,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "preset" and List.len(cols) == 4 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3))) {
+                    match (RocText.unescape_line(Commands.arg(cols, 1)), RocText.unescape_line(Commands.arg(cols, 2)), RocText.unescape_line(Commands.arg(cols, 3))) {
                         (Ok(name), Ok(inp), Ok(sum)) => {
                             ws = acc.ws
                             { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
@@ -649,7 +646,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if (tag == "history" or tag == "slot_a" or tag == "slot_b") and List.len(cols) == 5 {
-                    match (parse_u64(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3)), RocText.unescape_line(arg(cols, 4))) {
+                    match (parse_u64(Commands.arg(cols, 1)), RocText.unescape_line(Commands.arg(cols, 2)), RocText.unescape_line(Commands.arg(cols, 3)), RocText.unescape_line(Commands.arg(cols, 4))) {
                         (Ok(seq), Ok(lbl), Ok(inp), Ok(sum)) => {
                             entry = { seq, label: lbl, input: inp, summary: sum }
                             ws = acc.ws
@@ -665,7 +662,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if (tag == "undo" or tag == "redo") and List.len(cols) == 3 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
+                    match (RocText.unescape_line(Commands.arg(cols, 1)), RocText.unescape_line(Commands.arg(cols, 2))) {
                         (Ok(inp), Ok(sum)) => {
                             snap = { input: inp, summary: sum }
                             ws = acc.ws

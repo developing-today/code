@@ -419,6 +419,15 @@ expect {
         and Str.contains(out, "\"line 3\"")
 }
 
+## Commands.fail and Commands.succeed set the message and the ok flag and keep
+## every other field.
+expect {
+    m = { ok: Bool.True, message: "", count: 3 }
+    bad = Commands.fail(m, "No.")
+    good = Commands.succeed(bad, "Yes.")
+    !bad.ok and bad.message == "No." and bad.count == 3 and good.ok and good.message == "Yes."
+}
+
 ## Panel.journal_append keeps the newest entries; Panel.journal_read restores
 ## them from a save and drops what is over the limit.
 expect Panel.journal_append(["a", "b"], "c", 2) == ["b", "c"]

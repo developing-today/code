@@ -188,6 +188,74 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(plan(200, {}), (False, ""))
 
 
+class LatestPointerRepairTests(unittest.TestCase):
+    """#30577: a missing latest.json is repaired, never silently skipped."""
+
+    def channel(self, value, *, latest=False):
+        raw = json.dumps(value).encode()
+        assets = [dict(name="previous.json", size=len(raw), id=1,
+                       digest="sha256:" + hashlib.sha256(raw).hexdigest())]
+        if latest:
+            assets.append(dict(name="latest.json", size=len(raw), id=2,
+                               digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        return dict(draft=False, prerelease=False, assets=assets), raw
+
+    def test_missing_pointer_restored_from_verified_previous(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, raw = self.channel(value)
+        self.assertTrue(pub.latest_pointer_missing(info))
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            with patch.object(pub.subprocess, "check_output", return_value=raw), \
+                    patch.object(pub, "release") as release, \
+                    patch.object(pub, "api", return_value=info):
+                pub.repair_latest_pointer(info, value, work)
+            release.assert_called_once_with(
+                "upload", pub.CHANNEL, str(work / "latest.json"), "--clobber")
+            self.assertEqual(json.loads((work / "latest.json").read_text()), value)
+
+    def test_healthy_channel_is_not_repaired(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, _ = self.channel(value, latest=True)
+        self.assertFalse(pub.latest_pointer_missing(info))
+        self.assertFalse(pub.latest_pointer_missing(None))
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(pub, "release") as release:
+            with self.assertRaises(ValueError):
+                pub.repair_latest_pointer(info, value, Path(temp))
+            release.assert_not_called()
+
+    def test_publish_same_version_repairs_only_on_commit_match(self):
+        # Oracle: same version + missing pointer + same commit repairs;
+        # a different commit (rebuilt/reused version) never overwrites.
+        with tempfile.TemporaryDirectory() as temp:
+            names = ["ID-Launchpad-0.8.0.apk", "web.tar.gz", "SHA256SUMS", "latest.json"]
+            files = [Path(temp) / n for n in names]
+            for f in files:
+                f.write_text(f.name)
+            meta_value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                              versionName="0.8.0", commit=SHA)
+            files[-1].write_text(json.dumps(meta_value))
+            for commit, repairs in [(SHA, 1), ("b" * 40, 0)]:
+                files[-1].write_text(json.dumps(meta_value))
+                versioned = dict(draft=False, prerelease=False, assets=[
+                    dict(name=f.name, size=f.stat().st_size,
+                         digest="sha256:" + pub.digest(f)) for f in files])
+                current = dict(meta_value, commit=commit)
+                channel, raw = self.channel(current)
+                with patch.object(pub, "api",
+                                  side_effect=[versioned, versioned, channel, channel]), \
+                        patch.object(pub, "check_tag"), \
+                        patch.object(pub.subprocess, "check_output", return_value=raw), \
+                        patch.object(pub, "release") as release:
+                    pub.publish(files, "0.8.0", SHA, 123)
+                uploads = [c for c in release.call_args_list
+                           if c.args[:2] == ("upload", pub.CHANNEL)]
+                self.assertEqual(len(uploads), repairs, commit)
+
+
 class OfflineBundleTests(unittest.TestCase):
     """Oracle: the full manifest plus a digest of each exact Worker binary."""
 

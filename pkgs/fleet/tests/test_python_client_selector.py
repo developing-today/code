@@ -97,6 +97,18 @@ class SelectorTests(unittest.TestCase):
             ["kill", "a b"],
             ["poll", "a\tb"],
             ["kill", "a\x7fb"],
+            # Job ids reach a request path and a local offset-file
+            # path: separators/traversal/query markers escape both.
+            ["kill", "../x"],
+            ["poll", "a/b"],
+            ["kill", "a?b"],
+            ["poll", ".."],
+            ["kill", "-x"],
+            ["poll", ".hidden"],
+            # Unicode alphanumerics and unbounded ids are not plain
+            # ASCII tokens and cannot name a daemon job.
+            ["kill", "\u00e9"],
+            ["poll", "a" * 129],
             ["run", "--timeout=86401", "--", "x"],
             ["poll", "j", "--wait=86401"],
             # Path-like arguments may contain spaces but never

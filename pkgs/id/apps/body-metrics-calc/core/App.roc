@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 Model : { words : List(Str), message : Str, ok : Bool }
 
 init : U64 -> Model
@@ -87,11 +84,11 @@ example = |model| apply(model, ["bmi", "70", "175"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) == "bmi" {
+    if Commands.arg(words, 0) == "bmi" {
         apply_bmi(model, words)
-    } else if arg(words, 0) == "bmr" {
+    } else if Commands.arg(words, 0) == "bmr" {
         apply_bmr(model, words)
-    } else if arg(words, 0) == "tdee" {
+    } else if Commands.arg(words, 0) == "tdee" {
         apply_tdee(model, words)
     } else {
         { ..model, ok: Bool.False, message: "Try bmi 70 175, bmr m 70 175 30 or tdee m 70 175 30 moderate." }
@@ -100,8 +97,8 @@ apply = |model, words| {
 
 apply_bmi : Model, List(Str) -> Model
 apply_bmi = |model, words| {
-    kg = Portions.amount(arg(words, 1), 1)
-    cm = Portions.amount(arg(words, 2), 0)
+    kg = Portions.amount(Commands.arg(words, 1), 1)
+    cm = Portions.amount(Commands.arg(words, 2), 0)
     if List.len(words) != 3 {
         { ..model, ok: Bool.False, message: "Enter bmi, then weight in kilograms and height in centimetres." }
     } else if kg == Portions.invalid or kg < 1 or kg > 10000 {
@@ -115,10 +112,10 @@ apply_bmi = |model, words| {
 
 valid_person : List(Str), U64 -> Bool
 valid_person = |words, count| {
-    sex = arg(words, 1)
-    kg = Portions.amount(arg(words, 2), 1)
-    cm = Portions.amount(arg(words, 3), 0)
-    age = Portions.amount(arg(words, 4), 0)
+    sex = Commands.arg(words, 1)
+    kg = Portions.amount(Commands.arg(words, 2), 1)
+    cm = Portions.amount(Commands.arg(words, 3), 0)
+    age = Portions.amount(Commands.arg(words, 4), 0)
     List.len(words) == count
     and (sex == "m" or sex == "f")
     and kg != Portions.invalid
@@ -143,7 +140,7 @@ apply_bmr = |model, words| {
 
 apply_tdee : Model, List(Str) -> Model
 apply_tdee = |model, words| {
-    if valid_person(words, 6) and activity_factor(arg(words, 5)) != 0 {
+    if valid_person(words, 6) and activity_factor(Commands.arg(words, 5)) != 0 {
         { words, ok: Bool.True, message: "TDEE computed." }
     } else {
         { ..model, ok: Bool.False, message: "Enter tdee, then m or f, weight, height, age, and an activity level: sedentary, light, moderate, active or athlete." }
@@ -169,11 +166,11 @@ activity_factor = |level| match level {
 ## value) and the height in whole centimetres.
 bmr_hundredths : List(Str) -> U64
 bmr_hundredths = |words| {
-    kg = Portions.amount(arg(words, 2), 1)
-    cm = Portions.amount(arg(words, 3), 0)
-    age = Portions.amount(arg(words, 4), 0)
+    kg = Portions.amount(Commands.arg(words, 2), 1)
+    cm = Portions.amount(Commands.arg(words, 3), 0)
+    age = Portions.amount(Commands.arg(words, 4), 0)
     base = kg * 100 + 625 * cm - 500 * age
-    if arg(words, 1) == "m" {
+    if Commands.arg(words, 1) == "m" {
         base + 500
     } else {
         base - 16100
@@ -184,9 +181,9 @@ lines : Model -> List(Str)
 lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "bmi" {
+    } else if Commands.arg(model.words, 0) == "bmi" {
         bmi_lines(model.words)
-    } else if arg(model.words, 0) == "bmr" {
+    } else if Commands.arg(model.words, 0) == "bmr" {
         bmr_lines(model.words)
     } else {
         tdee_lines(model.words)
@@ -195,8 +192,8 @@ lines = |model| {
 
 bmi_lines : List(Str) -> List(Str)
 bmi_lines = |words| {
-    kg = Portions.amount(arg(words, 1), 1)
-    cm = Portions.amount(arg(words, 2), 0)
+    kg = Portions.amount(Commands.arg(words, 1), 1)
+    cm = Portions.amount(Commands.arg(words, 2), 0)
     tenths = (kg * 10000 + (cm * cm) / 2) / (cm * cm)
     category = if tenths < 185 {
         "Category: underweight (below 18.5)"
@@ -220,11 +217,11 @@ bmr_lines = |words| {
 tdee_lines : List(Str) -> List(Str)
 tdee_lines = |words| {
     bmr = bmr_hundredths(words)
-    factor = activity_factor(arg(words, 5))
+    factor = activity_factor(Commands.arg(words, 5))
     kcal = (bmr * factor + 50000) / 100000
     [
         "TDEE: ${kcal.to_str()} kcal/day",
-        "BMR x ${arg(words, 5)} activity factor - population estimate only, not medical advice.",
+        "BMR x ${Commands.arg(words, 5)} activity factor - population estimate only, not medical advice.",
     ]
 }
 

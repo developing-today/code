@@ -491,7 +491,10 @@ impl MigrationRecord {
             | (MigrationPhase::Aborted, WriteSide::Source)
             | (MigrationPhase::Switched, WriteSide::Target) => WriteDecision::Allowed,
             (MigrationPhase::Pending, WriteSide::Target)
-            | (MigrationPhase::Aborted, WriteSide::Target) => {
+            | (MigrationPhase::Aborted, WriteSide::Target)
+            | (MigrationPhase::Frozen, WriteSide::Target)
+            | (MigrationPhase::Exporting, WriteSide::Target)
+            | (MigrationPhase::Activating, WriteSide::Target) => {
                 WriteDecision::Denied(WriteDeny::NotServing)
             }
             (MigrationPhase::Freezing, _)
@@ -499,11 +502,6 @@ impl MigrationRecord {
             | (MigrationPhase::Exporting, WriteSide::Source)
             | (MigrationPhase::Activating, WriteSide::Source) => {
                 WriteDecision::Denied(WriteDeny::Frozen)
-            }
-            (MigrationPhase::Frozen, WriteSide::Target)
-            | (MigrationPhase::Exporting, WriteSide::Target)
-            | (MigrationPhase::Activating, WriteSide::Target) => {
-                WriteDecision::Denied(WriteDeny::NotServing)
             }
             (MigrationPhase::Maintenance, _) => WriteDecision::Denied(WriteDeny::Maintenance),
             (MigrationPhase::Switched, WriteSide::Source) => {
@@ -665,8 +663,8 @@ impl MigrationRecord {
             | (MigrationPhase::Freezing, Transition::Abort)
             | (MigrationPhase::Frozen, Transition::Abort)
             | (MigrationPhase::Exporting, Transition::Abort)
-            | (MigrationPhase::Activating, Transition::Abort) => Ok(MigrationPhase::Aborted),
-            (MigrationPhase::Maintenance, Transition::Abort) => Ok(MigrationPhase::Aborted),
+            | (MigrationPhase::Activating, Transition::Abort)
+            | (MigrationPhase::Maintenance, Transition::Abort) => Ok(MigrationPhase::Aborted),
             (MigrationPhase::Maintenance, Transition::ExitMaintenance) => {
                 self.phase_before_maintenance.ok_or_else(illegal)
             }

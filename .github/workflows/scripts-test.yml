@@ -28,6 +28,180 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run doq-guardrails/quic-invariant/ws-permessage-deflate/tls-sni-ocsp tests (#25330 #25346 #25397 #25570 lane-GY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_doq_guardrails.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_invariant.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ws_permessage_deflate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_sni_ocsp_lint.py' -v
+          python3 scripts/doq_guardrails.py
+          python3 scripts/quic_invariant.py
+          python3 scripts/ws_permessage_deflate.py
+          python3 scripts/tls_sni_ocsp_lint.py
+      - name: Run otlp-profiles/indexed-job/ffi-repr/rls-force tests (#24668 #24666 #24664 #24834 lane-HG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otlp_profiles_pipeline_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_indexed_job_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_repr_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_force_audit.py' -v
+          python3 scripts/otlp_profiles_pipeline_check.py
+          python3 scripts/k8s_indexed_job_check.py
+          python3 scripts/ffi_repr_audit.py
+          python3 scripts/rls_force_audit.py
+      - name: Run use-count/removal-visibility/setroles-gate/world-bench tests (#22349 #22342 #22320 #22002 lane-HE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_use_count_host_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_removal_visibility_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_setroles_executor_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_bench_plan.py' -v
+          python3 scripts/use_count_host_policy.py
+          python3 scripts/removal_visibility_policy.py
+          python3 scripts/setroles_executor_gate.py
+          python3 scripts/world_bench_plan.py
+      - name: Run pg-stat-io/intervalprocessor/temporality/tablesample tests (#25799 #25790 #25776 #25752 lane-HH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_io_dashboard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_intervalprocessor_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_temporality_conversion.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_tablesample_review.py' -v
+          python3 scripts/pg_stat_io_dashboard.py
+          python3 scripts/otel_intervalprocessor_policy.py
+          python3 scripts/otel_temporality_conversion.py
+          python3 scripts/pg_tablesample_review.py
+      - name: Run stream-upload/worker-hash/seat-convergence/pm-read-bounds tests (#28171 #27756 #18344 #14060 lane-HD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_stream_upload_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_worker_hash_budget.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_seat_binary_convergence.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_aggregator_read_bounds.py' -v
+          python3 scripts/stream_upload_bounds.py
+          python3 scripts/worker_hash_budget.py
+          python3 scripts/seat_binary_convergence.py
+          python3 scripts/pm_aggregator_read_bounds.py
+      - name: Run filelog-truncate/lint-policy/hostmetrics/proc-macro tests (#27230 #27217 #27215 #27212 lane-GX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_filelog_truncate_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_lint_policy_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_hostmetrics_hardening.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_proc_macro_hygiene_audit.py' -v
+          python3 scripts/otel_filelog_truncate_policy.py
+          python3 scripts/rustc_lint_policy_audit.py
+          python3 scripts/otel_hostmetrics_hardening.py
+          python3 scripts/proc_macro_hygiene_audit.py
+      - name: Run reserve-case/staging-grace/sweep-octal/pm-toplevel tests (#8925 #3860 #1862 #13126 lane-HJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_reconcile.py' -v
+          bash nixos/home/laptop-scratch-sweep.test.sh
+          bash pm-stack/scripts/pm-git-sync-markers.test.sh
+      - name: Run equipment-loan/field-form/reading-shelf/paperwork tests (#22588 #22589 #22590 #22591 lane-GP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_equipment_loan_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_field_form_reconcile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reading_shelf_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_paperwork_inbox_policy.py' -v
+          python3 scripts/equipment_loan_policy.py
+          python3 scripts/field_form_reconcile.py
+          python3 scripts/reading_shelf_policy.py
+          python3 scripts/paperwork_inbox_policy.py
+      - name: Run area-inherit/intake-triage/pages-domain/tigerbeetle-gate tests (#1262 #1480 #1943 #2292 lane-GS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_project_area_inherit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_github_intake_triage.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pages_custom_domain.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tigerbeetle_cluster_gate.py' -v
+          python3 scripts/project_area_inherit.py
+          python3 scripts/github_intake_triage.py
+          python3 scripts/pages_custom_domain.py
+          python3 scripts/tigerbeetle_cluster_gate.py
+      - name: Run dpad-focus/task-continuity/nfc-preview/flock-gpu tests (#22594 #22593 #21845 #22772 lane-HA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dpad_focus_tour.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_task_continuity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nfc_preview_intake.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_flock_gpu_qualification.py' -v
+          python3 scripts/dpad_focus_tour.py
+          python3 scripts/task_continuity.py
+          python3 scripts/nfc_preview_intake.py
+          python3 scripts/flock_gpu_qualification.py
+      - name: Run launchpad-repair/reserve-5h/sweep-guard/staging-reconcile tests (#30577 #8925 #1862 #3860 lane-GV)
+        run: |
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_reconcile.py' -v
+          bash nixos/home/laptop-scratch-sweep.test.sh
+      - name: Run release-publish/tunnel-watchdog/worktree-cleanup/backup-plan tests (#24498 #26532 #27582 #24149 lane-GT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_release_publish_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tunnel_watchdog_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_worktree_cleanup_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_plan_gate.py' -v
+          python3 scripts/release_publish_guard.py
+          python3 scripts/tunnel_watchdog_guard.py
+          python3 scripts/worktree_cleanup_audit.py
+          python3 scripts/backup_plan_gate.py
+      - name: Run interior-mutability/networkpolicy/aes-gcm-siv/pod-security tests (#24035 #24038 #24060 #24069 lane-GU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_interior_mutability_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_networkpolicy_default_deny.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_aes_gcm_siv_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_security_admission.py' -v
+          python3 scripts/rust_interior_mutability_audit.py
+          python3 scripts/k8s_networkpolicy_default_deny.py
+          python3 scripts/aes_gcm_siv_policy.py
+          python3 scripts/k8s_pod_security_admission.py
+      - name: Run sdp-dcmap/rust-method/smtp-8bitmime/kubelet-restart tests (#29442 #29443 #29444 #29445 lane-GR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_sdp_dcmap_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_method_resolution.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_smtp_8bitmime.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_kubelet_restart.py' -v
+          python3 scripts/sdp_dcmap_check.py
+          python3 scripts/rust_method_resolution.py
+          python3 scripts/smtp_8bitmime.py
+          python3 scripts/k8s_kubelet_restart.py
+      - name: Run uri-scheme/client-auth-jwt/serve-stale/pvc-datasourceref tests (#27211 #27209 #27141 #27132 lane-GO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_uri_scheme_rfc7595_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_client_auth_jwt_rfc10070.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_serve_stale_rfc8767.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pvc_datasourceref_check.py' -v
+          python3 scripts/uri_scheme_rfc7595_lint.py
+          python3 scripts/oauth_client_auth_jwt_rfc10070.py
+          python3 scripts/dns_serve_stale_rfc8767.py
+          python3 scripts/k8s_pvc_datasourceref_check.py
+      - name: Run cargo-profile/otel-span-status/quic-tls13/cargo-auditable tests (#24741 #24739 #24672 #24670 lane-GK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_tuning_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_span_status_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_tls13_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_auditable_gate.py' -v
+          python3 scripts/cargo_profile_tuning_audit.py
+          python3 scripts/otel_span_status_audit.py
+          python3 scripts/quic_tls13_conformance.py
+          python3 scripts/cargo_auditable_gate.py
+      - name: Run group-tiers/heads-rule/bloom-tail/multi-touch tests (#22363 #22264 #22340 #22321 lane-GN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_group_size_tiers.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_event_heads_rule.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_holder_bloom_tail.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_multi_touch_gesture.py' -v
+          python3 scripts/group_size_tiers.py
+          python3 scripts/event_heads_rule.py
+          python3 scripts/holder_bloom_tail.py
+          python3 scripts/multi_touch_gesture.py
+      - name: Run conformance/rng-context/tier-pin/source-check tests (#26124 #26099 #26112 #26108 lane-GA)
+        run: |
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_kit_catalog.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_rng_audit.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_import_policy.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_provenance.py' -v
+          python3 pkgs/id/scripts/roc-kit.py packages --conformance > conformance-record.md
+          grep -q '^# Roc package conformance record' conformance-record.md
+          grep -q '^Packages: ' conformance-record.md
+          python3 scripts/private_rng_audit.py pkgs/id/apps > rng-audit.txt
+          grep '^count ' rng-audit.txt
+          python3 pkgs/id/scripts/roc_package_import_policy.py --require-tier id-sim-sdk=zero-dependency > /dev/null
       - name: Run sim-sdk/graph-pipeline/idcap-chain/offline-working-set tests (#21989 #21521 #21527 #21852 lane-GE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_sim_sdk_core.py' -v
@@ -235,6 +409,10 @@ jobs:
           python3 scripts/canonical_envelope.py
           python3 scripts/petname_resolution.py
           python3 scripts/blob_dedup_scope.py
+      - name: Run rls-role-audit tests (#24838 lane-GI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_role_audit.py' -v
+          python3 scripts/rls_role_audit.py
       - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v

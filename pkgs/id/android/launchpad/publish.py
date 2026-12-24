@@ -160,6 +160,31 @@ def read_channel(info):
     return value
 
 
+def latest_pointer_missing(info):
+    """True when the channel release exists but its public pointer is gone.
+
+    An interrupted clobber can remove latest.json while previous.json
+    survives. That state is repairable; a healthy channel is not touched.
+    """
+    return bool(info) and not any(a["name"] == "latest.json" for a in info["assets"])
+
+
+def repair_latest_pointer(channel, value, work):
+    """Restore a missing latest.json from the verified channel value.
+
+    Only the pointer is re-uploaded: numbered release assets are never
+    signed, replaced, or re-uploaded here. The restored pointer must
+    read back through the same channel validation before this returns.
+    """
+    require(latest_pointer_missing(channel), "Latest pointer is not missing")
+    meta = work / "latest.json"
+    meta.write_text(json.dumps(value, indent=2) + "\n")
+    release("upload", CHANNEL, str(meta), "--clobber")
+    require(read_channel(api(f"releases/tags/{CHANNEL}")) == value,
+            "Channel repair verification failed")
+    print(f"Repaired missing latest.json for {value['versionName']}")
+
+
 def advances(before, code, name):
     if before is None:
         return True
@@ -260,6 +285,16 @@ def publish(files, name, sha, run):
     if channel:
         current = read_channel(channel)
         if not advances(current, value["versionCode"], name):
+            # Same version, but the public pointer was lost to an
+            # interrupted clobber: restore it from the verified value
+            # instead of leaving the fixed URL missing (#30577). A
+            # healthy same-version channel remains a no-op, and an
+            # older artifact never repairs over a newer channel.
+            if (latest_pointer_missing(channel)
+                    and current["versionCode"] == value["versionCode"]
+                    and current["versionName"] == name
+                    and current["commit"] == sha):
+                repair_latest_pointer(channel, current, meta.parent)
             return
         if any(a["name"] == "latest.json" for a in channel["assets"]):
             previous = meta.with_name("previous.json")
@@ -296,7 +331,8 @@ def main():
         code, name = version_at(sha)
         if run["event"] == "release":
             check_tag("id-launchpad-v" + name, sha)
-        before = read_channel(api(f"releases/tags/{CHANNEL}", optional=True))
+        channel = api(f"releases/tags/{CHANNEL}", optional=True)
+        before = read_channel(channel)
         if advances(before, code, name):
             if before:
                 require(api(f"compare/{before['commit']}...{sha}?per_page=1")["status"] == "ahead",
@@ -310,6 +346,18 @@ def main():
                 unpack(path, work, item["digest"], sha)
                 files = prepare(work, code, name, sha)
                 publish(files, name, sha, run["id"])
+        elif (before and latest_pointer_missing(channel)
+                and before["versionCode"] == code
+                and before["versionName"] == name
+                and before["commit"] == sha):
+            # The trusted artifact matches the verified previous
+            # pointer, but latest.json itself is missing: restore the
+            # public pointer without a version bump (#30577). Older
+            # or unrelated artifacts fall through as a plain no-op,
+            # and malformed previous metadata already failed closed
+            # in read_channel above.
+            with tempfile.TemporaryDirectory() as tmp:
+                repair_latest_pointer(channel, before, Path(tmp))
         tmp = last.with_suffix(".tmp")
         done.add(str(item["id"]))
         tmp.write_text("\n".join(sorted(done)) + "\n")
