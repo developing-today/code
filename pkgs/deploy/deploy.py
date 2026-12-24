@@ -2225,7 +2225,7 @@ ATTESTATION_HEADER = "release-attestation:v1"
 # .github/scripts/release-gate.sh (which mirrors main-broken.yml's
 # workflow_run.workflows list). Renaming a watched workflow means
 # updating all three places together — the same instruction the gate
-# script carries. mcpx runs on every main push. The other workflows
+# script carries. mcpx requires a push on the release SHA. The other workflows
 # are scheduled or manually dispatched.
 WATCHED_WORKFLOWS = [
     "nix ci",

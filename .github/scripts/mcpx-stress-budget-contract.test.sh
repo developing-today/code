@@ -27,7 +27,10 @@ patterns = re.findall(r'^      - "([^"]+)"$', push, re.M)
 def runs(*paths):
     return any(fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 
-unrelated = ("pkgs/id-explorer/player/player.mjs", "pkgs/id/apps/new/core/App.roc", "pkgs/id/book/index.md")
+audit = "2026-12-24T08-00-00Z_phase_id_phase12_exit_audit_rerun"
+if not runs(f"doc/{audit}/{audit}.md"):
+    raise SystemExit("the Phase 12 release audit must trigger exact-commit MCPX evidence")
+unrelated = ("doc/other/report.md", "pkgs/id-explorer/player/player.mjs", "pkgs/id/apps/new/core/App.roc", "pkgs/id/book/index.md")
 if runs(*unrelated):
     raise SystemExit("ID-only changes should not schedule the MCPX suite")
 for changed in ("pkgs/mcpx/go.mod", "pkgs/mcpx/internal/helper.go",

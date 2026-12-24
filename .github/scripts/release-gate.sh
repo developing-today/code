@@ -18,9 +18,9 @@
 #   2. Every watched workflow must report a completed `success` verdict,
 #      judged by trigger class (verified against the workflow files on
 #      main, 2026-11-13):
-#      - Unfiltered push workflows (mcpx) require a successful push
+#      - MCPX has path filters but still requires a successful push
 #        on the exact release SHA. Older successes never substitute.
-#      - Path-filtered push workflows (currently none) can fall back
+#      - Workflows eligible for path fallback (currently none) can fall back
 #        to the latest push when no exact-SHA run exists.
 #      - Non-push workflows (schedule/workflow_dispatch only) use
 #        their latest completed run on main, of any event, whose head
@@ -358,7 +358,7 @@ FAKE_GH
   run_gate_case failed 1
   run_gate_case missing 1
   run_gate_case pending 1
-  # mcpx.yml pushes on every main commit. Never accept an older run.
+  # MCPX path filters limit scheduling. Never accept an older run.
   check "mcpx requires a push" 1 -- is_non_push mcpx
   check "mcpx has no path fallback" 1 -- is_path_filtered mcpx
   run_gate_case fallback 1
