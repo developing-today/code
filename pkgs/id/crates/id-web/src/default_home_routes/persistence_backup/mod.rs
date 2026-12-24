@@ -34,6 +34,7 @@ pub(crate) const MAX_TOTAL_BACKUP_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 /// Metadata + verified archive bytes for one online `IDBUNDLE/2` backup held in
 /// the node's backup catalog.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StoredBackupRecord {
     /// Backup identifier from `NodeBackupManifest::backup_id`.
     pub(crate) backup_id: String,
@@ -56,6 +57,7 @@ pub(crate) struct StoredBackupRecord {
 /// `DefaultHomeStore` so all state survives cold restarts cleanly and stays
 /// 100% isolated in memory under `--ephemeral`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PersistenceBackupPersisted {
     #[serde(default)]
     pub(crate) store_snapshot: GamePersistenceSnapshot,
