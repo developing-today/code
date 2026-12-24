@@ -15,4 +15,3 @@ Declared in `app.toml` (`id = "shift-hours"`, `version = "0.1.0"`, `kind = "roc-
 - `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
 - `undo`, `redo` — step backward and forward through committed calculations.
 - `export csv`, `export md`, `export json`, `export graph` — export workspace state.
-

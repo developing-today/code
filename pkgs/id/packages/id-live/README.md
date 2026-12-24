@@ -40,16 +40,16 @@ to inspect whether a planned frame requires work or dropped ticks/publications.
 
 ## Controls
 
-| Bit | Constant | Meaning |
-| --- | --- | --- |
-| 1 | `Controls.left` | Negative x |
-| 2 | `Controls.right` | Positive x |
-| 4 | `Controls.up` | Negative y |
-| 8 | `Controls.down` | Positive y |
-| 16 | `Controls.primary` | Main action |
-| 32 | `Controls.secondary` | Alternate action |
-| 64 | `Controls.auxiliary` | App-specific action |
-| 128 | `Controls.menu` | Open or close a menu |
+| Bit | Constant             | Meaning              |
+| --- | -------------------- | -------------------- |
+| 1   | `Controls.left`      | Negative x           |
+| 2   | `Controls.right`     | Positive x           |
+| 4   | `Controls.up`        | Negative y           |
+| 8   | `Controls.down`      | Positive y           |
+| 16  | `Controls.primary`   | Main action          |
+| 32  | `Controls.secondary` | Alternate action     |
+| 64  | `Controls.auxiliary` | App-specific action  |
+| 128 | `Controls.menu`      | Open or close a menu |
 
 `Controls.axis(mask)` returns signed x and y components in −1, 0, 1.
 Opposite directions cancel. Normalize diagonal movement in the app if a

@@ -105,10 +105,10 @@ Direct crate paths are also in use where the facade does not re-export a crate. 
 Run the [journal handoff demo](../../crates/id-client/examples/journal_handoff.rs)
 from the repository root with a native Rust toolchain and loopback UDP available.
 
-~~~sh
+```sh
 cd pkgs/id
 cargo run --locked -p id-client --example journal_handoff
-~~~
+```
 
 The demo starts three temporary journals. It saves a note to the server,
 interrupts the primary path for two seconds, exchanges a second note and
@@ -135,7 +135,7 @@ A zero session budget makes no network request.
 Display the endpoint from the returned report. Use
 `unsynchronized_for(primary.id)` to report local work awaiting the server.
 A clean session with the peer confirms delivery there only. The older
-`unsynchronized()` still reports work unconfirmed by *any* destination.
+`unsynchronized()` still reports work unconfirmed by _any_ destination.
 Confirmation records cover the last eight distinct clean destinations and
 are forgotten on restart or eviction, so the UI may report work pending
 until another clean exchange. They describe a past sync, not current
@@ -152,10 +152,10 @@ repeat sends no duplicate data.
 Run the [foreground notebook](../../crates/id-client/examples/notebook.rs)
 with the native client from the repository root.
 
-~~~sh
+```sh
 cd pkgs/id
 cargo run --locked -p id-client --example notebook -- --interactive
-~~~
+```
 
 Enter a short line when the server drops. Review the two competing
 revisions and enter a merge that names both as parents. The same selected
