@@ -63,7 +63,7 @@ cd "$REPO" || {
 # The configured path must be the clone's top level itself. A
 # subdirectory of some other checkout (or a plain directory inside
 # one) would otherwise sync that other clone: fetch, quarantine
-# its untracked files, and move its main (#13126).
+# its untracked files, and move its main (#12520).
 toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$toplevel" ] || [ "$(cd "$toplevel" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]; then
   echo "pm-git-sync: ALERT (#12520) FAIL $REPO is not the top level of a git clone (toplevel: ${toplevel:-none}) — not pulling; merged changes stop deploying until this is resolved"
@@ -71,17 +71,20 @@ if [ -z "$toplevel" ] || [ "$(cd "$toplevel" 2>/dev/null && pwd -P)" != "$(pwd -
 fi
 primary_worktree="$(pwd -P)"
 worktree_path=""
-while IFS= read -r line; do
+# -z: a worktree path may contain a newline, which the plain
+# porcelain form would split into forged journal lines and a
+# mis-associated branch record (#12520). %q keeps the alert one line.
+while IFS= read -r -d '' line; do
   case "$line" in
   "worktree "*) worktree_path="${line#worktree }" ;;
   "branch refs/heads/main")
     if [ "$worktree_path" != "$primary_worktree" ]; then
-      echo "pm-git-sync: ALERT (#8170) registered worktree holds main: $worktree_path"
+      printf 'pm-git-sync: ALERT (#8170) registered worktree holds main: %q\n' "$worktree_path"
     fi
     ;;
   "") worktree_path="" ;;
   esac
-done < <(git worktree list --porcelain)
+done < <(git worktree list --porcelain -z)
 branch="$(git branch --show-current)"
 if [ -z "$branch" ]; then
   # Detached HEAD (#13126 aggravator, 2026-11-23): a lane verification

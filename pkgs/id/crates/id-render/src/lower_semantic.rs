@@ -510,7 +510,15 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
             }
             "embed-slot" => {
                 let embed_kind = attrs.get("kind").map(String::as_str).unwrap_or("app");
-                let app_id = attrs.get("app").map(String::as_str).unwrap_or("unknown");
+                // A control/BiDi-only app id or fallback renders
+                // empty once escape_html strips it: fall back like
+                // every other accessible name (#22028), never emit
+                // an empty aria-label or blank fallback text.
+                let app_id = attrs
+                    .get("app")
+                    .map(String::as_str)
+                    .filter(|a| has_visible_text(a))
+                    .unwrap_or("unknown");
                 let slot = attrs.get("slot").map(String::as_str).unwrap_or("slot");
                 let mode = attrs.get("mode").map(String::as_str).unwrap_or("embed");
                 let src = attrs
@@ -520,6 +528,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let fallback = attrs
                     .get("fallback")
                     .map(String::as_str)
+                    .filter(|f| has_visible_text(f))
                     .unwrap_or("Interactive app");
                 if embed_kind.eq_ignore_ascii_case("wasm") && opts.wasm_embed_script.is_some() {
                     let _ = write!(
@@ -794,12 +803,12 @@ fn lower_html_v2(
             let label = attrs
                 .get("label")
                 .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
+                .filter(|l| has_visible_text(l))
                 .unwrap_or("Meter");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
@@ -859,12 +868,12 @@ fn lower_html_v2(
             let title = attrs
                 .get("title")
                 .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
+                .filter(|t| has_visible_text(t))
                 .unwrap_or("Series");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             let points = attrs.get("points").and_then(|p| v2::parse_points(p));
@@ -1943,6 +1952,81 @@ mod tests {
             html.contains("<label for=\"id-field-email2\">email2: </label>"),
             "{html}"
         );
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_meter_and_sparkline_invisible_labels_fall_back() {
+        // Control/BiDi-only label/title/unit render empty once
+        // escape_html strips them (#22028): the v2 kinds must fall
+        // back like nav/link/button names already do, not emit an
+        // empty aria-label.
+        let doc = SemanticDoc {
+            title: "T".into(),
+            root: SemanticDocNode::Element {
+                kind: "section".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "meter".into(),
+                        attrs: BTreeMap::from([
+                            ("label".into(), "\u{202e}\u{1}".into()),
+                            ("unit".into(), "\u{2066}".into()),
+                            ("min".into(), "0".into()),
+                            ("value".into(), "1".into()),
+                            ("max".into(), "2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "sparkline".into(),
+                        attrs: BTreeMap::from([
+                            ("title".into(), "\u{202e}".into()),
+                            ("unit".into(), "\u{1}".into()),
+                            ("points".into(), "1,2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("aria-label=\"Meter\""), "{html}");
+        assert!(html.contains("Series: min"), "{html}");
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_embed_slot_invisible_app_and_fallback_fall_back() {
+        // #22028: a control/BiDi-only app id named the noscript
+        // region with an empty aria-label, and a control-only
+        // fallback left it blank.
+        let doc = SemanticDoc {
+            title: "T".into(),
+            root: SemanticDocNode::Element {
+                kind: "section".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![SemanticDocNode::Element {
+                    kind: "embed-slot".into(),
+                    attrs: BTreeMap::from([
+                        ("kind".into(), "wasm".into()),
+                        ("app".into(), "\u{202e}\u{1}".into()),
+                        ("fallback".into(), "\u{2066}".into()),
+                    ]),
+                    text: None,
+                    children: vec![],
+                }],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("aria-label=\"unknown\""), "{html}");
+        assert!(html.contains(">Interactive app</div>"), "{html}");
         assert!(!html.contains("aria-label=\"\""), "{html}");
     }
 
