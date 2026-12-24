@@ -987,8 +987,11 @@ library "remote" version="1.0.0" {
         assert!(manifest.has_migrations());
         assert!(manifest.migrates_from("1.0.0"));
         assert!(!manifest.migrates_from("0.9.0"));
-        assert!(!manifest.requires("records.read"));
+        // GREETER declares records.read unpinned (time.now carries the pin);
+        // the helpers reflect exactly the declared requirement set.
+        assert!(manifest.requires("records.read"));
         assert_eq!(manifest.pinned_version("records.read"), None);
+        assert!(!manifest.requires("records.write"));
 
         let pinned = PlatformRequirement {
             name: "records.read".to_string(),
