@@ -407,7 +407,7 @@ restore = |text| match RocJson.decode(text) {
         if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "answers"), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, choice| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "answers", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, choice| {
                 next = answer(acc.model, choice)
                 { model: next, ok: acc.ok and List.len(next.answers) == List.len(acc.model.answers) + 1 }
             })
@@ -427,8 +427,6 @@ put = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

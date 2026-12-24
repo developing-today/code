@@ -229,13 +229,13 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         seed = RocJson.get_number_u64_or(doc, "seed", 0)
-        requested_words = strings_field(doc, "requested_words")
-        words = strings_field(doc, "words")
+        requested_words = RocJson.get_strings_or(doc, "requested_words", [])
+        words = RocJson.get_strings_or(doc, "words", [])
         found_types_valid = strings_field_valid(doc, "found")
-        found = strings_field(doc, "found")
+        found = RocJson.get_strings_or(doc, "found", [])
         selected = numbers_field(doc, "selected")
         anchor = RocJson.get_number_u64_or(doc, "anchor", 0)
-        history = strings_field(doc, "history")
+        history = RocJson.get_strings_or(doc, "history", [])
         won = RocJson.get_bool_or(doc, "won", Bool.False)
         base = deal(seed, requested_words)
         unique_found = List.len(unique_strings(found)) == List.len(found)
@@ -357,14 +357,12 @@ json_placements = |items| RocJson.Array(List.map(items, |p| RocJson.Object([
     { key: "cells", value: json_numbers(p.cells) },
 ])))
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 strings_field_valid = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) {
     Ok(values) => List.all(values, |value| match RocJson.as_string(value) { Ok(_) => Bool.True Err(_) => Bool.False })
     Err(_) => Bool.False
 }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 numbers_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, number_value) Err(_) => [] }
 
 byte_at : List(U8), U64 -> U8

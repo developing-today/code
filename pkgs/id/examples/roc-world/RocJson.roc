@@ -239,6 +239,15 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(_) => fallback
 	}
 
+	## Look up `key` and return its array items as strings, with "" for an
+	## item that is not a string, or `fallback` when the key is missing or
+	## the member is not an array.
+	get_strings_or : RocJson, Str, List(Str) -> List(Str)
+	get_strings_or = |value, key, fallback| match get_array(value, key) {
+		Ok(items) => List.map(items, |item| as_string_or(item, ""))
+		Err(_) => fallback
+	}
+
 	## Look up `key` and return its array items, or `fallback` otherwise.
 	get_array_or : RocJson, Str, List(RocJson) -> List(RocJson)
 	get_array_or = |value, key, fallback| match get_array(value, key) {
@@ -930,3 +939,6 @@ expect !RocJson.has_number_u64(RocJson.Null, "n")
 expect RocJson.as_number_u64_or(RocJson.Number("42"), 7) == 42
 expect RocJson.as_number_u64_or(RocJson.Number("1.5"), 7) == 7
 expect RocJson.as_number_u64_or(RocJson.String("42"), 7) == 7
+expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.Array([RocJson.String("a"), RocJson.Number("1")]) }]), "h", ["x"]) == ["a", ""]
+expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.String("a") }]), "h", ["x"]) == ["x"]
+expect RocJson.get_strings_or(RocJson.Null, "h", []) == []

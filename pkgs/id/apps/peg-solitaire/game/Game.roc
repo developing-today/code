@@ -365,22 +365,20 @@ restore = |text| match RocJson.decode(text) {
             init(0)
         } else {
             base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == none or (sel < 49 and peg_at(m, sel) and !(List.is_empty(jumps_from(m, sel))))
-            if replayed.ok and sel_ok and strings_field(doc, "board") == board_rows(m) { { ..m, selected: sel } } else { init(0) }
+            if replayed.ok and sel_ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) { { ..m, selected: sel } } else { init(0) }
         }
     }
     Err(_) => init(0)
 }
 
 ## ---- helpers -------------------------------------------------------------------
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

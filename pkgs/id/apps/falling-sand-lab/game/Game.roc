@@ -690,7 +690,7 @@ decode_blueprints : RocJson -> List(Blueprint)
 decode_blueprints = |doc| match RocJson.as_array(RocJson.get_or_null(doc, "blueprints")) {
     Ok(items) => List.fold(items, [], |acc, item| {
         name = RocJson.get_string_or(item, "name", "")
-        match grid_from_hex(strings_field(item, "grid")) {
+        match grid_from_hex(RocJson.get_strings_or(item, "grid", [])) {
             Ok(g) =>
                 if name != "" and grid_hash(g) == RocJson.get_number_u64_or(item, "hash", 0) {
                     List.append(acc, { name: name, seed: RocJson.get_number_u64_or(item, "seed", 0), tick: RocJson.get_number_u64_or(item, "tick", 0), hash: grid_hash(g), grid: g })
@@ -709,7 +709,7 @@ restore = |text| match RocJson.decode(text) {
         element = RocJson.get_number_u64_or(doc, "element", 0)
         brush = RocJson.get_number_u64_or(doc, "brush", 0)
         well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and element < 8 and brush >= 1 and brush <= 3
-        match grid_from_hex(strings_field(doc, "grid")) {
+        match grid_from_hex(RocJson.get_strings_or(doc, "grid", [])) {
             Ok(grid) =>
                 if well_formed and grid_hash(grid) == RocJson.get_number_u64_or(doc, "hash", 0) {
                     { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: RocJson.get_number_u64_or(doc, "tick", 0), grid, element, brush, blueprints: decode_blueprints(doc), inspect: "" }
@@ -729,8 +729,6 @@ set_flag = |list, i| match List.set(list, i, Bool.True) {
     Ok(next) => next
     Err(_) => list
 }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
