@@ -870,6 +870,17 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+const JS_REDUCERS = { rally: () => import("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -1727,6 +1738,8 @@ export function mountReplayPanel({
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
     controller?.close();
     activeViewerBundle = bundle;
     activePeerPin = peerPin;
@@ -1740,8 +1753,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1750,7 +1764,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
