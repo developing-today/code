@@ -119,11 +119,15 @@ opposite = |left, right| (left + 2) % 4 == right
 
 turn : U64, Str -> U64
 turn = |direction, command|
-    if (command == "north" or command == "w") and !opposite(direction, 0) { 0 }
-    else if (command == "east" or command == "d") and !opposite(direction, 1) { 1 }
-    else if (command == "south" or command == "s") and !opposite(direction, 2) { 2 }
-    else if (command == "west" or command == "a") and !opposite(direction, 3) { 3 }
+    if (command == "north" or command == "w" or command == "up") and !opposite(direction, 0) { 0 }
+    else if (command == "east" or command == "d" or command == "right") and !opposite(direction, 1) { 1 }
+    else if (command == "south" or command == "s" or command == "down") and !opposite(direction, 2) { 2 }
+    else if (command == "west" or command == "a" or command == "left") and !opposite(direction, 3) { 3 }
     else { direction }
+
+is_direction : Str -> Bool
+is_direction = |command|
+    List.contains(["north", "east", "south", "west", "w", "a", "s", "d", "up", "down", "left", "right"], command)
 
 body_blocks : Snake, Bool -> BitBoard.BitBoard
 body_blocks = |snake, eats| {
@@ -283,9 +287,13 @@ update = |model, _pid, raw| {
         n = parse_step_n(Str.trim(arg))
         if n > 0 { List.fold(indices(n), model, |m, _| advance(m)) } else { model }
     }
-    else {
+    else if is_direction(command) {
+        # Arcade controls: one press turns AND moves one cell. The old
+        # turn-then-tick two-step made every move cost two inputs.
         direction = turn(model.player.direction, command)
-        { ..model, player: { ..model.player, direction } }
+        advance({ ..model, player: { ..model.player, direction } })
+    } else {
+        model
     }
 }
 
@@ -464,7 +472,7 @@ view = |model| {
         "|${line}|"
     })
     status = "Player ${head(model.player).to_str()} (${model.player.score.to_str()})  Rival ${head(model.rival).to_str()} (${model.rival.score.to_str()})  Pellet ${model.pellet.to_str()}  ${model.outcome}"
-    hint = if model.outcome == "playing" { "Use north/east/south/west (w/d/s/a), then tick or step N." } else { "Round ended — send next/x for next round, or reset." }
+    hint = if model.outcome == "playing" { "[^][<][v][>] / w a s d / arrows move one cell per press. [Next] x  [Reset] reset" } else { "Round ended — [Next] next/x for next round, or [Reset] reset." }
     Str.join_with(List.concat([hdr], List.concat(rows, [status, hint])), "\n")
 }
 
@@ -669,4 +677,13 @@ expect {
     restore(ps_u64max) == init(0)
     and restore(ps_u64max_minus2) == init(0)
     and restore(rs_u64max) == init(0)
+}
+
+## Lane QU: one direction press turns AND moves (no separate tick needed);
+## arrow words work; a full scripted run reaches a round outcome.
+expect update(init(7), 1, "east").tick == 1
+expect update(init(7), 1, "right").tick == 1 and update(init(7), 1, "up").tick == 1
+expect {
+    played = List.fold(List.repeat("east", 12), init(7), |m, cmd| update(m, 1, cmd))
+    played.tick >= 1 and played.outcome != "playing"
 }
