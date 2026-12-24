@@ -4455,6 +4455,46 @@ fn test_cli_parse_hosted_actions() {
 }
 
 #[test]
+fn test_cli_parse_hosted_pull_log_options() {
+    let base = [
+        "id",
+        "hosted",
+        "pull",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+    ];
+    let parse = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        parse_hosted(&args).map(|(_, command)| command)
+    };
+    match parse(&[]).expect("pull parses") {
+        HostedCommand::Pull {
+            log_group,
+            per_author,
+            ..
+        } => {
+            assert_eq!(log_group, None);
+            assert!(!per_author);
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--log-group", "peer:desk"]).expect("pull parses") {
+        HostedCommand::Pull { log_group, .. } => {
+            assert_eq!(log_group.as_deref(), Some("peer:desk"))
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--per-author"]).expect("pull parses") {
+        HostedCommand::Pull { per_author, .. } => assert!(per_author),
+        other => panic!("expected pull, got {other:?}"),
+    }
+    assert!(parse(&["--per-author", "--log-group", "peer:desk"]).is_err());
+}
+
+#[test]
 fn test_cli_parse_hosted_rejects_bad_targets() {
     let parse = |url: &str, binding: &str| {
         parse_hosted(&["id", "hosted", "push", "--url", url, "--binding", binding])

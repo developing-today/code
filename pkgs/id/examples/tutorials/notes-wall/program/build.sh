@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Builds `notes-wall.wasm` against `../../../roc-world/targets/wasm32/host.wasm`
+# on the 16-export wasm32 Plaza `plaza_*` ABI (`../../../roc-world/ABI.md`,
+# `plaza_abi_version() -> 1`; distinct from the 14-export `web_*` ABI in
+# `../../../roc-web-wasm/ABI.md` and `../../../roc-stdio/platform.roc`).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"

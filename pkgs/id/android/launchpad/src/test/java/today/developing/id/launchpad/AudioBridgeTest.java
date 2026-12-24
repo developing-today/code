@@ -36,4 +36,12 @@ public class AudioBridgeTest {
         assertFalse(bridge.isAttached());
         assertNull(bridge.boundOrigin());
     }
+
+    @Test public void isAcceptablePayloadEnforcesNonEmptyAndLengthCap() {
+        assertFalse(AudioBridge.isAcceptablePayload(null));
+        assertFalse(AudioBridge.isAcceptablePayload(""));
+        assertTrue(AudioBridge.isAcceptablePayload("{}"));
+        assertTrue(AudioBridge.isAcceptablePayload("a".repeat(AudioBridge.MAX_MESSAGE_CHARS)));
+        assertFalse(AudioBridge.isAcceptablePayload("a".repeat(AudioBridge.MAX_MESSAGE_CHARS + 1)));
+    }
 }

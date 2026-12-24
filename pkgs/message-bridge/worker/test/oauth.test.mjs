@@ -9,6 +9,7 @@ const GPT = "g".repeat(20) + "0123456789abcdefXYZ_-";
 const env = { ACCESS_TOKEN: TOKEN, CHATGPT_TOKEN: GPT };
 const ORIGIN = "https://bridge.example";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+const MAX_OAUTH_BODY = 16 * 1024;
 
 const b64u = (buf) => Buffer.from(buf).toString("base64url");
 const VERIFIER = "v".repeat(30) + "-._~0123456789abcdef";
@@ -25,6 +26,24 @@ const form = (data) => ({
   headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
   body: new URLSearchParams(data).toString(),
 });
+
+function watchedBody(chunks) {
+  let pulled = 0;
+  let cancelled = false;
+  const body = new ReadableStream(
+    {
+      pull(controller) {
+        if (pulled < chunks.length) controller.enqueue(chunks[pulled++]);
+        else controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, get pulled() { return pulled; }, get cancelled() { return cancelled; } };
+}
 
 async function registerClient(call, extra = {}) {
   const res = await call("/register", {
@@ -115,6 +134,57 @@ test("the bare address asks for OAuth and advertises its metadata", async () => 
   assert.equal((await off.call("/")).status, 404);
   assert.equal((await off.call("/.well-known/oauth-protected-resource")).status, 404);
   assert.equal((await off.call("/register", { method: "POST", body: "{}" })).status, 404);
+});
+
+test("registration rejects declared oversized bodies before reading their stream", async () => {
+  const { call, store } = harness();
+  const source = watchedBody([new Uint8Array([123])]);
+  const res = await call("/register", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": String(MAX_OAUTH_BODY + 1) },
+    body: source.body,
+    duplex: "half",
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error_description, "request too large");
+  assert.equal(source.pulled, 0, "Content-Length rejects before stream reads");
+  assert.equal(source.cancelled, true, "the oversized source is cancelled");
+  assert.equal(store.clients.size, 0, "no client is registered");
+});
+
+test("registration cancels chunked input as soon as streamed bytes exceed the limit", async () => {
+  const { call, store } = harness();
+  const source = watchedBody([
+    new Uint8Array(MAX_OAUTH_BODY / 2),
+    new Uint8Array(MAX_OAUTH_BODY / 2 + 1),
+    new Uint8Array([123]),
+  ]);
+  const res = await call("/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: source.body,
+    duplex: "half",
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error_description, "request too large");
+  assert.equal(source.pulled, 2, "the body is rejected before reading another chunk");
+  assert.equal(source.cancelled, true, "the oversized source is cancelled");
+  assert.equal(store.clients.size, 0, "no client is registered");
+});
+
+test("registration applies its limit to encoded bytes in multibyte JSON", async () => {
+  const { call, store } = harness();
+  const body = JSON.stringify({ client_name: "é".repeat(8200), redirect_uris: [REDIRECT] });
+  assert.ok(body.length < MAX_OAUTH_BODY, "UTF-16 code units fit under the old check");
+  assert.ok(new TextEncoder().encode(body).byteLength > MAX_OAUTH_BODY, "UTF-8 bytes exceed the limit");
+  const res = await call("/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error_description, "request too large");
+  assert.equal(store.clients.size, 0, "no client is registered");
 });
 
 test("pasting the owner link approves, sets the owner cookie, and the token runs MCP on Claude's channel", async () => {

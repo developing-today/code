@@ -14,3 +14,5 @@ mv set-daily-web.wasm.opt set-daily-web.wasm
 $WASM_TOOLS strip set-daily-web.wasm -o set-daily-web.wasm.stripped
 mv set-daily-web.wasm.stripped set-daily-web.wasm
 $WASM_TOOLS validate set-daily-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget set-daily set-daily-web.wasm

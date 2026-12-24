@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson Screen Key Term RocCap Viewer; do
+for module in RocJson RocList RocText RocGrid Ui Line Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -83,6 +83,8 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Midway kit: key tapes and completion records (#29525) ==="
+roc test packages/id-midway-kit/tests/package.roc
 echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
 roc test packages/id-cards/tests/package.roc
 
@@ -115,18 +117,24 @@ python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
+python3 scripts/test_roc_shared_helper_guard.py
+python3 scripts/roc_shared_helper_guard.py
+python3 scripts/test_roc_app_host_shape.py
+python3 scripts/roc_app_host_shape.py
 python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
+echo "=== Shared WASM size budget (#26091) ==="
+python3 scripts/test_wasm_size_budget.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
-    http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
-    mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
-    sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
-    ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
+  cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+  http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
+  mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
+  sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
+  ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -156,6 +164,8 @@ echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
 roc test apps/ant-colony-sim/game/main.roc
+echo "=== Dice Notation & Probability Lab (#26180) ==="
+roc test apps/dice-notation-lab/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== Moving Load Estimator (#26194) ==="
@@ -220,6 +230,8 @@ echo "=== horde-survival spawns, weapons, gems, level ups and a full run (#26111
 roc test apps/horde-survival/game/main.roc
 echo "=== gauntlet-crawl floors, heroes, shots, generators and a full run (#26063) ==="
 roc test apps/gauntlet-crawl/game/main.roc
+echo "=== missile-command waves, MIRV splits, chain bursts and a full run (#26022) ==="
+roc test apps/missile-command/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
@@ -283,6 +295,10 @@ echo "=== Hashi Bridges (#26149) ==="
 roc test apps/hashi-bridges/game/main.roc
 echo "=== shogi rules, drops and checkmate (#26282) ==="
 roc test apps/shogi/game/main.roc
+echo "=== hnefatafl moves, custodial captures, king capture and escape (#26285) ==="
+roc test apps/hnefatafl/game/main.roc
+echo "=== quiet-march sealed plans, bridge bids and a full march ==="
+roc test apps/quiet-march/game/main.roc
 echo "=== falling sand elements, burning and replay (#26090) ==="
 roc test apps/falling-sand-lab/game/main.roc
 echo "=== traffic flow signals, cars and scoring (#26078) ==="

@@ -27,6 +27,10 @@
 #[allow(dead_code)]
 mod canonical_cbor;
 
+#[path = "../src/cap_area.rs"]
+#[allow(dead_code)]
+mod cap_area;
+
 #[path = "../src/id_shape.rs"]
 #[allow(dead_code)]
 mod id_shape;

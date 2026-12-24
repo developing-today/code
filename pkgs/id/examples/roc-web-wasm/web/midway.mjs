@@ -1,5 +1,7 @@
-// Input and presentation for both ID browser hosts. The world remains
-// responsible for the clock, physics, scores, and all move validation.
+// Input and presentation metadata for both ID browser hosts (`../ABI.md`
+// and `../../roc-world/ABI.md`, including declared `time.tick` capability
+// subscriptions). The world remains responsible for the clock, physics,
+// scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
@@ -43,6 +45,9 @@ export const midway = new Map([
   ["bridge-builder", playhouse("puzzles","Bridge Builder",
     "Brace the deck with beams and cables under a budget, then send the truck. Overloaded members break and failures cascade. H, U, R and L add members from the cursor.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
+  ["mirror-market", playhouse("puzzles","Mirror Market",
+    "Make your row mirror the north row: read right to left with every sign turned. A trade mirrors a span, swapping its ends and turning its signs; trading the same pair twice puts it back.",
+    [["a","Left"],["d","Right"],["x","Pick end"],["u","Undo"],["v","Level"]])],
   ["window-tax", playhouse("puzzles","Window Tax",
     "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],

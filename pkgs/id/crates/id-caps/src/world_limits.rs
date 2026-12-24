@@ -73,7 +73,7 @@ impl std::fmt::Display for WorldMemoryBudgetRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "world is at its memory budget: {} charged + {} requested              exceeds the {}-byte logical budget",
+            "world is at its memory budget: {} charged + {} requested exceeds the {}-byte logical budget",
             self.charged_bytes, self.requested_bytes, self.limit_bytes
         )
     }
@@ -528,6 +528,19 @@ impl RuntimeLimits {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_reads_as_one_sentence() {
+        let refusal = WorldMemoryBudgetRefusal {
+            limit_bytes: 67_108_864,
+            charged_bytes: 67_108_775,
+            requested_bytes: 199,
+        };
+        assert_eq!(
+            refusal.to_string(),
+            "world is at its memory budget: 67108775 charged + 199 requested exceeds the 67108864-byte logical budget"
+        );
+    }
 
     #[test]
     fn the_budget_charges_up_to_the_exact_limit_and_refuses_past_it() {
