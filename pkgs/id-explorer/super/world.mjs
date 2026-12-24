@@ -615,6 +615,10 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS anchors(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER)')
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
+    // Only unfinished multi-packet walks need a balance. Keep the five-field
+    // anchors format and ordinary grouped movement writes unchanged.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS replay_balances(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER, credit REAL NOT NULL)')
+    this.sql.exec('CREATE INDEX IF NOT EXISTS replay_expiry ON replay_balances(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.sql.exec(`CREATE TABLE IF NOT EXISTS achievements(
       actor TEXT NOT NULL, achievement_id TEXT NOT NULL, proof_id TEXT NOT NULL UNIQUE,
@@ -1319,7 +1323,9 @@ export class SuperWorld {
   trim(seq) {
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
-      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
+      const expired=Date.now()-30*86400000
+      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',expired)
+      this.sql.exec('DELETE FROM replay_balances WHERE id IN (SELECT id FROM replay_balances WHERE updated<? LIMIT 512)',expired)
     }
   }
   // Experimental, separately negotiated (hi.commit=1). Bypass grouping when
@@ -1421,11 +1427,23 @@ export class SuperWorld {
     this.frame.players.push(...players)
   }
   save(ws,a,kind,data) {
-    if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
+    // Keep the intermediate anchor and its remaining server time in one
+    // transaction, including the last packet that consumes the balance.
+    if(kind==='pose'&&a.commit===1&&!a.replayPending&&this.queueCommit(ws,a,data))return
     const p=a.player
     this.ctx.storage.transactionSync(()=>{
       this.record(p.id,kind,data)
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
+      if(a.replayPending&&kind!=='join'){
+        if(kind==='pose'&&a.replayUntil){
+          this.sql.exec('INSERT OR REPLACE INTO replay_balances VALUES(?,?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time,a.credit)
+        }else{
+          this.sql.exec('DELETE FROM replay_balances WHERE id=?',p.id)
+          delete a.replayPending
+          delete a.replayUntil
+          a.credit=Math.min(500,a.credit)
+        }
+      }
     })
     ws.serializeAttachment(a)
     if(kind==='pose'){
@@ -1904,7 +1922,13 @@ export class SuperWorld {
       if(m.syncState===1)a.syncState=1
       a.n=n
       a.time=updated
-      a.credit=500
+      // A 128-step receipt advances updated. A second disconnect must not
+      // erase the unspent time, nor grant another 500 ms for each rejoin.
+      const [balance]=resume?this.sql.exec(
+        'SELECT credit FROM replay_balances WHERE id=? AND x=? AND y=? AND n=? AND updated=?',
+        id,x,y,n,updated):[]
+      a.credit=balance?.credit??500
+      if(balance)a.replayPending=true
       a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
@@ -2220,7 +2244,10 @@ export class SuperWorld {
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
     if(!continuing)delete a.replayUntil
     if(!result) return reject()
-    if(continuing)a.replayUntil=now+15000
+    if(continuing){
+      a.replayUntil=now+15000
+      a.replayPending=true
+    }
     a.time=now
     a.credit=result.credit
     a.n=result.n
