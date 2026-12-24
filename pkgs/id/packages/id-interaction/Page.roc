@@ -100,14 +100,14 @@ expect match Page.window(25, 10, 1) {
         (Ok(first), Ok(last)) =>
             first.page == 0 and first.start == 0 and first.end == 10 and
             last.page == 2 and last.start == 20 and last.end == 25 and
-            Page.prev(25, 10, first) == Ok(first) and
-            Page.next(25, 10, last) == Ok(last) and
-            Page.local_index(mid, 10) == Ok(0) and
-            Page.local_index(mid, 19) == Ok(9) and
-            Page.local_index(mid, 20) == Err(OutOfWindow) and
-            Page.global_index(mid, 0) == Ok(10) and
-            Page.global_index(mid, 9) == Ok(19) and
-            Page.global_index(mid, 10) == Err(OutOfWindow)
+            (match Page.prev(25, 10, first) { Ok(got__) => got__.page == first.page and got__.start == first.start and got__.end == first.end, _ => Bool.False }) and
+            (match Page.next(25, 10, last) { Ok(got__) => got__.page == last.page and got__.start == last.start and got__.end == last.end, _ => Bool.False }) and
+            (match Page.local_index(mid, 10) { Ok(got__) => got__ == 0, _ => Bool.False }) and
+            (match Page.local_index(mid, 19) { Ok(got__) => got__ == 9, _ => Bool.False }) and
+            (match Page.local_index(mid, 20) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+            (match Page.global_index(mid, 0) { Ok(got__) => got__ == 10, _ => Bool.False }) and
+            (match Page.global_index(mid, 9) { Ok(got__) => got__ == 19, _ => Bool.False }) and
+            (match Page.global_index(mid, 10) { Err(OutOfWindow) => Bool.True, _ => Bool.False })
         _ => Bool.False
     }
     Err(_) => Bool.False
@@ -115,9 +115,9 @@ expect match Page.window(25, 10, 1) {
 
 expect match Page.window(0, 10, 0) {
     Ok(empty) =>
-        Page.local_index(empty, 0) == Err(OutOfWindow) and
-        Page.global_index(empty, 0) == Err(OutOfWindow) and
-        Page.prev(0, 0, empty) == Err(ZeroSize) and
-        Page.next(0, 0, empty) == Err(ZeroSize)
+        (match Page.local_index(empty, 0) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+        (match Page.global_index(empty, 0) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+        (match Page.prev(0, 0, empty) { Err(ZeroSize) => Bool.True, _ => Bool.False }) and
+        (match Page.next(0, 0, empty) { Err(ZeroSize) => Bool.True, _ => Bool.False })
     Err(_) => Bool.False
 }

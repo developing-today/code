@@ -2,10 +2,7 @@ import Ratio
 
 ## Accumulate and combine count, total and extrema with checked arithmetic.
 Summary := {}.{
-    Stats := { count : U64, total : U64, low : U64, high : U64 }.{
-        is_eq : Stats, Stats -> Bool
-        is_eq = |a, b| a.count == b.count and a.total == b.total and a.low == b.low and a.high == b.high
-    }
+    Stats := { count : U64, total : U64, low : U64, high : U64 }.{}
 
     one : U64 -> Stats
     one = |value| { count: 1, total: value, low: value, high: value }
@@ -101,8 +98,7 @@ expect match Summary.push(Summary.one(18446744073709551615), 1) {
 
 expect match Summary.collect([18446744073709551614, 18446744073709551615]) {
     Err(Overflow) => Bool.True
-    Err(Empty) => Bool.False
-    Ok(_) => Bool.False
+    _ => Bool.False
 }
 
 expect match Summary.collect([100, 100, 100]) {

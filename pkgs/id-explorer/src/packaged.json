@@ -4949,6 +4949,52 @@
     "screenshot": "/try/store/screenshots/delta-works.png"
   },
   {
+    "id": "dice-notation-lab",
+    "title": "Dice Notation & Probability Lab",
+    "version": "0.1.0",
+    "description": "Parse dice notation like 4d6kh3 or 2d20+5, see the exact probability of every total, and make seeded, repeatable rolls.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "primaryGenre": "dice",
+    "genres": [
+      "dice",
+      "calculator"
+    ],
+    "tags": [
+      "calculator",
+      "cli",
+      "dice",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [
+      "dice-notation",
+      "exact-probability",
+      "seeded-rolls"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "screenshot": "/try/store/screenshots/dice-notation-lab.png"
+  },
+  {
     "id": "diff-patch-view",
     "title": "Diff & Patch Hunk Viewer",
     "version": "0.1.0",

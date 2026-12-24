@@ -7,7 +7,7 @@
 
 ## 1. Paper Summary & Historical Context
 
-Published in *IBM Systems Journal*, Vol. 5, No. 2 (1966, pp. 78-101), Laszlo A. Belady's study evaluates automatic page replacement policies for virtual-storage computers (VSCs) modeled on Kilburn et al.'s paging architecture. Rather than requiring programmers to manage manual overlays, a virtual-storage system maps virtual block addresses onto a smaller physical memory and invokes a replacement policy whenever a referenced block is absent.
+Published in _IBM Systems Journal_, Vol. 5, No. 2 (1966, pp. 78-101), Laszlo A. Belady's study evaluates automatic page replacement policies for virtual-storage computers (VSCs) modeled on Kilburn et al.'s paging architecture. Rather than requiring programmers to manage manual overlays, a virtual-storage system maps virtual block addresses onto a smaller physical memory and invokes a replacement policy whenever a referenced block is absent.
 
 ## 2. Replacement Policy Taxonomy & Theoretical Optimum (MIN)
 
@@ -24,5 +24,5 @@ Published in *IBM Systems Journal*, Vol. 5, No. 2 (1966, pp. 78-101), Laszlo A. 
 
 ## 3. Primary References
 
-- L. A. Belady, "A study of replacement algorithms for a virtual-storage computer", *IBM Systems Journal*, Vol. 5, No. 2, 1966, pp. 78-101: https://scispace.com/papers/a-study-of-replacement-algorithms-for-a-virtual-storage-5dfeh7yjrf
+- L. A. Belady, "A study of replacement algorithms for a virtual-storage computer", _IBM Systems Journal_, Vol. 5, No. 2, 1966, pp. 78-101: https://scispace.com/papers/a-study-of-replacement-algorithms-for-a-virtual-storage-5dfeh7yjrf
 - IEEE Computer Society Pioneer Bibliography (Laszlo A. Belady): https://history.computer.org/pioneers/pdfs/B/Belady.pdf

@@ -3419,6 +3419,41 @@
     ],
     "title": "Delta Works"
   },
+  "dice-notation-lab": {
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [
+      "dice",
+      "calculator"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "dice-notation-lab",
+    "mechanics": [
+      "dice-notation",
+      "exact-probability",
+      "seeded-rolls"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "primaryGenre": "dice",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/dice-notation-lab.png",
+    "tags": [
+      "calculator",
+      "cli",
+      "dice",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Dice Notation & Probability Lab"
+  },
   "diff-patch-view": {
     "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
     "category": "simulation",

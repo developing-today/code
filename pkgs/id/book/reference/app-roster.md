@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `394ede759551f1788f2246488de36e58ec8dd7e0411ce39d258f4ab4aff105a1` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `f3ea4f2ea75393cd7201ec5d90611b116e82298c1527ddc9e456966b0f9e144e` (sorted paths and manifest contents).
 
-Tracked app manifests: **372**.
+Tracked app manifests: **373**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -103,6 +103,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `defender-scroll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `dice-notation-lab` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `diff-patch-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `diplomacy-at-dawn` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `dipole-antenna` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

@@ -1,6 +1,7 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -201,10 +202,10 @@ play = |model, source, target| {
     left = remove_one(model.dice, used)
     mine = board(model, model.turn)
     theirs = board(model, other(model.turn))
-    lifted = if source == bar_code { mine } else { set_at(mine, source, at(mine, source) - 1) }
-    landed = if target == off_code { lifted } else { set_at(lifted, target, at(lifted, target) + 1) }
+    lifted = if source == bar_code { mine } else { RocList.replace_at(mine, source, at(mine, source) - 1) }
+    landed = if target == off_code { lifted } else { RocList.replace_at(lifted, target, at(lifted, target) + 1) }
     hit = target != off_code and at(theirs, target) == 1
-    cleared = if hit { set_at(theirs, target, 0) } else { theirs }
+    cleared = if hit { RocList.replace_at(theirs, target, 0) } else { theirs }
     from_bar = if source == bar_code { 1 } else { 0 }
     borne = if target == off_code { 1 } else { 0 }
     sent = if hit { 1 } else { 0 }
@@ -317,13 +318,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 ## `dice` without its first `d`.
@@ -583,20 +577,6 @@ field = |value, name|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 u64_field : RocJson, Str -> U64
 u64_field = |value, name|
@@ -623,8 +603,8 @@ byte_str = |bytes, index|
 ## Only the click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     x = u64_field(doc, "x")
     y = u64_field(doc, "y")
     column = x / 4

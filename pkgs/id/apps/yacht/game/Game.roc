@@ -313,20 +313,6 @@ field = |value, key|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 u64_field : RocJson, Str -> U64
 u64_field = |value, key|
@@ -470,8 +456,8 @@ action_of = |ev|
 click_action : Str -> U64
 click_action = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
         x = u64_field(doc, "x")
         y = u64_field(doc, "y")
         if !is_click {

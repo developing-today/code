@@ -379,9 +379,6 @@ hash = |model| {
     List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 ## Public records hold the board and the round; the word list for the board
 ## appears only once the round is over.
 records : Model -> Str
@@ -392,16 +389,16 @@ records = |model| {
         { key: "app_id", value: RocJson.String("letter-lattice") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "board", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "grid", value: json_strings(rows) },
+        { key: "grid", value: RocJson.from_strings(rows) },
         { key: "path", value: RocJson.String(path_word(model)) },
-        { key: "path_cells", value: json_strings(List.map(model.path, die_name)) },
-        { key: "found", value: json_strings(model.found) },
+        { key: "path_cells", value: RocJson.from_strings(List.map(model.path, die_name)) },
+        { key: "found", value: RocJson.from_strings(model.found) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "seconds_left", value: RocJson.Number(model.seconds.to_str()) },
         { key: "misses", value: RocJson.Number(model.misses.to_str()) },
         { key: "over", value: RocJson.Bool(model.over) },
         { key: "words_total", value: RocJson.Number(List.len(model.words).to_str()) },
-        { key: "missed_words", value: json_strings(missed(model)) },
+        { key: "missed_words", value: RocJson.from_strings(missed(model)) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "view_grid", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },

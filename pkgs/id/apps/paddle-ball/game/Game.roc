@@ -98,7 +98,7 @@ update = |model, _pid, ev| {
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" {
+                if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
                     tick(model)
                 } else {
                     click(model, doc)
@@ -135,8 +135,8 @@ lower = |top| if top >= lowest_top { lowest_top } else { top + 1 }
 ## centres the paddle on that half of the court on the row.
 click : Model, RocJson -> Model
 click = |model, doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     cx = u64_field(doc, "x")
     cy = u64_field(doc, "y")
     if !is_click or cy < 1 or cy > height {
@@ -356,20 +356,6 @@ field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.

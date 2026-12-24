@@ -22,9 +22,11 @@ X and O) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` registers `connect-four` (`primary_genre = "board"`,
+`genres = ["board", "strategy"]`) on `/connect-four` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/connect-four-web.wasm"`,
-`purity = "pure"`, `permissions = []`). All 32 `expect` tests live in `game/Game.roc`.
+`purity = "pure"`, `permissions = []`). All 40 `expect` tests live in `game/Game.roc`.
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

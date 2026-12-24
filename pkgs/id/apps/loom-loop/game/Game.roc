@@ -129,10 +129,10 @@ valid_loom = |bytes|
 click_row : Str -> U64
 click_row = |event| match RocJson.decode(event) {
     Ok(doc) => {
-        is_click = string_field(doc, "type") == "pointer"
-            and string_field(doc, "event") == "release"
-            and string_field(doc, "button") == "primary"
-            and bool_field(doc, "is_click")
+        is_click = RocJson.get_string_or(doc, "type", "") == "pointer"
+            and RocJson.get_string_or(doc, "event", "") == "release"
+            and RocJson.get_string_or(doc, "button", "") == "primary"
+            and RocJson.get_bool_or(doc, "is_click", Bool.False)
         row = u64_field(doc, "y")
         column = u64_field(doc, "x")
         if is_click and row < 3 and column < 28 { row } else { 255 }
@@ -143,18 +143,6 @@ click_row = |event| match RocJson.decode(event) {
 field = |value, key| match RocJson.get(value, key) {
     Ok(found) => found
     Err(_) => RocJson.Null
-}
-
-string_field : RocJson, Str -> Str
-string_field = |value, key| match RocJson.as_string(field(value, key)) {
-    Ok(text) => text
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(flag) => flag
-    Err(_) => Bool.False
 }
 
 u64_field : RocJson, Str -> U64

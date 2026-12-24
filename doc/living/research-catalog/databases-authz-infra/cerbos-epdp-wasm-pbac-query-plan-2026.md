@@ -36,13 +36,13 @@ Cerbos is an open-source (Apache 2.0) stateless Policy-Based / Attribute-Based A
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Stateless ABAC/PBAC** | Zero central DB bottleneck; trivial horizontal scaling & Wasm edge embedding | Cannot traverse transitive multi-hop graphs (e.g., nested folder/team inheritance) without pairing with a ReBAC store (SpiceDB/OpenFGA) or Synapse |
-| **Partial Evaluation (`PlanResources`)** | Avoids N+1 authorization RPCs on list queries | Historically a subtle bug surface: `v0.53.0` (`#3137`), `v0.56.0` (`#3391`), and `v0.57.0` (`#3436`) all fixed planner/override/DENY-only soundness bugs; `v0.58.0` (`#3471`) adds differential residual testing to close this gap |
-| **CEL Error Semantics** | Flexible, familiar expression language | Default (non-strict) mode treats CEL errors as unsatisfied conditions—potentially skipping a `DENY` rule; production deployments should enable `strictEvaluation` (`v0.55.0+`) |
-| **Wasm ePDP Compilation** | Sub-millisecond local checks in browser/edge with zero network hops | Compiling and hosting ePDP Wasm bundles is coupled to **Cerbos Hub** (commercial SaaS/on-prem control plane), whereas the core Go PDP server is self-hostable Apache 2.0 |
-| **Audit & Compliance** | Structured decision traces & `age`-encrypted Hub exports | In-browser ePDPs must never hold secret business rules or enforce sole security boundaries without server-side verification |
+| Dimension                                | Strength                                                                     | Trade-Off / Failure Mode                                                                                                                                                                                                           |
+| :--------------------------------------- | :--------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Stateless ABAC/PBAC**                  | Zero central DB bottleneck; trivial horizontal scaling & Wasm edge embedding | Cannot traverse transitive multi-hop graphs (e.g., nested folder/team inheritance) without pairing with a ReBAC store (SpiceDB/OpenFGA) or Synapse                                                                                 |
+| **Partial Evaluation (`PlanResources`)** | Avoids N+1 authorization RPCs on list queries                                | Historically a subtle bug surface: `v0.53.0` (`#3137`), `v0.56.0` (`#3391`), and `v0.57.0` (`#3436`) all fixed planner/override/DENY-only soundness bugs; `v0.58.0` (`#3471`) adds differential residual testing to close this gap |
+| **CEL Error Semantics**                  | Flexible, familiar expression language                                       | Default (non-strict) mode treats CEL errors as unsatisfied conditions—potentially skipping a `DENY` rule; production deployments should enable `strictEvaluation` (`v0.55.0+`)                                                     |
+| **Wasm ePDP Compilation**                | Sub-millisecond local checks in browser/edge with zero network hops          | Compiling and hosting ePDP Wasm bundles is coupled to **Cerbos Hub** (commercial SaaS/on-prem control plane), whereas the core Go PDP server is self-hostable Apache 2.0                                                           |
+| **Audit & Compliance**                   | Structured decision traces & `age`-encrypted Hub exports                     | In-browser ePDPs must never hold secret business rules or enforce sole security boundaries without server-side verification                                                                                                        |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

@@ -79,7 +79,7 @@ shuffle = |items, state| {
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, b), j, a), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, b), j, a), state: s }
         }
     }).items
 }
@@ -268,7 +268,7 @@ records = |model| encode(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "lit", value: RocJson.Number(lit_count(model.lights).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "par", value: RocJson.Number(model.par.to_str()) },
@@ -297,8 +297,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "count", value: RocJson.Number(model.count.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -328,15 +328,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

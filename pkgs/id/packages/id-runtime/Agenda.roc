@@ -56,8 +56,8 @@ Agenda := {}.{
 
 expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "sync") == Bool.True
 expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "other") == Bool.False
-expect Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") == Ok({ key: "sync", due: 10, payload: "p" })
-expect Agenda.find([], "sync") == Err(NotFound)
+expect (match Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") { Ok(got__) => got__.key == "sync" and got__.due == 10 and got__.payload == "p", _ => Bool.False })
+expect (match Agenda.find([], "sync") { Err(NotFound) => Bool.True, _ => Bool.False })
 expect Agenda.due_count([{ key: "a", due: 5, payload: "" }, { key: "b", due: 12, payload: "" }], 5) == 1
 expect Agenda.next_delay([], 10) == Idle
 expect Agenda.next_delay([{ key: "a", due: 5, payload: "" }], 10) == ReadyNow

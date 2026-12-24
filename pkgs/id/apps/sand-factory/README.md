@@ -143,7 +143,7 @@ Verified result (`game/Game.roc` test #29):
 
 Declared in `app.toml` (web route `/sand-factory`):
 
-- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sand-factory-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and includes 48 inline `expect` tests)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`

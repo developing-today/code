@@ -326,7 +326,7 @@ deal = |model, dealer| {
     round = model.round + 1
     order = fresh_order(model.seed, round, 0)
     other = (dealer + 1) % seats
-    hand_lists = put_at(put_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
+    hand_lists = RocList.replace_at(RocList.replace_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
     base_model = {
         ..model,
         round: round,
@@ -383,8 +383,8 @@ handle_as = |model, who| {
 
 handle_new : Model, Str, Str -> Model
 handle_new = |model, seed_text, rounds_text| {
-    seed = parse_u64_or(seed_text, 0)
-    total = if rounds_text == "" { default_rounds } else { parse_u64_or(rounds_text, 0) }
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
+    total = if rounds_text == "" { default_rounds } else { RocText.digits_u64_or(rounds_text, 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if total < 1 or total > 12 {
@@ -479,10 +479,10 @@ do_play = |model, seat, card_text, target_text| {
         after = log(
             {
                 ..model,
-                hands: put_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
+                hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
                 field: second.field,
                 pile: List.drop_first(model.pile, 1),
-                captured: put_at(model.captured, seat, caps),
+                captured: RocList.replace_at(model.captured, seat, caps),
             },
             "${seat_name(seat)} plays and takes ${U64.to_str(taken_count)} cards",
         )
@@ -516,7 +516,7 @@ do_koikoi = |model, seat| {
     } else {
         pts = points_of(list_at(model.captured, seat))
         nxt = (seat + 1) % seats
-        called = log({ ..model, called: put_at(model.called, seat, Bool.True), base: put_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
+        called = log({ ..model, called: RocList.replace_at(model.called, seat, Bool.True), base: RocList.replace_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
         { ..called, last_msg: "KOIKOI ${seat_name(seat)} ${U64.to_str(pts)} TURN ${seat_name(nxt)}" }
     }
 }
@@ -544,7 +544,7 @@ stop_value = |model, seat| {
 end_round : Model, U64, Str -> Model
 end_round = |model, seat, said| {
     gained = if seat < seats { stop_value(model, seat) } else { 0 }
-    scores = if seat < seats { put_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
+    scores = if seat < seats { RocList.replace_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
     line = if seat < seats { "${seat_name(seat)} scores ${U64.to_str(gained)}" } else { "no score" }
     scored = log({ ..model, scores: scores }, "round ${U64.to_str(model.round)}: ${line}; ${scores_text(scores)}")
     next_dealer = if seat < seats { seat } else { model.dealer }
@@ -740,8 +740,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -771,18 +769,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

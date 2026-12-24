@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -240,7 +241,7 @@ deal = |model| {
     first = (dealer + 1) % 4
     dealt = List.fold(seq(44), [[], [], [], []], |acc, k| {
         s = (first + k) % 4
-        set_at(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
+        RocList.replace_at(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
     })
     laid = List.fold(seq(4), { hands: dealt, red3: [0, 0], next: 44 }, |acc, k| replace_reds(acc, deck, (first + k) % 4))
     upturned = turn_up(deck, [List.get(deck, laid.next) ?? 0], laid.next + 1)
@@ -269,7 +270,7 @@ replace_reds = |acc, deck, s| {
             kept = List.keep_if(held, |c| c != red)
             refilled = insert(kept, List.get(deck, acc.next) ?? 0)
             t = team(s)
-            replace_reds({ hands: set_at(acc.hands, s, refilled), red3: set_at(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
+            replace_reds({ hands: RocList.replace_at(acc.hands, s, refilled), red3: RocList.replace_at(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
         }
         Err(_) => acc
     }
@@ -403,7 +404,7 @@ after_meld = |model, held, ms, black, msg| {
     } else if black and List.len(held) > 1 {
         model
     } else {
-        stored = { ..model, hands: set_at(model.hands, seat, held), melds: set_at(model.melds, team(seat), ms), message: msg }
+        stored = { ..model, hands: RocList.replace_at(model.hands, seat, held), melds: RocList.replace_at(model.melds, team(seat), ms), message: msg }
         if List.len(held) == 0 { end_hand({ ..stored, went: seat }, "${name_at(seats, seat)} went out.") } else { stored }
     }
 }
@@ -439,7 +440,7 @@ play = |model, command| {
                 if !got.ok or (List.len(got.left) == 0 and !has_canasta(melds_of(model, t))) {
                     model
                 } else {
-                    stored = { ..model, hands: set_at(model.hands, seat, got.left), pile: List.append(model.pile, card) }
+                    stored = { ..model, hands: RocList.replace_at(model.hands, seat, got.left), pile: List.append(model.pile, card) }
                     if List.len(got.left) == 0 {
                         end_hand({ ..stored, went: seat }, "${me} discarded ${card_name(card)} and went out.")
                     } else {
@@ -466,8 +467,8 @@ draw = |model| {
         {
             ..model,
             next: drawn.next,
-            red3: set_at(model.red3, t, red3_of(model, t) + drawn.reds),
-            hands: set_at(model.hands, seat, held),
+            red3: RocList.replace_at(model.red3, t, red3_of(model, t) + drawn.reds),
+            hands: RocList.replace_at(model.hands, seat, held),
             phase: "play",
             message: msg,
         }
@@ -513,7 +514,7 @@ pickup = |model, names| {
             rest = List.drop_last(model.pile, 1)
             reds = List.count_if(rest, is_red3)
             held = List.fold(rest, got.left, |acc, c| if is_red3(c) { acc } else { insert(acc, c) })
-            taken = { ..model, pile: [], red3: set_at(model.red3, t, red3_of(model, t) + reds), phase: "play" }
+            taken = { ..model, pile: [], red3: RocList.replace_at(model.red3, t, red3_of(model, t) + reds), phase: "play" }
             after_meld(taken, held, next_melds, Bool.False, "${name_at(seats, seat)} picked up the pile of ${plural(List.len(model.pile), "card")} with ${card_name(top)}.")
         }
     }
@@ -640,9 +641,9 @@ parse_groups = |tokens| {
         if token == "/" {
             { ..acc, groups: List.append(acc.groups, []) }
         } else if c != "" {
-            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
+            { ..acc, groups: RocList.replace_at(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
         } else if r != 0 {
-            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
+            { ..acc, groups: RocList.replace_at(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
         } else {
             { ..acc, ok: Bool.False }
         }
@@ -721,9 +722,6 @@ hash = |model| {
     List.fold(words, Rng.step(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |item| RocJson.Number(item.to_str())))
 
@@ -747,7 +745,7 @@ records = |model| {
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(s.to_str()))) },
         { key: "red_threes", value: json_numbers(model.red3) },
-        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| json_strings(List.map(ms, meld_text)))) },
+        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| RocJson.from_strings(List.map(ms, meld_text)))) },
         { key: "hand_sizes", value: json_numbers(List.map(model.hands, List.len)) },
         { key: "stock", value: RocJson.Number((108 - model.next).to_str()) },
         { key: "pile_size", value: RocJson.Number(List.len(model.pile).to_str()) },
@@ -761,7 +759,7 @@ records = |model| {
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("canasta") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: json_strings(seats) },
+            { key: "players", value: RocJson.from_strings(seats) },
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
@@ -830,8 +828,6 @@ opening = List.take_first(hand_one, 30)
 
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

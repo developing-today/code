@@ -101,7 +101,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## ---- layout --------------------------------------------------------------------
@@ -275,7 +275,7 @@ removal_order = |faces, state| {
                 rest = List.keep_if(free, |k| k != i)
                 s2 = rng_next(s1)
                 j = List.get(rest, s2 % (n - 1)) ?? 0
-                { faces: set_at(set_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
+                { faces: RocList.replace_at(RocList.replace_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
             }
         }
     })
@@ -296,7 +296,7 @@ arrange = |faces, face_pairs, state| {
                 dealt = List.fold(RocList.range(0, List.len(order.pairs)), faces, |fs, k| {
                     spot = List.get(order.pairs, k) ?? { a: 0, b: 0 }
                     pair = List.get(face_pairs, List.get(idx.items, k) ?? 0) ?? { a: gone, b: gone }
-                    set_at(set_at(fs, spot.a, pair.a), spot.b, pair.b)
+                    RocList.replace_at(RocList.replace_at(fs, spot.a, pair.a), spot.b, pair.b)
                 })
                 { done: Bool.True, faces: dealt, plan: order.pairs, state: idx.state }
             } else {
@@ -409,7 +409,7 @@ remove = |model, i, j| {
     fi = List.get(model.faces, i) ?? gone
     fj = List.get(model.faces, j) ?? gone
     if i != j and is_free(model.faces, i) and is_free(model.faces, j) and matches(fi, fj) {
-        Ok({ ..model, faces: set_at(set_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
+        Ok({ ..model, faces: RocList.replace_at(RocList.replace_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
     } else {
         Err(Illegal)
     }
@@ -598,7 +598,7 @@ snapshot = |model| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "left", value: RocJson.Number(List.len(List.keep_if(model.faces, |f| f != gone)).to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
@@ -630,15 +630,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -677,7 +668,7 @@ count_of = |list, v| List.len(List.keep_if(list, |x| x == v))
 ## A model holding only the given faces at the given positions.
 crafted : List({ i : U64, f : U64 }) -> Model
 crafted = |spots| {
-    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| set_at(fs, spot.i, spot.f))
+    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| RocList.replace_at(fs, spot.i, spot.f))
     { ..deal(0), faces }
 }
 

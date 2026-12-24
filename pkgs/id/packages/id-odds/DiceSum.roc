@@ -148,6 +148,6 @@ expect {
         and DiceSum.mode_count(d) == 6
         and DiceSum.count_at_least(d, 10) == 6
         and DiceSum.count_at_most(d, 4) == 6
-        and DiceSum.sum_at_rank(d, 0) == Ok(2)
-        and DiceSum.sum_at_rank(d, 35) == Ok(12)
+        and (match DiceSum.sum_at_rank(d, 0) { Ok(got__) => got__ == 2, _ => Bool.False })
+        and (match DiceSum.sum_at_rank(d, 35) { Ok(got__) => got__ == 12, _ => Bool.False })
 }

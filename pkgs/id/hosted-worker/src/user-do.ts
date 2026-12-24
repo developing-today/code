@@ -35,6 +35,8 @@ import {
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import { HDR_REGISTRY_DROP, HDR_REGISTRY_STAMP, REGISTRY_DROP_PATH, RegistryStampCheck } from "./registry-stamp.ts";
+import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
@@ -205,6 +207,11 @@ export async function checkStoredBlob(
 interface SqlStorage {
   exec(query: string, ...params: unknown[]): { toArray(): Record<string, unknown>[] };
 }
+/** Longest a counted request waits before `meta.requests` is
+ * written. Only an object lost within this long of a request can
+ * drop it from the count. */
+const REQUEST_FLUSH_MS = 1_000;
+
 interface DOState {
   id: { name?: string; jurisdiction?: string };
   storage: { sql: SqlStorage };
@@ -218,6 +225,10 @@ interface DOState {
   getWebSockets?(): WsSocketLike[];
 }
 interface Env extends BlobsEnv {
+  /** The central tenancy registry (#29625). The object reads its own
+   * binding's row from it to verify a registry stamp the front door
+   * forwarded; tenant Worker scripts have no such binding. */
+  TENANCY_DB?: TenancyDatabase;
   /** WFP tenant script's immutable D1 identity. Such scripts serve
    * only after migration activation records a verified state digest
    * for this exact database id. */
@@ -406,6 +417,14 @@ export class UserDO {
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
 
   private env: Env;
+  /** The registry stamp this object last verified (#29625). */
+  private registryStamps = new RegistryStampCheck();
+  /** Requests counted since the last write of `meta.requests`. A
+   * write holds the response until it is replicated, so the counter is
+   * written at most once per REQUEST_FLUSH_MS rather than on every
+   * request, and always before anything reads or exports it. */
+  private pendingRequests = 0;
+  private requestFlush: ReturnType<typeof setTimeout> | null = null;
   /** Serializes mutating storage writes across async boundaries so concurrent
    * PUTs cannot race past USER_CEILING_BYTES. */
   private writeGate: Promise<void> = Promise.resolve();
@@ -542,6 +561,32 @@ export class UserDO {
     }
   }
 
+  /** Count one tenant request; the write follows within
+   * REQUEST_FLUSH_MS, off the request's own response path. */
+  private countRequest() {
+    this.pendingRequests++;
+    if (this.requestFlush !== null) return;
+    this.requestFlush = setTimeout(() => {
+      this.requestFlush = null;
+      this.flushRequests();
+    }, REQUEST_FLUSH_MS);
+    (this.requestFlush as { unref?: () => void }).unref?.();
+  }
+
+  /** Write the pending request count. A source that has since been
+   * fenced keeps its snapshot as exported: the few requests counted
+   * just before the freeze are dropped rather than written into it. */
+  private flushRequests() {
+    if (this.pendingRequests === 0) return;
+    const n = this.pendingRequests;
+    this.pendingRequests = 0;
+    if (this.sourceFence() !== null) return;
+    this.state.storage.sql.exec(
+      "INSERT INTO meta (key, value) VALUES ('requests', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER)",
+      String(n),
+    );
+  }
+
   private setMeta(key: string, value: string) {
     this.state.storage.sql.exec(
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -556,6 +601,7 @@ export class UserDO {
    * blob referenced by two users counts toward both — the
    * reference is what each user's storage pays for). */
   private usage() {
+    this.flushRequests();
     const meter = readUsageMeter(this.state.storage.sql);
     if (meter !== null) {
       return {
@@ -574,6 +620,7 @@ export class UserDO {
   /** Usage summed from every row: what the trigger-kept meter must
    * always equal, and the fallback when the meter is missing. */
   private recountUsage() {
+    this.flushRequests();
     const sql = this.state.storage.sql;
     // LENGTH on TEXT counts characters; casting to BLOB counts the
     // UTF-8 bytes the ceiling is defined in (#11349).
@@ -1186,6 +1233,9 @@ export class UserDO {
     url: URL,
     identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
   ): Promise<Response> {
+    // Every migration step reads or freezes the state it exports, so
+    // the request counter is written first (#29625 follow-up).
+    this.flushRequests();
     if (req.headers.get(HDR_MIGRATION) !== "1") {
       throw new FailClosed(
         403,
@@ -1836,6 +1886,14 @@ export class UserDO {
   private async handle(req: Request): Promise<Response> {
     await this.ready;
     try {
+      // #29625: a writer changed this binding's registry row; read it
+      // again on the next stamped request. Needs no routing context,
+      // because dropping a stamp can only cause one more central read.
+      if (req.headers.get(HDR_REGISTRY_DROP) === "1" && new URL(req.url).pathname === REGISTRY_DROP_PATH) {
+        if (req.method !== "POST") throw new FailClosed(405, "method_not_allowed", "registry drop requires POST");
+        this.registryStamps.drop();
+        return new Response(null, { status: 204 });
+      }
       const { bindingId, jurisdiction, clientSideEncryption } = this.guard(req);
       const url = new URL(req.url);
       const isMigration = url.pathname.startsWith("/v1/migration/");
@@ -1851,10 +1909,16 @@ export class UserDO {
       // meet the request cap. Only the worker sets their headers; the
       // front door strips both from client requests.
       const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      // #29625: a request routed on a registry row the object has not
+      // verified is checked against the central row before anything
+      // else runs; a stale one is refused for the front door to retry.
+      const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
+      if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
+        const registry = new TenancyRegistry(this.env.TENANCY_DB);
+        await this.registryStamps.check(registryStamp, () => registry.binding(bindingId));
+      }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
-        this.state.storage.sql.exec(
-          "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-        );
+        this.countRequest();
       }
       const isUsage = url.pathname === "/v1/usage" && req.method === "GET";
       // Migration control is never capped: a capped tenant must still
@@ -2156,20 +2220,18 @@ export class UserDO {
         // The sync set beyond the caller's per-author frontiers, in
         // key order, bounded in count and bytes. Positions are the
         // resumption mechanism: a caller that lost state pulls from
-        // zero and replays into its empty store.
-        const entries = (await store.syncEntries())
-          .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
-          .sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq));
+        // zero and replays into its empty store. Both stores read only
+        // the authors past their frontier, not the whole sync set.
+        const log = this.eventLog();
+        const page =
+          log.residency === "do"
+            ? log.store.eventsFrom(positions, maxEvents)
+            : await log.store.eventsFrom(positions, maxEvents);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
-        let more = false;
-        for (const entry of entries) {
-          const held = await store.heldEvent(entry.id);
-          if (!held) continue;
-          if (
-            batch.length >= maxEvents ||
-            batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes
-          ) {
+        let more = page.more;
+        for (const held of page.events) {
+          if (batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes) {
             if (batch.length === 0) {
               // The first event alone cannot fit any batch under
               // the bound: refuse by name rather than answer with

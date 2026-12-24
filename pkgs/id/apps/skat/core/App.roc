@@ -375,8 +375,8 @@ handle_as = |model, who| {
 
 handle_new : Model, Str, Str -> Model
 handle_new = |model, seed_text, hands_text| {
-    seed = parse_u64_or(seed_text, 0)
-    total = if hands_text == "" { default_hands } else { parse_u64_or(hands_text, 0) }
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
+    total = if hands_text == "" { default_hands } else { RocText.digits_u64_or(hands_text, 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if total < 1 or total > max_hands {
@@ -430,7 +430,7 @@ act = |model, seat, text| {
 
 do_bid : Model, U64, Str -> Model
 do_bid = |model, seat, text| {
-    value = parse_u64_or(text, 0)
+    value = RocText.digits_u64_or(text, 12, 0)
     if model.phase != "bid" {
         fail(model, "not_bidding")
     } else if seat != model.asker {
@@ -502,7 +502,7 @@ do_pickup = |model, seat| {
     if model.phase != "skat" {
         fail(model, "not_now")
     } else {
-        up = log({ ..model, hands: put_at(model.hands, seat, sort_cards(List.concat(hand_of(model, seat), model.skat))), skat: [], phase: "discard" }, "${seat_name(seat)} picks up the skat")
+        up = log({ ..model, hands: RocList.replace_at(model.hands, seat, sort_cards(List.concat(hand_of(model, seat), model.skat))), skat: [], phase: "discard" }, "${seat_name(seat)} picks up the skat")
         { ..up, last_msg: "PICKUP ${seat_name(seat)} discard two cards" }
     }
 }
@@ -519,7 +519,7 @@ do_discard = |model, seat, one, two| {
     } else if !(holds(hand, a)) or !(holds(hand, b)) {
         fail(model, "not_in_hand")
     } else {
-        away = log({ ..model, hands: put_at(model.hands, seat, List.keep_if(hand, |c| c != a and c != b)), skat: [a, b], phase: "declare" }, "${seat_name(seat)} lays two cards away")
+        away = log({ ..model, hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != a and c != b)), skat: [a, b], phase: "declare" }, "${seat_name(seat)} lays two cards away")
         { ..away, last_msg: "DISCARD ${seat_name(seat)} declare a game" }
     }
 }
@@ -588,7 +588,7 @@ do_play = |model, seat, text| {
     } else if !(holds(legal_cards(model, seat), c)) {
         fail(model, "must_follow")
     } else {
-        placed = { ..model, hands: put_at(model.hands, seat, List.keep_if(hand, |x| x != c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
+        placed = { ..model, hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |x| x != c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
         said = "PLAY ${seat_name(seat)} ${card_name(c)}"
         if List.len(placed.trick) == seats {
             finish_trick(placed, said)
@@ -611,8 +611,8 @@ finish_trick = |model, said| {
             ..model,
             trick: [],
             last_trick: model.trick,
-            taken: put_at(model.taken, winner, List.concat(List.concat(list_at(model.taken, winner), won_cards), extra)),
-            tricks_won: put_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
+            taken: RocList.replace_at(model.taken, winner, List.concat(List.concat(list_at(model.taken, winner), won_cards), extra)),
+            tricks_won: RocList.replace_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
             turn: winner,
         },
         "trick ${U64.to_str(number)} to ${seat_name(winner)}",
@@ -695,7 +695,7 @@ soloist_outcome : Model -> { scores : List(I64), line : Str }
 soloist_outcome = |model| {
     r = reckon(model)
     word = if r.won { "won" } else { "lost" }
-    scores = put_at(model.scores, model.declarer, i_at(model.scores, model.declarer) + r.delta)
+    scores = RocList.replace_at(model.scores, model.declarer, i_at(model.scores, model.declarer) + r.delta)
     { scores: scores, line: "${seat_name(model.declarer)} ${word} ${contract_name(model.contract)} worth ${U64.to_str(r.value)}" }
 }
 
@@ -913,8 +913,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -931,33 +929,6 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")

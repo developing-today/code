@@ -119,7 +119,7 @@ dealt = |deal_no| {
         pick = (state / 65536) % remaining
         card = at(acc.left, pick)
         last = at(acc.left, remaining - 1)
-        { left: put_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
+        { left: RocList.replace_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
     })
     List.map(seq(8), |col| List.map(List.keep_if(seq(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
 }
@@ -152,7 +152,7 @@ help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    deal_no = if List.is_empty(args) { model.deal_no % max_deal + 1 } else { parse_u64_or(arg(args, 0), 0) }
+    deal_no = if List.is_empty(args) { model.deal_no % max_deal + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if deal_no == 0 or deal_no > max_deal {
         { ..model, last_msg: "ERROR: invalid_deal 1 to 1000000" }
     } else {
@@ -177,7 +177,7 @@ handle_move = |model, args| {
     count_text = if compact { arg(args, 1) } else { arg(args, 2) }
     from = parse_place(from_text)
     to = parse_place(to_text)
-    count = if count_text == "" { 0 } else { parse_u64_or(count_text, no_place) }
+    count = if count_text == "" { 0 } else { RocText.digits_u64_or(count_text, 12, no_place) }
     if from_text == "" or to_text == "" {
         { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
     } else if from == no_place {
@@ -323,19 +323,19 @@ place = |model, from, to, n| {
         }
     lifted =
         if from >= 8 {
-            { ..model, cells: put_at(model.cells, from - 8, no_card) }
+            { ..model, cells: RocList.replace_at(model.cells, from - 8, no_card) }
         } else {
             src = list_at(model.columns, from)
-            { ..model, columns: put_at(model.columns, from, List.take_first(src, List.len(src) - n)) }
+            { ..model, columns: RocList.replace_at(model.columns, from, List.take_first(src, List.len(src) - n)) }
         }
     card = List.first(moving) ?? no_card
     dropped =
         if to == home_place {
-            { ..lifted, home: put_at(lifted.home, suit(card), rank(card) + 1) }
+            { ..lifted, home: RocList.replace_at(lifted.home, suit(card), rank(card) + 1) }
         } else if to >= 8 {
-            { ..lifted, cells: put_at(lifted.cells, to - 8, card) }
+            { ..lifted, cells: RocList.replace_at(lifted.cells, to - 8, card) }
         } else {
-            { ..lifted, columns: put_at(lifted.columns, to, List.concat(list_at(lifted.columns, to), moving)) }
+            { ..lifted, columns: RocList.replace_at(lifted.columns, to, List.concat(list_at(lifted.columns, to), moving)) }
         }
     counted = { ..dropped, moves: dropped.moves + 1 }
     logged = log(counted, "${U64.to_str(counted.moves)}. ${deck_text(moving)} from ${place_name(from)} to ${place_name(to)}")
@@ -664,8 +664,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -683,39 +681,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
 
@@ -890,7 +861,7 @@ expect {
 
 expect {
     m = run(init(5), ["move 1 a", "move 2 b"])
-    doubled = { ..m, cells: put_at(m.cells, 2, at(m.cells, 0)) }
+    doubled = { ..m, cells: RocList.replace_at(m.cells, 2, at(m.cells, 0)) }
     List.all([init(5), m, run(m, ["restart"]), run(m, ["auto"])], |s| restore(snapshot(s)) == s)
     and restore(snapshot(doubled)) == init(0)
     and restore(snapshot({ ..m, home: [1, 0, 0, 0] })) == init(0)

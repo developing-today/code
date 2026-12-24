@@ -86,6 +86,33 @@ JsonText := {}.{
     ## double quotes and control characters escaped.
     quote : Str -> Str
     quote = |text| quote_text(text)
+
+    ## Count top-level members in a valid JSON object.
+    member_count : Str -> Try(U64, [NotAnObject])
+    member_count = |text| if is_object(text) { Ok(List.len(members_of(text))) } else { Err(NotAnObject) }
+
+    ## Count top-level elements in a valid JSON array.
+    element_count : Str -> Try(U64, [NotAnArray])
+    element_count = |text| if is_array(text) { Ok(List.len(elements_of(text))) } else { Err(NotAnArray) }
+
+    ## Walk nested JSON objects by a sequence of decoded keys, returning the
+    ## exact JSON value text at the leaf (or the validated root when `path` is empty).
+    get_path : Str, List(Str) -> Try(Str, [NotFound])
+    get_path = |text, path| {
+        if List.is_empty(path) {
+            if is_valid(text) { Ok(text) } else { Err(NotFound) }
+        } else {
+            walk_path(text, path, 0)
+        }
+    }
+
+    ## Walk nested JSON objects via `get_path` and decode JSON string escapes
+    ## with `plain`; non-string values are returned verbatim.
+    get_path_plain : Str, List(Str) -> Try(Str, [NotFound])
+    get_path_plain = |text, path| match get_path(text, path) {
+        Ok(raw) => Ok(plain_text(raw))
+        Err(NotFound) => Err(NotFound)
+    }
 }
 
 format_lines : Str -> Try(List(Str), { at : U64, why : Str })
@@ -114,6 +141,15 @@ member_of = |text, name| {
     match List.find_first(members_of(text), |entry| entry.key == name) {
         Ok(entry) => Ok(entry.value)
         Err(_) => Err(NotFound)
+    }
+}
+
+walk_path : Str, List(Str), U64 -> Try(Str, [NotFound])
+walk_path = |current, path, i| match List.get(path, i) {
+    Err(_) => Ok(current)
+    Ok(key) => match member_of(current, key) {
+        Ok(next) => walk_path(next, path, i + 1)
+        Err(NotFound) => Err(NotFound)
     }
 }
 
@@ -536,3 +572,17 @@ expect JsonText.quote("hello") == "\"hello\""
 expect JsonText.quote("a\"b\\c\nd\te") == "\"a\\\"b\\\\c\\nd\\te\""
 expect JsonText.plain(JsonText.quote("café \"x\"\nline2")) == "café \"x\"\nline2"
 expect JsonText.is_valid(JsonText.quote("tab\there")) == Bool.True
+expect JsonText.member_count("{}") == Ok(0)
+expect JsonText.member_count("{\"a\":1,\"b\":[2,3]}") == Ok(2)
+expect JsonText.member_count("[1,2]") == Err(NotAnObject)
+expect JsonText.member_count("{\"a\":}") == Err(NotAnObject)
+expect JsonText.element_count("[]") == Ok(0)
+expect JsonText.element_count("[1, {\"a\":2}, true]") == Ok(3)
+expect JsonText.element_count("{\"a\":1}") == Err(NotAnArray)
+expect JsonText.element_count("[1,]") == Err(NotAnArray)
+expect JsonText.get_path("{\"a\":{\"b\":{\"c\":42}}}", ["a", "b", "c"]) == Ok("42")
+expect JsonText.get_path("{\"a\":{\"b\":\"caf\\u00e9\"}}", ["a", "b"]) == Ok("\"caf\\u00e9\"")
+expect JsonText.get_path_plain("{\"a\":{\"b\":\"caf\\u00e9\"}}", ["a", "b"]) == Ok("café")
+expect JsonText.get_path("{\"a\":1}", ["a", "b"]) == Err(NotFound)
+expect JsonText.get_path("{\"a\":1}", []) == Ok("{\"a\":1}")
+expect JsonText.get_path("{\"a\":}", []) == Err(NotFound)

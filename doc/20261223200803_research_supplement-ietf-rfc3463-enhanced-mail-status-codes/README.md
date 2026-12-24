@@ -21,16 +21,16 @@ The hierarchy decouples **retry semantics** (`class`) from **root-cause domain**
 
 ### 2.2 Subject (Middle Sub-Code -- Failure Domain)
 
-| Subject | Domain | Representative Detail Codes |
-| :--- | :--- | :--- |
-| `X.0.X` | Other or undefined status | `X.0.0` Undefined status |
-| `X.1.X` | Addressing status | `5.1.1` Bad destination mailbox, `5.1.2` Bad destination system, `5.1.3` Bad syntax |
-| `X.2.X` | Mailbox status | `4.2.2` / `5.2.2` Mailbox full, `5.2.3` Message length exceeds administrative limit |
-| `X.3.X` | Mail system status | `4.3.1` Mail system full, `5.3.4` Message too big for system |
-| `X.4.X` | Network and routing status | `4.4.1` No answer from host, `4.4.2` Bad connection, `5.4.6` Routing loop detected |
-| `X.5.X` | Mail delivery protocol status | `5.5.1` Invalid command, `5.5.2` Syntax error, `5.5.4` Invalid command arguments |
-| `X.6.X` | Message content or media status | `5.6.1` Media not supported, `5.6.5` Conversion failed |
-| `X.7.X` | Security or policy status | `5.7.1` Delivery not authorized / policy block, `5.7.8` Auth credentials invalid (RFC 4954) |
+| Subject | Domain                          | Representative Detail Codes                                                                 |
+| :------ | :------------------------------ | :------------------------------------------------------------------------------------------ |
+| `X.0.X` | Other or undefined status       | `X.0.0` Undefined status                                                                    |
+| `X.1.X` | Addressing status               | `5.1.1` Bad destination mailbox, `5.1.2` Bad destination system, `5.1.3` Bad syntax         |
+| `X.2.X` | Mailbox status                  | `4.2.2` / `5.2.2` Mailbox full, `5.2.3` Message length exceeds administrative limit         |
+| `X.3.X` | Mail system status              | `4.3.1` Mail system full, `5.3.4` Message too big for system                                |
+| `X.4.X` | Network and routing status      | `4.4.1` No answer from host, `4.4.2` Bad connection, `5.4.6` Routing loop detected          |
+| `X.5.X` | Mail delivery protocol status   | `5.5.1` Invalid command, `5.5.2` Syntax error, `5.5.4` Invalid command arguments            |
+| `X.6.X` | Message content or media status | `5.6.1` Media not supported, `5.6.5` Conversion failed                                      |
+| `X.7.X` | Security or policy status       | `5.7.1` Delivery not authorized / policy block, `5.7.8` Auth credentials invalid (RFC 4954) |
 
 ## 3. Extensibility and IANA Governance
 

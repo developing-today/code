@@ -2,6 +2,7 @@ import lib.RocJson
 import cards.Cards
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
@@ -209,7 +210,7 @@ to_foundation = |model, src| {
         from_waste = { ..model, waste: List.drop_last(model.waste, 1) }
         from_pile = take_from(model, ci, List.drop_last(pile_at(model, ci), 1))
         taken = if src == "w" { from_waste } else { from_pile }
-        Ok(counted({ ..taken, found: set_at(taken.found, suit_of(card), rank_of(card)) }))
+        Ok(counted({ ..taken, found: RocList.replace_at(taken.found, suit_of(card), rank_of(card)) }))
     }
 }
 
@@ -247,7 +248,7 @@ take_from : Model, U64, List(U64) -> Model
 take_from = |model, ci, left| {
     hidden = at(model.down, ci)
     flipped = if hidden > 0 and List.len(left) == hidden { hidden - 1 } else { hidden }
-    { ..model, tab: set_pile(model.tab, ci, left), down: set_at(model.down, ci, flipped) }
+    { ..model, tab: set_pile(model.tab, ci, left), down: RocList.replace_at(model.down, ci, flipped) }
 }
 
 ## Count a move and drop any pick.
@@ -349,8 +350,8 @@ part = |parts, index|
 ## click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     x = u64_field(doc, "x")
     y = u64_field(doc, "y")
     column = x / 4 + 1
@@ -563,20 +564,6 @@ field = |value, name|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 u64_field : RocJson, Str -> U64
 u64_field = |value, name|
@@ -635,13 +622,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 # --- expects ---------------------------------------------------------------

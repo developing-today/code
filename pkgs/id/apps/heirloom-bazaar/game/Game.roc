@@ -363,7 +363,7 @@ slot_label = |slot| match slot {
 }
 
 parse_slot : Str -> Try(Inventory.Slot, [InvalidSlot])
-parse_slot = |raw| match ascii_lower(raw) {
+parse_slot = |raw| match RocText.lowercase(raw) {
     "weapon" | "wpn" | "blade" | "sword" => Ok(Weapon)
     "armor" | "arm" | "mail" | "plate" => Ok(Armor)
     "helm" | "hat" | "crown" => Ok(Helm)
@@ -614,17 +614,17 @@ appraise_relic = |r, curve| {
 
 find_relic : List(Heirloom), Str -> Try(Heirloom, [NotFound])
 find_relic = |relics, id| {
-    key = ascii_lower(Str.trim(id))
+    key = RocText.lowercase(Str.trim(id))
     List.fold(relics, Err(NotFound), |acc, r| match acc {
         Ok(_) => acc
-        Err(_) => if ascii_lower(r.id) == key { Ok(r) } else { acc }
+        Err(_) => if RocText.lowercase(r.id) == key { Ok(r) } else { acc }
     })
 }
 
 update_relic : List(Heirloom), Str, (Heirloom -> Heirloom) -> List(Heirloom)
 update_relic = |relics, id, f| {
-    key = ascii_lower(Str.trim(id))
-    List.map(relics, |r| if ascii_lower(r.id) == key { f(r) } else { r })
+    key = RocText.lowercase(Str.trim(id))
+    List.map(relics, |r| if RocText.lowercase(r.id) == key { f(r) } else { r })
 }
 
 total_provenance_links : List(Heirloom) -> U64
@@ -783,15 +783,6 @@ sanitize_cmd = |raw| {
     }
 }
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 list_relic_internal : Model, Str, Str, U64, U64 -> Model
 list_relic_internal = |m, seller, relic_id, ask, buyout| {
     match find_relic(m.relics, relic_id) {
@@ -883,7 +874,7 @@ is_merchant : Str -> Bool
 is_merchant = |acct| List.any(merchant_accounts, |a| a == acct)
 
 normalize_merchant : Str -> Try(Str, [InvalidMerchant])
-normalize_merchant = |raw| match ascii_lower(Str.trim(raw)) {
+normalize_merchant = |raw| match RocText.lowercase(Str.trim(raw)) {
     "merchant_a" | "veyra" | "a" => Ok("merchant_a")
     "merchant_b" | "kaelen" | "b" => Ok("merchant_b")
     "merchant_c" | "sable" | "c" => Ok("merchant_c")
@@ -900,9 +891,9 @@ update = |m, _tick, raw_cmd| {
     if clean == "" {
         m
     } else {
-        lower = ascii_lower(clean)
+        lower = RocText.lowercase(clean)
         parts = List.keep_if(Str.split_on(clean, " "), |p| p != "")
-        head = ascii_lower(List.first(parts) ?? "")
+        head = RocText.lowercase(List.first(parts) ?? "")
         if head == "reset" {
             init(m.seed)
         } else if head == "seed" {
@@ -1323,7 +1314,7 @@ cmd_settle = |m, lot_str| {
 
 cmd_trade : Model, Str, Str, Str, Str -> Model
 cmd_trade = |m, a1, a2, a3, a4| {
-    sub = ascii_lower(a1)
+    sub = RocText.lowercase(a1)
     if sub == "" {
         match m.trade {
             NoTrade => { ..m, notice: "Usage: trade <merch> <give> <want> | trade buy|sell ... | accept" }
@@ -1577,7 +1568,7 @@ cmd_deed = |m, raw_id, raw_deed| {
                 if r.owner != player_acct {
                     { ..m, notice: "You can only inscribe deeds on relics you own." }
                 } else {
-                    clean_deed = ascii_lower(raw_deed)
+                    clean_deed = RocText.lowercase(raw_deed)
                     if List.any(r.deeds, |d| d == clean_deed) {
                         { ..m, notice: "Deed '${clean_deed}' is already inscribed on ${r.id}." }
                     } else {
