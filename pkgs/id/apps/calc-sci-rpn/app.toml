@@ -3,6 +3,8 @@ id = "calc-sci-rpn"
 name = "Scientific RPN calculator"
 version = "0.1.0"
 description = "RPN and algebraic scientific calculator on Roc Dec with deterministic pure-Roc trig, log, exp and statistics, variables, and an undo and redo journal that replays to the same state."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

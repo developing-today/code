@@ -1,17 +1,20 @@
 # Ember Engine core
 
-Gather ore and wood, then build the kiln for six ore and four wood.
-Feed one wood to add four units of fuel. Each productive tick consumes
-one fuel and one ore for one ingot. Spend four ingots on bellows to
-produce two at a time when there is enough ore and storage. Reach
-twenty lifetime ingots to finish the first workshop milestone.
+Simulation state is held in `Engine.State` (`{ ore : U64, wood : U64, fuel : U64, ingots : U64, total : U64, ticks : U64, kiln : Bool, bellows : Bool }`). Initialize with `Engine.start({})`, then call `Engine.gather` (+3 ore, +2 wood,
+capped at 999) and `Engine.build_kiln` for six ore and four wood.
+Call `Engine.fuel` to feed one wood for four units of fuel. Each productive tick
+consumes one fuel and one ore for one ingot. Call `Engine.build_bellows` to spend
+four ingots on bellows and produce two at a time when there is enough ore and
+storage. `Engine.milestone` returns `Bool.True` once lifetime ingots reach twenty.
 
-Call advance with 1–60 ticks. A dry, blocked or unbuilt workshop still
+Call `Engine.advance(state, ticks)` with 1–60 ticks. Fallible actions return
+`Failure` (`BadDuration`, `InsufficientOre`, `InsufficientWood`, `NeedKiln`,
+`NeedIngots`, or `AlreadyBuilt`). A dry, blocked or unbuilt workshop still
 counts elapsed game ticks but does not burn fuel. Ore, wood, fuel and
 stored ingots cap at 999; lifetime ingots and elapsed game ticks saturate.
 There are no wall-clock reads, I/O, offline accrual, hosts or deployment.
 
-For local persistence, snapshot and restore use EE1 followed by decimal
+For local persistence, `Engine.snapshot` and `Engine.restore` (both returning `Invalid` on malformed state/text) use `EE1` followed by decimal
 ore, wood, fuel, stored ingots, lifetime ingots, ticks, and upgrade level
 (0 none, 1 kiln, 2 bellows), separated by colons. The format is canonical.
 Restore refuses unknown versions, overflow, invalid field widths, or

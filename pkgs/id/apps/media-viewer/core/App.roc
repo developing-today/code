@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Media Viewer (GIF / Video / Audio + WebVTT + MediaStream).
 ##
@@ -177,7 +178,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAUSE pos=${U64.to_str(model.position_ms)}ms",
         }
     } else if cmd == "seek" {
-        arg = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        arg = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         raw_ms = parse_u64_or(arg, model.position_ms)
         clamped = if raw_ms > model.duration_ms { model.duration_ms } else { raw_ms }
         cues = parse_webvtt(model.webvtt).cues
@@ -245,7 +246,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "UNMUTED",
         }
     } else if cmd == "audio" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         cues = parse_webvtt(model.webvtt).cues
         if arg == "absent" or arg == "off" or arg == "none" {
             {
@@ -291,7 +292,7 @@ update = |model, _pid, raw_ev| {
             }
         }
     } else if cmd == "parse_vtt" {
-        decoded = bytes_to_str(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
+        decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
         parsed = parse_webvtt(decoded)
         if parsed.valid {
             {
@@ -339,7 +340,7 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_open" {
         args = split_ws_tokens(rest_bytes)
         req_ceiling = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), max_media_bytes)
+            Ok(b) => parse_u64_or(RocText.text_of(b), max_media_bytes)
             Err(_) => max_media_bytes
         }
         clamped_ceiling = if req_ceiling == 0 or req_ceiling > max_media_bytes {
@@ -348,7 +349,7 @@ update = |model, _pid, raw_ev| {
             req_ceiling
         }
         req_credit = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 5000)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 5000)
             Err(_) => 5000
         }
         next_id = model.stream_id + 1
@@ -375,11 +376,11 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_push" {
         args = split_ws_tokens(rest_bytes)
         frame_bytes = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 0)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 0)
             Err(_) => 0
         }
         repeat_count = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 1)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 1)
             Err(_) => 1
         }
         apply_stream_push(model, frame_bytes, repeat_count)
@@ -642,7 +643,7 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                 }
                 Err(_) => {
                     if in_cue {
-                        line_txt = Line.format_line(bytes_to_str(trimmed))
+                        line_txt = Line.format_line(RocText.text_of(trimmed))
                         parse_vtt_lines(lines, idx + 1, len, Bool.True, start_ms, end_ms, List.append(text_acc, line_txt), cues)
                     } else {
                         # Optional cue identifier before a timing line
@@ -910,7 +911,7 @@ records = |model| {
         { key: "error", value: RocJson.String(model.stream_error) },
     ])
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("media-viewer") },
             { key: "title", value: RocJson.String(model.title) },
@@ -929,7 +930,7 @@ records = |model| {
             { key: "artifacts", value: RocJson.Array(arts_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -942,7 +943,7 @@ snapshot = |model| {
         ])
     })
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "title", value: RocJson.String(model.title) },
@@ -964,7 +965,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -973,7 +974,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            vtt = json_str_or(obj, "webvtt", "")
+            vtt = RocJson.get_string_or(obj, "webvtt", "")
             if ver != 1 or vtt == "" {
                 init(0)
             } else {
@@ -983,24 +984,24 @@ restore = |raw| {
                 raw_ceil = json_u64_or(obj, "stream_ceiling", max_media_bytes)
                 ceil = if raw_ceil == 0 or raw_ceil > max_media_bytes { max_media_bytes } else { raw_ceil }
                 {
-                    title: json_str_or(obj, "title", "demo-clip.webm"),
-                    playing: json_bool_or(obj, "playing", Bool.False),
+                    title: RocJson.get_string_or(obj, "title", "demo-clip.webm"),
+                    playing: RocJson.get_bool_or(obj, "playing", Bool.False),
                     position_ms: pos,
                     duration_ms: dur,
-                    muted: json_bool_or(obj, "muted", Bool.False),
-                    audio_available: json_bool_or(obj, "audio_available", Bool.True),
-                    degraded_to_captions: json_bool_or(obj, "degraded_to_captions", Bool.False),
+                    muted: RocJson.get_bool_or(obj, "muted", Bool.False),
+                    audio_available: RocJson.get_bool_or(obj, "audio_available", Bool.True),
+                    degraded_to_captions: RocJson.get_bool_or(obj, "degraded_to_captions", Bool.False),
                     webvtt: vtt,
                     stream_id: json_u64_or(obj, "stream_id", 0),
-                    stream_state: json_str_or(obj, "stream_state", "idle"),
+                    stream_state: RocJson.get_string_or(obj, "stream_state", "idle"),
                     stream_ceiling: ceil,
                     stream_credit: json_u64_or(obj, "stream_credit", 5000),
                     stream_buffered: json_u64_or(obj, "stream_buffered", 0),
                     stream_frames: json_u64_or(obj, "stream_frames", 0),
-                    stream_error: json_str_or(obj, "stream_error", ""),
+                    stream_error: RocJson.get_string_or(obj, "stream_error", ""),
                     artifacts: decode_artifacts(obj),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -1011,7 +1012,7 @@ decode_artifacts : RocJson -> List(Artifact)
 decode_artifacts = |obj| match RocJson.get(obj, "artifacts") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.map(items, |it| {
-            id: json_str_or(it, "id", "artifact_0"),
+            id: RocJson.get_string_or(it, "id", "artifact_0"),
             size: json_u64_or(it, "size", 0),
             frames: json_u64_or(it, "frames", 0),
         })
@@ -1042,7 +1043,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1222,7 +1223,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -1263,21 +1264,6 @@ parse_u64_or = |s, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -1287,23 +1273,8 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Err(_) => fallback
 }
 
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

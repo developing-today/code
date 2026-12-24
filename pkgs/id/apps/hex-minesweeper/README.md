@@ -7,6 +7,15 @@ Every cell has up to six neighbours. A revealed cell shows how many of
 them hold mines; a cell with none opens all its neighbours too. Reveal
 every safe cell to win. Revealing a mine loses.
 
+## Manifest and capabilities
+
+Declared in `app.toml`:
+
+- `id`: `"hex-minesweeper"`, `route`: `"/hex-minesweeper"`, `mode`: `"adapter"`
+- `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/hex-minesweeper-web.wasm"`
+- `purity`: `"pure"`, `permissions`: `[]` (`wants` returns `"{}"`)
+
 ## Boards
 
 The board is a hexagon with 4, 5 or 6 cells on a side (radius 3, 4 or 5):
@@ -24,7 +33,7 @@ row.
 | Surface     | Action                                                                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `reveal <row> <place>`, `flag <row> <place>` (toggles), `chord <row> <place>`                                                             |
-| stdio, text | `reset` repeats the board; `new <seed> [3\|4\|5]` starts again                                                                            |
+| stdio, text | `reset` repeats the board; `new <seed>` picks radius via `init(seed)` and `new <seed> <3\|4\|5>` starts with an explicit radius           |
 | web, world  | Primary click reveals a hidden cell or chords a number; secondary click toggles a flag. Pointer `y` is the row and `x` the place, from 0. |
 
 Chording a revealed number whose adjacent flags equal it reveals its other
@@ -35,15 +44,13 @@ change, or any move after the end) leave the state unchanged.
 
 ## State
 
-`snapshot` holds the seed, the radius and the move history, with the board
-and status as checks; `restore` rebuilds the board and replays the
-history, and restores a fresh seed-zero game if any move does not apply or
-the checks disagree. `records` shows the board as the player sees it; the
-mines appear only once the game has ended.
+- `snapshot` emits JSON `{"version":1,"seed":...,"radius":...,"history":[...],"board":[...],"status":"..."}` holding the seed, radius, and move history with the board and status as checks.
+- `restore` rebuilds the board from `seed` and `radius`, replays `history`, and falls back to `init(0)` if any field is invalid, any move does not apply, or the `board`/`status` checks disagree.
+- `records` emits JSON with 9 top-level keys (`app_id`, `seed`, `radius`, `mines`, `board`, `revealed`, `moves`, `status`, and `app_result` containing `app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "lost"`, and `summary`). The board reflects what the player sees; mines appear only once the game has ended.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 18 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hex-minesweeper/game/main.roc
@@ -53,4 +60,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hex-minesweeper/stdio/build.sh
 node pkgs/id/apps/hex-minesweeper/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+Build outputs: `program/hex-minesweeper.wasm`, `web/hex-minesweeper-web.wasm`, and `stdio/hex-minesweeper-stdio`. All game rules live in `game/Game.roc`; the three entrypoints only expose it.

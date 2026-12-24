@@ -3962,6 +3962,69 @@ mod upload_router_tests {
     }
 
     #[tokio::test]
+    async fn seitan_reregistration_for_different_world_returns_conflict() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        let seitan = crate::SeitanState::default();
+        seitan
+            .sign_up_keyed(&seitan_account_key(), "joiner")
+            .unwrap();
+        state.seitan = seitan;
+
+        let opener = id_worlds::world_hub::testing::MemoryOpener::new(false);
+        let dyn_opener: std::sync::Arc<dyn id_worlds::world_hub::WorldOpener> = opener.clone();
+        let hub = id_worlds::world_hub::WorldHub::new(
+            dyn_opener,
+            Some("s3cret".to_owned()),
+            "arena",
+            id_worlds::world_hub::HubLimits::default(),
+        );
+        hub.create("arena").await.unwrap();
+        hub.create("vault").await.unwrap();
+        state.world = Some(hub);
+        let app = create_router(state, WebSecurity::default());
+
+        let token = id_directory::seitan::Token::generate();
+        let first = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let cross_world_body = serde_json::json!({
+            "token": token.as_str(),
+            "world": "vault",
+            "expires_ms": seitan_now_ms() + 3_600_000,
+        })
+        .to_string();
+        let conflict = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/seitan/invite")
+                    .header("content-type", "application/json")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::from(cross_world_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            seitan_response_json(conflict).await["reason"],
+            "invite_world_mismatch"
+        );
+
+        // Same-world re-registration stays idempotent and admits to the original world.
+        let same_world = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(same_world.status(), StatusCode::OK);
+
+        let proof =
+            id_directory::seitan::accept::sign(&token, &seitan_account_key(), 1, seitan_now_ms())
+                .unwrap();
+        let admitted = seitan_admit(&app, &proof).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        assert_eq!(seitan_response_json(admitted).await["world"], "arena");
+    }
+
+    #[tokio::test]
     async fn public_entry_point_honours_a_configured_binding() {
         // A host that has already read its app manifest selects the
         // binding through the public API alone (Codex P2 on PR #3894):

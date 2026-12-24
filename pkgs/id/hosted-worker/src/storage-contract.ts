@@ -299,7 +299,10 @@ export function checkReadAtWatermark(requested: number | null, head: StoreHead):
     return { ok: false, refusal: verificationRefusal("malformed", "store watermark is not a non-negative integer") };
   }
   if (requested !== null && (!Number.isSafeInteger(requested) || requested < 0)) {
-    return { ok: false, refusal: verificationRefusal("malformed", "requested watermark is not a non-negative integer") };
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", "requested watermark is not a non-negative integer"),
+    };
   }
   if (requested !== null && requested > head.watermark) {
     return {

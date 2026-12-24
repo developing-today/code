@@ -1,6 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { matchesRunIssuer, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
+import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -170,7 +170,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       throw Error(verificationError(status) ||
         "No verified result. The run is unsupported, incomplete or ineligible.");
     }
-    const keys=await send("/.well-known/id-run-keys.json");
+    const keys=await readRunKeys(send);
     if (!await matches(receipt,header.runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
         (!canBeLive && receipt.mode!=="replay") || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
       throw Error("Could not authenticate the replay receipt.");
@@ -198,7 +198,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const board=await send("/try/league/api?"+query);
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
-      const keys=await send("/.well-known/id-run-keys.json").catch(()=>null);
+      const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
       const rows=[];

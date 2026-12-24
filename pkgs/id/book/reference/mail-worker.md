@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/index.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/transports/email.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/limiter.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/config.json, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/cloudflare.config.ts, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/DEPLOYMENT.md, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/default.nix, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/cloudflare-mail.sh
 
-This chapter documents the ID mail Worker **as it stands**: the production mail surface for ID, in `nixos/services/id-mail/worker/`. It is a different package, with a different status, from the hosted edition in [The hosted Worker API](hosted-worker.md): that Worker is a local-only scaffold that is not deployed, while this one is the Worker the live ID node's mail wiring points at.
+This chapter documents the ID mail Worker **as it stands**: the production mail surface for ID, in `nixos/services/id-mail/worker/`. It is a separate package, with its own bindings, routes and deployment workflows, from the hosted edition in [The hosted Worker API](hosted-worker.md) (`pkgs/id/hosted-worker`, deployed via `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml`, #27686): this `mail` Worker is the one the live ID node's mail wiring points at.
 
 | Item               | Value                                                                                                                                           |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -84,7 +84,7 @@ The callers declared in `config.json`:
 - `template` mode (`amd`, the production node's caller): subject and body must match a configured template, as described above.
 - `free` mode (`admin`): any subject and body that pass the general field checks may be sent, to up to five recipients.
 
-Grants are validated twice: `deploy.mjs` validates `config.json` before deploying (modes must be `template` or `free`, grant senders must be within `senders`, recipient caps must be positive integers, template mode requires templates), and the Worker re-validates the shape of both `MAIL_CONFIG` and `CALLERS` on every request, failing closed with `500` rather than acting on a with a value of the wrong shape (#6970).
+Grants are validated twice: `deploy.mjs` validates `config.json` before deploying (modes must be `template` or `free`, grant senders must be within `senders`, recipient caps must be positive integers, template mode requires templates), and the Worker re-validates the shape of both `MAIL_CONFIG` and `CALLERS` on every request, failing closed with `500` rather than acting on a value of the wrong shape (#6970).
 
 ## Configuration and environment reference
 
@@ -161,7 +161,7 @@ The NixOS module `services.id-mail` chooses between them: its `transport` option
 ## Relationship to the hosted Worker and the IdP
 
 - **To the IdP and directory:** the Worker is a transport, not an identity component. Accounts, codes, sessions and the confirmation decision are the native directory's (`pkgs/id/crates/id-directory/`); the Worker never sees a code except as six digits inside a template body it pattern-matches, never verifies a code, and keeps no account state — its only stored state is the `Limiter` counters.
-- **To the hosted Worker:** none in code. [The hosted Worker API](hosted-worker.md) is a separate package (`pkgs/id/hosted-worker`, Worker name `id-hosted-worker`) implementing the per-user data plane of [The hosted edition](../concepts/hosted.md), local-only and undeployed. The mail Worker shares no source, bindings or routes with it, and the mail publish/promote workflows are not evidence about the hosted Worker's status — a point [Running a node: serve, worlds and the hosted edition](../operations/services.md) also makes from the operator side.
+- **To the hosted Worker:** none in code. [The hosted Worker API](hosted-worker.md) is a separate package (`pkgs/id/hosted-worker`, Worker name `id-hosted-worker`) implementing the per-user data plane of [The hosted edition](../concepts/hosted.md), deployed independently through `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686) while keeping `wrangler.toml` for local tests. The mail Worker shares no source, bindings, routes or workflows with it — a separation [Running a node: serve, worlds and the hosted edition](../operations/services.md) also documents from the operator side.
 - **To the other mail sinks:** `id serve` can also write mail to an outbox directory or relay through a loopback SMTP server instead of running a command (see [serve and publications](cli-serve.md)). Those sinks bypass this Worker entirely; it exists for the host whose configured sink is the Cloudflare command.
 
 ## Operations
