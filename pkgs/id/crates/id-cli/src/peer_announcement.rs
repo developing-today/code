@@ -15,6 +15,7 @@ const MAX_PEER_ANNOUNCEMENT_FRAME_BYTES: usize = 1_024;
 /// Signed gossip envelope. The plain `PeerAnnouncement` remains unchanged for the
 /// `/iroh-meta/3` response format; only gossip uses this versioned wrapper.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SignedPeerAnnouncement {
     version: u8,
     announcement: PeerAnnouncement,
