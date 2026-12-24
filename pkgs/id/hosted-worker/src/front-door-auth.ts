@@ -60,6 +60,23 @@ export interface FrontDoorCallerDirectory {
   resolve(token: string): FrontDoorCaller | undefined;
 }
 
+/** In-memory lookup telemetry for a `StaticFrontDoorCallerDirectory`. */
+export interface FrontDoorDirectoryStats {
+  entries: number;
+  lookups: number;
+  hits: number;
+  misses: number;
+}
+
+/** Isolate-scoped cache telemetry for `cachedFrontDoorCallersFromEnv`. */
+export interface FrontDoorCallerCacheStats {
+  entries: number;
+  maxEntries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+}
+
 const TEXT_ENCODER = new TextEncoder();
 
 /** Byte-wise comparison over pre-encoded UTF-8 bytes without short-circuiting on mismatch. */
@@ -77,6 +94,9 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
  * encodes the presented token once instead of allocating two encoders per entry. */
 export class StaticFrontDoorCallerDirectory implements FrontDoorCallerDirectory {
   readonly #callers: ReadonlyArray<{ tokenBytes: Uint8Array; caller: FrontDoorCaller }>;
+  #lookups = 0;
+  #hits = 0;
+  #misses = 0;
 
   constructor(callers: ReadonlyArray<{ token: string; caller: FrontDoorCaller }>) {
     this.#callers = callers.map(({ token, caller }) => ({
@@ -90,11 +110,32 @@ export class StaticFrontDoorCallerDirectory implements FrontDoorCallerDirectory 
     return this.#callers.length;
   }
 
+  /** Returns whether any configured caller resolves to the given binding id (no token exposure). */
+  hasBinding(bindingId: string): boolean {
+    return this.#callers.some((entry) => entry.caller.bindingId === bindingId);
+  }
+
+  /** Snapshot of cumulative lookup telemetry for this directory instance. */
+  stats(): FrontDoorDirectoryStats {
+    return {
+      entries: this.#callers.length,
+      lookups: this.#lookups,
+      hits: this.#hits,
+      misses: this.#misses,
+    };
+  }
+
   resolve(token: string): FrontDoorCaller | undefined {
+    this.#lookups++;
     const presented = TEXT_ENCODER.encode(token);
     let found: FrontDoorCaller | undefined;
     for (const entry of this.#callers) {
       if (bytesEqual(entry.tokenBytes, presented)) found = entry.caller;
+    }
+    if (found !== undefined) {
+      this.#hits++;
+    } else {
+      this.#misses++;
     }
     return found;
   }
@@ -167,6 +208,72 @@ export function frontDoorCallersFromEnv(raw: string | undefined): FrontDoorCalle
     callers.push({ token, caller });
   }
   return new StaticFrontDoorCallerDirectory(callers);
+}
+
+/** Default maximum number of distinct FRONT_DOOR_CALLERS payloads cached per isolate. */
+export const DEFAULT_FRONT_DOOR_CALLER_CACHE_LIMIT = 16;
+
+const callerDirectoryCache = new Map<string, FrontDoorCallerDirectory>();
+let callerCacheMaxEntries = DEFAULT_FRONT_DOOR_CALLER_CACHE_LIMIT;
+let callerCacheHits = 0;
+let callerCacheMisses = 0;
+let callerCacheEvictions = 0;
+
+/**
+ * Isolate-scoped bounded LRU cache over `frontDoorCallersFromEnv(raw)` so hot
+ * front-door requests avoid repeating `JSON.parse`, regex validation, and UTF-8
+ * token encoding on every request while preserving fail-closed parsing for
+ * unconfigured or malformed inputs.
+ */
+export function cachedFrontDoorCallersFromEnv(
+  raw: string | undefined,
+  opts: { maxEntries?: number } = {},
+): FrontDoorCallerDirectory {
+  const limit = opts.maxEntries ?? DEFAULT_FRONT_DOOR_CALLER_CACHE_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw misconfigured("FRONT_DOOR_CALLERS cache maxEntries must be a positive safe integer; failing closed");
+  }
+  callerCacheMaxEntries = limit;
+  if (raw === undefined || raw.trim() === "") {
+    return frontDoorCallersFromEnv(raw);
+  }
+  const existing = callerDirectoryCache.get(raw);
+  if (existing !== undefined) {
+    callerCacheHits++;
+    callerDirectoryCache.delete(raw);
+    callerDirectoryCache.set(raw, existing);
+    return existing;
+  }
+  callerCacheMisses++;
+  const directory = frontDoorCallersFromEnv(raw);
+  while (callerDirectoryCache.size >= limit) {
+    const oldest = callerDirectoryCache.keys().next().value;
+    if (oldest === undefined) break;
+    callerDirectoryCache.delete(oldest);
+    callerCacheEvictions++;
+  }
+  callerDirectoryCache.set(raw, directory);
+  return directory;
+}
+
+/** Snapshot of isolate-scoped `FRONT_DOOR_CALLERS` directory cache telemetry. */
+export function frontDoorCallerCacheStats(): FrontDoorCallerCacheStats {
+  return {
+    entries: callerDirectoryCache.size,
+    maxEntries: callerCacheMaxEntries,
+    hits: callerCacheHits,
+    misses: callerCacheMisses,
+    evictions: callerCacheEvictions,
+  };
+}
+
+/** Clears the isolate-scoped caller directory cache and resets cache counters. */
+export function clearFrontDoorCallerCache(): void {
+  callerDirectoryCache.clear();
+  callerCacheMaxEntries = DEFAULT_FRONT_DOOR_CALLER_CACHE_LIMIT;
+  callerCacheHits = 0;
+  callerCacheMisses = 0;
+  callerCacheEvictions = 0;
 }
 
 /**

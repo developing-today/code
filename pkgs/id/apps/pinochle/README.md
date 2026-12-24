@@ -1,6 +1,6 @@
 # Pinochle (pinochle)
 
-Four-seat partnership Pinochle on `roc-world`, `roc-web-wasm` and `roc-stdio`, played to 150 with the 48-card pinochle deck. Seats bid for the right to name trump, every seat shows its meld, and twelve tricks decide the counters. Part of the card games in the hidden-information game suite.
+Four-seat partnership Pinochle on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), played to 150 with the 48-card pinochle deck. Seats bid for the right to name trump, every seat shows its meld, and twelve tricks decide the counters. Part of the card games in the hidden-information game suite.
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
@@ -14,17 +14,17 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Meld and scoring
 
-| Meld                                     | Single | Double |
-| ---------------------------------------- | ------ | ------ |
-| Run (ace, ten, king, queen, jack of trump) | 15   | 150    |
-| Aces around (an ace of each suit)        | 10     | 100    |
-| Kings around                             | 8      | 80     |
-| Queens around                            | 6      | 60     |
-| Jacks around                             | 4      | 40     |
-| Pinochle (queen of spades, jack of diamonds) | 4  | 30     |
-| Royal marriage (king and queen of trump, outside a run) | 4 each |  |
-| Marriage (king and queen of another suit) | 2 each |       |
-| Dix (nine of trump)                      | 1 each |        |
+| Meld                                                    | Single | Double |
+| ------------------------------------------------------- | ------ | ------ |
+| Run (ace, ten, king, queen, jack of trump)              | 15     | 150    |
+| Aces around (an ace of each suit)                       | 10     | 100    |
+| Kings around                                            | 8      | 80     |
+| Queens around                                           | 6      | 60     |
+| Jacks around                                            | 4      | 40     |
+| Pinochle (queen of spades, jack of diamonds)            | 4      | 30     |
+| Royal marriage (king and queen of trump, outside a run) | 4 each |        |
+| Marriage (king and queen of another suit)               | 2 each |        |
+| Dix (nine of trump)                                     | 1 each |        |
 
 - Every ace, ten and king taken in a trick is a counter worth 1, and the last trick is worth 1 more, so a hand holds 25 counters.
 - A side's meld counts only when it takes at least one trick.
@@ -42,15 +42,15 @@ Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as
 
 ## Commands
 
-| Command                           | Effect                                   |
-| --------------------------------- | ---------------------------------------- |
-| `as p1\|p2\|p3\|p4\|spectator`    | Choose the viewer                        |
-| `bid <points>`                    | Bid in the auction                       |
-| `pass`                            | Leave the auction                        |
-| `trump <suit>`                    | Name trump after winning the auction     |
-| `play <card>`                     | Play a card to the trick                 |
-| `new <seed>`                      | Start a new match                        |
-| `help`, `quit`                    | Show the commands, or end the session    |
+| Command                        | Effect                                |
+| ------------------------------ | ------------------------------------- |
+| `as p1\|p2\|p3\|p4\|spectator` | Choose the viewer                     |
+| `bid <points>`                 | Bid in the auction                    |
+| `pass`                         | Leave the auction                     |
+| `trump <suit>`                 | Name trump after winning the auction  |
+| `play <card>`                  | Play a card to the trick              |
+| `new <seed>`                   | Start a new match                     |
+| `help`, `quit`                 | Show the commands, or end the session |
 
 Cards are written rank then suit, in either case: `AS`, `10H` or `TH`, `QS`, `9C`. Suits are `C`, `D`, `S`, `H` or their names.
 
@@ -64,3 +64,10 @@ bash apps/pinochle/program/build.sh
 bash apps/pinochle/web/build.sh
 bash apps/pinochle/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/pinochle/app.toml` (`id = "pinochle"`, `version = "0.1.0"`, `route = "/pinochle"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pinochle-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (24 `expect` checks via `roc test pkgs/id/apps/pinochle/core/main.roc`)

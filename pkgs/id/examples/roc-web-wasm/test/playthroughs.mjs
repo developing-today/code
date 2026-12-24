@@ -1,9 +1,15 @@
-// Seed-zero playthroughs shared by the host oracles and the store preview builder.
-// A dot sends a tick with the interval requested by the game.
+// Seed-zero playthroughs shared by the host oracles (`../ABI.md` `web_*` ABI v1
+// and `../../roc-world/ABI.md` `plaza_init(0)`, `plaza_update`, `plaza_records`,
+// `plaza_wants`) and the store preview builder. A dot sends a `time.tick` with
+// the interval requested by the game.
 const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
 export const routes = [
+  // ~ is an explicit player tick for games without a time.tick subscription.
+  ["tempest-tunnel", "x~~dx~~ax~~z~~", "in_progress", {tick:8}],
+  ["lunar-lander", "a~~~sw~~~~o~~~", "in_progress", {ticks:10}],
+  ["snake-arena", "w~~d~~s~", "in_progress", {ticks:5}],
   ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
   ["artillery-wind","xxddddddx","won",{p1:640,volley:3}],
   ["binairo","xxdxxdxddxxasxxaaaxsxxdxddddxxasxxaxxaxaaxsxxdxdxxdxdxxdsxxaxaxxaxaxxax","won",{p1:600,marks:38,blanks:24}],
@@ -24,6 +30,7 @@ export const routes = [
   ["fish-tank-sim","aaaagddddddddgp....................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa....................","ended",{p1:1196,fish:7,born:4,lost:3,dirt:4,ticks:240}],
   ["bridge-builder","llwrrdsllwhdsllwllddsrrdrrwhdsrrwhx...............","won",{p1:1200,progress:8,spent:25,ticks:16}],
   ["marble-roll","ds.x.dw.xd.s.xd.a..s.xs.d.a.d..w.xd....w..xd.xw..x.d.x.d.x................d.w.xd.a.d....w.....a.","won",{p1:1170,falls:0,par:92,ticks:58}],
+  ["mirror-market","dxdddxaaxdxaxx","won",{p1:575,trades:3,par:3,stalls:5}],
   ["window-tax","ddxdddxsaaaaxdddxsaaaaxsddddxssaaaaxddx","won",{p1:700,marks:8,shutters:8,tenants:5}],
   ["lantern-logic","ddxdddxssaaaaaxsddddxssaaaaxddx","won",{p1:650,marks:6,switches:6,windows:8}],
   ["maze-race","d.s.a.s.d.d.d.d.d.d.w.d.s.d.w.w.a.a.a.s.a.w.a.s.w.d.s.d.w.d.d.d.s.s.s.a.s.s.a.s.a.w.w.d.w.a.a.s.a.s.d.s.a.a.w.a.s.a.w.w.d.w.d.a.s.a.s.s.d.w.d.s.d.d.w.a.w.d.w.d.d.s.a.s.s.d.d.d","won",{p1:1450,keys:2,beats:87}],
@@ -88,6 +95,9 @@ export const routes = [
   ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
   ["rogue-fov-dungeon", "afddddddddddddsxwaaaaaaaaaadddsssssaaaaaaddddaazaaaaxdddddddddwdsdsssswwwddddwwwwwwxaaaaaaaaaawwwwwaaaaaassswwwwwddddwwwaaaaaxwaaassaaaaawsddddddddsssdzwawwdddddssssssdd", "won", {floor:5, kills:12, score:2896}],
   ["sonar-hunt", "xddddssf", "won", {score:1540, tick:2, charges:13, solo_hp:0}],
+  // Commands of several letters are listed one by one.
+  ["hex-tactics", ["move 1,1 0,0", "end", "end", "end", "end", "end", "end"], "A", {round:3, shrine_holder:"A", shrine_hold:3, hp_a:10, hp_b:10}],
+  ["cart-runner", "............s................w................w................", "in_progress", {ticks:60, coins:1, speed:3}],
   ["defender-scroll", "wax.sx.wx.wx.sx.wx.d.d.d.d.d.d.d.d.d.d.ssssssssx.wx.ssx.x.x.d.d.d.wwx.sx.wwx.sx.wwx.sx.wx.ssx.x.wx.x.wx.x.wx.x.d.x.x.sx.wx.d.d.d.d.ssssx.x.x.x.x.z.d.wwwwwwx.sx.wx.ssx.wx.d.d.d.d.d.d.ssssssx.x.wx.sx.z.z.d.d.wwwwwwx.sx.z.d.x.x.x.sx.x.z.z.d.d.wwx.x.x.sx.z.x.x.x.wwwx.sx.wx.ssssx.wx.ssx.x.ssx.x.", "won", {wave:5, kills:46, humanoids:7, score:18200}],
 ];
 
@@ -95,6 +105,7 @@ export const routes = [
 // turn. Stop immediately on a result, just as the cross-host oracle does.
 export function* replayKeys(guest, tape) {
   for (const key of tape) {
+    if (key==="~") { yield "tick"; continue; }
     if (key!=="?") { yield key; continue; }
     const frame=guest.records();
     if (frame.app_result.outcome!=="in_progress") return;

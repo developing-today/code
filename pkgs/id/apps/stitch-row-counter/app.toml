@@ -3,6 +3,8 @@ id = "stitch-row-counter"
 name = "Stitch & Row Counter"
 version = "0.1.0"
 description = "Count knitting rows and stitches with repeat reminders, and estimate panel counts from gauge."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"
