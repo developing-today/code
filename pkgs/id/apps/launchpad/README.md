@@ -28,6 +28,20 @@ Hosts must resolve the ID against their current authorized catalog and check
 platform compatibility before opening it. The Roc app has no network, file or
 process permissions. Standalone stdio prints the request for a host to handle.
 
+### Workspace commands and host outputs
+
+Alongside catalog navigation, `core/App.roc` (23 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
+
+| Command                                                         | Effect                                                                                                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preset save\|load\|del <name>` / `preset defaults` / `presets` | Save, load, delete, or list selection presets; `preset defaults` loads `sketch` (`id/sketch`), `docs` (`id/docs-viewer`), and `notes` (`id/atlas-notes`) |
+| `history` / `history clear`                                     | View or clear recorded catalog selections                                                                                                                |
+| `pin a\|b [seq]` / `pin clear` / `compare`                      | Pin selections to slot A/B and compare them                                                                                                              |
+| `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
+| `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
+
+`wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+
 ## Verification
 
 Run on Fleet in the ID build environment from this directory.

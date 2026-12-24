@@ -19,7 +19,7 @@ Which side a generator breeds on and what it breeds come from one stream seeded 
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `gauntlet-crawl` (web adapter route `/gauntlet-crawl`):
+`app.toml` declares the runtime contract for `gauntlet-crawl` (`name = "Gauntlet Crawl"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/gauntlet-crawl`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -27,4 +27,11 @@ Which side a generator breeds on and what it breeds come from one stream seeded 
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)`, subscribing to `time.tick:200` after the first input while `m.phase == "in_progress"`.
 
-Build each target from `pkgs/id` using `bash apps/gauntlet-crawl/program/build.sh`, `bash apps/gauntlet-crawl/web/build.sh`, and `bash apps/gauntlet-crawl/stdio/build.sh`.
+`game/Game.roc` includes 25 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Run tests and build each target from `pkgs/id` inside the Nix development shell:
+
+```sh
+roc test apps/gauntlet-crawl/game/main.roc
+bash apps/gauntlet-crawl/program/build.sh
+bash apps/gauntlet-crawl/web/build.sh
+bash apps/gauntlet-crawl/stdio/build.sh
+```

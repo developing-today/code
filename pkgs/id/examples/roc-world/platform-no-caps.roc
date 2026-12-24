@@ -4,6 +4,10 @@
 ## and Line) omitted from exposes/imports, so a program or library that
 ## depends on platform capabilities fails to compile against it. Do not
 ## build real worlds on this platform.
+##
+## ABI boundary: verified line-for-line against ./ABI.md (`plaza_*`, v1) and
+## ./platform.roc — exports all 16 `plaza_*` Wasm32 symbols and provides all 8
+## `roc_*` host callbacks while intentionally omitting `RocCap` from `exposes`.
 
 platform ""
     requires {

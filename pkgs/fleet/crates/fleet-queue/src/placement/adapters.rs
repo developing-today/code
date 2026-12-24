@@ -305,6 +305,26 @@ pub(super) fn reject_proxy_credential_in_command(command: &str, proxy_url: Optio
     Ok(())
 }
 
+/// #30376: an empty/whitespace command must die here, before any
+/// network call — dispatched verbatim it only fails in the
+/// workflow's setup job (org-run run 51655553112), burning a run
+/// and naming no producer. The caller that built the job owns the
+/// fix; this refusal names the repo/ref it targeted.
+pub(super) fn reject_empty_command(job: &Job) -> R<()> {
+    if job.command.trim().is_empty() {
+        return Err(Die(format!(
+            "refusing dispatch: empty command for {}@{} — the dispatch producer must supply a non-empty command (#30376)",
+            job.repo,
+            if job.git_ref.is_empty() {
+                "(default branch)"
+            } else {
+                &job.git_ref
+            }
+        )));
+    }
+    Ok(())
+}
+
 impl GithubActionsAdapter {
     /// The fleet-run workflow inputs for a job. Cache options travel
     /// in a `jobs` entry (the workflows that accept bare repo/command
@@ -447,6 +467,12 @@ impl GithubActionsAdapter {
             // dispatch does not silently consume Blacksmith
             // minutes outside the budget/ledger (Codex P2).
             inputs.insert("setup_runner".into(), json!(self.runner_name(job)));
+            // #30376: name this producer on every org-run dispatch.
+            // Malformed dispatches (empty command, run 51655553112)
+            // arrived with producer=<unset>, so the setup job could
+            // not attribute them; fleet placement is the producer
+            // for every dispatch this adapter sends.
+            inputs.insert("producer".into(), json!("fleet-queue-placement"));
         }
         if self.runner_name(job) == "blacksmith" {
             inputs.insert("runner".into(), json!("blacksmith"));
@@ -465,6 +491,7 @@ impl GithubActionsAdapter {
     }
 
     fn dispatch_workflow(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
+        reject_empty_command(job)?;
         // #15651 leak boundary: the command below becomes GitHub
         // run metadata the moment it is POSTed, so a command
         // carrying a locally-resolvable credential value dies here

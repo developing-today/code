@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Lengths are metres, depths, widths and diameters are millimetres. For a bag count, add the litres of mixed concrete one bag makes, from its label. ${help}", { reset: init, example, apply })
 
@@ -66,9 +63,6 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 example : Model -> Model
 example = |model| apply(model, ["slab", "4", "3", "100", "20"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 done : List(Str), List(Str), Str -> Model
 done = |words, result, message| { lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
 
@@ -76,12 +70,12 @@ within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "slab" => slab(model, words)
     "footing" => footing(model, words)
     "post" => post(model, words)
     "gravel" => gravel(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 spare = "Order a little extra for spillage, spreading and uneven ground."
@@ -90,23 +84,23 @@ yield_message = "Use the litres one bag makes, from 0.1 to 1000 L, as printed on
 
 ## The litres per bag in tenths, or 0 when the command leaves it out.
 bag_yield : List(Str), U64 -> U64
-bag_yield = |words, index| if List.len(words) > index { Portions.amount(arg(words, index), 1) } else { 0 }
+bag_yield = |words, index| if List.len(words) > index { Portions.amount(Commands.arg(words, index), 1) } else { 0 }
 
 slab : Model, List(Str) -> Model
 slab = |model, words| {
     count = List.len(words)
-    length = Portions.amount(arg(words, 1), 3)
-    width = Portions.amount(arg(words, 2), 3)
-    depth = Portions.amount(arg(words, 3), 0)
+    length = Portions.amount(Commands.arg(words, 1), 3)
+    width = Portions.amount(Commands.arg(words, 2), 3)
+    depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(length, 1, 999999) or !within(width, 1, 999999) {
-        fail(model, "Use a length and a width from 0.001 to 999.999 m.")
+        Commands.fail(model, "Use a length and a width from 0.001 to 999.999 m.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         heading = "Slab ${metres(length)} m x ${metres(width)} m x ${depth.to_str()} mm"
         done(words, concrete(heading, length * width * depth, per_bag), spare)
@@ -116,20 +110,20 @@ slab = |model, words| {
 footing : Model, List(Str) -> Model
 footing = |model, words| {
     count = List.len(words)
-    length = Portions.amount(arg(words, 1), 3)
-    width = Portions.amount(arg(words, 2), 0)
-    depth = Portions.amount(arg(words, 3), 0)
+    length = Portions.amount(Commands.arg(words, 1), 3)
+    width = Portions.amount(Commands.arg(words, 2), 0)
+    depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(length, 1, 999999) {
-        fail(model, "Use a footing length from 0.001 to 999.999 m.")
+        Commands.fail(model, "Use a footing length from 0.001 to 999.999 m.")
     } else if !within(width, 1, 3000) {
-        fail(model, "Use a whole footing width from 1 to 3000 mm.")
+        Commands.fail(model, "Use a whole footing width from 1 to 3000 mm.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         heading = "Footing ${metres(length)} m long, ${width.to_str()} mm wide, ${depth.to_str()} mm deep"
         done(words, concrete(heading, length * width * depth, per_bag), spare)
@@ -139,20 +133,20 @@ footing = |model, words| {
 post : Model, List(Str) -> Model
 post = |model, words| {
     count = List.len(words)
-    across = Portions.amount(arg(words, 1), 0)
-    depth = Portions.amount(arg(words, 2), 0)
-    holes = Portions.amount(arg(words, 3), 0)
+    across = Portions.amount(Commands.arg(words, 1), 0)
+    depth = Portions.amount(Commands.arg(words, 2), 0)
+    holes = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(across, 1, 1000) {
-        fail(model, "Use a whole hole diameter from 1 to 1000 mm.")
+        Commands.fail(model, "Use a whole hole diameter from 1 to 1000 mm.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if !within(holes, 1, 500) {
-        fail(model, "Use from 1 to 500 holes.")
+        Commands.fail(model, "Use from 1 to 500 holes.")
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         plural = if holes == 1 { "post hole" } else { "post holes" }
         heading = "${holes.to_str()} ${plural} ${across.to_str()} mm across, ${depth.to_str()} mm deep"
@@ -165,17 +159,17 @@ post = |model, words| {
 gravel : Model, List(Str) -> Model
 gravel = |model, words| {
     count = List.len(words)
-    area = Portions.amount(arg(words, 1), 2)
-    depth = Portions.amount(arg(words, 2), 0)
-    density = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 1600 }
+    area = Portions.amount(Commands.arg(words, 1), 2)
+    depth = Portions.amount(Commands.arg(words, 2), 0)
+    density = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 1600 }
     if count < 3 or count > 4 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(area, 1, 10000000) {
-        fail(model, "Use an area from 0.01 to 100000 square metres.")
+        Commands.fail(model, "Use an area from 0.01 to 100000 square metres.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if !within(density, 500, 5000) {
-        fail(model, "Use a whole density from 500 to 5000 kg per cubic metre.")
+        Commands.fail(model, "Use a whole density from 500 to 5000 kg per cubic metre.")
     } else {
         volume = area * 10000 * depth
         tonnes = rounded(volume * density, 10000000000)

@@ -9,7 +9,8 @@ name: identity build
 # so a plain `go build ./...` fails on undefined Migration0003/0005/0006
 # symbols. Nothing built pkgs/identity in CI at all, so a change breaking
 # either tagged variant would rot silently. This workflow builds and
-# vets both variants whenever the module changes.
+# vets both variants on a nightly schedule (17 7 * * * UTC) and manual
+# workflow_dispatch (see doc/fleet-schedule-registry.md Surface 4).
 
 on:
   schedule:

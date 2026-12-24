@@ -21,6 +21,45 @@ Two operational consequences follow:
 1. The deploy workflow runs `npm test` on Node 24, deploys when Cloudflare credentials are present, and smoke-checks fail-closed responses on `https://id-hosted-worker.developing-today.workers.dev` (`/v1/objects/smoke` returning `503 front_door_auth_unconfigured` or `401`, and `/v1/internal/migrations/status` returning `503 migration_operator_disabled`).
 2. Local `workerd` does not implement jurisdiction restrictions. The app worker therefore **fails closed** locally: every fully-valid request run under local `wrangler dev` is answered `503` with `jurisdiction_unavailable`, by design. A local `503 jurisdiction_unavailable` is the expected result of a correct local request, not a bug.
 
+## Check the standard hosted edition (#28660)
+
+The standard deployment supports US and EU user and world storage. It excludes
+FedRAMP storage and per-tenant script dispatch. Keep that boundary when adding
+tenants. A request that needs either excluded feature must fail closed. Never
+move it to another jurisdiction or a shared UserDO to make it succeed.
+
+Read the deployed configuration without sending a credential or a tenant ID.
+
+```sh
+curl -fsS --max-time 15 https://id-hosted-worker.developing-today.workers.dev/v1/capabilities |
+  jq -e '
+    .schema == "id-hosted-worker/capabilities/v1" and
+    (.available_jurisdictions | sort) == ["eu", "us"] and
+    .bindings.tenancy_db.configured == true and
+    ([.jurisdictions.us, .jurisdictions.eu] |
+      all(.user_blobs.configured == true and .world_blobs.configured == true)) and
+    ([.jurisdictions.fedramp.user_blobs, .jurisdictions.fedramp.world_blobs,
+      .bindings.tenant_workers] |
+      all(.status == "unconfigured" and .fail_closed == true))
+  '
+```
+
+A result of `true` confirms that the bindings match this edition. Other optional
+features can still make the top-level `overall` value `fail_closed`. Check the
+specific capability for the operation you need.
+
+| Observation | Operator action |
+| --- | --- |
+| `unconfigured` with `known_entitlement_code` | Compare the deployed bindings with the intended edition. Codes 10121 and 10003 describe earlier provisioning failures. Confirm current account access separately before adding a binding. |
+| A configured binding and a failed request | Check authentication, routing and the provider response for that request. Binding presence alone cannot verify a data read, write or storage location. |
+| An unexpected binding, missing US/EU bucket or unreadable response | Check the serving version and its deployment configuration before directing traffic to the affected feature. Keep the jurisdiction boundary intact. |
+
+For an expanded deployment, first verify account access, provision the matching
+resources, and exercise authorized reads and writes in each intended jurisdiction.
+Confirm that an unavailable bucket or tenant script still fails closed. The
+[front-door tests](https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/test/front-door.test.ts)
+cover the diagnostic fields and error paths with fixtures.
+
 ## Verify the storage boundaries without a Cloudflare account
 
 Use the repository's Fleet GitHub Actions runner against the exact checkout.
@@ -56,7 +95,7 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 Request handling, in order (when `TENANT_DB_ID` is set inside a per-tenant WFP script, `fetch` dispatches directly to `tenantWorkerFetch` instead of the front-door pipeline):
 
-1. **Capabilities diagnostic branch (#28660).** `GET /v1/capabilities` (`src/capabilities.ts`) returns read-only, non-secret runtime capability diagnostics (`id-hosted-worker/capabilities/v1`) and is exempt from caller authentication so operators can distinguish unentitled Cloudflare tiers (`10121` WFP, `10003` R2 FedRAMP) from outages.
+1. **Capabilities diagnostic branch (#28660).** `GET /v1/capabilities` (`src/capabilities.ts`) returns read-only, non-secret runtime capability diagnostics (`id-hosted-worker/capabilities/v1`) and is exempt from caller authentication and reports binding configuration. It does not query the provider’s entitlement or service health APIs.
 2. **Signed rebind branch (#15480).** `/v1/internal/bindings/*` (`src/rebind-route.ts`) serves `POST /v1/internal/bindings/rebind`, authenticated by the pinned `REBIND_SERVICE_PUBLIC_KEY` service signature and new-key countersignature (unconfigured fails closed with `503 rebind_service_unconfigured`); on `200`, the front door drops the cached registry stamp in the binding's `UserDO`.
 3. **Initial-binding / tenancy-registry branch (#15480).** `/v1/internal/tenancy/*` (`src/initial-binding-route.ts`) serves trusted login-service calls (`POST /v1/internal/tenancy/initial-binding`, `GET /v1/internal/tenancy/account`, `GET /v1/internal/tenancy/binding`), gated by `TENANCY_REGISTRY_WRITE_TOKEN`.
 4. **Migration-operator branch.** A path under `/v1/internal/migrations/` is handled by the migration-operator handler and is exempt from caller authentication: it carries its own dedicated credential (`MIGRATION_OPERATOR_TOKEN`, below). The branch fails closed when the operator credential is unset (`503 migration_operator_disabled`) or the directory is not configured (`503 directory_unavailable`).
@@ -65,7 +104,7 @@ Request handling, in order (when `TENANT_DB_ID` is set inside a per-tenant WFP s
 7. **Routing authority and migration gate.** The central `TENANCY_DB` binding/account rows decide identity and active state; `tenant_db.jurisdiction`, when present, decides the active route and must agree with the authenticated caller record. Before a tenant row exists, the authenticated caller's configured jurisdiction is the route. `HOSTED_DIRECTORY` cannot select or authorize an account: the front door reads only its migration phase and checks legacy inventory by the already validated binding ID. The projection retains migration phase/epoch and legacy inventory because `tenant_db` does not yet represent an in-progress jurisdiction switch or an unknown-residency legacy account. A central/projection jurisdiction disagreement, legacy binding, or switched phase fails closed; an unreadable projection fails closed (`503 directory_unavailable`). When unset, identity and route validation still run against the central registry, while only the optional migration gate is absent.
 8. **Body limit.** For non-GET/HEAD requests, a declared body larger than the front-door limit (see `USER_CEILING_BYTES` below; the cap is 100 MiB) is refused before anything reads it. Bodies are streamed, never buffered at the door.
 9. **Tenancy branch.** `/v1/tenant` and `/v1/tenant/*` are routed to the caller's own `TenantOpsDO` (see TenantOpsDO routes below), with the owner actor minted from the authenticated binding; client-supplied actor headers are stripped, and operator/platform roles are never minted here. An unconfigured `TENANT_OPS` namespace fails closed (`503 tenant_ops_unavailable`).
-10. **Tenant lifecycle gate and world-session branch.** After tenancy routes, suspended, export-only, and deleting tenants are refused for data-plane writes or traffic via `tenantStateRefusal`. World-session paths (`/ws/world`, `/id/session`, `/id/session/{id}`, and `/id/session/{id}/stream`) are then forwarded to `WORLD_SESSION_SERVICE` with a freshly minted `x-world-caller-context` HMAC header (client-supplied caller/binding/jurisdiction headers are stripped); an unconfigured service or missing context key fails closed (`503 world_session_unavailable`).
+10. **Tenant lifecycle gate and world-session branch.** After tenancy routes, suspended, export-only, and deleting tenants are refused for data-plane writes or traffic via `tenantStateRefusal`. World-session paths (`/ws/world`, `/id/session`, `/id/session/{id}`, and `/id/session/{id}/stream`) are then forwarded to `WORLD_SESSION_SERVICE` with a freshly minted `x-id-world-caller-context` HMAC header (client-supplied caller/binding/jurisdiction headers are stripped); an unconfigured service or missing context key fails closed (`503 world_session_unavailable`).
 11. **Publication branch.** `/v1/publications` and `/v1/publications/*` are routed to the jurisdiction's `PublicPlaneDO`, with the publisher minted from the authenticated binding; the sweep header is never set here. An unconfigured `PUBLIC_PLANE` namespace fails closed (`503 publication_unavailable`).
 12. **UserDO forwarding.** Everything else is forwarded to the per-user Durable Object through the jurisdiction-restricted namespace only. The door strips every client-supplied internal header (and the credential itself, which is consumed at the door and never forwarded), then re-sets the internal headers itself: `x-hosted-binding-id`, `x-hosted-jurisdiction`, `x-hosted-routed: restricted`, plus the Iroh ID key and client-side-encryption headers when the caller record carries them. The migration-principal header is stripped and never set here: only the migration coordinator sets it, on its own stub calls.
 
@@ -107,7 +146,7 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | `REBIND_SERVICE_PUBLIC_KEY`                                 | String var, optional                                                               | Pinned 64-hex Ed25519 public key for `POST /v1/internal/bindings/rebind` (#15480). Unset fails rebind calls closed (`503 rebind_service_unconfigured`).                                                                                                                                                                                                                                                                                                                                                                                        |
 | `TENANCY_REGISTRY_WRITE_TOKEN`                              | String var (secret), optional                                                      | Shared write token for trusted login-service calls under `/v1/internal/tenancy/*` (#15480). Unset keeps initial-binding and internal tenancy reads disabled.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `WORLD_SESSION_SERVICE`                                     | Optional service binding                                                           | Authenticated Rust world-session service (`{ fetch(request): Promise<Response> }`) backing `/ws/world` and `/id/session/*`. Unset fails world-session requests closed (`503 world_session_unavailable`).                                                                                                                                                                                                                                                                                                                                       |
-| `WORLD_CALLER_CONTEXT_SECRET` / `_ISSUER` / `_AUDIENCE`     | String vars (secret/config), optional                                              | Dedicated HMAC key and fixed claims used by `mintWorldCallerContext` to sign the short-lived `x-world-caller-context` header forwarded to `WORLD_SESSION_SERVICE`.                                                                                                                                                                                                                                                                                                                                                                             |
+| `WORLD_CALLER_CONTEXT_SECRET` / `_ISSUER` / `_AUDIENCE`     | String vars (secret/config), optional                                              | Dedicated HMAC key and fixed claims used by `mintWorldCallerContext` to sign the short-lived `x-id-world-caller-context` header forwarded to `WORLD_SESSION_SERVICE`.                                                                                                                                                                                                                                                                                                                                                                             |
 | `TENANT_DB_ID` / `TENANT_DB`                                | String var + D1 binding (WFP tenant scripts only)                                  | Present only inside per-tenant Workers for Platforms scripts dispatched through `TENANT_WORKERS`: `worker.ts` routes to `tenantWorkerFetch` when `TENANT_DB_ID` is defined and binds the script strictly to its own `TENANT_DB`.                                                                                                                                                                                                                                                                                                               |
 
 Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-worker-test`, main `src/test-harness.ts`, with binding `TEST_USERS` → `UserDO`, six jurisdiction-split test R2 buckets (`BLOBS_US`/`EU`/`FEDRAMP` → `id-hosted-blobs-test-{us,eu,fedramp}` and `WORLD_BLOBS_US`/`EU`/`FEDRAMP` → `id-world-blobs-test-{us,eu,fedramp}`), and `USER_CEILING_BYTES = "1073741824"`. It is test-only and is never an application entry point.

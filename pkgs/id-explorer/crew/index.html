@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
@@ -14,9 +17,7 @@
   </head>
   <body>
     <header>
-      <a href="/try/store/" rel="noopener noreferrer" target="_blank"
-        ><b>ID</b> Launchpad ↗</a
-      >
+      <a href="/try/store/"><b>ID</b> Launchpad</a>
       <button id="new" class="light" hidden>New call</button>
     </header>
     <main>
@@ -77,7 +78,7 @@
         </form>
         <div class="stack">
           <section class="card" id="saved" hidden>
-            <h2>On this device</h2>
+            <h2>Cached locally</h2>
             <div class="actions">
               <button id="load">Open saved call</button>
               <button id="forget">Forget</button>
@@ -133,8 +134,9 @@
                 ><button id="edit">Change times</button>
               </div>
               <p id="save-help" class="muted">
-                Only your open tab has the replies. Save a copy before you
-                leave. Anyone using this browser profile can access it.
+                Only your open tab has the replies until you save. Saved copies
+                are cached locally on this device and sync privately to
+                Cloudflare when opened on Launchpad while signed in.
               </p>
               <button id="save">Save here</button>
             </section>

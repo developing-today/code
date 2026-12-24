@@ -74,9 +74,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { baud: 0, data: 0, parity: 0, stop: 0, clock: 0, message: help, ok: Bool.True }
 
@@ -86,14 +83,11 @@ update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "8N1 means eight 
 example : Model -> Model
 example = |model| apply(model, ["uart", "9600", "8", "n", "1", "16000000"])
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 ## Hundredths shown as a decimal with two places.
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 ## Signed hundredths shown with a sign and two places.
@@ -113,11 +107,11 @@ apply : Model, List(Str) -> Model
 apply = |model, words| {
     baud = (U64.from_str(Commands.arg(words, 1)) ?? 0)
     data = (U64.from_str(Commands.arg(words, 2)) ?? 0)
-    parity = parity_code(arg(words, 3))
+    parity = parity_code(Commands.arg(words, 3))
     stop = (U64.from_str(Commands.arg(words, 4)) ?? 0)
     clock = (U64.from_str(Commands.arg(words, 5)) ?? 0)
     words_len = List.len(words)
-    if arg(words, 0) != "uart" or words_len < 5 or words_len > 6 {
+    if Commands.arg(words, 0) != "uart" or words_len < 5 or words_len > 6 {
         { ..model, ok: Bool.False, message: help }
     } else if baud < 1 or baud > 1000000000 {
         { ..model, ok: Bool.False, message: "Use a baud rate from 1 to 1000000000." }

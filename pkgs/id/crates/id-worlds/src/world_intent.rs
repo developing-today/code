@@ -723,4 +723,243 @@ mod tests {
         assert_eq!(tick.effective[1].source, IntentSource::Function);
         assert_eq!(tick.effective[1].action, Some(left()));
     }
+
+    mod world_intent_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_blending() -> impl Strategy<Value = Blending> {
+            prop_oneof![Just(Blending::HumanWins), Just(Blending::DelegateWins)]
+        }
+
+        fn arb_on_missing() -> impl Strategy<Value = OnMissing> {
+            prop_oneof![Just(OnMissing::Repeat), Just(OnMissing::Hold)]
+        }
+
+        fn arb_channel() -> impl Strategy<Value = Channel> {
+            prop_oneof![Just(Channel::Human), Just(Channel::Function)]
+        }
+
+        fn arb_action() -> impl Strategy<Value = serde_json::Value> {
+            (any::<i32>(), "[a-z]{1,8}")
+                .prop_map(|(n, tag)| serde_json::json!({ "tag": tag, "n": n }))
+        }
+
+        proptest! {
+            #[test]
+            fn intent_doc_json_roundtrip_and_unknown_field_rejection(
+                tick in any::<u64>(),
+                entity in "[a-z0-9_-]{1,20}",
+                action in arb_action(),
+            ) {
+                let doc = IntentDoc {
+                    intent_version: INTENT_VERSION,
+                    tick,
+                    entity,
+                    action,
+                    expires_tick: tick,
+                };
+                let bytes = serde_json::to_vec(&doc).unwrap();
+                let decoded: IntentDoc = serde_json::from_slice(&bytes).unwrap();
+                prop_assert_eq!(&decoded, &doc);
+
+                // deny_unknown_fields must reject extra JSON keys.
+                let mut val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("unexpected_extra".to_owned(), serde_json::json!(true));
+                }
+                let bad_bytes = serde_json::to_vec(&val).unwrap();
+                prop_assert!(serde_json::from_slice::<IntentDoc>(&bad_bytes).is_err());
+            }
+
+            #[test]
+            fn submit_doc_enforces_version_expiry_window_and_ownership(
+                open_tick in 1u64..10_000,
+                channel in arb_channel(),
+                bad_version in 2u32..100,
+                action in arb_action(),
+            ) {
+                let mut resolver = IntentResolver::new(open_tick);
+                resolver.configure(
+                    "ship",
+                    EntityConfig {
+                        owner: "alice".to_owned(),
+                        blending: Blending::HumanWins,
+                        on_missing: OnMissing::Repeat,
+                    },
+                );
+
+                // Wrong schema version -> Malformed
+                prop_assert_eq!(
+                    resolver.submit_doc(
+                        channel,
+                        "alice",
+                        IntentDoc {
+                            intent_version: bad_version,
+                            tick: open_tick,
+                            entity: "ship".to_owned(),
+                            action: action.clone(),
+                            expires_tick: open_tick,
+                        },
+                    ),
+                    Err(IntentRefusal::Malformed)
+                );
+
+                // expires_tick != tick -> Malformed
+                prop_assert_eq!(
+                    resolver.submit_doc(
+                        channel,
+                        "alice",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick,
+                            entity: "ship".to_owned(),
+                            action: action.clone(),
+                            expires_tick: open_tick + 1,
+                        },
+                    ),
+                    Err(IntentRefusal::Malformed)
+                );
+
+                // Past tick -> Late
+                prop_assert_eq!(
+                    resolver.submit_doc(
+                        channel,
+                        "alice",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick - 1,
+                            entity: "ship".to_owned(),
+                            action: action.clone(),
+                            expires_tick: open_tick - 1,
+                        },
+                    ),
+                    Err(IntentRefusal::Late)
+                );
+
+                // Future tick -> Malformed
+                prop_assert_eq!(
+                    resolver.submit_doc(
+                        channel,
+                        "alice",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick + 1,
+                            entity: "ship".to_owned(),
+                            action: action.clone(),
+                            expires_tick: open_tick + 1,
+                        },
+                    ),
+                    Err(IntentRefusal::Malformed)
+                );
+
+                // Wrong owner -> EntityNotOwned
+                prop_assert_eq!(
+                    resolver.submit_doc(
+                        channel,
+                        "bob",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick,
+                            entity: "ship".to_owned(),
+                            action,
+                            expires_tick: open_tick,
+                        },
+                    ),
+                    Err(IntentRefusal::EntityNotOwned)
+                );
+            }
+
+            #[test]
+            fn close_blending_fallback_and_checkpoint_roundtrip_preserve_state(
+                open_tick in 0u64..10_000,
+                blending in arb_blending(),
+                on_missing in arb_on_missing(),
+                human_action in arb_action(),
+                func_action in arb_action(),
+            ) {
+                let mut resolver = IntentResolver::new(open_tick);
+                resolver.configure(
+                    "unit",
+                    EntityConfig {
+                        owner: "alice".to_owned(),
+                        blending,
+                        on_missing,
+                    },
+                );
+
+                // Tick 1: both channels submit -> blending picks winner and records superseded.
+                resolver
+                    .submit_doc(
+                        Channel::Human,
+                        "alice",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick,
+                            entity: "unit".to_owned(),
+                            action: human_action.clone(),
+                            expires_tick: open_tick,
+                        },
+                    )
+                    .unwrap();
+                resolver
+                    .submit_doc(
+                        Channel::Function,
+                        "alice",
+                        IntentDoc {
+                            intent_version: INTENT_VERSION,
+                            tick: open_tick,
+                            entity: "unit".to_owned(),
+                            action: func_action.clone(),
+                            expires_tick: open_tick,
+                        },
+                    )
+                    .unwrap();
+
+                // Checkpoint round-trip before close must preserve pending slots and open tick.
+                let cp_json = serde_json::to_vec(&resolver.checkpoint()).unwrap();
+                let cp: IntentResolverCheckpoint = serde_json::from_slice(&cp_json).unwrap();
+                let mut restored = IntentResolver::from_checkpoint(cp).unwrap();
+                prop_assert_eq!(restored.open_tick(), open_tick);
+
+                let t1 = restored.close();
+                prop_assert_eq!(t1.tick_id, open_tick);
+                prop_assert_eq!(restored.open_tick(), open_tick.saturating_add(1));
+                prop_assert_eq!(t1.effective.len(), 1);
+                let eff1 = &t1.effective[0];
+                match blending {
+                    Blending::HumanWins => {
+                        prop_assert_eq!(eff1.source, IntentSource::Human);
+                        prop_assert_eq!(eff1.action.as_ref(), Some(&human_action));
+                        prop_assert_eq!(
+                            eff1.superseded.as_ref().map(|s| s.source),
+                            Some(Superseded::SupersededByHuman)
+                        );
+                    }
+                    Blending::DelegateWins => {
+                        prop_assert_eq!(eff1.source, IntentSource::Function);
+                        prop_assert_eq!(eff1.action.as_ref(), Some(&func_action));
+                        prop_assert_eq!(
+                            eff1.superseded.as_ref().map(|s| s.source),
+                            Some(Superseded::SupersededByDelegate)
+                        );
+                    }
+                }
+
+                // Tick 2: empty slot takes on_missing fallback.
+                let t2 = restored.close();
+                let eff2 = &t2.effective[0];
+                match on_missing {
+                    OnMissing::Repeat => {
+                        prop_assert_eq!(eff2.source, IntentSource::FallbackRepeat);
+                        prop_assert_eq!(&eff2.action, &eff1.action);
+                    }
+                    OnMissing::Hold => {
+                        prop_assert_eq!(eff2.source, IntentSource::FallbackHold);
+                        prop_assert!(eff2.action.is_none());
+                    }
+                }
+            }
+        }
+    }
 }

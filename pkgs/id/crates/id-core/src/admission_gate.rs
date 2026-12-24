@@ -348,7 +348,7 @@ impl fmt::Display for AdmissionRejection {
 
 impl std::error::Error for AdmissionRejection {}
 
-fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
+const fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     matches!(
         error,
         EnvelopeError::UnsupportedVersion(_)
@@ -357,7 +357,7 @@ fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     )
 }
 
-fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
+const fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
     if unsupported_envelope_feature(&error) {
         AdmissionRejection::Unsupported(error)
     } else {
@@ -375,11 +375,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
@@ -449,7 +449,7 @@ impl AdmissionReceipt {
     /// only as the `AlreadyCommitted` readback of an operation
     /// the gate has just re-judged in the same call.
     #[must_use]
-    pub fn from_recorded(
+    pub const fn from_recorded(
         envelope_id: EnvelopeId,
         payload_id: PayloadId,
         signer_id: String,

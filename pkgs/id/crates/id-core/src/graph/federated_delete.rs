@@ -51,7 +51,7 @@ pub enum FederatedDeleteMode {
 }
 
 impl FederatedDeleteMode {
-    fn label(&self) -> &'static str {
+    const fn label(&self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::CoServers(_) => "co-servers",

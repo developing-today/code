@@ -34,7 +34,8 @@ try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:["--no-proxy-server","--ignore-certificate-errors",
     "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
   const a=await device(true);
-  const id=await a.locator("#active-profile .id-person").getAttribute("title");
+  const id=await a.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
+  assert.ok(!await a.locator("#active-profile").evaluate((node,id)=>node.innerText.includes(id.slice(-8))||node.querySelector(".id-person").title.includes(id.slice(-8)),id));
   const number=parseInt(id.slice(-6),16);
   const hue=(number+120)%360;
   // Oracle: leave immediately, without awaiting the POST or the status.
@@ -56,6 +57,7 @@ try{
   console.log("Verified immediate game switch after saving a public alias");
   await a.goto(home);
   await a.locator("#profile-settings").tap();
+  await sheet(a).getByLabel("Show account IDs").check();
   await sheet(a).getByLabel("Use my true color").uncheck();
   await sheet(a).getByLabel("Choose my hue").fill(String(hue));
   await save(a,"River Finch");
@@ -81,12 +83,20 @@ try{
   await b.goto(social);
   await named(b).filter({hasText:"River Finch"}).waitFor();
   const fixed=await named(b).locator("small").innerText();
+  assert.equal(fixed,"");
   const swatch=()=>named(b).locator("i").evaluate(el=>el.style.backgroundColor);
   const chosen=await swatch();
   await named(b).tap();
   await sheet(b).getByLabel("Always show true colors").check();
   assert.notEqual(await swatch(),chosen);
   await save(b,"Heron friend");
+  await sheet(b).getByLabel("Show account IDs").check();
+  await sheet(b).getByLabel(/Streamer mode/).check();
+  assert.equal(await named(b).locator("small").innerText(),"");
+  assert.equal(await named(b).locator("bdi").innerText(),"Heron friend");
+  assert.ok(!(await sheet(b).innerText()).includes(id.slice(-4)));
+  await sheet(b).getByLabel(/Streamer mode/).uncheck();
+  await sheet(b).getByLabel("Show account IDs").uncheck();
   await shot(b,"nickname");
   await close(b);
   await b.reload();
@@ -101,7 +111,7 @@ try{
   await guest.locator(".graph-account").getByText("Signed out",{exact:true}).waitFor();
   await guest.goto(social);
   await named(guest).filter({hasText:"River Otter"}).waitFor();
-  assert.equal(await named(guest).getAttribute("title"),id);
+  assert.equal(await named(guest).getAttribute("title"),"River Otter");
   assert.equal(await swatch()!==chosen,true);
   await b.reload();
   await named(b).filter({hasText:"Heron friend"}).waitFor();

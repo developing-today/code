@@ -115,16 +115,13 @@ update = |model, _pid, raw| run_raw(model, raw, 0)
 
 run_raw : Model, Str, U64 -> Model
 run_raw = |model, raw, depth| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 16384 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, "Hash one line at a time: the text cannot hold a line break.")
+    TooLong => Commands.fail(model, "Use at most 16384 UTF-8 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Hash one line at a time: the text cannot hold a line break.")
     Help => { ..model, ok: Bool.True, message: "Text is hashed as UTF-8, exactly as typed after the command and one space, spaces included. ${help}" }
     Reset => init(0)
     Example => apply_plain(model, "hash abc", ["hash", "abc"])
     Submit(words) => apply_cmd(model, line_of(raw), words, depth)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 has_workspace_state : Model -> Bool
 has_workspace_state = |model| !List.is_empty(model.presets) or model.pinned or !List.is_empty(model.manifest) or model.ws_rev > 0 or !List.is_empty(model.ws_history)
@@ -168,7 +165,7 @@ apply_plain = |model, line, words| {
         "crc32" => one(model, line, text, Crc32Algo)
         "verify" => verify(model, line, Commands.arg(words, 1))
         "hex" => from_hex(model, line, words)
-        _ => fail(model, help)
+        _ => Commands.fail(model, help)
     }
 }
 
@@ -186,9 +183,9 @@ apply_cmd = |model, line, words, depth| match Commands.arg(words, 0) {
     "presets" => list_presets(model, words)
     "unsave" => unsave_preset(model, words)
     "history" => show_history(model, words)
-    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") }
-    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") }
-    _ => fail(model, help)
+    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+    _ => Commands.fail(model, help)
 }
 
 advice = "Use SHA-256 or BLAKE3 to detect tampering. MD5 and SHA-1 still catch accidents but can be forged, and CRC32 only catches accidents."
@@ -270,9 +267,9 @@ verify = |model, line, expected| {
         _ => []
     }
     if expected == "" {
-        fail(model, "Enter verify, the expected value and the text, like verify CBF43926 123456789.")
+        Commands.fail(model, "Enter verify, the expected value and the text, like verify CBF43926 123456789.")
     } else if !is_hex(wanted) or List.is_empty(candidates) {
-        fail(model, "Give the expected value as 8 (CRC32), 32 (MD5), 40 (SHA-1) or 64 (SHA-256 or BLAKE3) hex digits.")
+        Commands.fail(model, "Give the expected value as 8 (CRC32), 32 (MD5), 40 (SHA-1) or 64 (SHA-256 or BLAKE3) hex digits.")
     } else {
         matched = List.keep_if(candidates, |algo| eq_hex_ct(digest(algo, text), wanted))
         checked = List.map(candidates, |algo| digest_line(algo, text))
@@ -295,9 +292,9 @@ verify_detail = |model, line, expected| {
         _ => []
     }
     if expected == "" {
-        fail(model, "Enter verify-detail, expected hex and text.")
+        Commands.fail(model, "Enter verify-detail, expected hex and text.")
     } else if !is_hex(wanted) or List.is_empty(candidates) {
-        fail(model, "Give the expected value as 8 (CRC32), 32 (MD5), 40 (SHA-1) or 64 (SHA-256 or BLAKE3) hex digits.")
+        Commands.fail(model, "Give the expected value as 8 (CRC32), 32 (MD5), 40 (SHA-1) or 64 (SHA-256 or BLAKE3) hex digits.")
     } else {
         matched = List.keep_if(candidates, |algo| eq_hex_ct(digest(algo, text), wanted))
         details = List.map(candidates, |algo| {
@@ -323,7 +320,7 @@ from_hex : Model, Str, List(Str) -> Model
 from_hex = |model, line, words| {
     digits = Str.to_utf8(lower(Str.join_with(List.drop_first(words, 1), "")))
     if List.len(digits) % 2 != 0 or !is_hex(Str.from_utf8_lossy(digits)) {
-        fail(model, "Give whole bytes as pairs of hex digits, like hex 616263 or hex 61 62 63.")
+        Commands.fail(model, "Give whole bytes as pairs of hex digits, like hex 616263 or hex 61 62 63.")
     } else {
         data = decode(digits, 0, [])
         done_plain(model, line, List.prepend(all(data), size_line(data)), advice)
@@ -352,7 +349,7 @@ run_hmac : Model, Str, List(Str) -> Model
 run_hmac = |model, line, words| {
     key_str = Commands.arg(words, 1)
     if List.len(words) < 2 or key_str == "" {
-        fail(model, "Enter hmac <key> <message>, e.g. hmac Jefe what do ya want for nothing?")
+        Commands.fail(model, "Enter hmac <key> <message>, e.g. hmac Jefe what do ya want for nothing?")
     } else {
         key_bytes = Str.to_utf8(key_str)
         msg_bytes = Str.to_utf8(after_words(line, 2))
@@ -374,7 +371,7 @@ run_hmac_hex = |model, line, words| {
     key_hex = lower(Commands.arg(words, 1))
     msg_hex = lower(Commands.arg(words, 2))
     if List.len(words) != 3 or key_hex == "" or !is_hex(key_hex) or !is_hex(msg_hex) or Str.count_utf8_bytes(key_hex) % 2 != 0 or Str.count_utf8_bytes(msg_hex) % 2 != 0 {
-        fail(model, "Enter hmac-hex <key-hex> <msg-hex> with even-length hex strings.")
+        Commands.fail(model, "Enter hmac-hex <key-hex> <msg-hex> with even-length hex strings.")
     } else {
         key_bytes = decode(Str.to_utf8(key_hex), 0, [])
         msg_bytes = decode(Str.to_utf8(msg_hex), 0, [])
@@ -410,13 +407,13 @@ manifest_add = |model, line, words| {
     entry_name = Commands.arg(words, 2)
     content = after_words(line, 3)
     if List.len(words) < 3 {
-        fail(model, "Use manifest-add <64-hex> <name> <content>.")
+        Commands.fail(model, "Use manifest-add <64-hex> <name> <content>.")
     } else if Str.count_utf8_bytes(expected) != 64 or !is_hex(expected) {
-        fail(model, "Manifest expected digest must be 64 hex digits (SHA-256 or BLAKE3).")
+        Commands.fail(model, "Manifest expected digest must be 64 hex digits (SHA-256 or BLAKE3).")
     } else if !is_safe_name(entry_name) {
-        fail(model, "Manifest name must be 1..64 safe filename characters ([A-Za-z0-9._-], no '..').")
+        Commands.fail(model, "Manifest name must be 1..64 safe filename characters ([A-Za-z0-9._-], no '..').")
     } else if !List.any(model.manifest, |e| e.name == entry_name) and List.len(model.manifest) >= max_manifest {
-        fail(model, "Manifest holds at most 32 entries. Use manifest-clear first.")
+        Commands.fail(model, "Manifest holds at most 32 entries. Use manifest-clear first.")
     } else {
         entry = { expected, name: entry_name, content }
         next_manifest = if List.any(model.manifest, |e| e.name == entry_name) {
@@ -432,7 +429,7 @@ manifest_add = |model, line, words| {
 manifest_clear : Model, List(Str) -> Model
 manifest_clear = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter manifest-clear on its own.")
+        Commands.fail(model, "Enter manifest-clear on its own.")
     } else {
         bump_ws({ ..model, manifest: [], lines: ["Manifest cleared."], ok: Bool.True, message: "Cleared all manifest entries." }, "manifest-clear")
     }
@@ -441,9 +438,9 @@ manifest_clear = |model, words| {
 manifest_verify : Model, List(Str) -> Model
 manifest_verify = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter manifest-verify on its own.")
+        Commands.fail(model, "Enter manifest-verify on its own.")
     } else if List.is_empty(model.manifest) {
-        fail(model, "Manifest is empty. Add entries with manifest-add <64-hex> <name> <content>.")
+        Commands.fail(model, "Manifest is empty. Add entries with manifest-add <64-hex> <name> <content>.")
     } else {
         checked = List.map(model.manifest, |e| {
             raw_bytes = Str.to_utf8(e.content)
@@ -472,11 +469,11 @@ save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 or !is_safe_name(pname) {
-        fail(model, "Use save <name> with 1..64 safe name characters.")
+        Commands.fail(model, "Use save <name> with 1..64 safe name characters.")
     } else if model.command == "" {
-        fail(model, "Run a hash, verify, or hmac command before saving a preset.")
+        Commands.fail(model, "Run a hash, verify, or hmac command before saving a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-        fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
+        Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
     } else {
         presets = if List.any(model.presets, |p| p.name == pname) {
             List.map(model.presets, |p| if p.name == pname { { name: pname, command: model.command } } else { p })
@@ -491,12 +488,12 @@ load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use load <name> to replay a saved preset.")
+        Commands.fail(model, "Use load <name> to replay a saved preset.")
     } else if depth > 0 {
-        fail(model, "Nested load is not allowed.")
+        Commands.fail(model, "Nested load is not allowed.")
     } else {
         match List.find_first(model.presets, |p| p.name == pname) {
-            Err(_) => fail(model, "No saved preset named '${pname}'.")
+            Err(_) => Commands.fail(model, "No saved preset named '${pname}'.")
             Ok(found) => {
                 replayed = run_raw(model, found.command, depth + 1)
                 if replayed.ok { { ..replayed, message: "Loaded preset '${pname}': ${replayed.message}" } } else { replayed }
@@ -508,7 +505,7 @@ load_preset = |model, words, depth| {
 list_presets : Model, List(Str) -> Model
 list_presets = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter presets on its own.")
+        Commands.fail(model, "Enter presets on its own.")
     } else if List.is_empty(model.presets) {
         { ..model, lines: ["No saved presets."], ok: Bool.True, message: "No saved presets yet. Use save <name>." }
     } else {
@@ -521,9 +518,9 @@ unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use unsave <name> to remove a preset.")
+        Commands.fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {
-        fail(model, "No saved preset named '${pname}'.")
+        Commands.fail(model, "No saved preset named '${pname}'.")
     } else {
         next_presets = List.keep_if(model.presets, |p| p.name != pname)
         bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}")
@@ -533,7 +530,7 @@ unsave_preset = |model, words| {
 show_history : Model, List(Str) -> Model
 show_history = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter history on its own.")
+        Commands.fail(model, "Enter history on its own.")
     } else {
         hist = effective_history(model)
         if List.is_empty(hist) {

@@ -49,12 +49,22 @@ Use `mode` to cycle to the next tower.
 
 Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>` (strictly validated; malformed saves fall back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
 
-## Platforms & Manifest
+## Platforms, Manifest & Build
 
-Declared in `app.toml` (`id = "crank-castle"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/crank-castle`):
+Declared in `app.toml` (`id = "crank-castle"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crank-castle"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
 - **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle or over).
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+# Run the 76 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
 
 ## Verified Playthrough Routes
 
