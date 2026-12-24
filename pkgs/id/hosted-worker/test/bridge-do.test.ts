@@ -595,6 +595,47 @@ test("a hibernating bridge session survives an eviction before every frame (#154
   await withWorkerdGlobals(() => runWsSession({ evict: true }));
 });
 
+test("a WebSocket session rewrites its watermark only when the heads change (#30258)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(66));
+    const author = await importIdKey(new Uint8Array(32).fill(67));
+    const host = makeHibernatingDO();
+    const events = await chainOf(author, 3);
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async () => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      await new BridgeClient(clientTransport(socket), { store: clientStore, key, bindingId: BINDING }).sync();
+      // Close, so the next session may take the row.
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+    };
+    const writes: string[] = [];
+    const exec = host.sql.exec.bind(host.sql);
+    (host.sql as { exec: typeof exec }).exec = (query: string, ...params: unknown[]) => {
+      if (/^\s*(INSERT INTO|UPDATE) sync_coord/.test(query))
+        writes.push(/watermark/.test(query) ? "watermark" : "touch");
+      return exec(query, ...params);
+    };
+    await sync();
+    const first = [...writes];
+    assert.ok(first.includes("watermark"), "the session that brought the events writes them");
+    // A second session with nothing new: one write when it takes the
+    // row, then only touches.
+    writes.length = 0;
+    await sync();
+    assert.equal(writes.filter((w) => w === "watermark").length, 1, writes.join(","));
+    assert.ok(writes.filter((w) => w === "touch").length >= 2, writes.join(","));
+    const row = host.sql.exec("SELECT watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0] as {
+      watermark: string;
+    };
+    assert.deepEqual(JSON.parse(row.watermark), [{ author: author.publicHex, next_seq: 3, head: events[2]!.id }]);
+  });
+});
+
 async function runWsSession(opts: { evict: boolean }): Promise<void> {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(65));
