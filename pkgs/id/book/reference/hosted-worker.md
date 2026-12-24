@@ -114,7 +114,7 @@ Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-wo
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **34 paths and 38 method routes**: the 25 caller data-plane routes in the table below (across 21 paths, including `GET /v1/storage`, `GET /v1/custody`, `POST /v1/bridge/b02-snapshot` and the seven `/v1/log` routes), 2 Worker-internal maintenance routes (`GET /v1/meter/rollup` gated by `x-meter-rollup: 1` and `POST /v1/blob-holders/sync` gated by `x-blob-holder: 1`, both stripped at the front door), and the 11 migration-control routes listed after the table.
+Implementation: `src/user-do.ts` (with `/v1/log*` delegated to `src/log-routes.ts`). There are **37 paths and 41 method routes**: the 27 caller data-plane routes in the table below (across 23 paths, including `GET /v1/storage`, `GET /v1/custody`, `GET /v1/bridge/export/objects`, `GET /v1/bridge/export/blob/{64-hex}`, `POST /v1/bridge/b02-snapshot`, and the 7 `/v1/log` method routes across 6 paths), 3 Worker-internal operational routes (`GET /v1/meter/rollup` gated by `x-meter-rollup: 1`, `POST /v1/blob-holders/sync` gated by `x-blob-holder: 1`, and `POST /v1/registry/drop` gated by `x-hosted-registry-drop: 1` for #29625, all stripped at the front door), and the 11 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -225,7 +225,7 @@ Failure shapes: no or unknown actor → `401`; an actor §4 does not name for th
 
 ### Historical note: README route list drift (WEB-9, resolved)
 
-An earlier survey recorded disagreement WEB-9 because `pkgs/id/hosted-worker/README.md` still listed only the first-slice `GET /v1/state` and `PUT|GET /v1/kv/<key>` routes. That README has since been updated to document all 26 `UserDO` paths and 29 method routes (state, custody, usage, storage, export, KV put/get/delete, R2 blobs put/get/delete, all 7 bridge routes, and all 11 `/v1/migration/*` routes), matching the implemented surface tabulated above.
+An earlier survey recorded disagreement WEB-9 because `pkgs/id/hosted-worker/README.md` still listed only the first-slice `GET /v1/state` and `PUT|GET /v1/kv/<key>` routes. That README has since been updated to document all 37 `UserDO` paths and 41 method routes (23 client/bridge/log paths with 27 method routes, 11 `/v1/migration/*` routes, and 3 internal operational routes: `POST /v1/blob-holders/sync`, `GET /v1/meter/rollup`, and `POST /v1/registry/drop`), matching the implemented surface tabulated above.
 
 ## PublicPlaneDO routes
 

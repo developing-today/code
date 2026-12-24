@@ -29,11 +29,11 @@ Microsoft Research's [`snmalloc`](https://github.com/microsoft/snmalloc/releases
 
 ## 3. Failure Modes & Trade-Offs vs. `mimalloc v3` & `jemalloc`
 
-| Dimension | `snmalloc 0.7.6` | `mimalloc v3` | `jemalloc` |
-| :--- | :--- | :--- | :--- |
-| **Core Strength** | Cross-thread producer/consumer deallocation queues, ARM64 PAC, GWP-ASan hook | Low RSS, fast general-purpose throughput, simple C build | Mature heap profiling (`jeprof`), predictable long-running server RSS |
-| **Build Footprint** | C++20/C++17 toolchain required via `snmalloc-sys` (heavier cross-compile than pure C `mimalloc`) | Pure C (`libmimalloc-sys`), fast musl/Nix cross-builds | Autotools/C build; heavier config matrix |
-| **Known Caveat** | **`0.7.0` wake-on-address bug**: Upstream strongly advises `>= 0.7.1` ([Releases](https://github.com/microsoft/snmalloc/releases)). | Watch RSS spikes on extreme producer/consumer imbalance without tuning | Slightly higher baseline memory on tiny CLI binaries |
+| Dimension           | `snmalloc 0.7.6`                                                                                                                    | `mimalloc v3`                                                          | `jemalloc`                                                            |
+| :------------------ | :---------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| **Core Strength**   | Cross-thread producer/consumer deallocation queues, ARM64 PAC, GWP-ASan hook                                                        | Low RSS, fast general-purpose throughput, simple C build               | Mature heap profiling (`jeprof`), predictable long-running server RSS |
+| **Build Footprint** | C++20/C++17 toolchain required via `snmalloc-sys` (heavier cross-compile than pure C `mimalloc`)                                    | Pure C (`libmimalloc-sys`), fast musl/Nix cross-builds                 | Autotools/C build; heavier config matrix                              |
+| **Known Caveat**    | **`0.7.0` wake-on-address bug**: Upstream strongly advises `>= 0.7.1` ([Releases](https://github.com/microsoft/snmalloc/releases)). | Watch RSS spikes on extreme producer/consumer imbalance without tuning | Slightly higher baseline memory on tiny CLI binaries                  |
 
 ## 4. Cross-Platform, Wasm & Android Implications
 

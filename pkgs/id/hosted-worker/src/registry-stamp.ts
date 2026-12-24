@@ -27,12 +27,30 @@ export const HDR_REGISTRY_STAMP = "x-hosted-registry-stamp";
 export const HDR_REGISTRY_DROP = "x-hosted-registry-drop";
 export const REGISTRY_DROP_PATH = "/v1/registry/drop";
 
+/** Internal header the front door sets when it routed a request on a
+ * cached row rather than a fresh read (#30040). The UserDO then holds
+ * a write to the shorter verify age. The front door strips any
+ * client-supplied copy. */
+export const HDR_REGISTRY_CACHED = "x-hosted-registry-cached";
+
 const STAMP = /^[0-9a-f]{32}$/;
 
 /** How long a destination trusts a stamp it verified before it reads
  * the central row again (#29625). This is the longest a changed row
  * can go unnoticed by an object that no writer told to drop it. */
 export const REGISTRY_VERIFY_MAX_AGE_MS = 10_000;
+
+/** How long a destination trusts a verified stamp for a write that
+ * the front door routed on a cached row (#30040). Such a write read
+ * nothing central on its way in, so this is how long a suspension or
+ * an export-only switch can take to reach a tenant's writes. */
+export const REGISTRY_WRITE_VERIFY_MAX_AGE_MS = 1_000;
+
+/** The largest declared body the front door reads into memory so a
+ * write can route on a cached row and be sent again if that row turns
+ * out stale (#30040). Larger bodies, and bodies of unknown length,
+ * read the registry fresh and stream. */
+export const REGISTRY_REPLAY_BODY_MAX = 1024 * 1024;
 
 /** A stable hash of every fact the front door takes from the row, in
  * a fixed order, so a change to any of them changes the stamp. */
@@ -78,15 +96,16 @@ export class RegistryStampCheck {
     this.inflight = null;
   }
 
-  /** Check a request's stamp. A match is served without a read; any
+  /** Check a request's stamp. A match no older than `maxAgeMs` (never
+   * more than the object's own maximum) is served without a read; any
    * other stamp is read against the central row, and refused unless
    * the fresh row has that same stamp. Concurrent misses coalesce onto
    * a single central read while `drop()` fences stale completions. */
-  async check(stamp: string, read: () => Promise<RegistryBinding | null>): Promise<void> {
+  async check(stamp: string, read: () => Promise<RegistryBinding | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
-    if (stamp === this.verified && this.now() - this.verifiedAt < this.maxAgeMs) return;
+    if (stamp === this.verified && this.now() - this.verifiedAt < Math.min(maxAgeMs, this.maxAgeMs)) return;
     const epoch = this.dropEpoch;
     let pending = this.inflight;
     if (!pending || pending.epoch !== epoch) {

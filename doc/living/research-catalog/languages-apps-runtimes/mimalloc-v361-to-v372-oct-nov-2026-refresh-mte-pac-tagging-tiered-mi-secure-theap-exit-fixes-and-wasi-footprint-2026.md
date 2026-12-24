@@ -15,14 +15,14 @@ Since our earlier 2026 allocator review, Microsoft shipped a major wave of **`mi
 
 ## Late-2026 Release Delta (`v3.6.1` → `v3.7.2`)
 
-| Release | Date | Key Engineering & Security Changes |
-| :--- | :--- | :--- |
-| **`v3.6.1`** | `2026-10-30` | **`-DMI_SECURE=MINIMAL`** (~1% overhead: guard pages around all allocator metadata & guarded `mi_process_t` struct, without free-list encoding); **reduced memory usage on WASI & Emscripten** (`#1455`); C23 `free_sized(_aligned)` overrides (`#1470`); experimental CHERI support; improved fork support (`#1456`) |
-| **`v3.7.0`** | `2026-11-16` | **Initial hardware MTE & PAC memory tagging** (e.g., Apple M5) and sealed post-init metadata; **less wasted memory on Rust `realloc`** (`#1488`); `arm64ec` cross-compile fix (`#1492`); improved backtraces (`#1489`) |
-| **`v3.7.1`** | `2026-11-24` | **`MI_SECURE=BASIC`** (free-list encoding + double-free detection at modest overhead vs. full `SECURE`'s ~10% penalty); THP usage regression fix (`#1502`); lazy arena bitmaps; `MADV_DONTNEED` for cross-thread huge page resets (`#1510`); faster Rust crate + `MiMallocExcess` + dropped `dependency.dll` in Rust (`#1511`); ignore env options in `AT_SECURE` elevated processes |
+| Release      | Date         | Key Engineering & Security Changes                                                                                                                                                                                                                                                                                                                                                                               |
+| :----------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v3.6.1`** | `2026-10-30` | **`-DMI_SECURE=MINIMAL`** (~1% overhead: guard pages around all allocator metadata & guarded `mi_process_t` struct, without free-list encoding); **reduced memory usage on WASI & Emscripten** (`#1455`); C23 `free_sized(_aligned)` overrides (`#1470`); experimental CHERI support; improved fork support (`#1456`)                                                                                            |
+| **`v3.7.0`** | `2026-11-16` | **Initial hardware MTE & PAC memory tagging** (e.g., Apple M5) and sealed post-init metadata; **less wasted memory on Rust `realloc`** (`#1488`); `arm64ec` cross-compile fix (`#1492`); improved backtraces (`#1489`)                                                                                                                                                                                           |
+| **`v3.7.1`** | `2026-11-24` | **`MI_SECURE=BASIC`** (free-list encoding + double-free detection at modest overhead vs. full `SECURE`'s ~10% penalty); THP usage regression fix (`#1502`); lazy arena bitmaps; `MADV_DONTNEED` for cross-thread huge page resets (`#1510`); faster Rust crate + `MiMallocExcess` + dropped `dependency.dll` in Rust (`#1511`); ignore env options in `AT_SECURE` elevated processes                             |
 | **`v3.7.2`** | `2026-11-30` | **Thread-exit safety fixes**: fixed UAF of deleted default `theap` & cached `theap` release at thread exit (`#1518`), on-demand detached `theap` after `mi_thread_done`; **lock reentrancy** preventing deadlocks from user callbacks (`#1525`); `MI_ENV_PREFIX` for multi-instance processes (`#1520`); C++23-aligned `mi_free_sized` & well-defined `mi_rezalloc_*` (`#1503`); initial Swift support (`#1527`) |
 
-*Sources: [microsoft/mimalloc GitHub](https://github.com/microsoft/mimalloc), [Lib.rs — mimalloc](https://lib.rs/crates/mimalloc).*
+_Sources: [microsoft/mimalloc GitHub](https://github.com/microsoft/mimalloc), [Lib.rs — mimalloc](https://lib.rs/crates/mimalloc)._
 
 ## Why Tiered `MI_SECURE` & `v3.7.2` Matter for `id` and `fleet`
 
