@@ -102,6 +102,16 @@ jobs:
           python3 scripts/nix_content_store_benchmark_guard.py
           python3 scripts/six_cliff_curve_record_guard.py
           echo LANE-OO-VERIFY-PASS
+      - name: Run fleet-roles/pending-questions/account-connection/id-serve-program-host tests (#8826 #8831 #8836 #22378 lane-PA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_roles_minder_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pending_questions_ledger_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_account_connection_campaign_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_serve_program_host_guard.py' -v
+          python3 scripts/fleet_roles_minder_guard.py
+          python3 scripts/pending_questions_ledger_guard.py
+          python3 scripts/account_connection_campaign_guard.py
+          python3 scripts/id_serve_program_host_guard.py
       - name: Run smoke-gate/flake-quarantine/evidence-freshness/shard-budget tests (#30740 #30724 #30093 #29822 lane-OR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_smoke_gate_guard.py' -v
