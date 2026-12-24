@@ -9,9 +9,8 @@ it("keeps a 5,000-document library bounded and opens the focused document", () =
     const names = Array.from({ length: 5000 }, (_, index) => `document-${index}`);
     renderWorldDocuments(root, names, open);
     const rows = () => [...root.querySelectorAll("button")];
-    const press = (key: string) => document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-    );
+    const press = (key: string) =>
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     expect(rows().length).toBeLessThanOrEqual(13);
     expect(rows()[0]?.textContent).toBe("document-0");
     root.focus();
@@ -21,7 +20,7 @@ it("keeps a 5,000-document library bounded and opens the focused document", () =
     root.scrollTop = 16000;
     root.dispatchEvent(new Event("scroll"));
     expect(rows().length).toBeLessThanOrEqual(14);
-    expect(rows().some(row => row.textContent === "document-500")).toBe(true);
+    expect(rows().some((row) => row.textContent === "document-500")).toBe(true);
     expect(document.activeElement?.textContent).toBe("document-0");
 
     press("End");
@@ -35,7 +34,7 @@ it("keeps a 5,000-document library bounded and opens the focused document", () =
     expect(rows().length).toBeLessThanOrEqual(13);
 
     renderWorldDocuments(root, ["small-a", "small-b"], open);
-    expect(rows().map(row => row.textContent)).toEqual(["small-a", "small-b"]);
+    expect(rows().map((row) => row.textContent)).toEqual(["small-a", "small-b"]);
     expect(root.getAttribute("tabindex")).toBeNull();
     expect(root.onscroll).toBeNull();
     expect(root.onkeydown).toBeNull();
@@ -51,9 +50,8 @@ it("supports PageDown/PageUp navigation and ignores malformed keydown targets or
     const open = vi.fn();
     const names = Array.from({ length: 200 }, (_, index) => `doc-${index}`);
     renderWorldDocuments(root, names, open);
-    const press = (key: string) => document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-    );
+    const press = (key: string) =>
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 
     root.focus();
     press("ArrowDown");

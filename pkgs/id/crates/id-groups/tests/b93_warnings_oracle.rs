@@ -82,7 +82,12 @@ fn churn_warning_disarms_until_readds_drop_to_clear_threshold() {
         },
         now,
     );
-    assert_eq!(first, vec![Warning::Churn { readds: CHURN_THRESHOLD }]);
+    assert_eq!(
+        first,
+        vec![Warning::Churn {
+            readds: CHURN_THRESHOLD
+        }]
+    );
 
     // Still above CHURN_CLEAR: disarmed, no repeat warning.
     let mid = eval.observe(
@@ -119,14 +124,25 @@ fn churn_warning_disarms_until_readds_drop_to_clear_threshold() {
         },
         later,
     );
-    assert_eq!(refired, vec![Warning::Churn { readds: CHURN_THRESHOLD }]);
+    assert_eq!(
+        refired,
+        vec![Warning::Churn {
+            readds: CHURN_THRESHOLD
+        }]
+    );
 }
 
 #[test]
 fn churn_counts_the_current_instant_but_not_the_old_boundary() {
     let mut eval = Evaluator::default();
     let now = CHURN_WINDOW_SECS + 100;
-    let readds = [now - CHURN_WINDOW_SECS, now - CHURN_WINDOW_SECS + 2, now - 1, now, now + 1];
+    let readds = [
+        now - CHURN_WINDOW_SECS,
+        now - CHURN_WINDOW_SECS + 2,
+        now - 1,
+        now,
+        now + 1,
+    ];
     let observation = Observation {
         group: group_hash(4),
         client_made: true,

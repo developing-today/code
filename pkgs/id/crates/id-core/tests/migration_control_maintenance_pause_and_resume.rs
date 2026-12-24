@@ -22,19 +22,43 @@ fn maintenance_blocks_writes_and_restores_exact_prior_phase() {
 
     // ExitMaintenance outside Maintenance is illegal
     assert_eq!(
-        rec.apply(Transition::ExitMaintenance, &TransitionId(String::from("x0")), 0, tok, 1_100),
+        rec.apply(
+            Transition::ExitMaintenance,
+            &TransitionId(String::from("x0")),
+            0,
+            tok,
+            1_100
+        ),
         Err(MigrationError::IllegalTransition {
             phase: MigrationPhase::Pending,
             transition: Transition::ExitMaintenance,
         })
     );
 
-    rec.apply(Transition::RequestFreeze, &TransitionId(String::from("f1")), 0, tok, 1_200)
-        .unwrap();
-    rec.apply(Transition::AcknowledgeFreeze, &TransitionId(String::from("f2")), 1, tok, 1_300)
-        .unwrap();
-    rec.apply(Transition::EnterMaintenance, &TransitionId(String::from("m1")), 2, tok, 1_400)
-        .unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId(String::from("f1")),
+        0,
+        tok,
+        1_200,
+    )
+    .unwrap();
+    rec.apply(
+        Transition::AcknowledgeFreeze,
+        &TransitionId(String::from("f2")),
+        1,
+        tok,
+        1_300,
+    )
+    .unwrap();
+    rec.apply(
+        Transition::EnterMaintenance,
+        &TransitionId(String::from("m1")),
+        2,
+        tok,
+        1_400,
+    )
+    .unwrap();
 
     assert_eq!(rec.phase(), MigrationPhase::Maintenance);
     assert_eq!(rec.serving_side(), None);
@@ -47,7 +71,13 @@ fn maintenance_blocks_writes_and_restores_exact_prior_phase() {
         WriteDecision::Denied(WriteDeny::Maintenance)
     );
 
-    rec.apply(Transition::ExitMaintenance, &TransitionId(String::from("m2")), 3, tok, 1_500)
-        .unwrap();
+    rec.apply(
+        Transition::ExitMaintenance,
+        &TransitionId(String::from("m2")),
+        3,
+        tok,
+        1_500,
+    )
+    .unwrap();
     assert_eq!(rec.phase(), MigrationPhase::Frozen);
 }

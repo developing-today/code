@@ -4,7 +4,7 @@
 - **Batch**: `21513-b569` (`code-producer-seat`)
 - **References**: Refs #21513, Refs #18437, Refs #20785
 - **Primary Sources**:
-  - [Popek & Goldberg (1974), *Formal Requirements for Virtualizable Third Generation Architectures* (Princeton reading copy)](https://www.princeton.edu/~rblee/ELE572Papers/Fall04Readings/secureOS/popek_virtualizable.pdf)
+  - [Popek & Goldberg (1974), _Formal Requirements for Virtualizable Third Generation Architectures_ (Princeton reading copy)](https://www.princeton.edu/~rblee/ELE572Papers/Fall04Readings/secureOS/popek_virtualizable.pdf)
   - [The Morning Paper Summary: Formal Requirements for Virtualizable Third Generation Architectures](https://blog.acolyer.org/2016/02/19/formal-requirements-for-virtualizable-third-generation-architectures/)
 
 ## 1. Abstract Machine Model
@@ -30,10 +30,10 @@ A virtual machine is an efficient, isolated duplicate of the real machine. A VMM
 
 Popek and Goldberg partition an ISA's instructions along two axes:
 
-- **Privileged instructions**: Instructions that trap in `user` mode, do not trap in `supervisor` mode, and do not memory-trap (note: a silent no-op in user mode is *not* privileged because it does not trap).
+- **Privileged instructions**: Instructions that trap in `user` mode, do not trap in `supervisor` mode, and do not memory-trap (note: a silent no-op in user mode is _not_ privileged because it does not trap).
 - **Sensitive instructions**:
-  - *Control-sensitive*: Attempt to modify allocated memory resources ($R$) or processor mode ($M$) without memory-trapping.
-  - *Behavior-sensitive*: Execution result depends on physical memory location (location-sensitive) or current processor mode (mode-sensitive).
+  - _Control-sensitive_: Attempt to modify allocated memory resources ($R$) or processor mode ($M$) without memory-trapping.
+  - _Behavior-sensitive_: Execution result depends on physical memory location (location-sensitive) or current processor mode (mode-sensitive).
 - **Innocuous instructions**: Instructions that are neither control-sensitive nor behavior-sensitive.
 
 **Primary Theorem (Trap-and-Emulate Virtualizability)**: For any conventional third-generation computer, a VMM may be constructed if the set of **sensitive instructions** is a subset of the set of **privileged instructions**.

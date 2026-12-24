@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Integration tests for `id_config::tiers` (Refs #10192).
 
-use id_config::tiers::{
-    DEFAULT_TIER, Placement, RETENTION_INDEFINITE, ResolvedTiers, TierLookup,
-};
+use id_config::tiers::{DEFAULT_TIER, Placement, RETENTION_INDEFINITE, ResolvedTiers, TierLookup};
 use id_config::{ConfigDocument, ConfigError};
 
 #[test]

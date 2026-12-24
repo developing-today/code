@@ -1,9 +1,25 @@
 ## Recurring windows on a supplied local civil-minute clock.
 WeekWindow := {}.{
-    Time := { day : U64, minute : U64 }.{}
-    Window := { starts : Time, length : U64 }.{}
+    Time := { day : U64, minute : U64 }.{
+        is_eq : Time, Time -> Bool
+        is_eq = |a, b| a.day == b.day and a.minute == b.minute
+    }
+    Window := { starts : Time, length : U64 }.{
+        is_eq : Window, Window -> Bool
+        is_eq = |a, b| a.starts == b.starts and a.length == b.length
+    }
     Position := [Open(U64), Closed(U64), Always].{}
-    Failure := [InvalidStart, InvalidLength, InvalidNow].{}
+    Failure := [InvalidStart, InvalidLength, InvalidNow].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidStart => 0
+            InvalidLength => 1
+            InvalidNow => 2
+        }
+    }
 
     ## Civil-week domain constants shared across window queries and range conversions.
     minutes_per_day : U64
@@ -64,7 +80,23 @@ WeekWindow := {}.{
             else { Ok(Position.Closed(10_080 - elapsed)) }
         }
     }
-    ManyFailure := [InvalidCount, InvalidWindow(Failure), InvalidCurrent].{}
+    ManyFailure := [InvalidCount, InvalidWindow(Failure), InvalidCurrent].{
+        is_eq : ManyFailure, ManyFailure -> Bool
+        is_eq = |a, b| match a {
+            InvalidCount => match b {
+                InvalidCount => Bool.True
+                _ => Bool.False
+            }
+            InvalidWindow(left) => match b {
+                InvalidWindow(right) => left == right
+                _ => Bool.False
+            }
+            InvalidCurrent => match b {
+                InvalidCurrent => Bool.True
+                _ => Bool.False
+            }
+        }
+    }
 
     ## Position in the union of 1–64 windows. Changes at a shared edge
     ## are evaluated only after all simultaneous opens/closes take effect.
@@ -131,7 +163,10 @@ WeekWindow := {}.{
         } }
     }
 
-    Range := { start : U64, stop : U64 }.{}
+    Range := { start : U64, stop : U64 }.{
+        is_eq : Range, Range -> Bool
+        is_eq = |a, b| a.start == b.start and a.stop == b.stop
+    }
 
     ## Sorted disjoint open intervals in one Monday-origin week.
     ## Split wraparound coverage at minute zero rather than using circular ranges.
@@ -179,7 +214,10 @@ WeekWindow := {}.{
         }
     }
 
-    Span := { start : U64, length : U64 }.{}
+    Span := { start : U64, length : U64 }.{
+        is_eq : Span, Span -> Bool
+        is_eq = |a, b| a.start == b.start and a.length == b.length
+    }
 
     ## Return the longest repeating open span, joining across Sunday
     ## midnight. Equal lengths choose the earliest start in the week.
@@ -198,6 +236,31 @@ WeekWindow := {}.{
         Err(reason) => Err(reason)
         Ok(ranges) => if List.is_empty(ranges) { Ok(Gap.NoGap) }
             else { Ok(Gap.ClosedSpan(longest_in_ranges(ranges))) }
+    }
+
+    ## Advance a valid local civil time forward by `delta_minutes`, wrapping across the week boundary.
+    shift_time : Time, U64 -> Try(Time, [InvalidTime])
+    shift_time = |time, delta_minutes| {
+        if !valid(time) { Err(InvalidTime) }
+        else {
+            shifted = (minute_in_week(time) + (delta_minutes % minutes_per_week)) % minutes_per_week
+            Ok({ day: shifted / minutes_per_day, minute: shifted % minutes_per_day })
+        }
+    }
+
+    ## Return civil minutes until the next open/closed transition, or Err(NoChange) for Always.
+    minutes_until_change : Position -> Try(U64, [NoChange])
+    minutes_until_change = |pos| match pos {
+        Position.Open(remaining) => Ok(remaining)
+        Position.Closed(remaining) => Ok(remaining)
+        Position.Always => Err(NoChange)
+    }
+
+    ## Report whether the union of windows covers all 10_080 civil minutes of the week.
+    is_fully_covered : List(Window) -> Try(Bool, ManyFailure)
+    is_fully_covered = |windows| match uncovered_minutes(windows) {
+        Err(reason) => Err(reason)
+        Ok(uncovered) => Ok(uncovered == 0)
     }
 }
 
@@ -282,13 +345,13 @@ expect WeekWindow.is_valid_time({ day: 0, minute: 0 })
     and !WeekWindow.is_valid_time({ day: 7, minute: 0 })
     and !WeekWindow.is_valid_time({ day: 0, minute: 1440 })
 
-expect WeekWindow.to_week_minute({ day: 0, minute: 0 }) == Ok(0)
-    and WeekWindow.to_week_minute({ day: 6, minute: 1439 }) == Ok(10_079)
-    and WeekWindow.to_week_minute({ day: 7, minute: 0 }) == Err(InvalidTime)
+expect (match WeekWindow.to_week_minute({ day: 0, minute: 0 }) { Ok(got__) => got__ == 0, _ => Bool.False })
+    and (match WeekWindow.to_week_minute({ day: 6, minute: 1439 }) { Ok(got__) => got__ == 10_079, _ => Bool.False })
+    and (match WeekWindow.to_week_minute({ day: 7, minute: 0 }) { Err(InvalidTime) => Bool.True, _ => Bool.False })
 
-expect WeekWindow.from_week_minute(0) == Ok({ day: 0, minute: 0 })
-    and WeekWindow.from_week_minute(10_079) == Ok({ day: 6, minute: 1439 })
-    and WeekWindow.from_week_minute(10_080) == Err(OutOfWeek)
+expect (match WeekWindow.from_week_minute(0) { Ok(got__) => got__.day == 0 and got__.minute == 0, _ => Bool.False })
+    and (match WeekWindow.from_week_minute(10_079) { Ok(got__) => got__.day == 6 and got__.minute == 1439, _ => Bool.False })
+    and (match WeekWindow.from_week_minute(10_080) { Err(OutOfWeek) => Bool.True, _ => Bool.False })
 
 expect WeekWindow.is_open(WeekWindow.Position.Open(30))
     and WeekWindow.is_open(WeekWindow.Position.Always)
@@ -296,6 +359,16 @@ expect WeekWindow.is_open(WeekWindow.Position.Open(30))
     and WeekWindow.is_always(WeekWindow.Position.Always)
     and !WeekWindow.is_always(WeekWindow.Position.Open(30))
 
-expect WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 600 }]) == Ok(9_480)
-    and WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) == Ok(0)
-    and WeekWindow.uncovered_minutes([]) == Err(WeekWindow.ManyFailure.InvalidCount)
+expect (match WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 600 }]) { Ok(got__) => got__ == 9_480, _ => Bool.False })
+    and (match WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) { Ok(got__) => got__ == 0, _ => Bool.False })
+    and (match WeekWindow.uncovered_minutes([]) { Err(WeekWindow.ManyFailure.InvalidCount) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.shift_time({ day: 6, minute: 1430 }, 20) { Ok(got__) => got__.day == 0 and got__.minute == 10, _ => Bool.False })
+    and (match WeekWindow.shift_time({ day: 7, minute: 0 }, 10) { Err(InvalidTime) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.minutes_until_change(WeekWindow.Position.Open(45)) { Ok(got__) => got__ == 45, _ => Bool.False })
+    and (match WeekWindow.minutes_until_change(WeekWindow.Position.Closed(15)) { Ok(got__) => got__ == 15, _ => Bool.False })
+    and (match WeekWindow.minutes_until_change(WeekWindow.Position.Always) { Err(NoChange) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.is_fully_covered([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) { Ok(got__) => got__, _ => Bool.False })
+    and (match WeekWindow.is_fully_covered([{ starts: { day: 0, minute: 0 }, length: 600 }]) { Ok(got__) => !got__, _ => Bool.False })

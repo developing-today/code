@@ -594,4 +594,7 @@ expect match DenseGrid.update(window_fixture, 2, 1, |v| v + 100) {
         and DenseGrid.get(window_fixture, 2, 1) == Ok(6)
 }
 
-expect DenseGrid.update(window_fixture, 4, 1, |v| v + 1) == Err(Outside)
+expect match DenseGrid.update(window_fixture, 4, 1, |v| v + 1) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}

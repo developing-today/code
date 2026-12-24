@@ -2,7 +2,7 @@
 
 - **Track**: Track E (`E769-E771`)
 - **Batch**: `21513-b580` (`offset-producer-seat`)
-- **Primary Source**: A. Melnikov and K. Carlberg, *Simple Mail Transfer Protocol Extension for Message Transfer Priorities*, IETF Proposed Standard RFC 6710, August 2012 (final draft `https://datatracker.ietf.org/doc/draft-melnikov-smtp-priority/21/`, technical summary `https://www.bortzmeyer.org/6710.html`).
+- **Primary Source**: A. Melnikov and K. Carlberg, _Simple Mail Transfer Protocol Extension for Message Transfer Priorities_, IETF Proposed Standard RFC 6710, August 2012 (final draft `https://datatracker.ietf.org/doc/draft-melnikov-smtp-priority/21/`, technical summary `https://www.bortzmeyer.org/6710.html`).
 - **Related Specification**: RFC 6758 (Tunneling of SMTP Message Transfer Priorities via the `MT-Priority` header field, `https://getrfc.com/rfc6758`).
 
 ## 1. Extension Overview and Scope

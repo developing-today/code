@@ -18,8 +18,14 @@ fn storage_constants_and_default_resolution() {
     assert!(resolved.is_default());
     assert_eq!(resolved.local_store.adapter, DEFAULT_STORE_ADAPTER);
     assert_eq!(resolved.local_store.durability, DEFAULT_DURABILITY);
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
     assert!(resolved.object_store.is_none());
 }
 
@@ -45,7 +51,10 @@ fn storage_resolved_applies_custom_bindings() {
     };
     let resolved = storage.resolved();
     assert!(!resolved.is_default());
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::None
+    );
     let obj = resolved.object_store.unwrap();
     assert_eq!(obj.adapter, "fs");
     assert_eq!(obj.retention_class, "cold");

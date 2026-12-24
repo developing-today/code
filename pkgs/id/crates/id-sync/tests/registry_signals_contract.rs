@@ -47,7 +47,10 @@ fn signal_lists_tracks_curators_history_and_continuity() {
     let history = signals.history(&world_id);
     assert_eq!(history.len(), 1);
     assert!(history[0].relisted());
-    assert!(matches!(history[0].current(), Some(HistoryState::Listed { .. })));
+    assert!(matches!(
+        history[0].current(),
+        Some(HistoryState::Listed { .. })
+    ));
 
     let continuity = signals.continuity(&world_id);
     assert_eq!(continuity.links.len(), 2);

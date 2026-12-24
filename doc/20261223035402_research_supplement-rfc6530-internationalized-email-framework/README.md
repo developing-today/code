@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 6530 (*"Overview and Framework for Internationalized Email"*, authored by John C. Klensin and Yangwoo Ko, published February 2012 as a Proposed Standard in the IETF Applications Area) defines the architectural framework for Email Address Internationalization (EAI), replacing the earlier experimental RFC 4952 (and obsoleting experimental downgrade-display drafts) to enable full UTF-8 Unicode characters in email local parts, domain names, and message headers.
+RFC 6530 (_"Overview and Framework for Internationalized Email"_, authored by John C. Klensin and Yangwoo Ko, published February 2012 as a Proposed Standard in the IETF Applications Area) defines the architectural framework for Email Address Internationalization (EAI), replacing the earlier experimental RFC 4952 (and obsoleting experimental downgrade-display drafts) to enable full UTF-8 Unicode characters in email local parts, domain names, and message headers.
 
 ## Core Architecture & Companion Standards
 

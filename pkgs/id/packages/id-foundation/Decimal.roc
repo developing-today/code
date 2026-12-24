@@ -75,12 +75,63 @@ Decimal := {}.{
             else { Ok(value / factor) }
         }
     }
+
+    ## Overflow-checked addition of two same-scale fixed-point values.
+    add_checked : U64, U64 -> Try(U64, [Overflow])
+    add_checked = |a, b| {
+        if a > 18446744073709551615 - b { Err(Overflow) }
+        else { Ok(a + b) }
+    }
+
+    ## Underflow-checked subtraction of two same-scale fixed-point values.
+    sub_checked : U64, U64 -> Try(U64, [Underflow])
+    sub_checked = |a, b| {
+        if a < b { Err(Underflow) }
+        else { Ok(a - b) }
+    }
+
+    ## Combine a whole part and scaled fractional remainder (`0..<10^places`) into a fixed-point value.
+    from_parts : U64, U64, U64 -> Try(U64, [InvalidScale, Precision, Overflow])
+    from_parts = |whole, fraction, places| {
+        if places > 19 {
+            Err(InvalidScale)
+        } else {
+            factor = pow10(places)
+            if fraction >= factor {
+                Err(Precision)
+            } else if whole > (18446744073709551615 - fraction) / factor {
+                Err(Overflow)
+            } else {
+                Ok(whole * factor + fraction)
+            }
+        }
+    }
+
+    ## Format a scaled fixed-point value, stripping trailing fractional zeros and any trailing decimal point.
+    format_trimmed : U64, U64 -> Try(Str, [InvalidScale])
+    format_trimmed = |value, places| match Decimal.format(value, places) {
+        Err(reason) => Err(reason)
+        Ok(formatted) => {
+            if places == 0 {
+                Ok(formatted)
+            } else {
+                bytes = Str.to_utf8(formatted)
+                trimmed_len = trim_trailing_zeros_len(bytes, List.len(bytes))
+                final_len = if trimmed_len > 0 and (List.get(bytes, trimmed_len - 1) ?? 0) == 46 {
+                    trimmed_len - 1
+                } else {
+                    trimmed_len
+                }
+                Ok(Str.from_utf8_lossy(List.take_first(bytes, final_len)))
+            }
+        }
+    }
 }
 
 scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
 scaled = |whole, fraction, places| {
     n = Str.count_utf8_bytes(fraction)
-    if whole == "" {
+    if whole == "" or !all_ascii_digits(whole) or !all_ascii_digits(fraction) {
         Err(InvalidNumber)
     } else if n > places {
         Err(Precision)
@@ -92,6 +143,9 @@ scaled = |whole, fraction, places| {
         else { Ok(parsed.value) }
     }
 }
+
+all_ascii_digits : Str -> Bool
+all_ascii_digits = |text| List.all(Str.to_utf8(text), |byte| byte >= 48 and byte <= 57)
 
 zeros : U64 -> Str
 zeros = |count| Str.join_with(List.repeat("0", count), "")
@@ -118,10 +172,21 @@ pow10 = |n| pow10_loop(n, 1)
 pow10_loop : U64, U64 -> U64
 pow10_loop = |rem, acc| if rem == 0 { acc } else { pow10_loop(rem - 1, acc * 10) }
 
+trim_trailing_zeros_len : List(U8), U64 -> U64
+trim_trailing_zeros_len = |bytes, len| {
+    if len > 0 and (List.get(bytes, len - 1) ?? 0) == 48 {
+        trim_trailing_zeros_len(bytes, len - 1)
+    } else {
+        len
+    }
+}
+
 expect Decimal.parse("12.34", 2) == Ok(1234)
 expect Decimal.parse("12", 2) == Ok(1200)
 expect Decimal.parse("0.05", 2) == Ok(5)
 expect Decimal.parse("12.345", 2) == Err(Precision)
+expect Decimal.parse("12.abc", 2) == Err(InvalidNumber)
+expect Decimal.parse("ab.123", 2) == Err(InvalidNumber)
 expect Decimal.parse("12.", 2) == Err(InvalidNumber)
 expect Decimal.parse("1", 20) == Err(InvalidScale)
 expect Decimal.format(1234, 2) == Ok("12.34")
@@ -142,3 +207,18 @@ expect Decimal.rescale(125005, 4, 2) == Err(Precision)
 expect Decimal.rescale(2, 0, 19) == Err(Overflow)
 expect Decimal.rescale(1, 0, 19) == Ok(10000000000000000000)
 expect Decimal.rescale(10, 20, 2) == Err(InvalidScale)
+expect Decimal.add_checked(1200, 34) == Ok(1234)
+expect Decimal.add_checked(18446744073709551615, 1) == Err(Overflow)
+expect Decimal.sub_checked(1234, 34) == Ok(1200)
+expect Decimal.sub_checked(10, 11) == Err(Underflow)
+expect Decimal.from_parts(12, 34, 2) == Ok(1234)
+expect Decimal.from_parts(42, 0, 0) == Ok(42)
+expect Decimal.from_parts(12, 100, 2) == Err(Precision)
+expect Decimal.from_parts(2, 0, 19) == Err(Overflow)
+expect Decimal.from_parts(1, 0, 20) == Err(InvalidScale)
+expect Decimal.format_trimmed(1200, 2) == Ok("12")
+expect Decimal.format_trimmed(1250, 2) == Ok("12.5")
+expect Decimal.format_trimmed(5, 2) == Ok("0.05")
+expect Decimal.format_trimmed(0, 2) == Ok("0")
+expect Decimal.format_trimmed(100, 0) == Ok("100")
+expect Decimal.format_trimmed(1, 20) == Err(InvalidScale)

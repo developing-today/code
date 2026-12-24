@@ -23,10 +23,18 @@ fn device_add_and_revoke_update_per_account_and_group_counts() {
             },
         )
         .expect("create");
-    log.add(alice, created.group, bob, Role::Write).expect("add bob");
+    log.add(alice, created.group, bob, Role::Write)
+        .expect("add bob");
 
-    assert_eq!(log.active_device_count(&created.group, &alice).expect("count"), 0);
-    assert_eq!(log.group_device_count(&created.group).expect("group count"), 0);
+    assert_eq!(
+        log.active_device_count(&created.group, &alice)
+            .expect("count"),
+        0
+    );
+    assert_eq!(
+        log.group_device_count(&created.group).expect("group count"),
+        0
+    );
 
     assert_eq!(
         log.device_add(alice, created.group, alice_dev1, Role::Write)
@@ -47,8 +55,16 @@ fn device_add_and_revoke_update_per_account_and_group_counts() {
         Outcome::Applied
     );
 
-    assert_eq!(log.active_device_count(&created.group, &alice).expect("alice count"), 2);
-    assert_eq!(log.active_device_count(&created.group, &bob).expect("bob count"), 1);
+    assert_eq!(
+        log.active_device_count(&created.group, &alice)
+            .expect("alice count"),
+        2
+    );
+    assert_eq!(
+        log.active_device_count(&created.group, &bob)
+            .expect("bob count"),
+        1
+    );
     assert_eq!(log.group_device_count(&created.group).expect("total"), 3);
 
     assert_eq!(
@@ -57,6 +73,13 @@ fn device_add_and_revoke_update_per_account_and_group_counts() {
             .outcome,
         Outcome::Applied
     );
-    assert_eq!(log.active_device_count(&created.group, &alice).expect("alice after"), 1);
-    assert_eq!(log.group_device_count(&created.group).expect("total after"), 2);
+    assert_eq!(
+        log.active_device_count(&created.group, &alice)
+            .expect("alice after"),
+        1
+    );
+    assert_eq!(
+        log.group_device_count(&created.group).expect("total after"),
+        2
+    );
 }

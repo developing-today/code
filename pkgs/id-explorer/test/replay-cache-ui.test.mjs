@@ -856,6 +856,102 @@ test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export
   panel.exitReplay();
 });
 
+test("a standalone run page hides private server verification unless it can sync", () => {
+  for (const [sync, hidden] of [[false, true], [true, false]]) {
+    const doc = createStrictMockDocument();
+    const standaloneRoot = doc.createElement("main");
+    doc.body.append(standaloneRoot);
+    mountReplayPanel({
+      doc,
+      standaloneRoot,
+      appId: "synth-wasm",
+      hosted: true,
+      canSync: () => sync,
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      runStore: createLocalRunStore({ idb: null }),
+    });
+    assert.equal(doc.getElementById("replay-server-verify").hidden, hidden);
+  }
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  doc.body.append(controlsRoot);
+  mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+    appId: "synth-wasm", hosted: true, canSync: () => false, getActiveBundle: () => null,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi }, runStore: createLocalRunStore({ idb: null }) });
+  // Inside the player the button stays, so a signed-out player learns why it is unavailable.
+  assert.equal(doc.getElementById("replay-server-verify").hidden, false);
+});
+
+test("an open still checking its run cannot reopen replay after exit or a newer open", async () => {
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  const surface = doc.createElement("div");
+  doc.body.append(surface, controlsRoot);
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const record = async (seed) => {
+    const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, seed);
+    const session = new liveSessionApi.RunSession({ appId: "synth-wasm", buildSha256: sha, seed, guest, checkpointStride: 1 });
+    session.start();
+    session.input("go");
+    session.end();
+    return session.exportBundle();
+  };
+  const [first, second] = [await record(41n), await record(42n)];
+  // Hold the structural check for the first bundle until the test releases it.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const deps = {
+    ...runtimeApi,
+    ...rendererApi,
+    ...liveSessionApi,
+    verifyRunTranscript: async (bundle, options) => {
+      if (bundle === first) await held;
+      return liveSessionApi.verifyRunTranscript(bundle, options);
+    },
+  };
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "synth-wasm",
+    deps,
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => null,
+    getCreateGuest: () => (seed) => runtimeApi.WebWasmApp.instantiate(wasmBytes, seed),
+    getExpectedBuildSha256: () => sha,
+  });
+  const statusEl = doc.getElementById("replay-verify-status");
+  const idle = statusEl.textContent;
+
+  // Exit while the open waits: releasing it afterwards changes nothing.
+  const pending = panel.openBundle(first);
+  panel.exitReplay();
+  release();
+  assert.deepEqual(await pending, { ok: false, status: "superseded" });
+  assert.equal(panel.isReplaying(), false);
+  assert.equal(statusEl.textContent, idle);
+
+  // A newer open wins over an older one that finishes later.
+  let releaseAgain;
+  const heldAgain = new Promise((resolve) => { releaseAgain = resolve; });
+  deps.verifyRunTranscript = async (bundle, options) => {
+    if (bundle === first) await heldAgain;
+    return liveSessionApi.verifyRunTranscript(bundle, options);
+  };
+  const older = panel.openBundle(first);
+  await panel.openBundle(second);
+  assert.equal(panel.isReplaying(), true);
+  const shown = statusEl.textContent;
+  releaseAgain();
+  assert.deepEqual(await older, { ok: false, status: "superseded" });
+  assert.equal(statusEl.textContent, shown);
+  assert.equal(panel.isReplaying(), true);
+  panel.exitReplay();
+  assert.equal(panel.isReplaying(), false);
+});
+
 test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYSTATE, R5-CHAL2-EXIT-STALE-ACTIVEBUNDLE, R5-CHAL2-UNHANDLED-RENDER, notebook player contracts)", async () => {
   const doc = createStrictMockDocument();
   const controlsRoot = doc.createElement("div");
