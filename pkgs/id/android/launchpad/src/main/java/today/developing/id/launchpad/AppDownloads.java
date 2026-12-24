@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.CookieManager;
@@ -30,14 +31,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -59,7 +63,9 @@ final class AppDownloads {
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final int MAX_CONCURRENT_STREAMS = 4;
     private static final int MAX_QUEUED_JOBS = 8;
+    private static final int MAX_ACTIVE_DATA_URL_JOBS = 1;
     private static final long STREAM_IDLE_TTL_MS = 5 * 60 * 1000L;
+    private static final long ERROR_TOAST_COOLDOWN_MS = 2_000L;
 
     private static final String JS_SHIM_TEMPLATE =
             "(() => {"
@@ -97,7 +103,7 @@ final class AppDownloads {
             + "   ? URL.revokeObjectURL.bind(URL) : null;"
             + " if (origRevokeObjectURL) {"
             + "   URL.revokeObjectURL = function(url) {"
-            + "     const key = typeof url === 'string' ? url : '';"
+            + "     const key = typeof url === 'string' ? url : String(url);"
             + "     const entry = inFlightBlobs.get(key);"
             + "     if (entry) { entry.revoked = true; return; }"
             + "     return origRevokeObjectURL(url);"
@@ -110,17 +116,16 @@ final class AppDownloads {
             + "     inFlightBlobs.set(blobUrl, entry);"
             + "   }"
             + "   entry.count++;"
-            + "   if (!entry.timer) {"
-            + "     entry.timer = setTimeout(() => {"
-            + "       const cur = inFlightBlobs.get(blobUrl);"
-            + "       if (cur) {"
-            + "         inFlightBlobs.delete(blobUrl);"
-            + "         if (cur.revoked && origRevokeObjectURL) {"
-            + "           try { origRevokeObjectURL(blobUrl); } catch (_) {}"
-            + "         }"
+            + "   if (entry.timer) clearTimeout(entry.timer);"
+            + "   entry.timer = setTimeout(() => {"
+            + "     const cur = inFlightBlobs.get(blobUrl);"
+            + "     if (cur) {"
+            + "       inFlightBlobs.delete(blobUrl);"
+            + "       if (cur.revoked && origRevokeObjectURL) {"
+            + "         try { origRevokeObjectURL(blobUrl); } catch (_) {}"
             + "       }"
-            + "     }, 15000);"
-            + "   }"
+            + "     }"
+            + "   }, 15000);"
             + "   return () => {"
             + "     const cur = inFlightBlobs.get(blobUrl);"
             + "     if (!cur) return;"
@@ -154,6 +159,7 @@ final class AppDownloads {
             + "   if (!blob || typeof blob.slice !== 'function') return;"
             + "   const maxBytes = 64 * 1024 * 1024;"
             + "   if (blob.size > maxBytes) throw new Error('Download exceeds 64 MiB limit.');"
+            + "   const originPort = port;"
             + "   const id = nextId();"
             + "   const type = mime || blob.type || 'application/octet-stream';"
             + "   await send({op:'start', id, name: String(name || 'download'), mime: type, totalBytes: blob.size});"
@@ -165,7 +171,7 @@ final class AppDownloads {
             + "     }"
             + "     return await send({op:'finish', id});"
             + "   } catch (err) {"
-            + "     try { port && port.postMessage(JSON.stringify({op:'abort', id})); } catch (_) {}"
+            + "     try { originPort && originPort.postMessage(JSON.stringify({op:'abort', id})); } catch (_) {}"
             + "     throw err;"
             + "   }"
             + " };"
@@ -186,12 +192,17 @@ final class AppDownloads {
             + " };"
             + " const saveBase64 = async (b64, name, mime) => {"
             + "   if (typeof b64 !== 'string') throw new Error('Invalid base64 download.');"
+            + "   const MAX_BASE64_RAW_CHARS = 26 * 1024 * 1024;"
+            + "   if (b64.length > MAX_BASE64_RAW_CHARS) throw new Error('Download exceeds 16 MiB limit.');"
             + "   const compact = b64.replace(/\\s+/g, '');"
-            + "   if ((compact.length & 3) !== 0) throw new Error('Malformed base64 download.');"
+            + "   if (!/^(?:[A-Za-z0-9+\\/]{4})*(?:[A-Za-z0-9+\\/]{2}==|[A-Za-z0-9+\\/]{3}=)?$/.test(compact)) {"
+            + "     throw new Error('Malformed base64 download.');"
+            + "   }"
             + "   const pad = compact.endsWith('==') ? 2 : (compact.endsWith('=') ? 1 : 0);"
             + "   const byteLen = compact.length === 0 ? 0 : Math.floor(compact.length / 4) * 3 - pad;"
             + "   const maxBytes = 16 * 1024 * 1024;"
             + "   if (byteLen < 0 || byteLen > maxBytes) throw new Error('Download exceeds 16 MiB limit.');"
+            + "   const originPort = port;"
             + "   const id = nextId();"
             + "   const type = typeof mime === 'string' && mime ? mime : 'application/octet-stream';"
             + "   await send({op:'start', id, name: String(name || 'download'), mime: type, totalBytes: byteLen});"
@@ -202,16 +213,20 @@ final class AppDownloads {
             + "     }"
             + "     return await send({op:'finish', id});"
             + "   } catch (err) {"
-            + "     try { port && port.postMessage(JSON.stringify({op:'abort', id})); } catch (_) {}"
+            + "     try { originPort && originPort.postMessage(JSON.stringify({op:'abort', id})); } catch (_) {}"
             + "     throw err;"
             + "   }"
             + " };"
-            + " const saveUrl = (url, name) => {"
+            + " const saveUrl = (url, name, mime) => {"
             + "   if (OFFLINE_ONLY) return Promise.reject(new Error('HTTP downloads unavailable offline.'));"
+            + "   let absUrl = '';"
+            + "   try { absUrl = new URL(String(url || ''), location.href).href; }"
+            + "   catch (_) { return Promise.reject(new Error('Invalid download URL.')); }"
             + "   const id = nextId();"
-            + "   return send({op:'saveUrl', id, url: String(url || ''), name: name ? String(name) : undefined});"
+            + "   const safeMime = typeof mime === 'string' && mime ? mime : undefined;"
+            + "   return send({op:'saveUrl', id, url: absUrl, name: name ? String(name) : undefined, mime: safeMime});"
             + " };"
-            + " const downloadUrl = (url, name, mime) => saveUrl(url, name);"
+            + " const downloadUrl = (url, name, mime) => saveUrl(url, name, mime);"
             + " window.addEventListener('pagehide', () => rejectPending('Page navigated away.'));"
             + " window.addEventListener('message', (event) => {"
             + "   if (event.data !== 'id.downloads/v1' || !event.ports || event.ports.length !== 1) return;"
@@ -285,6 +300,8 @@ final class AppDownloads {
 
     private static final class PendingStream {
         final int id;
+        final int ownerGen;
+        final WebMessagePort ownerPort;
         final String name;
         final String mime;
         final long declaredBytes;
@@ -292,10 +309,13 @@ final class AppDownloads {
         OutputStream out;
         long bytesWritten;
         long lastActivityMs;
+        volatile boolean aborted;
 
-        PendingStream(int id, String name, String mime, long declaredBytes, File tempFile,
-                      OutputStream out, long nowMs) {
+        PendingStream(int id, int ownerGen, WebMessagePort ownerPort, String name, String mime,
+                      long declaredBytes, File tempFile, OutputStream out, long nowMs) {
             this.id = id;
+            this.ownerGen = ownerGen;
+            this.ownerPort = ownerPort;
             this.name = name;
             this.mime = mime;
             this.declaredBytes = declaredBytes;
@@ -304,7 +324,7 @@ final class AppDownloads {
             this.lastActivityMs = nowMs;
         }
 
-        void closeQuietly() {
+        synchronized void closeQuietly() {
             if (out != null) {
                 try { out.close(); } catch (IOException ignored) {}
                 out = null;
@@ -338,6 +358,8 @@ final class AppDownloads {
     private final Object streamsLock = new Object();
     private final Map<Integer, PendingStream> streams = new HashMap<>();
     private final AtomicInteger queuedJobs = new AtomicInteger(0);
+    private final AtomicInteger activeDataUrlJobs = new AtomicInteger(0);
+    private final AtomicLong lastErrorToastMs = new AtomicLong(0L);
     private volatile WebMessagePort port;
     private volatile String boundOrigin;
     private volatile String activePageUrl;
@@ -386,16 +408,17 @@ final class AppDownloads {
                     if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) return;
                     replacePort(pair[0], origin);
                     final WebMessagePort localPort = pair[0];
+                    final int boundGen = gen;
                     localPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
                         @Override public void onMessage(WebMessagePort sender, WebMessage message) {
-                            if (destroyed || sender != port || message == null) return;
+                            if (!isPortCurrent(boundGen, sender) || message == null) return;
                             String pageUrl = activePageUrl;
                             String expectedOrigin = boundOrigin;
                             if (!accepts(pageUrl) || expectedOrigin == null
                                     || !expectedOrigin.equals(resolveOrigin(pageUrl))) {
                                 return;
                             }
-                            receive(message.getData());
+                            receive(message.getData(), boundGen, sender);
                         }
                     }, workerHandler);
                     view.postWebMessage(
@@ -410,17 +433,31 @@ final class AppDownloads {
         }
     }
 
+    private boolean isPortCurrent(int gen, WebMessagePort sender) {
+        return !destroyed && sender != null && sender == port && gen == attachGeneration;
+    }
+
     void triggerBlobUrl(WebView view, String blobUrl) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || destroyed) return;
         if (view == null || blobUrl == null || !blobUrl.regionMatches(true, 0, "blob:", 0, 5)) {
             toast("Download could not start. Reload the page and try again.");
             return;
         }
+        String expectedOrigin = boundOrigin;
+        if (expectedOrigin != null && !expectedOrigin.isEmpty()) {
+            String prefix = "blob:" + expectedOrigin + "/";
+            if (!blobUrl.regionMatches(true, 0, prefix, 0, prefix.length())) {
+                toast("Only same-origin blob downloads are supported.");
+                return;
+            }
+        }
         if (port == null) {
             toast("Download could not start. Reload the page and try again.");
             return;
         }
-        String quoted = JSONObject.quote(blobUrl);
+        String quoted = JSONObject.quote(blobUrl)
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029");
         String script = "(() => {"
                 + " const url = " + quoted + ";"
                 + " if (typeof window.__idNativeSaveBlobUrl === 'function') return window.__idNativeSaveBlobUrl(url);"
@@ -473,7 +510,7 @@ final class AppDownloads {
     void startHttp(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (url != null && url.regionMatches(true, 0, "data:", 0, 5)) {
-            startDataUrl(url, null, 0);
+            startDataUrl(url, null, 0, attachGeneration, null);
             return;
         }
         if (offlineOnly) {
@@ -494,11 +531,13 @@ final class AppDownloads {
         String guessedName = guessFilename(url, contentDisposition, guessedMime);
         String cookie = readWebViewCookie(url);
         toast("Downloading " + guessedName + "…");
-        executeHttp(url, safeAgent, cookie, contentDisposition, guessedMime, guessedName, 0);
+        executeHttp(url, safeAgent, cookie, contentDisposition, guessedMime, guessedName, 0, attachGeneration, null);
     }
 
     private void executeHttp(String url, String safeAgent, String cookie,
-                             String initialDisposition, String initialMime, String initialName, int portId) {
+                             String initialDisposition, String initialMime, String initialName,
+                             int portId, int gen, WebMessagePort sender) {
+        if (destroyed || (portId > 0 && !isPortCurrent(gen, sender))) return;
         if (queuedJobs.incrementAndGet() > MAX_QUEUED_JOBS) {
             queuedJobs.decrementAndGet();
             fail(portId, "Too many downloads in progress. Wait for one to finish.");
@@ -594,9 +633,16 @@ final class AppDownloads {
         }
     }
 
-    private void startDataUrl(String dataUrl, String rawName, int portId) {
+    private void startDataUrl(String dataUrl, String rawName, int portId, int gen, WebMessagePort sender) {
+        if (destroyed || (portId > 0 && !isPortCurrent(gen, sender))) return;
+        if (activeDataUrlJobs.incrementAndGet() > MAX_ACTIVE_DATA_URL_JOBS) {
+            activeDataUrlJobs.decrementAndGet();
+            fail(portId, "Wait for the current data download to finish.");
+            return;
+        }
         if (queuedJobs.incrementAndGet() > MAX_QUEUED_JOBS) {
             queuedJobs.decrementAndGet();
+            activeDataUrlJobs.decrementAndGet();
             fail(portId, "Too many downloads in progress. Wait for one to finish.");
             return;
         }
@@ -623,15 +669,18 @@ final class AppDownloads {
                     fail(portId, "Could not save download.");
                 } finally {
                     queuedJobs.decrementAndGet();
+                    activeDataUrlJobs.decrementAndGet();
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
             queuedJobs.decrementAndGet();
+            activeDataUrlJobs.decrementAndGet();
             fail(portId, "Download cancelled.");
         }
     }
 
-    private void receive(String raw) {
+    private void receive(String raw, int gen, WebMessagePort sender) {
+        if (!isPortCurrent(gen, sender)) return;
         DownloadBridgeProtocol.BridgeMessage msg = DownloadBridgeProtocol.parse(raw);
         if (msg.kind == DownloadBridgeProtocol.Kind.INVALID) {
             if (msg.id > 0) sendReply(msg.id, "error", null, msg.error);
@@ -639,95 +688,211 @@ final class AppDownloads {
         }
         switch (msg.kind) {
             case START:
-                handleStart(msg);
+                handleStart(msg, gen, sender);
                 break;
             case CHUNK:
-                handleChunk(msg);
+                handleChunk(msg, gen, sender);
                 break;
             case FINISH:
-                handleFinish(msg.id);
+                handleFinish(msg.id, gen, sender);
                 break;
             case ABORT:
-                abortStream(msg.id);
+                abortStream(msg.id, gen, sender);
                 sendReply(msg.id, "cancelled", null, null);
                 break;
             case SAVE_DATA_URL:
-                startDataUrl(msg.dataUrl, msg.name, msg.id);
+                startDataUrl(msg.dataUrl, msg.name, msg.id, gen, sender);
                 break;
             case SAVE_URL:
                 if (offlineOnly) {
                     sendReply(msg.id, "error", null, "HTTP downloads unavailable offline.");
                     return;
                 }
+                if (!isPortCurrent(gen, sender)) return;
+                String initialMime = msg.mime != null && !msg.mime.isEmpty()
+                        ? msg.mime : "application/octet-stream";
                 String safeAgent = DownloadPolicy.sanitizeHeaderValue(currentUserAgent);
                 String cookie = readWebViewCookie(msg.url);
-                String name = msg.name != null ? msg.name : guessFilename(msg.url, null, "application/octet-stream");
+                String name = msg.name != null ? msg.name : guessFilename(msg.url, null, initialMime);
                 toast("Downloading " + name + "…");
-                executeHttp(msg.url, safeAgent, cookie, null, "application/octet-stream", name, msg.id);
+                executeHttp(msg.url, safeAgent, cookie, null, initialMime, name, msg.id, gen, sender);
                 break;
             case ERROR:
-                toast(msg.error != null && !msg.error.isEmpty() ? msg.error : "Download failed.");
+                toastErrorRateLimited(msg.error != null && !msg.error.isEmpty() ? msg.error : "Download failed.");
                 break;
             default:
                 break;
         }
     }
 
-    private void handleStart(DownloadBridgeProtocol.BridgeMessage msg) {
+    private void handleStart(DownloadBridgeProtocol.BridgeMessage msg, int gen, WebMessagePort sender) {
+        if (!isPortCurrent(gen, sender)) return;
         long now = System.currentTimeMillis();
+        List<PendingStream> toClose = new ArrayList<>();
         synchronized (streamsLock) {
-            reapStaleStreamsLocked(now);
+            if (!isPortCurrent(gen, sender)) return;
+            reapStaleStreamsLocked(now, toClose);
             if (!streams.containsKey(msg.id) && streams.size() >= MAX_CONCURRENT_STREAMS) {
-                sendReply(msg.id, "error", null, "Too many active downloads.");
-                return;
-            }
-            abortStreamLocked(msg.id);
-            try {
-                File temp = createTempFile();
-                OutputStream out = new FileOutputStream(temp);
-                streams.put(msg.id, new PendingStream(msg.id, msg.name, msg.mime, msg.totalBytes, temp, out, now));
-                sendReply(msg.id, "ack", msg.name, null);
-            } catch (IOException error) {
-                sendReply(msg.id, "error", null, "Could not prepare temporary download storage.");
+                // Fall through to clean up stale streams before replying.
+            } else {
+                PendingStream displaced = detachStreamLocked(msg.id);
+                if (displaced != null) toClose.add(displaced);
             }
         }
-    }
-
-    private void handleChunk(DownloadBridgeProtocol.BridgeMessage msg) {
-        long now = System.currentTimeMillis();
+        cleanupStreams(toClose);
         synchronized (streamsLock) {
-            reapStaleStreamsLocked(now);
-            PendingStream stream = streams.get(msg.id);
-            if (stream == null || stream.out == null) {
-                sendReply(msg.id, "error", null, "Download session not found.");
+            if (!isPortCurrent(gen, sender)) return;
+            if (!streams.containsKey(msg.id) && streams.size() >= MAX_CONCURRENT_STREAMS) {
+                replyStreamError(msg.id, "Too many active downloads.");
                 return;
             }
-            try {
-                byte[] decoded = Base64.decode(msg.chunkBase64, Base64.DEFAULT);
-                long nextTotal = stream.bytesWritten + decoded.length;
-                if (!DownloadPolicy.isWithinByteLimit(stream.declaredBytes, nextTotal, DownloadPolicy.MAX_STREAM_BYTES)) {
-                    abortStreamLocked(msg.id);
-                    sendReply(msg.id, "error", null, "Download exceeds the 64 MiB limit.");
-                    return;
-                }
-                stream.out.write(decoded);
-                stream.bytesWritten = nextTotal;
-                stream.lastActivityMs = now;
-                sendReply(msg.id, "ack", stream.name, null);
-            } catch (IllegalArgumentException | IOException error) {
-                abortStreamLocked(msg.id);
-                sendReply(msg.id, "error", null, "Invalid download chunk.");
+        }
+        final File temp;
+        final OutputStream out;
+        try {
+            temp = createTempFile();
+            out = new FileOutputStream(temp);
+        } catch (IOException error) {
+            replyStreamError(msg.id, "Could not prepare temporary download storage.");
+            return;
+        }
+        PendingStream created = new PendingStream(msg.id, gen, sender, msg.name, msg.mime,
+                msg.totalBytes, temp, out, now);
+        PendingStream displaced = null;
+        boolean accepted = false;
+        synchronized (streamsLock) {
+            if (isPortCurrent(gen, sender)
+                    && (streams.containsKey(msg.id) || streams.size() < MAX_CONCURRENT_STREAMS)) {
+                displaced = detachStreamLocked(msg.id);
+                streams.put(msg.id, created);
+                accepted = true;
             }
         }
+        if (displaced != null) cleanupStream(displaced);
+        if (!accepted) {
+            cleanupStream(created);
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Too many active downloads.");
+            }
+            return;
+        }
+        sendReply(msg.id, "ack", msg.name, null);
     }
 
-    private void handleFinish(int id) {
+    private void handleChunk(DownloadBridgeProtocol.BridgeMessage msg, int gen, WebMessagePort sender) {
+        if (!isPortCurrent(gen, sender)) return;
+        long now = System.currentTimeMillis();
+        List<PendingStream> toClose = new ArrayList<>();
         final PendingStream stream;
         synchronized (streamsLock) {
-            stream = streams.remove(id);
+            if (!isPortCurrent(gen, sender)) return;
+            reapStaleStreamsLocked(now, toClose);
+            PendingStream candidate = streams.get(msg.id);
+            if (candidate != null && !candidate.aborted && candidate.out != null
+                    && candidate.ownerGen == gen && candidate.ownerPort == sender) {
+                stream = candidate;
+            } else {
+                stream = null;
+            }
+        }
+        cleanupStreams(toClose);
+        if (stream == null) {
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Download session not found.");
+            }
+            return;
+        }
+        final byte[] decoded;
+        try {
+            decoded = Base64.decode(msg.chunkBase64, Base64.DEFAULT);
+        } catch (IllegalArgumentException invalidBase64) {
+            abortStream(msg.id, gen, sender);
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Invalid download chunk.");
+            }
+            return;
+        }
+        boolean oversize = false;
+        boolean missing = false;
+        synchronized (streamsLock) {
+            if (!isPortCurrent(gen, sender)) return;
+            PendingStream live = streams.get(msg.id);
+            if (live != stream || stream.aborted || stream.out == null
+                    || stream.ownerGen != gen || stream.ownerPort != sender) {
+                missing = true;
+            } else {
+                long nextTotal = stream.bytesWritten + decoded.length;
+                if (!DownloadPolicy.isWithinByteLimit(
+                        stream.declaredBytes, nextTotal, DownloadPolicy.MAX_STREAM_BYTES)) {
+                    detachStreamLocked(msg.id);
+                    oversize = true;
+                } else {
+                    stream.bytesWritten = nextTotal;
+                    stream.lastActivityMs = now;
+                }
+            }
+        }
+        if (missing) {
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Download session not found.");
+            }
+            return;
+        }
+        if (oversize) {
+            cleanupStream(stream);
+            replyStreamError(msg.id, "Download exceeds the 64 MiB limit.");
+            return;
+        }
+        boolean writeFailed = false;
+        synchronized (stream) {
+            if (stream.aborted || stream.out == null) {
+                missing = true;
+            } else {
+                try {
+                    stream.out.write(decoded);
+                } catch (IOException error) {
+                    writeFailed = true;
+                }
+            }
+        }
+        if (missing) {
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Download session not found.");
+            }
+            return;
+        }
+        if (writeFailed) {
+            PendingStream removed = null;
+            synchronized (streamsLock) {
+                if (streams.get(msg.id) == stream) {
+                    removed = detachStreamLocked(msg.id);
+                } else {
+                    stream.aborted = true;
+                }
+            }
+            cleanupStream(removed != null ? removed : stream);
+            replyStreamError(msg.id, "Invalid download chunk.");
+            return;
+        }
+        sendReply(msg.id, "ack", stream.name, null);
+    }
+
+    private void handleFinish(int id, int gen, WebMessagePort sender) {
+        final PendingStream stream;
+        synchronized (streamsLock) {
+            if (!isPortCurrent(gen, sender)) return;
+            PendingStream candidate = streams.get(id);
+            if (candidate != null && !candidate.aborted
+                    && candidate.ownerGen == gen && candidate.ownerPort == sender) {
+                stream = streams.remove(id);
+            } else {
+                stream = null;
+            }
         }
         if (stream == null) {
-            sendReply(id, "error", null, "Download session not found.");
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(id, "Download session not found.");
+            }
             return;
         }
         stream.closeQuietly();
@@ -740,6 +905,10 @@ final class AppDownloads {
     }
 
     private void commitTempFile(File temp, String name, String mime, long bytes, int portId) {
+        if (destroyed || activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            deleteQuietly(temp);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             Uri saved = writeToMediaStore(temp, name, mime);
             if (saved != null) {
@@ -749,7 +918,7 @@ final class AppDownloads {
             }
         }
         // API 26-28 (or MediaStore insert failure): hand off to ACTION_CREATE_DOCUMENT.
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+        if (destroyed || activity == null || activity.isFinishing() || activity.isDestroyed()) {
             deleteQuietly(temp);
             return;
         }
@@ -757,7 +926,7 @@ final class AppDownloads {
     }
 
     private Uri writeToMediaStore(File temp, String name, String mime) {
-        if (activity == null) return null;
+        if (destroyed || activity == null) return null;
         ContentResolver resolver = activity.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);
@@ -773,6 +942,10 @@ final class AppDownloads {
                 if (out == null) throw new IOException("No output stream");
                 long copied = copyBounded(in, out, DownloadPolicy.MAX_STREAM_BYTES);
                 if (copied < 0) throw new IOException("Oversize");
+            }
+            if (destroyed) {
+                try { resolver.delete(item, null, null); } catch (RuntimeException ignored) {}
+                return null;
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.Downloads.IS_PENDING, 0);
@@ -950,40 +1123,81 @@ final class AppDownloads {
         });
     }
 
-    private void abortStream(int id) {
-        synchronized (streamsLock) {
-            abortStreamLocked(id);
+    private void replyStreamError(int id, String message) {
+        sendReply(id, "error", null, message);
+        toastErrorRateLimited(message);
+    }
+
+    private void toastErrorRateLimited(String message) {
+        long now = SystemClock.elapsedRealtime();
+        long prev = lastErrorToastMs.get();
+        if (prev == 0L || now - prev >= ERROR_TOAST_COOLDOWN_MS) {
+            if (lastErrorToastMs.compareAndSet(prev, now)) {
+                toast(message);
+            }
         }
     }
 
-    private void abortStreamLocked(int id) {
-        PendingStream stream = streams.remove(id);
-        if (stream != null) {
-            stream.closeQuietly();
-            deleteQuietly(stream.tempFile);
+    private void abortStream(int id, int gen, WebMessagePort sender) {
+        final PendingStream removed;
+        synchronized (streamsLock) {
+            PendingStream candidate = streams.get(id);
+            if (candidate != null && (sender == null
+                    || (candidate.ownerGen == gen && candidate.ownerPort == sender))) {
+                removed = detachStreamLocked(id);
+            } else {
+                removed = null;
+            }
         }
+        cleanupStream(removed);
+    }
+
+    private PendingStream detachStreamLocked(int id) {
+        PendingStream stream = streams.remove(id);
+        if (stream != null) stream.aborted = true;
+        return stream;
     }
 
     private void abortAllStreams() {
+        final List<PendingStream> removed;
         synchronized (streamsLock) {
-            for (PendingStream stream : streams.values()) {
-                stream.closeQuietly();
-                deleteQuietly(stream.tempFile);
+            if (streams.isEmpty()) return;
+            removed = new ArrayList<>(streams.values());
+            for (PendingStream stream : removed) {
+                stream.aborted = true;
             }
             streams.clear();
         }
+        if (!workerHandler.post(() -> cleanupStreams(removed))) {
+            Thread cleanup = new Thread(() -> cleanupStreams(removed), "id-downloads-cleanup");
+            cleanup.setDaemon(true);
+            cleanup.start();
+        }
     }
 
-    private void reapStaleStreamsLocked(long nowMs) {
+    private void reapStaleStreamsLocked(long nowMs, List<PendingStream> out) {
         Iterator<Map.Entry<Integer, PendingStream>> it = streams.entrySet().iterator();
         while (it.hasNext()) {
             PendingStream stream = it.next().getValue();
             if (nowMs - stream.lastActivityMs >= STREAM_IDLE_TTL_MS) {
                 it.remove();
-                stream.closeQuietly();
-                deleteQuietly(stream.tempFile);
+                stream.aborted = true;
+                out.add(stream);
             }
         }
+    }
+
+    private static void cleanupStreams(List<PendingStream> list) {
+        if (list == null || list.isEmpty()) return;
+        for (PendingStream stream : list) {
+            cleanupStream(stream);
+        }
+    }
+
+    private static void cleanupStream(PendingStream stream) {
+        if (stream == null) return;
+        stream.closeQuietly();
+        deleteQuietly(stream.tempFile);
     }
 
     private void sweepOrphanTempFiles(long beforeMs) {

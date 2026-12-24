@@ -63,7 +63,10 @@ final class AccountBadge {
     void openAccount() {
         if (host == null || closed) return;
         String cookie = cookie();
-        if (HostedLinks.PROFILE.equals(accountTargetUrl(current, cookie))) {
+        boolean cachedProfile = cookie != null && !cookie.isEmpty()
+                && (!isSettled(current) || current.isUnverified())
+                && wasSignedInForCookie(cookie);
+        if (HostedLinks.PROFILE.equals(accountTargetUrl(current, cookie)) || cachedProfile) {
             HostedActivity.open(host, HostedLinks.PROFILE);
         } else {
             HostedActivity.openAccount(host, offerReturning(current, cookie));
@@ -113,7 +116,7 @@ final class AccountBadge {
             return;
         }
         pending = cookie;
-        show(AppSession.CHECKING, null, null);
+        show(AppSession.CHECKING, null, cookie);
         try {
             io.execute(() -> {
                 AppSession result = AppSession.check(cookie);
@@ -170,8 +173,8 @@ final class AccountBadge {
     }
 
     static boolean shouldClearSignedInCache(AppSession session, String verifiedCookie) {
-        if (verifiedCookie != null && verifiedCookie.isEmpty()) return true;
-        return isSettled(session) && !session.signedIn;
+        return verifiedCookie == null || verifiedCookie.isEmpty()
+                || (session != null && session.confirmedSignedOut);
     }
 
     private void show(AppSession session, Bitmap portrait, String verifiedCookie) {

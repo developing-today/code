@@ -186,6 +186,8 @@ public final class LaunchpadActivity extends Activity {
 
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
         navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.setHorizontalFadingEdgeEnabled(true);
+        navScroll.setFadingEdgeLength(dp(24));
         navScroll.setFillViewport(true);
         LinearLayout nav = row();
         ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
@@ -196,7 +198,7 @@ public final class LaunchpadActivity extends Activity {
         ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
         int navPad = dp(10);
         int navMinWidth = dp(48);
-        int navGap = dp(4);
+        int navHalfGap = dp(2); // dp(2) outer edges, dp(2) + dp(2) = dp(4) inner gaps.
         for (int i = 0; i < nav.getChildCount(); i++) {
             View child = nav.getChildAt(i);
             if (child instanceof Button) {
@@ -209,7 +211,8 @@ public final class LaunchpadActivity extends Activity {
                 if (raw instanceof LinearLayout.LayoutParams) {
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
                     lp.width = WRAP_CONTENT;
-                    if (i < nav.getChildCount() - 1) lp.setMarginEnd(navGap);
+                    lp.setMarginStart(navHalfGap);
+                    lp.setMarginEnd(navHalfGap);
                     tab.setLayoutParams(lp);
                 }
             }

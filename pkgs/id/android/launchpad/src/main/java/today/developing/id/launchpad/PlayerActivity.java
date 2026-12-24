@@ -85,7 +85,7 @@ public final class PlayerActivity extends Activity {
         }
     }
     private final NotebookFiles files = new NotebookFiles(this);
-    private final AppDownloads downloads = new AppDownloads(this, true);
+    private AppDownloads downloads;
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
     private AlertDialog confirmation;
@@ -437,6 +437,7 @@ public final class PlayerActivity extends Activity {
         audio = new LaunchpadAudio(this);
         audioBridge = new AudioBridge(this, audio);
         gamepad = new GamepadBridge(player);
+        downloads = new AppDownloads(this, true);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -456,8 +457,9 @@ public final class PlayerActivity extends Activity {
         });
         player.setWebViewClient(new BundleClient(getAssets(), catalog(this),
                 new OfflineBundleStore(getFilesDir())));
-        player.setDownloadListener((url, agent, disposition, type, length) ->
-                downloads.startHttp(url, agent, disposition, type, length));
+        player.setDownloadListener((url, agent, disposition, type, length) -> {
+            if (downloads != null) downloads.startHttp(url, agent, disposition, type, length);
+        });
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
         // A saved fullscreen flag from before recreation wins over the
@@ -555,7 +557,7 @@ public final class PlayerActivity extends Activity {
         if (previous == null || player == null) finish();
         else {
             files.detach();
-            downloads.detach();
+            if (downloads != null) downloads.detach();
             if (options != null) options.setEnabled(false);
             player.loadUrl(OfflineAssets.page(previous));
         }
@@ -607,7 +609,7 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
-        if (downloads.result(request, result, data)) return;
+        if (downloads != null && downloads.result(request, result, data)) return;
         if (!files.result(request, result, data)) super.onActivityResult(request, result, data);
     }
 
@@ -632,7 +634,7 @@ public final class PlayerActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             cancelExit();
             files.detach();
-            downloads.detach();
+            if (downloads != null) downloads.detach();
             if (audioBridge != null) audioBridge.detach();
             if (gamepad != null) gamepad.resetMotionCache();
             options.setEnabled(false);
@@ -644,7 +646,7 @@ public final class PlayerActivity extends Activity {
             view.clearHistory();
             options.setEnabled(true);
             files.attach(view, url);
-            downloads.attach(view, url);
+            if (downloads != null) downloads.attach(view, url);
             if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
         }
@@ -738,7 +740,7 @@ public final class PlayerActivity extends Activity {
     private void destroyPlayer() {
         cancelExit();
         files.destroy();
-        downloads.destroy();
+        if (downloads != null) downloads.destroy();
         if (audioBridge != null) audioBridge.detach();
         if (gamepad != null) gamepad.setWebView(null);
         if (player == null) return;

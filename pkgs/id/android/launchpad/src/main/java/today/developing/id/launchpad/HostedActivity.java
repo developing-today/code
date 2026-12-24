@@ -617,7 +617,7 @@ public final class HostedActivity extends Activity {
                             });
                         }
                     } else if (res.isStepUpRequired()) {
-                        showStepUpRequiredDialog("Verify your account before approving this link.");
+                        showStepUpRequiredDialog(res.errorMessage);
                     } else if (SameDeviceLink.isCrossMachineOrFallbackStatus(res.status)) {
                         showSameDeviceFallbackDialog(
                                 "Approval expired or requires cross-device verification. "
@@ -638,9 +638,14 @@ public final class HostedActivity extends Activity {
     private void showStepUpRequiredDialog(String message) {
         if (isFinishing() || isDestroyed()) return;
         dismissApproveLinkDialog();
+        String base = message != null && !message.trim().isEmpty()
+                ? message.trim()
+                : "Verify your account before approving this link.";
+        String fullMessage = base
+                + "\n\nOpening verification refreshes your session — then approve the link again from the requesting app or tab.";
         approveLinkDialog = new AlertDialog.Builder(this)
                 .setTitle("Verify your account first")
-                .setMessage(message)
+                .setMessage(fullMessage)
                 .setPositiveButton("Open verification", (d, w) -> {
                     if (web != null) {
                         leavePage(() -> {
@@ -714,7 +719,8 @@ public final class HostedActivity extends Activity {
                 return true;
             }
             String destination = HostedLinks.canonical(url);
-            if (HostedLinks.hasApproveLinkParam(url) || HostedLinks.hasApproveLinkParam(destination)) {
+            if ((HostedLinks.isSameOrigin(url) || destination != null)
+                    && (HostedLinks.hasApproveLinkParam(url) || HostedLinks.hasApproveLinkParam(destination))) {
                 if (tap && HostedLinks.isApproveSourcePage(view.getUrl())) {
                     String ticket = HostedLinks.sameDeviceApproveTicket(url);
                     if (ticket == null) ticket = HostedLinks.sameDeviceApproveTicket(destination);
@@ -724,7 +730,7 @@ public final class HostedActivity extends Activity {
                         Toast.makeText(HostedActivity.this,
                                 "This approval link is invalid or expired.", Toast.LENGTH_SHORT).show();
                     }
-                } else {
+                } else if (request.isForMainFrame()) {
                     Toast.makeText(HostedActivity.this,
                             "Open approval links directly from your Launchpad account or profile.",
                             Toast.LENGTH_SHORT).show();

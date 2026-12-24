@@ -25,7 +25,7 @@ final class DownloadPolicy {
     static final int MAX_BRIDGE_MESSAGE_CHARS = 600 * 1024;
 
     private static final Pattern STRIP_CHARS = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFFFD]");
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u00AD\\u034F\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\u3164\\uFEFF\\uFFA0\\uFFFD]");
     private static final Pattern UNSAFE_FILENAME_CHARS = Pattern.compile("[:*?\"<>|]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern SAFE_EXTENSION = Pattern.compile("(\\.[A-Za-z0-9]{1,12})$");
@@ -159,7 +159,8 @@ final class DownloadPolicy {
 
     static boolean isAllowedHttpDownload(String url) {
         if (url == null || url.isEmpty() || URL_CONTROL_OR_BACKSLASH.matcher(url).find()) return false;
-        if (HostedLinks.handoff(url)) return false;
+        if (HostedLinks.handoff(url) || HostedLinks.hasApproveLinkParam(url)
+                || HostedLinks.hasStoreAuthParam(url)) return false;
         return HostedLinks.isSameOrigin(url);
     }
 
@@ -255,10 +256,11 @@ final class DownloadPolicy {
                 out.write((hi << 4) | lo);
                 i += 3;
             } else {
-                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                int cp = payload.codePointAt(i);
+                byte[] utf8 = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8);
                 if (out.size() + utf8.length > maxBytes) return null;
                 out.write(utf8, 0, utf8.length);
-                i++;
+                i += Character.charCount(cp);
             }
         }
         return out.toByteArray();

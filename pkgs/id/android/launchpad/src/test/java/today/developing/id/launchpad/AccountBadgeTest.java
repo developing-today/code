@@ -90,14 +90,26 @@ public final class AccountBadgeTest {
         assertEquals(AppSession.CHECKING.description, detached.description());
     }
 
-    @Test public void signedInCacheClearsOnEmptyCookieOrSettledRevocation() throws Exception {
+    @Test public void signedInCachePreservesTransientUnverifiedAndClearsOnRevokedGuestOrEmptyCookie() throws Exception {
         AppSession signedIn = AppSession.from(new JSONObject().put("id", "u-" + "d".repeat(64)));
-        assertEquals(false, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, null));
+        assertEquals(true, AppSession.GUEST.confirmedSignedOut);
+        assertEquals(true, AppSession.REVOKED.confirmedSignedOut);
+        assertEquals(true, AppSession.REVOKED.isRevoked());
+        assertEquals(false, AppSession.REVOKED.isGuest());
+        assertEquals(false, AppSession.REVOKED.isUnverified());
+        assertEquals(true, AppSession.REVOKED.isSettled());
+        assertEquals(false, AppSession.UNVERIFIED.confirmedSignedOut);
+        assertEquals(false, AppSession.CHECKING.confirmedSignedOut);
+        assertEquals(false, signedIn.confirmedSignedOut);
+
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, null));
         assertEquals(false, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, "tok"));
         assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, ""));
         assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.GUEST, "tok"));
-        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, "tok"));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.REVOKED, "tok"));
+        assertEquals(false, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, "tok"));
         assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, null));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, ""));
         assertEquals(false, AccountBadge.shouldClearSignedInCache(signedIn, "tok"));
     }
 }

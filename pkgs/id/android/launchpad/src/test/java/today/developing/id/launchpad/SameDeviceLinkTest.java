@@ -28,6 +28,17 @@ public final class SameDeviceLinkTest {
         assertEquals(TICKET, HostedLinks.sameDeviceApproveTicket(pctEncoded));
         assertTrue(HostedLinks.hasApproveLinkParam(Catalog.STORE + "?%61pprove-link=" + TICKET));
         assertTrue(HostedLinks.hasApproveLinkParam(Catalog.STORE + "?connected=1&approve-link=bad"));
+        for (String approveVariant : new String[]{
+                Catalog.STORE + "?%61pprove-link=" + TICKET,
+                Catalog.STORE + "?approve%2dlink=" + TICKET,
+                Catalog.STORE + "?APPROVE-LINK=" + TICKET
+        }) {
+            assertNull("incoming must reject " + approveVariant, HostedLinks.incoming(approveVariant));
+            assertEquals("previewLinkString must reject " + approveVariant,
+                    HostedLinks.LinkKind.INVALID, HostedLinks.previewLinkString(approveVariant).kind);
+            assertNull("safeHandoffRetryUrl must reject " + approveVariant,
+                    HostedLinks.safeHandoffRetryUrl(approveVariant));
+        }
 
         // Approve source pages include STORE and PROFILE (without changing accountPage(PROFILE)).
         assertTrue(HostedLinks.isApproveSourcePage(Catalog.STORE));
@@ -157,8 +168,9 @@ public final class SameDeviceLinkTest {
                 409, "{\"ok\":false,\"code\":\"ticket_used\"}", null);
         assertFalse(other409.isStepUpRequired());
 
-        // Zero-width char stripping and surrogate-safe truncation.
-        assertEquals("Alice", SameDeviceLink.sanitizeDisplay("A\u200Bl\u2060i\uFEFFce", 80, "Account"));
+        // Zero-width and invisible filler char stripping and surrogate-safe truncation.
+        assertEquals("Alice", SameDeviceLink.sanitizeDisplay(
+                "A\u00AD\u034F\u180E\u200Bl\u200C\u200D\u2060i\u2061\u2064\u3164\uFFA0\uFEFFce", 80, "Account"));
         String emojiTrunc = SameDeviceLink.sanitizeDisplay("\uD83D\uDE00".repeat(10), 5, "Account");
         assertEquals(5, emojiTrunc.codePointCount(0, emojiTrunc.length()));
         assertEquals(10, emojiTrunc.length());

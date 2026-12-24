@@ -36,8 +36,13 @@ public final class CatalogCopyAndNavTest {
         String source = Files.readString(path, StandardCharsets.UTF_8);
         assertTrue("LaunchpadActivity bottom nav must wrap in HorizontalScrollView",
                 source.contains("HorizontalScrollView navScroll = new HorizontalScrollView(this);")
+                        && source.contains("navScroll.setHorizontalFadingEdgeEnabled(true);")
+                        && source.contains("navScroll.setFadingEdgeLength(dp(24));")
                         && source.contains("navScroll.setFillViewport(true);")
                         && source.contains("navScroll.addView(nav);"));
+        assertTrue("LaunchpadActivity bottom nav must use symmetric dp(2) outer / dp(4) inner margins",
+                source.contains("lp.setMarginStart(navHalfGap);")
+                        && source.contains("lp.setMarginEnd(navHalfGap);"));
         assertTrue("LaunchpadActivity bottom nav must include Super tab",
                 source.contains("ViewerControls.action(nav, \"Super\", 1f, () -> hosted(CatalogRouting.SUPER_URL));"));
         assertTrue("LaunchpadActivity must keep Graph/Chat/Forums/Pages/Store tabs",
@@ -62,6 +67,10 @@ public final class CatalogCopyAndNavTest {
                 source.contains("connect-src 'self' blob:;"));
         assertTrue("PlayerActivity must toast on offline .download click",
                 source.contains("Bundle download requires an online connection."));
+        assertFalse("PlayerActivity must not initialize AppDownloads as a field initializer",
+                source.contains("private final AppDownloads downloads = new AppDownloads"));
+        assertTrue("PlayerActivity must initialize AppDownloads in onCreate()",
+                source.contains("downloads = new AppDownloads(this, true);"));
     }
 
     @Test public void hostedActivityRemovesExternalBrowserDownloadDialog() throws Exception {
@@ -80,8 +89,12 @@ public final class CatalogCopyAndNavTest {
                 source.contains("downloads.triggerBlobUrl("));
         assertTrue("HostedActivity must check SuperBack on Back",
                 source.contains("SuperBack.isSuperPage("));
-        assertTrue("HostedActivity must handle step_up_required dialog",
-                source.contains("Verify your account first"));
+        assertTrue("HostedActivity must handle step_up_required dialog with re-approval guidance",
+                source.contains("Verify your account first")
+                        && source.contains("Opening verification refreshes your session"));
+        assertTrue("HostedActivity must scope approve-link interception to same-origin and main-frame Toast",
+                source.contains("HostedLinks.isSameOrigin(url) || destination != null")
+                        && source.contains("else if (request.isForMainFrame())"));
     }
 
     @Test public void appDownloadsShimExposesStoreM2NativeMethods() throws Exception {
@@ -100,5 +113,14 @@ public final class CatalogCopyAndNavTest {
         assertTrue("JS_SHIM_TEMPLATE must contain %s placeholder", firstPct >= 0 && shimBlock.startsWith("%s", firstPct));
         assertEquals("JS_SHIM_TEMPLATE must contain only one % placeholder for String.format",
                 -1, shimBlock.indexOf('%', firstPct + 2));
+        assertTrue("AppDownloads must enforce raw base64 cap and strict regex",
+                shimBlock.contains("MAX_BASE64_RAW_CHARS")
+                        && shimBlock.contains("[A-Za-z0-9+\\\\/]{4}"));
+        assertTrue("AppDownloads must resolve relative saveUrl URLs and forward mime",
+                shimBlock.contains("new URL(String(url || ''), location.href).href")
+                        && shimBlock.contains("mime: safeMime"));
+        assertTrue("AppDownloads must cap concurrent saveDataUrl jobs and rate-limit error toasts",
+                source.contains("MAX_ACTIVE_DATA_URL_JOBS = 1")
+                        && source.contains("ERROR_TOAST_COOLDOWN_MS = 2_000L"));
     }
 }

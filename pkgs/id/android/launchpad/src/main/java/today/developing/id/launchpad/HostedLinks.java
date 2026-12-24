@@ -201,6 +201,35 @@ final class HostedLinks {
         return false;
     }
 
+    static boolean hasStoreAuthParam(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String canon = canonical(url);
+        if (canon == null) return false;
+        URI uri = URI.create(canon);
+        if (!"/try/store/".equals(uri.getRawPath())) return false;
+        String rawQuery = queryOfRaw(url);
+        if (rawQuery == null || rawQuery.isEmpty()) return false;
+        for (String item : rawQuery.split("&", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (isStoreAuthKey(key)) return true;
+            try {
+                String fallback = URLDecoder.decode(pair[0], "UTF-8");
+                if (isStoreAuthKey(fallback)) return true;
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore malformed sibling keys while scanning the rest of the query.
+            }
+        }
+        return false;
+    }
+
+    private static boolean isStoreAuthKey(String key) {
+        return key != null && ("android".equalsIgnoreCase(key)
+                || "pair".equalsIgnoreCase(key)
+                || "native-google".equalsIgnoreCase(key));
+    }
+
     static String sameDeviceApproveTicket(String url) {
         if (url == null || url.isEmpty() || CONTROL_OR_UNSAFE_URL.matcher(url).find()) return null;
         String canon = canonical(url);
@@ -281,8 +310,9 @@ final class HostedLinks {
     // Always rebuild from public coordinates before giving the app session a destination.
     static String incoming(String value) {
         if (value != null && value.startsWith("id:")) return compact(value);
+        String raw = value;
         value = canonical(value);
-        if (value == null) return null;
+        if (value == null || hasApproveLinkParam(value) || hasApproveLinkParam(raw)) return null;
         URI uri = URI.create(value);
         try {
             Map<String, String> query = Catalog.parameters(uri);
@@ -603,6 +633,9 @@ final class HostedLinks {
         if (canon == null) {
             return invalidPreview(raw, "Unsupported Launchpad destination");
         }
+        if (hasApproveLinkParam(canon) || hasApproveLinkParam(raw)) {
+            return invalidPreview(raw, "Open approval links directly from your Launchpad account or profile");
+        }
         URI canonUri = URI.create(canon);
         String path = canonUri.getRawPath();
         Map<String, String> query = null;
@@ -687,12 +720,13 @@ final class HostedLinks {
      */
     static String safeHandoffRetryUrl(String candidate) {
         if (candidate == null || candidate.trim().isEmpty()
-                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()) {
+                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()
+                || hasApproveLinkParam(candidate)) {
             return null;
         }
         if (handoff(candidate)) return candidate;
         String canon = canonical(candidate);
-        if (canon == null) return null;
+        if (canon == null || hasApproveLinkParam(canon)) return null;
         URI uri = URI.create(canon);
         String rawQuery = uri.getRawQuery();
         if (hasNonGetMarker(rawQuery) || hasCrossOriginRedirect(rawQuery)) return null;

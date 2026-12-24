@@ -92,7 +92,9 @@ final class DownloadBridgeProtocol {
         // Single-shot saveDataUrl may exceed chunk size; only allow > MAX_BRIDGE_MESSAGE_CHARS when the
         // leading JSON header within the first 128 chars declares op="saveDataUrl" (and re-check after parse).
         if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
-            if (raw.length() > MAX_DATA_URL_CHARS + 2048L || !isLeadingSaveDataUrlHeader(raw)) {
+            if (raw.length() > MAX_DATA_URL_CHARS + 2048L
+                    || !isLeadingSaveDataUrlHeader(raw)
+                    || !hasSingleSaveDataUrlOp(raw)) {
                 return BridgeMessage.invalid(0, "Download message exceeds size limit.");
             }
         }
@@ -168,9 +170,12 @@ final class DownloadBridgeProtocol {
                 if (!DownloadPolicy.isAllowedHttpDownload(url)) {
                     return BridgeMessage.invalid(id, "Only same-origin HTTPS downloads are allowed.");
                 }
+                String rawMime = optStringOrNull(obj, "mime");
+                String mime = rawMime != null && !rawMime.trim().isEmpty()
+                        ? DownloadPolicy.sanitizeMimeType(rawMime) : null;
                 String name = optStringOrNull(obj, "name");
                 String safeName = name == null ? null : DownloadPolicy.sanitizeFilename(name, "download");
-                return new BridgeMessage(Kind.SAVE_URL, id, safeName, null, url, null, null, -1L, null);
+                return new BridgeMessage(Kind.SAVE_URL, id, safeName, mime, url, null, null, -1L, null);
             }
             case "error": {
                 String message = sanitizeErrorMessage(optStringOrNull(obj, "message"));
@@ -184,6 +189,78 @@ final class DownloadBridgeProtocol {
     private static boolean isLeadingSaveDataUrlHeader(String raw) {
         int end = Math.min(raw.length(), HEADER_PREFIX_CHARS);
         return SAVE_DATA_URL_HEADER.matcher(raw.substring(0, end)).find();
+    }
+
+    /**
+     * Zero-allocation top-level JSON scanner that rejects duplicate, escaped, semicolon-separated,
+     * or unquoted keys before allocating a {@link JSONObject} DOM for oversize {@code saveDataUrl} messages.
+     */
+    private static boolean hasSingleSaveDataUrlOp(String raw) {
+        int len = raw.length();
+        int i = 0;
+        int depth = 0;
+        int opCount = 0;
+        boolean expectKey = false;
+        while (i < len) {
+            char c = raw.charAt(i++);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            if (depth == 1 && expectKey && c != '"' && c != '}') {
+                return false;
+            }
+            if (c == '"') {
+                boolean isKey = depth == 1 && expectKey;
+                int keyStart = i;
+                boolean escaped = false;
+                boolean closed = false;
+                while (i < len) {
+                    char s = raw.charAt(i++);
+                    if (s == '\\') {
+                        escaped = true;
+                        if (i >= len) return false;
+                        i++;
+                    } else if (s == '"') {
+                        closed = true;
+                        break;
+                    }
+                }
+                if (!closed) return false;
+                if (isKey) {
+                    if (escaped) return false;
+                    int keyLen = (i - 1) - keyStart;
+                    if (keyLen == 2
+                            && raw.charAt(keyStart) == 'o'
+                            && raw.charAt(keyStart + 1) == 'p') {
+                        opCount++;
+                        if (opCount > 1) return false;
+                    }
+                    expectKey = false;
+                }
+                continue;
+            }
+            if (c == '{') {
+                depth++;
+                if (depth == 1) expectKey = true;
+            } else if (c == '}') {
+                depth--;
+                if (depth < 0) return false;
+                if (depth == 0) {
+                    while (i < len) {
+                        char trail = raw.charAt(i++);
+                        if (trail != ' ' && trail != '\t' && trail != '\r' && trail != '\n') return false;
+                    }
+                    return opCount == 1;
+                }
+            } else if (c == '[') {
+                depth++;
+            } else if (c == ']') {
+                depth--;
+                if (depth < 0) return false;
+            } else if ((c == ',' || c == ';') && depth == 1) {
+                if (c == ';') return false;
+                expectKey = true;
+            }
+        }
+        return false;
     }
 
     private static String sanitizeErrorMessage(String raw) {

@@ -35,7 +35,7 @@ final class SameDeviceLink {
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
     private static final Pattern UNSAFE_TEXT = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\uFFFD]");
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u00AD\\u034F\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\u3164\\uFEFF\\uFFA0\\uFFFD]");
     private static final Pattern ERROR_CODE = Pattern.compile("[a-z0-9_.-]{1,64}");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Set<String> VALID_RELATIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(

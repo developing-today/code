@@ -38,6 +38,9 @@ public final class DownloadPolicyTest {
         assertFalse(cleaned.contains(".."));
         assertFalse(cleaned.contains("\u202E"));
         assertFalse(cleaned.contains("\0"));
+
+        String invisible = "a\u00ADb\u034Fc\u180Ed\u200Be\u200Cf\u200Dg\u2060h\u2061i\u2064j\u3164k\uFFA0l\uFEFFm.txt";
+        assertEquals("abcdefghijklm.txt", DownloadPolicy.sanitizeFilename(invisible, "fallback.bin"));
     }
 
     @Test public void sanitizeHeaderValueStripsCrLfAndControls() {
@@ -102,6 +105,12 @@ public final class DownloadPolicyTest {
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + ":8443/try/flight.download"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/flight.download\r\n"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?android=" + "a".repeat(64)));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?android=short"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?%61ndroid=123"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/store?pair=1"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/store/index.html?native-google=1"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?approve-link=" + "b".repeat(64)));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/pages/?%61pprove-link=1"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload("blob:https://example.com/123"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload("javascript:alert(1)"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(null));
@@ -143,6 +152,10 @@ public final class DownloadPolicyTest {
         assertNotNull(parsedPct);
         assertEquals("application/json", parsedPct.mime);
         assertEquals("{\"ok\":true,\"plus\":\"a+b!\"}", new String(parsedPct.bytes, StandardCharsets.UTF_8));
+
+        DownloadPolicy.ParsedDataUrl parsedEmoji = DownloadPolicy.parseDataUrl("data:text/plain,hi \uD83D\uDE80!", 1024);
+        assertNotNull(parsedEmoji);
+        assertEquals("hi \uD83D\uDE80!", new String(parsedEmoji.bytes, StandardCharsets.UTF_8));
 
         assertNull(DownloadPolicy.parseDataUrl(b64Url, 4));
         assertNull(DownloadPolicy.parseDataUrl("data:text/plain,abcdef", 3));
@@ -186,8 +199,11 @@ public final class DownloadPolicyTest {
         assertEquals(DownloadBridgeProtocol.Kind.ABORT, abort.kind);
 
         DownloadBridgeProtocol.BridgeMessage saveUrl = DownloadBridgeProtocol.parse(
-                "{\"op\":\"saveUrl\",\"id\":3,\"url\":\"" + Catalog.ORIGIN + "/try/flight.download\"}");
+                "{\"op\":\"saveUrl\",\"id\":3,\"url\":\"" + Catalog.ORIGIN + "/try/flight.download\","
+                        + "\"name\":\"report.json\",\"mime\":\"application/json; charset=utf-8\"}");
         assertEquals(DownloadBridgeProtocol.Kind.SAVE_URL, saveUrl.kind);
+        assertEquals("report.json", saveUrl.name);
+        assertEquals("application/json", saveUrl.mime);
 
         DownloadBridgeProtocol.BridgeMessage offOrigin = DownloadBridgeProtocol.parse(
                 "{\"op\":\"saveUrl\",\"id\":4,\"url\":\"https://evil.example/try/flight.download\"}");
@@ -215,6 +231,15 @@ public final class DownloadPolicyTest {
         String dupOp = "{\"op\":\"saveDataUrl\",\"id\":8,\"op\":\"start\",\"pad\":\""
                 + "x".repeat(DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS + 100) + "\"}";
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(dupOp).kind);
+
+        // Trailing duplicate op, escaped key, and semicolon separator over limit must be rejected pre-DOM.
+        String pad = "a".repeat(DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS + 100);
+        String trailingDupOp = "{\"op\":\"saveDataUrl\",\"id\":11,\"dataUrl\":\"data:text/plain," + pad + "\",\"op\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(trailingDupOp).kind);
+        String escapedKey = "{\"op\":\"saveDataUrl\",\"id\":12,\"dataUrl\":\"data:text/plain," + pad + "\",\"\\u006fp\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(escapedKey).kind);
+        String semiSep = "{\"op\":\"saveDataUrl\";\"id\":13;\"dataUrl\":\"data:text/plain," + pad + "\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(semiSep).kind);
 
         // Valid oversize saveDataUrl with leading header still parses.
         String bigDataUrl = "{\"op\":\"saveDataUrl\",\"id\":9,\"name\":\"big.txt\",\"dataUrl\":\"data:text/plain,"
