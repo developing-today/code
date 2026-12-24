@@ -2,6 +2,7 @@ import kit.Tape
 import kit.Record
 import kit.Inspect
 import kit.CommandLog
+import kit.HistorySave
 
 Consumer := {}.{}
 
@@ -114,4 +115,28 @@ expect {
         and (CommandLog.restore("LG1:42:2:fire;bad", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
         and (CommandLog.restore("LG1:1000000:0:", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
         and (CommandLog.restore("LG1:42:0:x", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+}
+
+Puzzle : { seed : U64, history : List(Str), lit : U64 }
+
+puzzle_start : U64 -> Puzzle
+puzzle_start = |seed| { seed, history: [], lit: 0 }
+
+puzzle_step : Puzzle, Str -> Puzzle
+puzzle_step = |m, cmd| if cmd == "noop" { m } else { { ..m, history: List.append(m.history, cmd), lit: m.lit + 1 } }
+
+puzzle_hash : Puzzle -> U64
+puzzle_hash = |m| m.seed * 31 + m.lit
+
+## History saves round-trip, and refuse a wrong hash, a command that changes
+## nothing, or another version.
+expect {
+    m = List.fold(["bulb A2", "bulb B3"], puzzle_start(7), puzzle_step)
+    saved = HistorySave.write(m.seed, m.history, puzzle_hash(m))
+    back = HistorySave.restore(saved, puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    tampered = HistorySave.restore(HistorySave.write(7, ["bulb A2", "bulb B3"], 220), puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    idle = HistorySave.restore(HistorySave.write(7, ["noop"], 217), puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    v2 = HistorySave.restore("{\"version\":2,\"seed\":7,\"history\":[\"bulb A2\",\"bulb B3\"],\"hash\":\"219\"}", puzzle_start, puzzle_step, |p| p.history, puzzle_hash)
+    saved == "{\"version\":1,\"seed\":7,\"history\":[\"bulb A2\",\"bulb B3\"],\"hash\":\"219\"}"
+        and back == m and tampered.seed == 0 and idle.seed == 0 and v2.seed == 0
 }
