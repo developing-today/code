@@ -53,7 +53,7 @@ def validate_deployment(config):
     surge = strategy.get("max_surge")
     if (replicas == 1 and not leader_election
             and strategy.get("type", "RollingUpdate") == "RollingUpdate"
-            and str(surge) not in ("0", "0%", "None")):
+            and str(surge) not in ("0", "0%")):
         errors.append(
             "single-replica RollingUpdate with max_surge unset/positive "
             "briefly runs two receivers; use Recreate or max_surge 0"
