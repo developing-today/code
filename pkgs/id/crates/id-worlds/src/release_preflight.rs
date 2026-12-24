@@ -38,9 +38,32 @@ pub struct VerifiedRelease {
     pub publisher: String,
 }
 
+impl VerifiedRelease {
+    /// Whether this verified release matches both the `module_hash` and
+    /// `release_identity` carried by a join request.
+    #[must_use]
+    pub fn matches_join(&self, module_hash: &str, release_identity: &str) -> bool {
+        self.module_hash == module_hash && self.release_identity == release_identity
+    }
+
+    /// Whether this release was published by `publisher` (lower-case hex Ed25519 key).
+    #[must_use]
+    pub fn is_published_by(&self, publisher: &str) -> bool {
+        self.publisher == publisher
+    }
+}
+
 /// Why the active module has no verifiable signed release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnverifiedRelease(pub String);
+
+impl UnverifiedRelease {
+    /// The human-readable reason why the active module could not be verified.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Display for UnverifiedRelease {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -259,6 +282,25 @@ mod tests {
             publisher: Some("ef".repeat(32)),
         });
         assert!(why(&hash, &publisher).contains("publisher does not match"));
+    }
+
+    #[test]
+    fn verified_and_unverified_release_helpers_check_bindings_and_reason() {
+        let bundle = signed();
+        let provenance = trusted(&bundle);
+        let hash = provenance.program.content_hash.clone();
+        let release =
+            verify_active_release(&hash, Some(&ModuleProvenance::Bundle(provenance.clone())))
+                .unwrap();
+
+        assert!(release.matches_join(&release.module_hash, &release.release_identity));
+        assert!(!release.matches_join("other-hash", &release.release_identity));
+        assert!(!release.matches_join(&release.module_hash, "other-identity"));
+        assert!(release.is_published_by(&provenance.program.author));
+        assert!(!release.is_published_by("other-publisher"));
+
+        let err = verify_active_release("ab", None).unwrap_err();
+        assert_eq!(err.reason(), "the active module has no recorded provenance");
     }
 }
 

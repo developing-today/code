@@ -36,4 +36,10 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 
 Plain legacy snapshots (for example `brew 30 15`) are emitted for a single default-workspace calculation and remain accepted by `restore`. Non-default workspace state serializes with a `ws1` header and is accepted up to 65,536 UTF-8 bytes; invalid or oversized snapshots fall back to a fresh session.
 
-Declared in `app.toml`: web route `/coffee-brew-ratio`, semantic default surface (`line_mode = true`), `purity = "pure"`, `permissions = []`, and supported hosts `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+## Manifest contract (`app.toml`) and build
+
+- **Identity:** `id = "coffee-brew-ratio"`, `name = "Coffee Brew Ratio"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coffee-brew-ratio"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/coffee-brew-ratio-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 24 inline `expect` tests)
+- **Build & test:** `roc test apps/coffee-brew-ratio/core/main.roc` and `program/build.sh` (`program/coffee-brew-ratio.wasm`), `web/build.sh` (`web/coffee-brew-ratio-web.wasm`), `stdio/build.sh` (`stdio/coffee-brew-ratio-stdio`)

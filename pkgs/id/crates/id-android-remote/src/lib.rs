@@ -2,6 +2,11 @@
 //!
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
+//!
+//! Exported submodules:
+//! - [`android_input`]: native Android input conversion and bounded
+//!   session queue.
+//! - [`resume`]: bounded resume after a relay drop (`#26044`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
@@ -14,6 +19,9 @@ pub mod text_input;
 
 /// Screen surface colors and bold for the Android shell (#29663).
 pub mod styled;
+
+/// Answering presented forms from the Android shell (#29878).
+pub mod form;
 
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
@@ -177,6 +185,8 @@ pub enum RemoteSessionUpdate {
     View(RemoteView),
     /// One input was refused; the session remains usable.
     InputRefused(RemoteInputRefusal),
+    /// The host's reply to a `form_result` the session sent (#29878).
+    FormStatus(form::FormStatus),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -203,7 +213,12 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
             },
         )));
     }
-    Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
+    if kind == "form_result_status" {
+        return Ok(Some(RemoteSessionUpdate::FormStatus(
+            form::FormStatus::from_frame(frame)?,
+        )));
+    }
+    Ok(parse_view_frame_with_kind(frame, kind)?.map(RemoteSessionUpdate::View))
 }
 
 /// The value a recorded join frame carries in place of the real join
@@ -277,6 +292,30 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(())
+    }
+
+    /// Send one frame the Android app queued: a typed-text, key or grid
+    /// frame (as [`Self::send_text_input_frame`]) or a form answer built
+    /// by [`form::form_result_frame`] (#29878), checked against the
+    /// embedded shell contract again here. Returns the frame's kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error for any other or unaccepted frame, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_queued_frame(&mut self, frame: &Value) -> Result<String> {
+        let kind = check_client_frame(frame)?;
+        if !matches!(kind.as_str(), "paste" | "input" | "resize" | "form_result") {
+            bail!(
+                "only paste, input, resize and form_result frames are relayed here, got a {kind} frame"
+            );
+        }
+        self.client
+            .send_json(frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", frame);
+        Ok(kind)
     }
 
     /// Ask the host which module is active (`info`, answered by
@@ -424,6 +463,10 @@ pub fn parse_view_frame(frame: &Value) -> Result<Option<RemoteView>> {
     let kind = contract
         .check_server_frame(frame)
         .map_err(anyhow::Error::msg)?;
+    parse_view_frame_with_kind(frame, kind)
+}
+
+fn parse_view_frame_with_kind(frame: &Value, kind: &str) -> Result<Option<RemoteView>> {
     match kind {
         "view" => {
             let sequence = frame
@@ -579,6 +622,26 @@ mod tests {
     };
 
     #[test]
+    fn a_form_result_status_is_a_form_status_update() {
+        // Oracle: shell-contract.v1.json form_result_status (#29878).
+        let status = json!({
+            "type": "form_result_status", "form_id": "rsvp", "ok": false,
+            "reason": "stale", "presentation_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        });
+        assert_eq!(
+            super::parse_session_update(&status).expect("contract-valid update"),
+            Some(super::RemoteSessionUpdate::FormStatus(
+                super::form::FormStatus {
+                    form_id: "rsvp".to_owned(),
+                    ok: false,
+                    reason: Some("stale".to_owned()),
+                    presentation_token: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()),
+                }
+            ))
+        );
+    }
+
+    #[test]
     fn host_input_refusal_is_a_nonfatal_update_before_the_next_view() {
         // Oracle: shell-contract.v1.json input_refused + Android design
         // §4/§10.5: a refusal names the event/reason, never disappears.
@@ -724,5 +787,27 @@ mod tests {
         let slow_press = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS);
         assert_eq!(slow_press[1]["is_click"], false);
         assert_eq!(slow_press[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS);
+    }
+
+    #[test]
+    fn parse_session_update_handles_error_and_non_view_frames_in_single_pass() {
+        let error_frame = json!({
+            "type": "error",
+            "message": "capability expired",
+        });
+        let err =
+            super::parse_session_update(&error_frame).expect_err("error frame must return Err");
+        assert!(err.to_string().contains("capability expired"));
+
+        let module_info = json!({
+            "type": "module_info",
+            "active_module_hash": "deadbeef",
+            "world_id": "w",
+            "current_sequence": 0,
+        });
+        assert_eq!(
+            super::parse_session_update(&module_info).expect("valid module_info frame"),
+            None
+        );
     }
 }

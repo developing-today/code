@@ -160,6 +160,36 @@ Duration := {}.{
             parse_human_tokens(tokens, 0, 0, Bool.False, Bool.False, Bool.False, Bool.False)
         }
     }
+
+    ## Remaining seconds until `target` given `elapsed` seconds, clamped at zero.
+    remaining : U64, U64 -> U64
+    remaining = |elapsed, target| Duration.sub_saturating(target, elapsed)
+
+    ## Completion progress of `elapsed` toward `target` in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `target == 0` or `elapsed >= target`.
+    progress_permille : U64, U64 -> U64
+    progress_permille = |elapsed, target| {
+        if target == 0 or elapsed >= target {
+            1000
+        } else if elapsed <= 18446744073709551615 / 1000 {
+            (elapsed * 1000) / target
+        } else {
+            q = elapsed / (target / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
+
+    ## Whole elapsed minutes (ceiling).
+    to_minutes_ceil : U64 -> U64
+    to_minutes_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 60 + 1 }
+
+    ## Whole elapsed hours (ceiling).
+    to_hours_ceil : U64 -> U64
+    to_hours_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 3600 + 1 }
+
+    ## Whole elapsed 24-hour days (ceiling).
+    to_days_ceil : U64 -> U64
+    to_days_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 86400 + 1 }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -298,3 +328,19 @@ expect Duration.parse_human(Duration.format_human(3661)) == Ok(3661)
 expect Duration.parse_human("") == Err(InvalidDuration)
 expect Duration.parse_human("5m 2m") == Err(InvalidDuration)
 expect Duration.parse_human("5x") == Err(InvalidDuration)
+expect Duration.remaining(30, 100) == 70
+expect Duration.remaining(120, 100) == 0
+expect Duration.progress_permille(0, 0) == 1000
+expect Duration.progress_permille(0, 100) == 0
+expect Duration.progress_permille(25, 100) == 250
+expect Duration.progress_permille(150, 100) == 1000
+expect Duration.progress_permille(5000000000000000000, 10000000000000000000) == 500
+expect Duration.to_minutes_ceil(0) == 0
+expect Duration.to_minutes_ceil(1) == 1
+expect Duration.to_minutes_ceil(60) == 1
+expect Duration.to_minutes_ceil(61) == 2
+expect Duration.to_hours_ceil(0) == 0
+expect Duration.to_hours_ceil(3601) == 2
+expect Duration.to_days_ceil(0) == 0
+expect Duration.to_days_ceil(86400) == 1
+expect Duration.to_days_ceil(86401) == 2

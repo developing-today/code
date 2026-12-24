@@ -43,7 +43,7 @@ The seed-zero solution lands `b` at tick 0, `a` at tick 2, and `c` at tick 4 (`1
 
 ## Test
 
-`game/Game.roc` includes 12 `expect` tests covering scheduling, tick/capability decoding, win/loss states, `wants`, `records`, and `A1` snapshot/restore round-trips.
+`game/Game.roc` includes 13 `expect` tests covering scheduling, tick/capability decoding, win/loss states, `wants`, `records`, and `A1` snapshot/restore round-trips.
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
