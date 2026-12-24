@@ -831,13 +831,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
     )
 
     sheet_ops_checked = 0
-    if bool(args.formulas_json) != bool(args.ops_json):
+    if (args.formulas_json is not None) != (args.ops_json is not None):
         errors.append("both --formulas-json and --ops-json must be supplied together")
-    elif args.formulas_json and args.ops_json:
-        formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
-        ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
-        sheet_ops_checked = len(ops)
-        errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
+    elif args.formulas_json is not None and args.ops_json is not None:
+        if not args.formulas_json.strip() or not args.ops_json.strip():
+            errors.append(
+                "--formulas-json and --ops-json must be non-empty file paths"
+            )
+        else:
+            formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
+            ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
+            sheet_ops_checked = len(ops)
+            errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
 
     executed = 0
     if args.execute and not errors:
@@ -976,10 +981,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "archive" and (
-        bool(args.formulas_json) != bool(args.ops_json)
-    ):
-        parser.error("both --formulas-json and --ops-json must be supplied together")
+    if args.command == "archive":
+        if not args.disposition_json.strip():
+            parser.error("--disposition-json must be a non-empty file path")
+        if args.formulas_json is not None and not args.formulas_json.strip():
+            parser.error("--formulas-json must be a non-empty file path")
+        if args.ops_json is not None and not args.ops_json.strip():
+            parser.error("--ops-json must be a non-empty file path")
+        if (args.formulas_json is not None) != (args.ops_json is not None):
+            parser.error(
+                "both --formulas-json and --ops-json must be supplied together"
+            )
     return int(args.func(args))
 
 

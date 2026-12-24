@@ -567,6 +567,52 @@ class DrivePatchToolsTests(unittest.TestCase):
                 "--ops-json",
                 missing,
             ],  # unpaired before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "",
+            ],  # empty --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "   ",
+            ],  # whitespace --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                "",
+            ],  # both empty before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "   ",
+                "--ops-json",
+                "   ",
+            ],  # both whitespace before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                missing,
+            ],  # empty formulas before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                missing,
+                "--ops-json",
+                "",
+            ],  # empty ops before I/O
         ):
             res = subprocess.run(
                 [sys.executable, script, *bad_args],

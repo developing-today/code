@@ -405,7 +405,8 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 s["non_folder_entries"]
                 + s["reserved_folders"]
                 + s["non_versioned_folders"]
-                + s["versioned_folders"],
+                + s["versioned_folders"]
+                + s["skipped_invalid_entries"],
                 s["total_listing_entries"],
             )
             self.assertEqual(
@@ -541,6 +542,160 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(vt_ok.returncode, 0, vt_ok.stderr)
+
+    def test_oracle_legacy_repair_note_immutable_on_drifted_manifest(self) -> None:
+        # Oracle: once legacy_repair_note is recorded on a drifted manifest,
+        # --verify-transition --allow-legacy-repair must reject deleting or
+        # overwriting it, and transition_manifest must preserve it verbatim.
+        drifted_with_note = {
+            "schema_version": "exchange-flat-v1",
+            "status": "landed",
+            "immutable": True,
+            "merged_prs": [18306],
+            "base_sha": "a" * 40,
+            "patches": [{"filename": "0001.patch", "sha256": "c" * 64}],
+            "legacy_repair_note": "original audit note",
+        }
+        dropped = copy.deepcopy(drifted_with_note)
+        dropped["status"] = "superseded"
+        dropped["superseded_by"] = "v2"
+        del dropped["legacy_repair_note"]
+        errs_drop = mod.validate_manifest_transition(
+            drifted_with_note, dropped, allow_legacy_repair=True
+        )
+        self.assertTrue(
+            any("legacy_repair_note" in e for e in errs_drop),
+            f"expected rejection when dropping legacy_repair_note, got {errs_drop}",
+        )
+
+        tampered = copy.deepcopy(drifted_with_note)
+        tampered["status"] = "superseded"
+        tampered["superseded_by"] = "v2"
+        tampered["legacy_repair_note"] = "TAMPERED"
+        errs_tamper = mod.validate_manifest_transition(
+            drifted_with_note, tampered, allow_legacy_repair=True
+        )
+        self.assertTrue(
+            any("legacy_repair_note" in e for e in errs_tamper),
+            f"expected rejection when tampering legacy_repair_note, got {errs_tamper}",
+        )
+
+        preserved = mod.transition_manifest(
+            drifted_with_note,
+            target_status="superseded",
+            superseded_by="v2",
+            allow_legacy_repair=True,
+        )
+        self.assertEqual(preserved["legacy_repair_note"], "original audit note")
+        self.assertEqual(
+            mod.validate_manifest_transition(
+                drifted_with_note, preserved, allow_legacy_repair=True
+            ),
+            [],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            b_path = root / "before.json"
+            a_drop = root / "after_drop.json"
+            a_tamp = root / "after_tamp.json"
+            a_ok = root / "after_ok.json"
+            b_path.write_text(json.dumps(drifted_with_note), encoding="utf-8")
+            a_drop.write_text(json.dumps(dropped), encoding="utf-8")
+            a_tamp.write_text(json.dumps(tampered), encoding="utf-8")
+            a_ok.write_text(json.dumps(preserved), encoding="utf-8")
+
+            for bad_after in (a_drop, a_tamp):
+                res = subprocess.run(
+                    [
+                        sys.executable, str(SCRIPT),
+                        "--verify-transition", str(b_path), str(bad_after),
+                        "--allow-legacy-repair",
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 1, f"{bad_after}: {res.stdout} {res.stderr}")
+                self.assertIn("legacy_repair_note", res.stderr)
+
+            res_ok = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT),
+                    "--verify-transition", str(b_path), str(a_ok),
+                    "--allow-legacy-repair",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+
+    def test_oracle_cli_empty_and_whitespace_args_exit_2_pre_io(self) -> None:
+        # Oracle (#3352): empty or whitespace-only mode paths and option values
+        # must exit 2 before attempting any file I/O.
+        missing = "/nonexistent/must-not-read.json"
+        for bad_args in (
+            ["--check", ""],
+            ["--check", "   "],
+            ["--check", missing, "--out", ""],
+            ["--check", missing, "--superseded-by", ""],
+            ["--check", missing, "--landed-at", ""],
+            ["--mark-landed", "", "--pr", "1", "--out", missing],
+            ["--mark-landed", "   ", "--pr", "1", "--out", missing],
+            ["--mark-landed", missing, "--pr", "1", "--out", ""],
+            ["--mark-landed", missing, "--pr", "1", "--out", "   "],
+            ["--mark-landed", missing, "--pr", "1", "--out", missing, "--superseded-by", ""],
+            ["--mark-landed", missing, "--pr", "1", "--out", missing, "--landed-at", ""],
+            ["--mark-superseded", "", "--superseded-by", "v2", "--out", missing],
+            ["--mark-superseded", "   ", "--superseded-by", "v2", "--out", missing],
+            ["--mark-superseded", missing, "--superseded-by", "   ", "--out", missing],
+            ["--mark-superseded", missing, "--superseded-by", "v2", "--out", ""],
+            ["--mark-superseded", missing, "--superseded-by", "v2", "--out", missing, "--landed-at", ""],
+            ["--plan-superseded", ""],
+            ["--plan-superseded", "   "],
+            ["--plan-superseded", missing, "--out", ""],
+            ["--plan-superseded", missing, "--out", "   "],
+            ["--plan-superseded", missing, "--superseded-by", ""],
+            ["--verify-transition", "", missing],
+            ["--verify-transition", missing, "   "],
+            ["--verify-transition", missing, missing, "--out", ""],
+        ):
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), *bad_args],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(
+                res.returncode, 2,
+                f"expected exit 2 for {bad_args}, got {res.returncode}: {res.stdout} {res.stderr}",
+            )
+
+    def test_oracle_plan_superseded_counts_skipped_invalid_entries(self) -> None:
+        # Oracle: malformed/missing/non-string/blank name entries must be
+        # counted explicitly in summary.skipped_invalid_entries so partition
+        # buckets always sum exactly to total_listing_entries.
+        folder_mime = mod.DRIVE_FOLDER_MIME
+        listing = [
+            {"id": "1", "name": 123, "mimeType": folder_mime},
+            {"id": "2", "name": None, "mimeType": folder_mime},
+            {"id": "3", "mimeType": folder_mime},
+            {"id": "4", "name": "   "},
+            {"id": "5", "name": "README.md", "mimeType": "text/markdown"},
+            {"id": "6", "name": "landed", "mimeType": folder_mime},
+            {"id": "7", "name": "alpha-v1", "mimeType": folder_mime},
+            {"id": "8", "name": "alpha-v2", "mimeType": folder_mime},
+        ]
+        plan = mod.plan_superseded_folders(listing)
+        s = plan["summary"]
+        self.assertEqual(s["skipped_invalid_entries"], 4)
+        self.assertEqual(s["total_listing_entries"], 8)
+        self.assertEqual(
+            s["non_folder_entries"]
+            + s["reserved_folders"]
+            + s["non_versioned_folders"]
+            + s["versioned_folders"]
+            + s["skipped_invalid_entries"],
+            s["total_listing_entries"],
+        )
+        md = mod.format_superseded_plan_markdown(plan)
+        self.assertIn("Skipped invalid entries", md)
+        self.assertIn("| 4 |", md)
 
 
 if __name__ == "__main__":

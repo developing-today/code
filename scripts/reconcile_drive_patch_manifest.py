@@ -221,9 +221,14 @@ def validate_manifest_transition(
         in_b = key in before
         in_a = key in after
         if key == LEGACY_REPAIR_FIELD and allow_legacy_repair:
-            if not has_drift and (in_b != in_a or before.get(key) != after.get(key)):
+            if not has_drift:
+                if in_b != in_a or before.get(key) != after.get(key):
+                    errors.append(
+                        f"{LEGACY_REPAIR_FIELD} cannot be modified when source manifest has no schema drift"
+                    )
+            elif in_b and (not in_a or before[key] != after[key]):
                 errors.append(
-                    f"{LEGACY_REPAIR_FIELD} cannot be modified when source manifest has no schema drift"
+                    f"immutable field modified: {key!r} (existing {LEGACY_REPAIR_FIELD} must be preserved verbatim)"
                 )
             continue
         if in_b != in_a or before[key] != after[key]:
@@ -292,7 +297,7 @@ def transition_manifest(
 
     if allow_legacy_repair:
         drift = diagnose_manifest_schema(manifest)
-        if drift:
+        if drift and LEGACY_REPAIR_FIELD not in manifest:
             after[LEGACY_REPAIR_FIELD] = (
                 "legacy-repair: original values preserved; drift=["
                 + "; ".join(drift)
@@ -342,6 +347,7 @@ def plan_superseded_folders(raw_listing: Any) -> dict[str, Any]:
     reserved_count = 0
     non_versioned_folder_count = 0
     versioned_folder_count = 0
+    skipped_invalid_entries = 0
 
     for entry in items:
         mime = entry.get("mimeType")
@@ -350,6 +356,7 @@ def plan_superseded_folders(raw_listing: Any) -> dict[str, Any]:
             continue
         name = entry.get("name")
         if not isinstance(name, str) or not name.strip():
+            skipped_invalid_entries += 1
             continue
         if name in RESERVED_PUBLISHED_FOLDERS:
             reserved_count += 1
@@ -454,6 +461,7 @@ def plan_superseded_folders(raw_listing: Any) -> dict[str, Any]:
             "reserved_folders": reserved_count,
             "non_versioned_folders": non_versioned_folder_count,
             "versioned_folders": versioned_folder_count,
+            "skipped_invalid_entries": skipped_invalid_entries,
             "unique_stems": len(groups),
             "shadowed_stems_total": len(stem_summaries),
             "older_folders_total": older_folders_total,
@@ -485,6 +493,7 @@ def format_superseded_plan_markdown(plan: dict[str, Any], *, sample_limit: int =
         f"| Reserved folders (`landed`/`superseded`/`staging`) | {s['reserved_folders']} |",
         f"| Non-versioned folders | {s['non_versioned_folders']} |",
         f"| Versioned `-vN` folders | {s['versioned_folders']} |",
+        f"| Skipped invalid entries (missing/non-string/blank name) | {s['skipped_invalid_entries']} |",
         f"| Unique `-vN` stems | {s['unique_stems']} |",
         f"| Shadowed stems (`>1` folder) | {s['shadowed_stems_total']} |",
         f"| Older shadowed folders (`total - latest`) | {s['older_folders_total']} |",
@@ -613,13 +622,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
-    # Strict #3352 flag combination checks before any file I/O.
-    if args.check:
+    # Strict #3352 flag combination and non-empty value checks before any file I/O.
+    if args.check is not None:
+        if not args.check.strip():
+            parser.error("--check requires a non-empty manifest path")
         if (
             args.pr
-            or args.landed_at
-            or args.superseded_by
-            or args.out
+            or args.landed_at is not None
+            or args.superseded_by is not None
+            or args.out is not None
             or args.in_place
             or args.allow_legacy_repair
             or args.plan_format is not None
@@ -627,23 +638,29 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "--check accepts only --diagnose-schema (no transition, repair, plan, or output flags)"
             )
-    elif args.verify_transition:
+    elif args.verify_transition is not None:
+        if any(not p.strip() for p in args.verify_transition):
+            parser.error("--verify-transition requires two non-empty manifest paths")
         if (
             args.pr
-            or args.landed_at
-            or args.superseded_by
-            or args.out
+            or args.landed_at is not None
+            or args.superseded_by is not None
+            or args.out is not None
             or args.in_place
             or args.plan_format is not None
         ):
             parser.error(
                 "--verify-transition accepts only --allow-legacy-repair and --diagnose-schema"
             )
-    elif args.plan_superseded:
+    elif args.plan_superseded is not None:
+        if not args.plan_superseded.strip():
+            parser.error("--plan-superseded requires a non-empty listing JSON path")
+        if args.out is not None and not args.out.strip():
+            parser.error("--out must be a non-empty file path")
         if (
             args.pr
-            or args.landed_at
-            or args.superseded_by
+            or args.landed_at is not None
+            or args.superseded_by is not None
             or args.in_place
             or args.allow_legacy_repair
             or args.diagnose_schema
@@ -651,33 +668,41 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "--plan-superseded accepts only --plan-format and --out"
             )
-    elif args.mark_landed:
+    elif args.mark_landed is not None:
+        if not args.mark_landed.strip():
+            parser.error("--mark-landed requires a non-empty manifest path")
         if args.plan_format is not None:
             parser.error("--mark-landed does not accept --plan-format")
         if not args.pr:
             parser.error("--mark-landed requires at least one --pr")
         if any(n <= 0 for n in args.pr):
             parser.error("--pr values must be positive integers")
-        if args.superseded_by:
+        if args.superseded_by is not None:
             parser.error("--mark-landed does not accept --superseded-by")
-        if not (args.out or args.in_place):
+        if args.out is not None and not args.out.strip():
+            parser.error("--out must be a non-empty file path")
+        if not (args.out is not None or args.in_place):
             parser.error("--mark-landed requires --out <file> or --in-place")
         if args.landed_at is not None and not _is_valid_iso_utc(args.landed_at):
             parser.error("--landed-at must be a timezone-aware ISO-8601 timestamp")
-    elif args.mark_superseded:
+    elif args.mark_superseded is not None:
+        if not args.mark_superseded.strip():
+            parser.error("--mark-superseded requires a non-empty manifest path")
         if args.plan_format is not None:
             parser.error("--mark-superseded does not accept --plan-format")
-        if not args.superseded_by or not args.superseded_by.strip():
+        if args.superseded_by is None or not args.superseded_by.strip():
             parser.error("--mark-superseded requires non-empty --superseded-by")
-        if args.landed_at:
+        if args.landed_at is not None:
             parser.error("--mark-superseded does not accept --landed-at")
         if any(n <= 0 for n in args.pr):
             parser.error("--pr values must be positive integers")
-        if not (args.out or args.in_place):
+        if args.out is not None and not args.out.strip():
+            parser.error("--out must be a non-empty file path")
+        if not (args.out is not None or args.in_place):
             parser.error("--mark-superseded requires --out <file> or --in-place")
 
     try:
-        if args.plan_superseded:
+        if args.plan_superseded is not None:
             listing = _load_json(args.plan_superseded)
             plan = plan_superseded_folders(listing)
             fmt = args.plan_format or "json"
@@ -686,13 +711,13 @@ def main(argv: list[str] | None = None) -> int:
                 if fmt == "json"
                 else format_superseded_plan_markdown(plan)
             )
-            if args.out:
+            if args.out is not None:
                 _write_text(Path(args.out), rendered)
             else:
                 sys.stdout.write(rendered)
             return 0
 
-        if args.check:
+        if args.check is not None:
             data = _load_json(args.check)
             if args.diagnose_schema:
                 for finding in diagnose_manifest_schema(data):
@@ -708,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        if args.verify_transition:
+        if args.verify_transition is not None:
             before = _load_json(args.verify_transition[0])
             after = _load_json(args.verify_transition[1])
             if args.diagnose_schema:
@@ -729,12 +754,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        src_path = Path(args.mark_landed or args.mark_superseded)
+        src_path = Path(
+            args.mark_landed if args.mark_landed is not None else args.mark_superseded
+        )
         before = _load_json(str(src_path))
         if args.diagnose_schema:
             for finding in diagnose_manifest_schema(before):
                 print(f"schema-drift: {finding}", file=sys.stderr)
-        if args.mark_landed:
+        if args.mark_landed is not None:
             after = transition_manifest(
                 before,
                 target_status="landed",
