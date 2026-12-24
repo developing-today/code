@@ -66,7 +66,7 @@ proptest! {
         // Every default-ceiling UnscopedImpure entry is ALWAYS flagged even at high == UnscopedImpure.
         let expected_unscoped = base
             .in_default_ceiling()
-            .filter(|e| e.min_purity_level == PurityLevel::UnscopedImpure)
+            .filter(|e| e.min_purity_level() == PurityLevel::UnscopedImpure)
             .count();
         let actual_unscoped = audit_high
             .purity_findings()

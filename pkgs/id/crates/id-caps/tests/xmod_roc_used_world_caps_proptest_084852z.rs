@@ -15,17 +15,17 @@ use std::collections::BTreeSet;
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc};
 use id_caps::roc_cap_req::compose_capability_declarations;
 use id_caps::world_caps::{
-    CapLedger, Decision, LocationSource, PROVIDER_REGISTRY, PurityLevel, Subscription,
+    CapError, CapLedger, Decision, LocationSource, PROVIDER_REGISTRY, PurityLevel, Subscription,
     is_known, validate_kv_key,
 };
 use proptest::prelude::*;
 
 fn arb_location_source() -> impl Strategy<Value = LocationSource> {
     prop_oneof![
-        Just(LocationSource::Gps),
+        Just(LocationSource::Gnss),
         Just(LocationSource::Network),
         Just(LocationSource::Ip),
-        Just(LocationSource::Manual),
+        Just(LocationSource::CallerSupplied),
     ]
 }
 
@@ -59,13 +59,13 @@ proptest! {
         let decision = ledger.decide_for(cap, actor_permits);
 
         if !in_allowed {
-            prop_assert_eq!(decision, Decision::OutsideCeiling);
+            prop_assert_eq!(decision, Decision::Deny(CapError::OutsideCeiling));
         } else if !in_granted && !grant_on_use {
-            prop_assert_eq!(decision, Decision::Denied);
+            prop_assert_eq!(decision, Decision::Deny(CapError::Denied));
         } else if !actor_permits {
-            prop_assert_eq!(decision, Decision::ActorDenied);
+            prop_assert_eq!(decision, Decision::Deny(CapError::ActorDenied));
         } else {
-            prop_assert_eq!(decision, Decision::Allowed);
+            prop_assert!(matches!(decision, Decision::Allow | Decision::AllowAndGrant));
             prop_assert!(ledger.is_granted(cap));
         }
     }

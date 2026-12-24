@@ -20,6 +20,7 @@ use id_caps::session_synth::platforms::{
     verify_all_builtin_surfaces_conformance,
 };
 use id_caps::transport_suitability::{DeliveryCarrier, LatencyClass, TransportSuitability};
+use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
 fn arb_surface() -> impl Strategy<Value = BuiltinSurface> {
@@ -113,7 +114,7 @@ proptest! {
             prop_assert!(false, "DeliveryCarrier must serialize to JSON");
             return Ok(());
         };
-        prop_assert_eq!(json, format!(""{}"", carrier.as_str()));
+        prop_assert_eq!(json, format!("\"{}\"", carrier.as_str()));
 
         let suitability = TransportSuitability {
             latency_class: latency,
@@ -131,5 +132,9 @@ proptest! {
 
 #[test]
 fn builtin_surfaces_pass_conformance() {
-    assert!(verify_all_builtin_surfaces_conformance().is_ok());
+    let key = SigningKey::from_bytes(&[3u8; 32]);
+    let identity = ProviderIdentity::from_verifying_key(&key.verifying_key());
+    let reports = verify_all_builtin_surfaces_conformance(identity, 7, 1_700_000_000, &PROVIDER_REGISTRY);
+    assert!(!reports.is_empty());
+    assert!(reports.iter().all(|r| r.total > 0 && r.failed == 0));
 }

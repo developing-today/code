@@ -226,7 +226,7 @@ proptest! {
         let serialized = record.to_record_string("world-alpha");
         let (subj, parsed) = UsedCaps::parse_record(&serialized).expect("roundtrip must parse");
         prop_assert_eq!(subj, "world-alpha");
-        prop_assert_eq!(parsed, record);
+        prop_assert_eq!(parsed, record.clone());
 
         let pairing = record.pair_with_declared(&declared);
         let expected_under: BTreeSet<String> = used.difference(&declared).cloned().collect();

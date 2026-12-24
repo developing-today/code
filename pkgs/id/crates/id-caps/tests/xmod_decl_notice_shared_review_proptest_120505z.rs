@@ -20,7 +20,7 @@ use id_caps::shared_review::{
     OfferRefusal, SURFACE_ACT_CHARGE, SharedEditQueue, SharedOp,
 };
 use id_caps::work_surfaces::{EditOp, ItemDraft, ReviewState, SurfaceActor, SurfaceId, WorkSurfaces};
-use id_caps::world_caps::{ProviderKind, ProviderRegistry, ProviderSide};
+use id_caps::world_caps::{PROVIDER_REGISTRY, ProviderKind, ProviderRegistry, ProviderSide};
 use proptest::prelude::*;
 
 fn sample_declaration(
@@ -220,7 +220,7 @@ proptest! {
 
 #[test]
 fn static_catalog_projects_all_production_entries_as_live_host_attested() {
-    let prod = ProviderRegistry::production();
+    let prod = PROVIDER_REGISTRY;
     let mut reg = DeclarationRegistry::new();
     let digests = reg.load_static_catalog(&prod);
     assert_eq!(digests.len(), prod.entries().len());

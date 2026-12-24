@@ -254,7 +254,7 @@ proptest! {
                 prop_assert_eq!(recv_audit.action, PORTAL_DELIVER_ACTION);
                 prop_assert_eq!(send_audit.outcome, "accepted");
                 prop_assert_eq!(recv_audit.outcome, "accepted");
-                prop_assert_eq!(send_audit.parameters, recv_audit.parameters);
+                prop_assert_eq!(send_audit.parameters.clone(), recv_audit.parameters);
                 prop_assert!(send_audit.parameters.get("refusal").is_none());
             }
             Err(refusal) => {

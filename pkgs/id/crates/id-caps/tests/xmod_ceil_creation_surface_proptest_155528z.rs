@@ -213,13 +213,13 @@ proptest! {
             let now = t0 + expected_rev + 1;
             let written = host.write(&editor, &id, now, |s| {
                 s.edit_document(
-                    &editor,
                     &reg,
+                    &editor,
                     "plan",
-                    expected_rev,
                     EditOp::Replace {
-                        body: text.clone(),
+                        text: text.clone(),
                     },
+                    expected_rev,
                     now,
                 )
             });

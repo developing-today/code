@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(signed.verify_and_validate(Some(epoch - 1)).is_ok());
         prop_assert_eq!(
             signed.verify_and_validate(Some(epoch)),
-            Err(PlatformRefusal::NonMonotonicEpoch)
+            Err(PlatformRefusal::EpochNotForward { previous: epoch, offered: epoch })
         );
 
         let mut tampered = signed;
@@ -173,7 +173,7 @@ proptest! {
         prop_assert!(serve_path(&path_cap, &q1, &snap, &Profile::INITIAL, 1_000).is_ok());
         prop_assert!(matches!(
             serve_path(&path_cap, &q2, &snap, &Profile::INITIAL, 1_000),
-            Err(ServeError::QueryMismatch)
+            Err(ServeError::DigestMismatch)
         ));
     }
 

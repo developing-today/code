@@ -160,7 +160,7 @@ proptest! {
         let now = confirmed_at.saturating_add(delta);
         let pos = PolicyPosition::confirmed(make_frontier(pos_rev, 1), confirmed_at);
         let decision = ns.decide("strict.ns", &pos, now);
-        let direct = decide(&ab, &pos, now);
+        let direct = decide("strict.ns", &ab, &pos, now);
         prop_assert_eq!(&decision, &direct);
 
         let meets_rev = pos_rev >= req_rev_a.max(req_rev_b);

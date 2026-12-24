@@ -113,7 +113,6 @@ proptest! {
         let scanned = ScannedSide {
             capabilities: scanned_caps,
             certified,
-            note: if certified { None } else { Some("uncertified".to_owned()) },
         };
         let offered = OfferedSide {
             capabilities: offered_caps,

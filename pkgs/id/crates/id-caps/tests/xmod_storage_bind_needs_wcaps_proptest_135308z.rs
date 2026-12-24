@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use id_caps::storage_binding::{StoreBackend, StoreDurability};
 use id_caps::storage_needs::{JournalOrdering, NeedKind, storage_needs_from_app_toml};
 use id_caps::world_caps::{
-    CapLedger, Decision, LocationSource, MAX_KV_KEY_BYTES, MAX_SCHEDULE_ID_BYTES,
-    ProviderRegistry, validate_kv_key, validate_schedule_id,
+    CapError, CapLedger, Decision, LocationSource, MAX_KV_KEY_BYTES, MAX_SCHEDULE_ID_BYTES,
+    PROVIDER_REGISTRY, ProviderRegistry, validate_kv_key, validate_schedule_id,
 };
 use proptest::prelude::*;
 
@@ -79,13 +79,13 @@ proptest! {
 
         let decision = ledger.decide("records.read");
         if !allowed_read {
-            prop_assert_eq!(decision, Decision::OutsideCeiling);
+            prop_assert_eq!(decision, Decision::Deny(CapError::OutsideCeiling));
         } else if granted_read {
             prop_assert_eq!(decision, Decision::Allow);
         } else if grant_on_use {
-            prop_assert_eq!(decision, Decision::Prompt);
+            prop_assert_eq!(decision, Decision::AllowAndGrant);
         } else {
-            prop_assert_eq!(decision, Decision::Deny);
+            prop_assert_eq!(decision, Decision::Deny(CapError::Denied));
         }
 
         // KV key validator boundary.
@@ -108,7 +108,7 @@ proptest! {
         }
 
         // Production registry has no side contract violations.
-        let prod = ProviderRegistry::production();
+        let prod = PROVIDER_REGISTRY;
         prop_assert!(!prod.entries().is_empty());
         for entry in prod.entries() {
             prop_assert!(entry.side_contract_violation().is_none());

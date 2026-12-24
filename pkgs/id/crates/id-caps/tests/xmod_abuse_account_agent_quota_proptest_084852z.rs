@@ -88,10 +88,9 @@ proptest! {
     ) {
         let class = QuotaClass {
             budget: Quota {
-                reads: reads_limit,
-                writes: 10,
-                calls: 10,
-                bytes: 4096,
+                frames: 10,
+                tool_calls: reads_limit,
+                program_invocations: 10,
             },
             replenishment: Replenishment::Never,
         };
@@ -105,19 +104,18 @@ proptest! {
         prop_assert!(store.open(agent_key, "world-a", "worker", class.clone(), now).is_err());
 
         let charge = Quota {
-            reads: charge_reads,
-            writes: 0,
-            calls: 0,
-            bytes: 0,
+            frames: 0,
+            tool_calls: charge_reads,
+            program_invocations: 0,
         };
         prop_assert_eq!(ledger.can_admit(now, charge), charge_reads <= reads_limit);
         let res = ledger.charge(now, charge);
         if charge_reads <= reads_limit {
             prop_assert!(res.is_ok());
-            prop_assert_eq!(ledger.spend(now).reads, charge_reads);
+            prop_assert_eq!(ledger.spend(now).tool_calls, charge_reads);
         } else {
             prop_assert!(res.is_err());
-            prop_assert_eq!(ledger.spend(now).reads, 0);
+            prop_assert_eq!(ledger.spend(now).tool_calls, 0);
         }
 
         let expected_spend = ledger.spend(now);

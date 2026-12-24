@@ -61,7 +61,7 @@ proptest! {
         presence_emphasis in any::<bool>(),
         cadence in 1u64..=86_400,
         review_prominence in arb_prominence(),
-        cap_opt in proptest::option::of(0usize..=64),
+        cap_opt in proptest::option::of(0u32..=64),
         budget_events in proptest::option::of((1u64..=1000, 1u64..=3600)),
     ) {
         let mut population = PopulationPolicy::default();
@@ -161,7 +161,8 @@ proptest! {
         prop_assert_eq!(applied, Ok(1));
         prop_assert_eq!(store.version(), 1);
         prop_assert_eq!(store.profile(), &valid);
-        prop_assert_eq!(store.to_json()["version"], serde_json::json!(1));
+        let store_json = store.to_json();
+        prop_assert_eq!(store_json["version"], serde_json::json!(1));
 
         let events = store.events();
         prop_assert_eq!(events.len(), 6);
@@ -554,6 +555,7 @@ proptest! {
         if in_window_count == 0 {
             prop_assert_eq!(summary.to_text(), "nothing changed since your last visit");
         } else {
+            let empty_stalled = BTreeSet::new();
             for (surface, delta) in &summary.surfaces {
                 let exec_sum: u64 = delta.executed.values().sum();
                 prop_assert_eq!(exec_sum, expected_exec.get(surface).copied().unwrap_or(0));
@@ -563,7 +565,7 @@ proptest! {
                 );
                 prop_assert_eq!(
                     &delta.stalled_items,
-                    expected_stalled.get(surface).unwrap_or(&BTreeSet::new())
+                    expected_stalled.get(surface).unwrap_or(&empty_stalled)
                 );
             }
         }

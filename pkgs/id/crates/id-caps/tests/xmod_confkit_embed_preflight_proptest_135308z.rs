@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::cap_profile::CapabilityProfile;
+use id_caps::composition_purity::CapabilityProfile;
 use id_caps::conformance_kit::ConformanceSuite;
 use id_caps::embed_coupling::{
     CouplingDirection, EmbedChannel, EmbedKind, evaluate_embed, unannotated_names,
 };
 use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::{PROVIDER_REGISTRY, ProviderRegistry};
 use proptest::prelude::*;
 
 proptest! {
@@ -29,15 +29,15 @@ proptest! {
         let dir = match dir_idx {
             0 => CouplingDirection::HostToChild,
             1 => CouplingDirection::ChildToHost,
-            _ => CouplingDirection::Bidirectional,
+            _ => CouplingDirection::Both,
         };
         let expected_host_data = matches!(
             dir,
-            CouplingDirection::HostToChild | CouplingDirection::Bidirectional
+            CouplingDirection::HostToChild | CouplingDirection::Both
         );
         prop_assert_eq!(dir.carries_host_data(), expected_host_data);
 
-        let registry = ProviderRegistry::production();
+        let registry = PROVIDER_REGISTRY;
         let host = CapabilityProfile::default();
         let mut child_caps = BTreeSet::from(["records.read".to_owned()]);
         if add_unknown {
