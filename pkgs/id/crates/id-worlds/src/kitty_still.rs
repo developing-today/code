@@ -1,5 +1,5 @@
 //! The front half of the kitty graphics stills pipeline (#13623, third
-//! slice): turn a bounded PNG asset into a still that fits the cell area
+//! slice): turn a bounded PNG or PPM asset into a still that fits the cell area
 //! the presenter can give it.
 //!
 //! Research §6.2 of `doc/2026-11-23T18-32-12Z_research_id5971_image_video_conversion_tooling/`
@@ -8,7 +8,7 @@
 //! half:
 //!
 //! - **Bounded input.** The asset is at most [`MAX_ASSET_BYTES`], must be
-//!   a PNG, and its header must describe at most [`MAX_SOURCE_PIXELS`]
+//!   a PNG or PPM, and its header must describe at most [`MAX_SOURCE_PIXELS`]
 //!   pixels. The header is read before anything is decoded, and the
 //!   decoder runs under [`MAX_DECODE_ALLOC`], so a hostile asset cannot
 //!   make the presenter allocate without bound.
@@ -30,8 +30,9 @@
 //!   over the cap or bytes that do not hash to that ID, so a store that
 //!   returns the wrong thing never reaches the decoder.
 //!
-//! Only the PNG codec is compiled in. Other formats, animation, and the
-//! golden fixtures against icat and chafa are later slices.
+//! PPM (plain P3 or binary P6) is an input format only. It never goes
+//! straight to the terminal as PNG. Other Netpbm subtypes, animation, and
+//! golden fixtures against icat and chafa remain outside this converter.
 
 use std::borrow::Cow;
 use std::io::Cursor;
@@ -69,8 +70,8 @@ pub enum StillPrepError {
     /// The asset is over [`MAX_ASSET_BYTES`].
     #[error("the image asset is {0} bytes, over the {MAX_ASSET_BYTES}-byte cap")]
     AssetTooLarge(usize),
-    /// The asset is not a PNG.
-    #[error("the image asset is not a PNG")]
+    /// The asset is neither PNG nor PPM. The variant name is kept for compatibility.
+    #[error("the image asset is not a PNG or PPM")]
     NotPng,
     /// The header describes a zero width or height.
     #[error("the image has a zero dimension")]
@@ -216,7 +217,7 @@ impl PreparedStill<'_> {
 ///
 /// # Errors
 ///
-/// [`StillPrepError`] when the asset is empty, too large, not a PNG, over
+/// [`StillPrepError`] when the asset is empty, too large, not a PNG or PPM, over
 /// the source cap, undecodable, or the budget has no room.
 pub fn prepare_still<'a>(
     asset: &'a [u8],
@@ -232,14 +233,14 @@ pub fn prepare_still<'a>(
     if budget.columns == 0 || budget.rows == 0 {
         return Err(StillPrepError::EmptyBudget);
     }
-    let (source_width, source_height) = read_header(asset)?;
+    let (format, source_width, source_height) = read_header(asset)?;
     let (width, height) = fit(source_width, source_height, budget.pixel_box());
     let (cell_width, cell_height) = budget.cell_size();
     let columns = cells(width, cell_width, budget.columns);
     let rows = cells(height, cell_height, budget.rows);
 
     let unchanged = width == source_width && height == source_height;
-    if unchanged && accepts_png {
+    if format == ImageFormat::Png && unchanged && accepts_png {
         return Ok(Some(PreparedStill {
             width,
             height,
@@ -249,7 +250,7 @@ pub fn prepare_still<'a>(
         }));
     }
 
-    let rgba = decode_fitted(asset, width, height)?;
+    let rgba = decode_fitted(asset, format, width, height)?;
     let pixels = if accepts_zlib || accepts_rgba {
         Pixels::Rgba {
             data: rgba,
@@ -267,18 +268,22 @@ pub fn prepare_still<'a>(
     }))
 }
 
-/// Read and check the PNG header without decoding any pixels.
-fn read_header(asset: &[u8]) -> Result<(u32, u32), StillPrepError> {
+/// Identify the input and check its header before decoding any pixels.
+fn read_header(asset: &[u8]) -> Result<(ImageFormat, u32, u32), StillPrepError> {
     if asset.is_empty() {
         return Err(StillPrepError::EmptyAsset);
     }
     if asset.len() > MAX_ASSET_BYTES {
         return Err(StillPrepError::AssetTooLarge(asset.len()));
     }
-    if image::guess_format(asset).ok() != Some(ImageFormat::Png) {
-        return Err(StillPrepError::NotPng);
-    }
-    let (width, height) = ImageReader::with_format(Cursor::new(asset), ImageFormat::Png)
+    let format = match image::guess_format(asset).ok() {
+        Some(ImageFormat::Png) => ImageFormat::Png,
+        Some(ImageFormat::Pnm) if asset.starts_with(b"P3") || asset.starts_with(b"P6") => {
+            ImageFormat::Pnm
+        }
+        _ => return Err(StillPrepError::NotPng),
+    };
+    let (width, height) = ImageReader::with_format(Cursor::new(asset), format)
         .into_dimensions()
         .map_err(|error| StillPrepError::Decode(error.to_string()))?;
     if width == 0 || height == 0 {
@@ -287,7 +292,7 @@ fn read_header(asset: &[u8]) -> Result<(u32, u32), StillPrepError> {
     if u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS {
         return Err(StillPrepError::SourceTooLarge { width, height });
     }
-    Ok((width, height))
+    Ok((format, width, height))
 }
 
 /// The largest size with the source's aspect ratio that fits the pixel
@@ -325,10 +330,14 @@ fn cells(pixels: u32, cell: u32, limit: u16) -> u16 {
     u16::try_from(covered).map_or(limit, |covered| covered.min(limit))
 }
 
-/// Decode the PNG under the allocation cap and resize it to `width` ×
-/// `height`, as row-major RGBA.
-fn decode_fitted(asset: &[u8], width: u32, height: u32) -> Result<Vec<u8>, StillPrepError> {
-    let mut reader = ImageReader::with_format(Cursor::new(asset), ImageFormat::Png);
+/// Decode under the allocation cap and resize as row-major RGBA.
+fn decode_fitted(
+    asset: &[u8],
+    format: ImageFormat,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, StillPrepError> {
+    let mut reader = ImageReader::with_format(Cursor::new(asset), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
@@ -466,6 +475,51 @@ mod tests {
             rows,
             cell_px,
         }
+    }
+
+    #[test]
+    fn ppm_is_converted_to_the_negotiated_png_or_rgba_payload() {
+        let plain = b"P3\n2 1\n255\n255 0 0 0 64 255\n";
+        let binary = b"P6\n2 1\n255\n\xff\x00\x00\x00\x40\xff";
+        let expected = [255, 0, 0, 255, 0, 64, 255, 255];
+
+        for asset in [plain.as_slice(), binary.as_slice()] {
+            let cells = budget(2, 1, Some((1, 1)));
+            let png = prepare_still(asset, cells, &gate(&[PayloadClass::Png]))
+                .unwrap()
+                .unwrap();
+            assert!(!png.is_passthrough());
+            let StillPayload::Png(bytes) = png.payload() else {
+                panic!("expected converted PNG");
+            };
+            let pixels = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+                .unwrap()
+                .into_rgba8()
+                .into_raw();
+            assert_eq!(pixels, expected);
+
+            let raw = prepare_still(asset, cells, &gate(&[PayloadClass::Rgba]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                raw.payload(),
+                StillPayload::Rgba {
+                    data: &expected,
+                    width: 2,
+                    height: 1,
+                    compress: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn other_netpbm_formats_are_not_enabled_by_ppm_support() {
+        let graymap = b"P2\n1 1\n255\n128\n";
+        assert_eq!(
+            prepare_still(graymap, budget(2, 1, None), &gate(&PayloadClass::ALL)),
+            Err(StillPrepError::NotPng)
+        );
     }
 
     #[test]
