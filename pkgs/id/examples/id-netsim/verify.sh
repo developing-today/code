@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run through Fleet, using the ID dev shell's Rust compiler.
+# Pure-Rust simulator test runner for `lib.rs`; invokes no Wasm guest ABI
+# exports (see `../roc-world/ABI.md` for the Plaza guest ABI v1 contract).
 set -euo pipefail
 
 if (( $# > 1 )) || { (( $# == 1 )) && [[ ! $1 =~ ^[[:alpha:]_][[:alnum:]_]*(::[[:alpha:]_][[:alnum:]_]*)+$ ]]; }; then
