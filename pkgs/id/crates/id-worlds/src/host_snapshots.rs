@@ -178,6 +178,22 @@ pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
     snapshot_root.join(world)
 }
 
+/// Refuse a world name that is not one plain directory name before it
+/// is joined under the snapshot root (#25201): an absolute name would
+/// replace the root outright and `..`/separators would escape it, and
+/// the sets listed from there feed `remove_sets` deletion.
+fn validate_snapshot_world(world: &str) -> Result<()> {
+    if world.is_empty()
+        || world == "."
+        || world == ".."
+        || world.contains('/')
+        || world.contains('\\')
+    {
+        bail!("world name {world:?} is not a plain directory name");
+    }
+    Ok(())
+}
+
 /// `world`'s sets under `snapshot_root`, oldest first. A missing
 /// directory is no sets, not an error; files that are not sets are
 /// ignored.
@@ -186,6 +202,7 @@ pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
 ///
 /// Fails when the directory exists but cannot be listed.
 pub fn list_sets(snapshot_root: &Path, world: &str) -> Result<Vec<SnapshotSet>> {
+    validate_snapshot_world(world)?;
     let dir = world_snapshot_dir(snapshot_root, world);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -488,6 +505,12 @@ mod tests {
             SnapshotUsage { sets: 2, bytes: 5 }
         );
         assert!(list_sets(root.path(), "nobody").unwrap().is_empty());
+        // #25201: non-plain names never reach the snapshot-root join;
+        // usage counts them as none rather than reading outside.
+        for bad in ["../alpha", "/etc", "a/b", "..", ""] {
+            assert!(list_sets(root.path(), bad).is_err(), "{bad:?}");
+            assert_eq!(usage(root.path(), bad), SnapshotUsage::default());
+        }
         remove_sets(&sets[..1]).unwrap();
         remove_sets(&sets[..1]).unwrap();
         assert_eq!(usage(root.path(), "alpha").sets, 1);
