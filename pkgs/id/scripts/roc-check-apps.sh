@@ -7,7 +7,8 @@
 # such as a game whose rules module no longer parses. With --tests it also
 # runs `roc test` on every app package (apps/*/game/main.roc and
 # apps/*/core/main.roc), which runs those apps' expects and their
-# dependencies'.
+# dependencies', and on every shared package's own suite
+# (packages/*/tests/package.roc), most of which no other CI job runs.
 #
 # Generated sources are refreshed first (packages/id-sprites/Gallery.roc), so
 # Pacifism and Sprite Studio check like every other app. Run it inside
@@ -68,7 +69,8 @@ test_one() {
 export -f test_one
 
 if [[ "$tests" -eq 1 ]]; then
-  find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0 | sort -z |
+  { find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0
+    find packages -mindepth 3 -maxdepth 3 -path 'packages/*/tests/package.roc' -print0; } | sort -z |
     xargs -0 -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >"$results.tests"
   # A package that failed gets one more run on its own with the compilation
   # cache off: the pinned nightly can reuse a cached build from another app
@@ -97,5 +99,5 @@ if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi
 printf 'all %s app entrypoints pass roc check' "$checked"
-if [[ "$tests" -eq 1 ]]; then printf ' and all %s app packages pass roc test' "$tested"; fi
+if [[ "$tests" -eq 1 ]]; then printf ' and all %s app and shared packages pass roc test' "$tested"; fi
 printf '\n'
