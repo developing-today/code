@@ -64,9 +64,6 @@ init = |_seed| { milliohms: 0, tol: 0, tempco: 0, saved: "", message: help, ok: 
 example : Model -> Model
 example = |model| apply(model, ["bands4", "yellow", "violet", "red", "gold"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 digit : Str -> I64
 digit = |color| match color {
     "black" => 0
@@ -179,7 +176,7 @@ bands : Model, List(Str), U64 -> Model
 bands = |model, words, count| {
     digits = if count == 4 { 2 } else { 3 }
     if List.len(words) != count + 1 {
-        fail(model, "Enter exactly ${count.to_str()} colours after bands${count.to_str()}.")
+        Commands.fail(model, "Enter exactly ${count.to_str()} colours after bands${count.to_str()}.")
     } else {
         d1 = digit(Commands.arg(words, 1))
         d2 = digit(Commands.arg(words, 2))
@@ -189,13 +186,13 @@ bands = |model, words, count| {
         ppm = if count == 6 { tempco(Commands.arg(words, 6)) } else { 0 }
         significand = if digits == 3 { d1 * 100 + d2 * 10 + d3 } else { d1 * 10 + d2 }
         if d1 < 0 or d2 < 0 or (digits == 3 and d3 < 0) {
-            fail(model, "The first bands must be digit colours: black to white.")
+            Commands.fail(model, "The first bands must be digit colours: black to white.")
         } else if mult < -2 or mult > 9 {
-            fail(model, "The multiplier band must be a digit colour, gold or silver.")
+            Commands.fail(model, "The multiplier band must be a digit colour, gold or silver.")
         } else if tol < 0 {
-            fail(model, "The tolerance band must be brown, red, green, blue, violet, grey, gold, silver or none.")
+            Commands.fail(model, "The tolerance band must be brown, red, green, blue, violet, grey, gold, silver or none.")
         } else if count == 6 and ppm < 0 {
-            fail(model, "The tempco band must be black, brown, red, orange, yellow, blue or violet.")
+            Commands.fail(model, "The tempco band must be black, brown, red, orange, yellow, blue or violet.")
         } else {
             milliohms = significand.to_u64_wrap() * pow10((mult + 3).to_u64_wrap())
             saved = Str.join_with(words, " ")
@@ -210,7 +207,7 @@ smd = |model, words| {
     code = Commands.arg(words, 1)
     bytes = Str.to_utf8(code)
     if List.len(words) != 2 or List.len(bytes) != 3 or List.any(bytes, |b| b < 48 or b > 57) {
-        fail(model, "Enter a three-digit SMD code like smd 473.")
+        Commands.fail(model, "Enter a three-digit SMD code like smd 473.")
     } else {
         get = |i| ((List.get(bytes, i) ?? 48) - 48).to_u64()
         value = (get(0) * 10 + get(1)) * pow10(get(2)) * 1000
@@ -242,17 +239,17 @@ eia96 = |model, words| {
     code = Commands.arg(words, 1)
     bytes = Str.to_utf8(code)
     if List.len(words) != 2 or List.len(bytes) != 3 {
-        fail(model, "Enter an EIA-96 code like eia96 01B: two digits and a letter.")
+        Commands.fail(model, "Enter an EIA-96 code like eia96 01B: two digits and a letter.")
     } else {
         get = |i| List.get(bytes, i) ?? 0
         letter = Str.from_utf8_lossy(List.sublist(bytes, { start: 2, len: 1 }))
         scale = eia_power(letter)
         if get(0) < 48 or get(0) > 57 or get(1) < 48 or get(1) > 57 {
-            fail(model, "The EIA-96 digits must run from 01 to 96.")
+            Commands.fail(model, "The EIA-96 digits must run from 01 to 96.")
         } else if (get(0) - 48) * 10 + (get(1) - 48) < 1 or (get(0) - 48) * 10 + (get(1) - 48) > 96 {
-            fail(model, "The EIA-96 digits must run from 01 to 96.")
+            Commands.fail(model, "The EIA-96 digits must run from 01 to 96.")
         } else if scale == -99 {
-            fail(model, "The EIA-96 letter must be one of A, B, C, D, E, F, X, Y or Z.")
+            Commands.fail(model, "The EIA-96 letter must be one of A, B, C, D, E, F, X, Y or Z.")
         } else {
             significand = List.get(e96, ((get(0) - 48) * 10 + (get(1) - 48) - 1).to_u64()) ?? 0
             milliohms = if scale >= 0 {
@@ -315,14 +312,14 @@ encode : Model, List(Str) -> Model
 encode = |model, words| {
     milliohms = parse_ohms(Commands.arg(words, 1))
     if List.len(words) != 2 or milliohms == 0 {
-        fail(model, "Enter a resistance like encode 4700 or encode 4.7, above 0 and below 1000000000 ohms.")
+        Commands.fail(model, "Enter a resistance like encode 4700 or encode 4.7, above 0 and below 1000000000 ohms.")
     } else {
         ## Strip trailing zeros: value = sig x 10^exp, sig in milliohms/10^k.
         stripped = strip(milliohms, 0)
         sig = stripped.0
         exp = stripped.1.to_i64_wrap() - 3
         if sig < 10 or sig > 99 or exp < -2 or exp > 9 {
-            fail(model, "${Commands.arg(words, 1)} ohms has no exact four-band code; try two significant digits times a power of ten.")
+            Commands.fail(model, "${Commands.arg(words, 1)} ohms has no exact four-band code; try two significant digits times a power of ten.")
         } else {
             saved = "bands4 ${color_name(sig / 10)} ${color_name(sig % 10)} ${mult_name(exp)} gold"
             next = { milliohms, tol: 500, tempco: 0, saved, message: "", ok: Bool.True }
@@ -342,7 +339,7 @@ apply = |model, words| match Commands.arg(words, 0) {
     "smd" => smd(model, words)
     "eia96" => eia96(model, words)
     "encode" => encode(model, words)
-    _ => fail(model, "Try bands4 yellow violet red gold, smd 473, eia96 01B or encode 4700. Enter help for the colour list.")
+    _ => Commands.fail(model, "Try bands4 yellow violet red gold, smd 473, eia96 01B or encode 4700. Enter help for the colour list.")
 }
 
 ## Snapshot the canonical command, never a derived band list for encodes:

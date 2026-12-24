@@ -98,13 +98,10 @@ records = |model| Panel.records(panel(model))
 arg : List(Str), U64 -> Str
 arg = |words, index| Commands.arg(words, index)
 
-reject : Model, Str -> Model
-reject = |model, message| { ..model, ok: Bool.False, message }
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => reject(model, "Command too long. Use at most 160 UTF-8 bytes.")
-    Multiline => reject(model, Commands.multiline_message)
+    TooLong => Commands.fail(model, "Command too long. Use at most 160 UTF-8 bytes.")
+    Multiline => Commands.fail(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => example(model)
@@ -121,7 +118,7 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
         } else if verb == "gauge" {
             set_gauge(model, words)
         } else {
-            reject(model, help)
+            Commands.fail(model, help)
         }
     }
 }
@@ -140,9 +137,9 @@ set_gauge = |model, words| {
     width = positive_number(arg(words, 4))
     height = positive_number(arg(words, 5))
     if List.len(words) != 6 {
-        reject(model, "Use gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>.")
+        Commands.fail(model, "Use gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>.")
     } else if List.any([stitches, rows, swatch, width, height], |n| n == 0 or n == Portions.invalid or n > max_count) {
-        reject(model, "Use whole numbers from 1 to 999999 for each gauge and size value.")
+        Commands.fail(model, "Use whole numbers from 1 to 999999 for each gauge and size value.")
     } else {
         {
             ..model,
@@ -161,9 +158,9 @@ set_counter : Model, List(Str) -> Model
 set_counter = |model, words| {
     repeat = positive_number(arg(words, 1))
     if List.len(words) != 2 {
-        reject(model, "Use counter <repeat-rows> to start a fresh counter.")
+        Commands.fail(model, "Use counter <repeat-rows> to start a fresh counter.")
     } else if repeat == 0 or repeat == Portions.invalid or repeat > max_count {
-        reject(model, "Repeat size must be a whole number from 1 to 999999 rows.")
+        Commands.fail(model, "Repeat size must be a whole number from 1 to 999999 rows.")
     } else {
         { ..model, repeat_rows: repeat, row_count: 0, stitch_count: 0, message: success_message, ok: Bool.True }
     }
@@ -172,7 +169,7 @@ set_counter = |model, words| {
 add_rows : Model, U64 -> Model
 add_rows = |model, amount| {
     if amount == 0 or amount > max_count or model.row_count > max_count - amount {
-        reject(model, "Row counter limit reached; the saved count was kept.")
+        Commands.fail(model, "Row counter limit reached; the saved count was kept.")
     } else {
         { ..model, row_count: model.row_count + amount, message: success_message, ok: Bool.True }
     }
@@ -181,7 +178,7 @@ add_rows = |model, amount| {
 add_stitch : Model -> Model
 add_stitch = |model| {
     if model.stitch_count >= max_count {
-        reject(model, "Stitch counter limit reached; the saved count was kept.")
+        Commands.fail(model, "Stitch counter limit reached; the saved count was kept.")
     } else {
         { ..model, stitch_count: model.stitch_count + 1, message: success_message, ok: Bool.True }
     }
@@ -191,11 +188,11 @@ complete_repeats : Model, List(Str) -> Model
 complete_repeats = |model, words| {
     count = if List.len(words) == 1 { 1 } else { positive_number(arg(words, 1)) }
     if model.repeat_rows == 0 {
-        reject(model, "Set a repeat size first with counter <repeat-rows>.")
+        Commands.fail(model, "Set a repeat size first with counter <repeat-rows>.")
     } else if List.len(words) > 2 or count == 0 or count == Portions.invalid or count > max_count {
-        reject(model, "Use repeat or repeat <count> with a whole number from 1 to 999999.")
+        Commands.fail(model, "Use repeat or repeat <count> with a whole number from 1 to 999999.")
     } else if count > (max_count - model.row_count) / model.repeat_rows {
-        reject(model, "Row counter limit reached; the saved count was kept.")
+        Commands.fail(model, "Row counter limit reached; the saved count was kept.")
     } else {
         add_rows(model, count * model.repeat_rows)
     }

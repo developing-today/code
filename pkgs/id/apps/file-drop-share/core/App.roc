@@ -155,8 +155,8 @@ update = |model, _pid, raw| run_raw(model, raw, 0)
 
 run_raw : Model, Str, U64 -> Model
 run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
-    TooLong => fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
+    TooLong => Commands.fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: "Each drop gets a ticket, a BLAKE3 digest of its bytes, a lifetime from 1 minute to 7 days (1h by default) and a download limit from 1 to 100 (3 by default). Every download hashes the bytes again and must match the ticket. Transfers are modelled on this device; nothing is sent. ${help}" }
     Reset => init(0)
     Example => example(model)
@@ -165,9 +165,6 @@ run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
 
 example : Model -> Model
 example = |model| apply_cmd(model, ["drop", "report.bin", "1MB", "1h", "3"], 0)
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 show : Model, List(Str), Str -> Model
 show = |model, result, message| { ..model, lines: result, ok: Bool.True, message }
@@ -179,7 +176,7 @@ apply_cmd = |model, words, depth| match Commands.arg(words, 0) {
     "get" => get(model, words)
     "wait" => wait(model, words)
     "revoke" => revoke(model, words)
-    "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { fail(model, "Enter list on its own.") }
+    "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { Commands.fail(model, "Enter list on its own.") }
     "qr" => show_qr(model, words)
     "bundle-add" => bundle_add(model, words)
     "bundle-list" => bundle_list(model, words)
@@ -189,9 +186,9 @@ apply_cmd = |model, words, depth| match Commands.arg(words, 0) {
     "presets" => list_presets(model, words)
     "unsave" => unsave_preset(model, words)
     "history" => show_history(model, words)
-    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") }
-    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") }
-    _ => fail(model, help)
+    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+    _ => Commands.fail(model, help)
 }
 
 drop_fixture : Model, List(Str) -> Model
@@ -201,14 +198,14 @@ drop_fixture = |model, words| {
     ttl = if count >= 4 { parse_duration(Commands.arg(words, 3)) } else { Ok(3600) }
     limit = if count == 5 { parse_count(Commands.arg(words, 4)) } else { Ok(3) }
     if count < 3 or count > 5 {
-        fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
+        Commands.fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
     } else {
         match size {
-            Err(_) => fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
+            Err(_) => Commands.fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
             Ok(bytes) => match ttl {
-                Err(_) => fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
+                Err(_) => Commands.fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
                 Ok(seconds) => match limit {
-                    Err(_) => fail(model, "Give a download limit from 1 to 100.")
+                    Err(_) => Commands.fail(model, "Give a download limit from 1 to 100.")
                     Ok(most) => add_drop(model, Commands.arg(words, 1), bytes, "", seconds, most)
                 }
             }
@@ -219,7 +216,7 @@ drop_fixture = |model, words| {
 drop_text : Model, List(Str) -> Model
 drop_text = |model, words| {
     if List.len(words) < 3 {
-        fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
+        Commands.fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
     } else {
         add_drop(model, Commands.arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
     }
@@ -246,11 +243,11 @@ add_drop : Model, Str, U64, Str, U64, U64 -> Model
 add_drop = |model, name, size, text, ttl, limit| {
     name_bytes = Str.count_utf8_bytes(name)
     if name_bytes == 0 or name_bytes > 64 {
-        fail(model, "Use a file name of 1 to 64 bytes.")
+        Commands.fail(model, "Use a file name of 1 to 64 bytes.")
     } else if !is_safe_drop_name(name) {
-        fail(model, "File name must not be '.', '..' or contain '..', '/' or '\\'.")
+        Commands.fail(model, "File name must not be '.', '..' or contain '..', '/' or '\\'.")
     } else if List.len(model.drops) >= max_drops {
-        fail(model, "This session holds at most 50 drops. Enter reset to start again.")
+        Commands.fail(model, "This session holds at most 50 drops. Enter reset to start again.")
     } else {
         fixture = text == ""
         bytes = if fixture { size } else { Str.count_utf8_bytes(text) }
@@ -310,15 +307,15 @@ bundle_add : Model, List(Str) -> Model
 bundle_add = |model, words| {
     ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
+        Commands.fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(_) => {
                 if List.any(model.bundle, |t| t == ticket) {
                     bump_ws(show(model, bundle_lines(model), "Ticket ${ticket} is already in the bundle."), "bundle-add ${ticket}")
                 } else if List.len(model.bundle) >= max_bundle {
-                    fail(model, "Bundle holds at most 32 drops. Use bundle-clear first.")
+                    Commands.fail(model, "Bundle holds at most 32 drops. Use bundle-clear first.")
                 } else {
                     next = { ..model, bundle: List.append(model.bundle, ticket) }
                     bump_ws(show(next, bundle_lines(next), "Added ${ticket} to bundle (${List.len(next.bundle).to_str()} drop(s))."), "bundle-add ${ticket}")
@@ -331,7 +328,7 @@ bundle_add = |model, words| {
 bundle_list : Model, List(Str) -> Model
 bundle_list = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter bundle-list on its own.")
+        Commands.fail(model, "Enter bundle-list on its own.")
     } else if List.is_empty(model.bundle) {
         show(model, ["Bundle is empty."], "Use bundle-add <ticket> to collect drops into an IDBUNDLE/2 manifest.")
     } else {
@@ -342,7 +339,7 @@ bundle_list = |model, words| {
 bundle_clear : Model, List(Str) -> Model
 bundle_clear = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter bundle-clear on its own.")
+        Commands.fail(model, "Enter bundle-clear on its own.")
     } else {
         next = { ..model, bundle: [] }
         bump_ws(show(next, ["Bundle cleared."], "Cleared bundle collection; drops remain in session."), "bundle-clear")
@@ -373,14 +370,14 @@ save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 or !is_valid_name(pname) {
-        fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
+        Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
     } else {
         match List.last(model.drops) {
-            Err(_) => fail(model, "Create a drop before saving a preset.")
+            Err(_) => Commands.fail(model, "Create a drop before saving a preset.")
             Ok(last_drop) => {
                 cmd = drop_command(last_drop)
                 if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-                    fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
+                    Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
                 } else {
                     presets = if List.any(model.presets, |p| p.name == pname) {
                         List.map(model.presets, |p| if p.name == pname { { name: pname, command: cmd } } else { p })
@@ -398,12 +395,12 @@ load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use load <name> to replay a saved drop preset.")
+        Commands.fail(model, "Use load <name> to replay a saved drop preset.")
     } else if depth > 0 {
-        fail(model, "Nested load is not allowed.")
+        Commands.fail(model, "Nested load is not allowed.")
     } else {
         match List.find_first(model.presets, |p| p.name == pname) {
-            Err(_) => fail(model, "No saved preset named '${pname}'.")
+            Err(_) => Commands.fail(model, "No saved preset named '${pname}'.")
             Ok(found) => {
                 replayed = run_raw(model, found.command, depth + 1)
                 if replayed.ok { { ..replayed, message: "Loaded preset '${pname}': ${replayed.message}" } } else { replayed }
@@ -415,7 +412,7 @@ load_preset = |model, words, depth| {
 list_presets : Model, List(Str) -> Model
 list_presets = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter presets on its own.")
+        Commands.fail(model, "Enter presets on its own.")
     } else if List.is_empty(model.presets) {
         show(model, ["No saved presets."], "No saved presets yet. Use save <name>.")
     } else {
@@ -428,9 +425,9 @@ unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
     pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use unsave <name> to remove a preset.")
+        Commands.fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {
-        fail(model, "No saved preset named '${pname}'.")
+        Commands.fail(model, "No saved preset named '${pname}'.")
     } else {
         next_presets = List.keep_if(model.presets, |p| p.name != pname)
         bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}")
@@ -440,7 +437,7 @@ unsave_preset = |model, words| {
 show_history : Model, List(Str) -> Model
 show_history = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter history on its own.")
+        Commands.fail(model, "Enter history on its own.")
     } else {
         hist = effective_history(model)
         if List.is_empty(hist) {
@@ -508,19 +505,19 @@ get = |model, words| {
     ticket = Commands.arg(words, 1)
     expected = Commands.arg(words, 2)
     if List.len(words) < 2 or List.len(words) > 3 {
-        fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
+        Commands.fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => match refusal(model, ticket, found.item) {
-                Ok(reason) => fail(model, reason)
+                Ok(reason) => Commands.fail(model, reason)
                 Err(Open) => {
                     item = found.item
                     received = content_digest(item.fixture, item.size, item.text)
                     if received != item.digest {
-                        fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
+                        Commands.fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
                     } else if expected != "" and expected != received {
-                        fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
+                        Commands.fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
                     } else {
                         used = item.downloads + 1
                         drops = List.set(model.drops, found.index, { ..item, downloads: used }) ?? model.drops
@@ -545,15 +542,15 @@ get = |model, words| {
 wait : Model, List(Str) -> Model
 wait = |model, words| {
     if List.len(words) != 2 {
-        fail(model, "Enter wait and a time, like wait 30m.")
+        Commands.fail(model, "Enter wait and a time, like wait 30m.")
     } else {
         match parse_span(Commands.arg(words, 1)) {
             Ok(seconds) if model.clock + seconds <= max_clock => {
                 moved = { ..model, clock: model.clock + seconds }
                 show(moved, list_lines(moved), "Session time is now ${duration_or_zero(moved.clock)}.")
             }
-            Ok(_) => fail(model, "A session can run for at most 365 days.")
-            Err(_) => fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
+            Ok(_) => Commands.fail(model, "A session can run for at most 365 days.")
+            Err(_) => Commands.fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
         }
     }
 }
@@ -562,14 +559,14 @@ revoke : Model, List(Str) -> Model
 revoke = |model, words| {
     ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
+        Commands.fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 if item.revoked {
-                    fail(model, "Ticket ${ticket} is already revoked.")
+                    Commands.fail(model, "Ticket ${ticket} is already revoked.")
                 } else {
                     revoked = { ..model, drops: List.set(model.drops, found.index, { ..item, revoked: Bool.True }) ?? model.drops }
                     show(revoked, list_lines(revoked), "Ticket ${ticket} is revoked; later downloads are refused.")
@@ -583,16 +580,16 @@ show_qr : Model, List(Str) -> Model
 show_qr = |model, words| {
     ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
+        Commands.fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 uri = "id://drop/${ticket}?blake3=${item.digest}"
                 match Qr.encode(uri, M) {
                     Ok(matrix) => show(model, List.append(Str.split_on(Qr.to_halfblock(matrix), "\n"), uri), "Scan the code to receive ${item.name}.")
-                    Err(_) => fail(model, "The ticket could not be drawn as a QR code.")
+                    Err(_) => Commands.fail(model, "The ticket could not be drawn as a QR code.")
                 }
             }
         }

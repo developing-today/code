@@ -106,9 +106,6 @@ init = |seed| {
 example : Model -> Model
 example = |model| apply(model, ["dice", "4d6kh3"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
 settle : Model -> Model
@@ -144,12 +141,12 @@ apply = |model, words| {
         if seed.ok {
             settle({ ..model, seed: seed.value, rng: start_rng(seed.value), rolls: 0, last: [] })
         } else {
-            refuse(model, "Enter a seed as a whole number of at most 19 digits.")
+            Commands.fail(model, "Enter a seed as a whole number of at most 19 digits.")
         }
     } else if count == 1 and parse_dice(command).ok {
         choose_dice(model, command)
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 
@@ -160,18 +157,18 @@ choose_dice = |model, text| {
         next = { ..model, picked: Bool.True, dice: parsed.dice, label: text, rng: start_rng(model.seed), rolls: 0, last: [] }
         settle(next)
     } else {
-        refuse(model, parsed.why)
+        Commands.fail(model, parsed.why)
     }
 }
 
 roll_times : Model, U64 -> Model
 roll_times = |model, times| {
     if !model.picked {
-        refuse(model, "Enter dice first, like 4d6kh3.")
+        Commands.fail(model, "Enter dice first, like 4d6kh3.")
     } else if times == 0 {
-        refuse(model, "Roll at least once.")
+        Commands.fail(model, "Roll at least once.")
     } else if model.rolls + times > max_rolls {
-        refuse(model, "Make at most 1000000 rolls per seed. Enter seed to restart.")
+        Commands.fail(model, "Make at most 1000000 rolls per seed. Enter seed to restart.")
     } else {
         rolled = List.fold(List.repeat(0, times), { rng: model.rng, last: model.last }, |acc, _x| roll_once(acc.rng, model.dice))
         settle({ ..model, rng: rolled.rng, rolls: model.rolls + times, last: rolled.last })

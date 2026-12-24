@@ -78,9 +78,6 @@ init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: h
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}", { reset: init, example: |m| apply(m, ["192.168.1.0/26"]), apply })
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 apply : Model, List(Str) -> Model
 apply = |model, words|
     if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
@@ -90,7 +87,7 @@ apply = |model, words|
     } else {
         match run(words) {
             Ok(result) => { ..model, command: Str.join_with(words, " "), output: result.lines, rev: model.rev + 1, message: result.note, ok: Bool.True }
-            Err(message) => fail(model, message)
+            Err(message) => Commands.fail(model, message)
         }
     }
 

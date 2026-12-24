@@ -63,9 +63,6 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 example : Model -> Model
 example = |model| apply(model, ["slab", "4", "3", "100", "20"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 done : List(Str), List(Str), Str -> Model
 done = |words, result, message| { lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
 
@@ -78,7 +75,7 @@ apply = |model, words| match Commands.arg(words, 0) {
     "footing" => footing(model, words)
     "post" => post(model, words)
     "gravel" => gravel(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 spare = "Order a little extra for spillage, spreading and uneven ground."
@@ -97,13 +94,13 @@ slab = |model, words| {
     depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(length, 1, 999999) or !within(width, 1, 999999) {
-        fail(model, "Use a length and a width from 0.001 to 999.999 m.")
+        Commands.fail(model, "Use a length and a width from 0.001 to 999.999 m.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         heading = "Slab ${metres(length)} m x ${metres(width)} m x ${depth.to_str()} mm"
         done(words, concrete(heading, length * width * depth, per_bag), spare)
@@ -118,15 +115,15 @@ footing = |model, words| {
     depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(length, 1, 999999) {
-        fail(model, "Use a footing length from 0.001 to 999.999 m.")
+        Commands.fail(model, "Use a footing length from 0.001 to 999.999 m.")
     } else if !within(width, 1, 3000) {
-        fail(model, "Use a whole footing width from 1 to 3000 mm.")
+        Commands.fail(model, "Use a whole footing width from 1 to 3000 mm.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         heading = "Footing ${metres(length)} m long, ${width.to_str()} mm wide, ${depth.to_str()} mm deep"
         done(words, concrete(heading, length * width * depth, per_bag), spare)
@@ -141,15 +138,15 @@ post = |model, words| {
     holes = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(across, 1, 1000) {
-        fail(model, "Use a whole hole diameter from 1 to 1000 mm.")
+        Commands.fail(model, "Use a whole hole diameter from 1 to 1000 mm.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if !within(holes, 1, 500) {
-        fail(model, "Use from 1 to 500 holes.")
+        Commands.fail(model, "Use from 1 to 500 holes.")
     } else if count == 5 and !within(per_bag, 1, 10000) {
-        fail(model, yield_message)
+        Commands.fail(model, yield_message)
     } else {
         plural = if holes == 1 { "post hole" } else { "post holes" }
         heading = "${holes.to_str()} ${plural} ${across.to_str()} mm across, ${depth.to_str()} mm deep"
@@ -166,13 +163,13 @@ gravel = |model, words| {
     depth = Portions.amount(Commands.arg(words, 2), 0)
     density = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 1600 }
     if count < 3 or count > 4 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(area, 1, 10000000) {
-        fail(model, "Use an area from 0.01 to 100000 square metres.")
+        Commands.fail(model, "Use an area from 0.01 to 100000 square metres.")
     } else if !within(depth, 1, 3000) {
-        fail(model, depth_message)
+        Commands.fail(model, depth_message)
     } else if !within(density, 500, 5000) {
-        fail(model, "Use a whole density from 500 to 5000 kg per cubic metre.")
+        Commands.fail(model, "Use a whole density from 500 to 5000 kg per cubic metre.")
     } else {
         volume = area * 10000 * depth
         tonnes = rounded(volume * density, 10000000000)

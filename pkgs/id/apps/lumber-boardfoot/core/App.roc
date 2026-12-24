@@ -63,9 +63,6 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 example : Model -> Model
 example = |model| apply(model, ["board", "2", "6", "8"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 ## A whole number of at most six digits, or `Portions.invalid`.
 whole : Str -> U64
 whole = |text| Portions.amount(text, 0)
@@ -77,7 +74,7 @@ apply : Model, List(Str) -> Model
 apply = |model, words| match Commands.arg(words, 0) {
     "board" => board(model, words)
     "deck" => deck(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 board : Model, List(Str) -> Model
@@ -89,17 +86,17 @@ board = |model, words| {
     pieces = if count >= 5 { whole(Commands.arg(words, 4)) } else { 1 }
     price = if count == 6 { Portions.amount(Commands.arg(words, 5), 2) } else { 0 }
     if count < 4 or count > 6 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(thick, 1, 2400) {
-        fail(model, "Use a thickness from 0.01 to 24 inches.")
+        Commands.fail(model, "Use a thickness from 0.01 to 24 inches.")
     } else if !within(wide, 1, 4800) {
-        fail(model, "Use a width from 0.01 to 48 inches.")
+        Commands.fail(model, "Use a width from 0.01 to 48 inches.")
     } else if !within(long, 1, 10000) {
-        fail(model, "Use a length from 0.01 to 100 feet.")
+        Commands.fail(model, "Use a length from 0.01 to 100 feet.")
     } else if !within(pieces, 1, 10000) {
-        fail(model, "Use a whole count of boards from 1 to 10000.")
+        Commands.fail(model, "Use a whole count of boards from 1 to 10000.")
     } else if count == 6 and !within(price, 1, 100000) {
-        fail(model, "Use a price from 0.01 to 1000 per board foot.")
+        Commands.fail(model, "Use a price from 0.01 to 1000 per board foot.")
     } else {
         product = thick * wide * long
         each = rounded(product, 120000)
@@ -123,13 +120,13 @@ deck = |model, words| {
     face = whole(Commands.arg(words, 3))
     gap = whole(Commands.arg(words, 4))
     if List.len(words) != 5 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if !within(long, 1, 99999) or !within(wide, 1, 99999) {
-        fail(model, "Use a deck length and width from 0.01 to 999.99 metres.")
+        Commands.fail(model, "Use a deck length and width from 0.01 to 999.99 metres.")
     } else if !within(face, 1, 1000) {
-        fail(model, "Use a board width from 1 to 1000 millimetres.")
+        Commands.fail(model, "Use a board width from 1 to 1000 millimetres.")
     } else if !within(gap, 0, 100) {
-        fail(model, "Use a gap from 0 to 100 millimetres.")
+        Commands.fail(model, "Use a gap from 0 to 100 millimetres.")
     } else {
         span = wide * 10
         boards = (span + face + gap - 1) / (face + gap)
