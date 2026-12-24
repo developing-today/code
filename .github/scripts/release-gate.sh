@@ -18,23 +18,11 @@
 #   2. Every watched workflow must report a completed `success` verdict,
 #      judged by trigger class (verified against the workflow files on
 #      main, 2026-11-13):
-#      - Unfiltered push workflows (id): latest push-to-main run on the
-#        exact release SHA. No fallback — an older run never judges
-#        newer code.
-#      - Path-filtered push workflows (mcpx, mcpx conformance, mcpx nix
-#        build, go modules build, identity build, map build, id bench):
-#        exact-SHA push run when one exists, else their latest push-to-main
-#        run. A commit outside their paths legitimately never triggered
-#        them; requiring an exact-SHA run would refuse every ordinary
-#        component release. Residual risk: a path-filter gap (a commit
-#        that should have triggered a watched workflow but did not) is
-#        judged on an older run. Keep the path filters accurate.
-#      Since 2026-11-16 (nightly main CI, ci-policy.md) no watched
-#      workflow has a push trigger, so every one of them takes the
-#      non-push rule below; the two push rules stay for any workflow
-#      that regains a push trigger.
-#      - Non-push workflows (schedule/workflow_dispatch only; all of the
-#        watched set since 2026-11-16):
+#      - Unfiltered push workflows (mcpx) require a successful push
+#        on the exact release SHA. Older successes never substitute.
+#      - Path-filtered push workflows (currently none) can fall back
+#        to the latest push when no exact-SHA run exists.
+#      - Non-push workflows (schedule/workflow_dispatch only) use
 #        their latest completed run on main, of any event, whose head
 #        SHA is the release SHA or an ancestor of it (decision on #1782,
 #        2026-11-13, option (b) from issue note 6782949534). The judged
@@ -60,6 +48,9 @@
 # Env: GH_REPO (default $GITHUB_REPOSITORY), GH_TOKEN, GITHUB_EVENT_NAME,
 #      MAIN_BRANCH (default main). Requires the `gh` and `jq` CLIs.
 set -euo pipefail
+# Token and SHA validation uses ASCII ranges. In en_US.UTF-8, [!-~]
+# can exclude letters or digits according to locale collation.
+export LC_ALL=C
 # A leaked caller environment could point the ancestor proof and the
 # self-test's git fixtures at another repository (`-C` does not override
 # GIT_DIR), so the verdict would judge a decoy's objects (#24248, the
@@ -83,23 +74,8 @@ WATCHED_WORKFLOWS=(
   "pm-console nightly"
 )
 
-# Watched workflows whose push-to-main trigger is path-filtered (verified
-# against the workflow files on main, 2026-11-13: mcpx.yml,
-# mcpx-conformance.yml, mcpx-nixbuild.yml, go-modules-build.yml,
-# identity-build.yml, map-build.yml, id-bench.yml — each is
-# push: branches: [main] with a paths: filter). Only these may fall back
-# to their latest push-to-main run when the release SHA has no run of
-# their own: a commit outside their paths legitimately never triggered
-# them. Every other push workflow must produce a push run on the exact
-# release SHA — accepting an older run for an unfiltered workflow would
-# let a release through on a verdict that predates the tagged code
-# (CodeRabbit finding on PR #4636). Keep this list in sync with the
-# push triggers.
-PATH_FILTERED_WORKFLOWS=(
-  # Empty since 2026-11-16: every watched workflow lost its push trigger
-  # when main CI moved to a nightly schedule (ci-policy.md, "Nightly main
-  # CI"), so all of them are judged as non-push workflows below.
-)
+# No watched push workflow currently uses path filters.
+PATH_FILTERED_WORKFLOWS=()
 
 is_path_filtered() {
   local candidate="$1" wf
@@ -123,7 +99,6 @@ NON_PUSH_WORKFLOWS=(
   # Push triggers removed 2026-11-16 (nightly main CI ruling): these now
   # run on schedule + workflow_dispatch only.
   "id"
-  "mcpx"
   "mcpx conformance"
   "mcpx nix build"
   "go modules build"
@@ -368,7 +343,7 @@ FAKE_GH
     local fixture="$1" expected="$2" sha="${3:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" got=0
     (
       cd "$tmp/gate-repo" &&
-        GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
+        GH_FIXTURE="$fixture" GH_TOKEN=ghp_0123456789AbCd GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
           PATH="$tmp/bin:$PATH" bash "$self_script" "$sha"
     ) >"$tmp/output" 2>&1 || got=$?
     if [ "$got" = "$expected" ]; then
@@ -383,10 +358,9 @@ FAKE_GH
   run_gate_case failed 1
   run_gate_case missing 1
   run_gate_case pending 1
-  # Since 2026-11-16 no watched workflow is path-filtered (all are
-  # nightly, judged by the non-push rule), so an older run that is not
-  # the release SHA or its ancestor no longer passes: mcpx's fallback
-  # run on an unrelated SHA now refuses the release.
+  # mcpx.yml pushes on every main commit. Never accept an older run.
+  check "mcpx requires a push" 1 -- is_non_push mcpx
+  check "mcpx has no path fallback" 1 -- is_path_filtered mcpx
   run_gate_case fallback 1
   run_gate_case fallback-red 1
   run_gate_case success 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

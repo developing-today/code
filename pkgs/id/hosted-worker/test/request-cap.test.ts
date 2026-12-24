@@ -296,3 +296,52 @@ test("the request counter is written within a second without another read", asyn
   await new Promise((r) => setTimeout(r, 1_100));
   assert.equal(stored(), 3);
 });
+
+test("a capped request does not write the cap window on its own response path", async () => {
+  const sql = fakeSql();
+  const writes: string[] = [];
+  const counting = {
+    exec(query: string, ...params: unknown[]) {
+      if (/request_window/.test(String(params[0] ?? "")) && /^\s*insert/i.test(query)) writes.push(String(params[0]));
+      return sql.exec(query, ...params);
+    },
+  };
+  const state = {
+    id: { name: A },
+    storage: { sql: counting },
+    blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+  };
+  const env = { USER_REQUEST_CEILING: "10", USER_REQUEST_WINDOW_SECONDS: "60" };
+  const d = new UserDO(state as never, env as never);
+  installEmptyB02Snapshot(sql, A);
+  for (let i = 0; i < 5; i++) assert.equal((await d.fetch(routed("/v1/state"))).status, 200);
+  assert.deepEqual(writes, [], "five capped reads, no window write yet");
+  const stored = (key: string) => sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray()[0]?.value ?? null;
+  assert.equal(stored("request_window_count"), null);
+  await new Promise((r) => setTimeout(r, 1_100));
+  assert.equal(stored("request_window_count"), "5");
+  assert.deepEqual(writes, ["request_window_start_ms", "request_window_count"]);
+});
+
+test("a restarted object resumes the written cap window", async () => {
+  const clock = { now: 2_000_000 };
+  await withClock(clock, async () => {
+    const sql = fakeSql();
+    const state = {
+      id: { name: A },
+      storage: { sql },
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    };
+    const env = { USER_REQUEST_CEILING: "3", USER_REQUEST_WINDOW_SECONDS: "60" };
+    const first = new UserDO(state as never, env as never);
+    installEmptyB02Snapshot(sql, A);
+    for (let i = 0; i < 3; i++) assert.equal((await first.fetch(routed("/v1/state"))).status, 200);
+    // The usage read writes the window as it stands.
+    assert.equal((await usage(first)).window_requests, 3);
+    const restarted = new UserDO(state as never, env as never);
+    const refused = await restarted.fetch(routed("/v1/state"));
+    assert.equal(refused.status, 429);
+    clock.now += 60_000;
+    assert.equal((await restarted.fetch(routed("/v1/state"))).status, 200);
+  });
+});
