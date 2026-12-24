@@ -251,9 +251,12 @@ proptest! {
             prop_assert!(pushed.starts_with("shared-"));
         }
         prop_assert!(plan.pull_content.is_empty());
+        // Production plan_exchange also records a MissingRemote
+        // divergence for every record it pushes (b08 plan tail), so the
+        // divergence count includes the pushed shared records.
         prop_assert_eq!(
             plan.divergence.len(),
-            foreign_scope_count + foreign_tenant_count
+            foreign_scope_count + foreign_tenant_count + shared_count
         );
         for div in &plan.divergence {
             prop_assert!(div.kind.is_tolerated());

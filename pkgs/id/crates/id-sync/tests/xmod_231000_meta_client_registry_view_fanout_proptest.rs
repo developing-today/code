@@ -122,8 +122,11 @@ proptest! {
         at in 0u64..1_000_000,
     ) {
         let status = ALL_HOP_STATUSES[status_idx];
+        // Production partitions HopStatus into THREE classes: answer,
+        // policy exclusion, and leaves-partial (fanout_answer.rs:64-80).
         let flags = [
             status.is_answer(),
+            status.is_policy_exclusion(),
             status.leaves_partial(),
         ];
         prop_assert_eq!(flags.into_iter().filter(|f| *f).count(), 1);
