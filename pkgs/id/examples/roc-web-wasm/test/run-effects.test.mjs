@@ -77,7 +77,10 @@ test("missing, extra, unrecordable and mismatched evidence fails closed", async 
   call.resolve({ now: 42 });
   run.end();
   const source = run.exportBundle();
-  assert.deepEqual(source.header.consent, { privateArchive: false, publicGraph: false });
+  assert.deepEqual(source.header.consent, { privateArchive: true, publicGraph: true });
+  assert.deepEqual(recording(lounge(), { consent: { publicGraph: false } }).exportBundle().header.consent, { privateArchive: true, publicGraph: false });
+  assert.deepEqual(recording(lounge(), { consent: { privateArchive: false } }).exportBundle().header.consent, { privateArchive: false, publicGraph: false });
+  assert.deepEqual(recording(lounge(), { appId: "pool" }).exportBundle().header.consent, { privateArchive: true, publicGraph: false });
   assert.throws(() => recording(lounge(), { consent: { replicate: "yes" } }), /replicate/);
   assert.equal((await verify(source)).verified, true);
   for (const alter of [

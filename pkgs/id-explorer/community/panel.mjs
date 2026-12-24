@@ -428,9 +428,9 @@ function mount(room,embed) {
       rooms.box.querySelector("a")?.focus();
     }));
     for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
-      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
+      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app}));
     }
-    links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
+    links.append(element("a","Connections",{href:"/try/graph/"}));
     panel.append(summary,links);
     links.classList.add("destinations");
   }
@@ -500,7 +500,7 @@ function mount(room,embed) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools navigation"});
   tools.append(home,activity,refresh,element("a","Recent activity",{
-    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
+    href:"/try/store/#activity/room/"+room,
   }),login);
   if (!summary.isConnected) panel.append(summary);
   const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :

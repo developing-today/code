@@ -574,6 +574,23 @@ function normalizeHeader(opts, { strict = false } = {}) {
   }
   const startedAt = opts.startedAt ?? Date.now();
   checkRun(Number.isSafeInteger(startedAt) && startedAt >= 0, "Invalid startedAt timestamp");
+  const poolExcluded = (() => {
+    const raw = String(opts.appId ?? "").normalize("NFKC").toLowerCase().replace(/[\s_./\\:\-+]+/g, "-").replace(/^-+|-+$/g, "");
+    const flat = raw.replace(/-/g, "");
+    const ids = [
+      "pool",
+      "super-backroom-pool",
+      "backroom-pool",
+      "super-pool",
+      "pool-table",
+      "backroom-pool-table",
+      "super-pool-table",
+      "super-backroom-pool-table",
+    ];
+    return ids.includes(raw) || ids.some((id) => id.replace(/-/g, "") === flat);
+  })();
+  const privateArchive = opts.consent?.privateArchive !== false;
+  const publicGraph = privateArchive && !poolExcluded && opts.consent?.publicGraph !== false;
   const header = {
     format: RUN_FORMAT,
     runId,
@@ -591,8 +608,8 @@ function normalizeHeader(opts, { strict = false } = {}) {
     participants: normalizeParticipants(opts.participants, strict),
     offline: Boolean(opts.offline),
     consent: {
-      privateArchive: Boolean(opts.consent?.privateArchive),
-      publicGraph: Boolean(opts.consent?.publicGraph),
+      privateArchive,
+      publicGraph,
       ...(opts.consent?.replicate !== undefined ? { replicate: opts.consent.replicate } : {}),
     },
   };

@@ -97,13 +97,16 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   assert.equal((await readPublic()).status, 404);
   assert.equal(db.prepare("SELECT count(*) n FROM runs_public").get().n, 0);
   await post("public-replay/verify", {}, 409);
-  await post("public-replay/frames", { frames: frames.slice(2), witnessToken: "forged" });
-  assert.equal((await readPublic()).status, 404);
+  const ended = await post("public-replay/frames", { frames: frames.slice(2), witnessToken: "forged" });
+  assert.equal(ended.verified, true, JSON.stringify(ended));
+  assert.equal(ended.score, 30, JSON.stringify(ended));
+  assert.equal((await readPublic()).status, 200);
   const result = await post("public-replay/verify", { score: 400, mode: "live", issuer: "peer" });
   assert.equal(result.score, 30, JSON.stringify(result));
   assert.equal(result.receipt.mode, "replay");
   assert.equal(result.receipt.playerId, owner);
   assert.equal(result.receipt.issuer, origin);
+  assert.deepEqual(ended.receipt, result.receipt);
   assert.deepEqual((await post("public-replay/verify", {})).receipt, result.receipt);
   assert.deepEqual(published.map(x => x.kind), ["run", "receipt"]);
   const { signature, ...signed } = result.receipt;

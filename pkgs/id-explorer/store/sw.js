@@ -1,6 +1,6 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v6";
+const SHELL_CACHE = "id-launchpad-shell-v7";
 const ASSET_CACHE = "id-launchpad-assets-v4";
 
 const PRECACHE_URLS = [

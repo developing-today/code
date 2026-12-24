@@ -637,6 +637,7 @@ function flushRunToServer({ keepalive = false } = {}) {
     activeSyncRunId = runId;
     try {
       emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      let inlineVerify = null;
       if (!alreadySynced) {
         if (!runStartedRemote) {
           const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
@@ -655,6 +656,7 @@ function flushRunToServer({ keepalive = false } = {}) {
             return;
           }
           runAckedSeq = pending.at(-1).seq;
+          inlineVerify = res.data ?? null;
         }
       }
       if (ended) {
@@ -663,8 +665,21 @@ function flushRunToServer({ keepalive = false } = {}) {
         let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
         let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
         let verifyFailed = false;
+        let verificationStatus = typeof inlineVerify?.verificationStatus === "string" ? inlineVerify.verificationStatus : null;
         let rankLabel = "Synced to Cloudflare";
-        if (needsVerify) {
+        if (!pool && inlineVerify?.verified === true) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = true;
+          verifyDoneFlag = true;
+          verifiedRunIds.add(runId);
+          verifyDoneRunIds.add(runId);
+          verificationStatus = typeof inlineVerify.verificationStatus === "string"
+            ? inlineVerify.verificationStatus
+            : (typeof inlineVerify.status === "string" ? inlineVerify.status : verificationStatus);
+          if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+            rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+          }
+        } else if (needsVerify) {
           const vr = await runSync.verifyRun(runId).catch(() => null);
           if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
             verifyBackoff.delete(runId);
@@ -677,6 +692,8 @@ function flushRunToServer({ keepalive = false } = {}) {
               verifyDoneFlag = true;
               verifyDoneRunIds.add(runId);
             }
+            if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+            else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
             if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
               rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
             }
@@ -696,6 +713,7 @@ function flushRunToServer({ keepalive = false } = {}) {
           record.synced = true;
           if (verifiedFlag) record.verified = true;
           if (verifyDoneFlag) record.verifyDone = true;
+          if (verificationStatus) record.verificationStatus = verificationStatus;
           record.verifyAttempts = verifyAttempts;
           await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
@@ -763,6 +781,7 @@ function flushQueuedRuns() {
         };
         activeSyncRunId = runId;
         try {
+          let inlineVerify = null;
           if (!full.synced) {
             const up = await runSync.uploadBundle({
               header: { ...full.header, consent: runConsent },
@@ -771,9 +790,18 @@ function flushQueuedRuns() {
             if (!up?.ok) continue;
             full.synced = true;
             syncedRunIds.add(runId);
+            inlineVerify = up.data ?? null;
           }
           hydrateVerifyState(runId, full);
-          if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+          if (full.summary?.lifecycle === "ended" && !pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            full.verified = true;
+            full.verifyDone = true;
+            if (typeof inlineVerify.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
+            else if (typeof inlineVerify.status === "string") full.verificationStatus = inlineVerify.status;
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
             const vr = await runSync.verifyRun(runId).catch(() => null);
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
@@ -929,6 +957,7 @@ function archiveDetachedSession(prevSession, reason) {
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
             return;
           }
+          const inlineVerify = fr.data ?? null;
           syncedRunIds.add(runId);
           const READ_FAILED = Symbol("read-failed");
           let storedBefore = null;
@@ -948,7 +977,21 @@ function archiveDetachedSession(prevSession, reason) {
             verifyBackoff.get(runId)?.attempts ?? 0,
           );
           let verifyFailed = false;
-          if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+          let verificationStatus = typeof inlineVerify?.verificationStatus === "string" ? inlineVerify.verificationStatus : null;
+          let rankLabel = "Synced to Cloudflare";
+          if (!pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = true;
+            verifyDoneFlag = true;
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : (typeof inlineVerify.status === "string" ? inlineVerify.status : verificationStatus);
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
             const vr = await runSync.verifyRun(runId).catch(() => null);
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
@@ -960,6 +1003,11 @@ function archiveDetachedSession(prevSession, reason) {
               } else {
                 verifyDoneFlag = true;
                 verifyDoneRunIds.add(runId);
+              }
+              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
               }
             } else {
               verifyFailed = true;
@@ -988,6 +1036,7 @@ function archiveDetachedSession(prevSession, reason) {
               );
               if (finalVerified) record.verified = true;
               if (finalVerifyDone) record.verifyDone = true;
+              if (verificationStatus) record.verificationStatus = verificationStatus;
               if (finalAttempts > 0 || stored?.verifyAttempts !== undefined || !pool) record.verifyAttempts = finalAttempts;
               await runStore.putRun(record).catch(() => null);
               void replayPanel?.refreshRunList?.();
@@ -999,7 +1048,7 @@ function archiveDetachedSession(prevSession, reason) {
             emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
           } else {
             const rem = stats?.unsyncedCount ?? 0;
-            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
           }
         } finally {
           if (activeSyncRunId === runId) activeSyncRunId = null;
