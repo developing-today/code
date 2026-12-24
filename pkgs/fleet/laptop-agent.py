@@ -129,6 +129,7 @@ def compatible(document):
 def probe(binary):
     """Fresh, local-only capability probe; bounded time AND output, never cached."""
     proc = None
+    reaped = False
     try:
         proc = subprocess.Popen(
             [binary, "capabilities"],
@@ -154,19 +155,28 @@ def probe(binary):
                 if len(output) > PROBE_MAX_BYTES:
                     return False
         remaining = deadline - time.monotonic()
-        if remaining <= 0 or proc.wait(timeout=remaining) != 0:
+        if remaining <= 0:
+            return False
+        status = proc.wait(timeout=remaining)
+        reaped = True
+        if status != 0:
             return False
         return compatible(json.loads(output))
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return False
     finally:
         if proc is not None:
-            # Also reap descendants that inherited stdout on timeout/oversize.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
+            if not reaped:
+                # Also reap descendants that inherited stdout on
+                # timeout/oversize. The leader is unreaped here, so its
+                # pid (the pgid) cannot have been reused. Once wait()
+                # has reaped it, killpg could hit an unrelated group
+                # that recycled the pid, so it is skipped then.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
             proc.stdout.close()
 
 
