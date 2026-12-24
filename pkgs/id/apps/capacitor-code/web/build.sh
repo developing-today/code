@@ -16,3 +16,5 @@ mv capacitor-code-web.wasm.opt capacitor-code-web.wasm
 $WASM_TOOLS strip capacitor-code-web.wasm -o capacitor-code-web.wasm.stripped
 mv capacitor-code-web.wasm.stripped capacitor-code-web.wasm
 $WASM_TOOLS validate capacitor-code-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget capacitor-code capacitor-code-web.wasm

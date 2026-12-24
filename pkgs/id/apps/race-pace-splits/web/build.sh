@@ -16,3 +16,5 @@ mv race-pace-splits-web.wasm.opt race-pace-splits-web.wasm
 $WASM_TOOLS strip race-pace-splits-web.wasm -o race-pace-splits-web.wasm.stripped
 mv race-pace-splits-web.wasm.stripped race-pace-splits-web.wasm
 $WASM_TOOLS validate race-pace-splits-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget race-pace-splits race-pace-splits-web.wasm

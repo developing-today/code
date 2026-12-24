@@ -17,3 +17,5 @@ $WASM_TOOLS strip nurikabe-web.wasm -o nurikabe-web.wasm.stripped
 mv nurikabe-web.wasm.stripped nurikabe-web.wasm
 $WASM_TOOLS validate nurikabe-web.wasm
 echo "Built nurikabe-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget nurikabe nurikabe-web.wasm

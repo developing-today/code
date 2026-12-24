@@ -16,3 +16,5 @@ mv mortgage-refinance-web.wasm.opt mortgage-refinance-web.wasm
 $WASM_TOOLS strip mortgage-refinance-web.wasm -o mortgage-refinance-web.wasm.stripped
 mv mortgage-refinance-web.wasm.stripped mortgage-refinance-web.wasm
 $WASM_TOOLS validate mortgage-refinance-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mortgage-refinance mortgage-refinance-web.wasm
