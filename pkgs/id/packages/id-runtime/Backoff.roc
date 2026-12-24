@@ -221,6 +221,35 @@ Backoff := {}.{
         spread = (delay / 100) * pct + ((delay % 100) * pct) / 100
         { min: delay - spread, max: delay }
     }
+
+    ## Return the inclusive `[min, max]` range produced by `with_equal_jitter(delay, _)`.
+    equal_jitter_bounds : U64 -> { min : U64, max : U64 }
+    equal_jitter_bounds = |delay| { min: delay / 2, max: delay }
+
+    ## True when every scheduled retry in `policy` fits within total wait `budget`.
+    can_finish_within : Policy, U64 -> Bool
+    can_finish_within = |policy, budget| attempts_within(policy, budget) == policy.retries
+
+    ## Count how many remaining retries starting at `used` fit within total wait `budget`.
+    remaining_attempts_within : Policy, U64, U64 -> U64
+    remaining_attempts_within = |policy, used, budget| {
+        if used >= policy.retries {
+            0
+        } else {
+            count_within(policy.initial, policy.ceiling, policy.retries, used, budget) - used
+        }
+    }
+
+    ## Increase `policy.retries` by `extra`, saturating at U64 max on overflow.
+    add_retries : Policy, U64 -> Policy
+    add_retries = |policy, extra| {
+        retries = if extra > 18446744073709551615 - policy.retries {
+            18446744073709551615
+        } else {
+            policy.retries + extra
+        }
+        { initial: policy.initial, ceiling: policy.ceiling, retries }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -418,4 +447,25 @@ expect {
         and b20.min == 80 and b20.max == 100
         and b_clamped.min == 0 and b_clamped.max == 100
         and b_max.min == 0 and b_max.max == 18446744073709551615
+}
+expect {
+    b0 = Backoff.equal_jitter_bounds(0)
+    b100 = Backoff.equal_jitter_bounds(100)
+    b101 = Backoff.equal_jitter_bounds(101)
+    b0.min == 0 and b0.max == 0
+        and b100.min == 50 and b100.max == 100
+        and b101.min == 50 and b101.max == 101
+}
+expect Backoff.can_finish_within(Backoff.none, 0)
+expect Backoff.can_finish_within({ initial: 5, ceiling: 19, retries: 4 }, 53)
+expect !Backoff.can_finish_within({ initial: 5, ceiling: 19, retries: 4 }, 52)
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1, 9) == 0
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1, 29) == 2
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 2, 1000) == 2
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 4, 100) == 0
+expect {
+    p1 = Backoff.add_retries({ initial: 5, ceiling: 19, retries: 4 }, 3)
+    p2 = Backoff.add_retries({ initial: 5, ceiling: 19, retries: 18446744073709551610 }, 10)
+    p1.initial == 5 and p1.ceiling == 19 and p1.retries == 7
+        and p2.retries == 18446744073709551615
 }
