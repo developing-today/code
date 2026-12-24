@@ -198,6 +198,10 @@ pub fn aggregate_preflight_shortfalls(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod shortfall_aggregate_tests {
     use super::*;
 

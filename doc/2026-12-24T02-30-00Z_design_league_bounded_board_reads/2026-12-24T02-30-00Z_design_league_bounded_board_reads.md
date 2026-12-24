@@ -8,11 +8,11 @@ A cold public board read in `pkgs/id-explorer/src/league.mjs` selects every ende
 
 `scripts/measure-league.mjs` (added in #29700) fills an in-memory `runs_public` with verified rows carrying fixture receipts and times reads. Node 24 on a GitHub-hosted runner, 200 samples, after #29700:
 
-| Rows | Cold p50 | Of which SQL | Receipt checks per cold read | Warm p50 |
-|---:|---:|---:|---:|---:|
-| 2,000 | 15.6 ms | 7.7 ms | 0 | 0.19 ms |
-| 20,000 | 549 ms | 95 ms | 20,000 | 0.20 ms |
-| 200,000 | 6,566 ms | 1,459 ms | 200,000 | 0.12 ms |
+|    Rows | Cold p50 | Of which SQL | Receipt checks per cold read | Warm p50 |
+| ------: | -------: | -----------: | ---------------------------: | -------: |
+|   2,000 |  15.6 ms |       7.7 ms |                            0 |  0.19 ms |
+|  20,000 |   549 ms |        95 ms |                       20,000 |  0.20 ms |
+| 200,000 | 6,566 ms |     1,459 ms |                      200,000 |  0.12 ms |
 
 - The query already uses the `runs_public_board_rank` partial index, so the plan is not the problem.
 - Warm reads hit the 5-second board cache and already meet the 1 ms target.

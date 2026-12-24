@@ -4,7 +4,7 @@
 - **Batch**: `21513-b608` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 8840 (January 2021, Standards Track): *A Session Initiation Protocol (SIP) Usage for Incremental Provisioning of Candidates for the Interactive Connectivity Establishment (Trickle ICE)*: https://www.rfc-editor.org/info/rfc8840/
+  - IETF RFC 8840 (January 2021, Standards Track): _A Session Initiation Protocol (SIP) Usage for Incremental Provisioning of Candidates for the Interactive Connectivity Establishment (Trickle ICE)_: https://www.rfc-editor.org/info/rfc8840/
 
 ## 1. Role in the ICE Specification Family
 

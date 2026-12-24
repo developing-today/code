@@ -81,6 +81,25 @@ Cards := {}.{
         List.append(done.piles, List.drop_first(deck, done.from))
     }
 
+    ## A card written as two letters from an app's own alphabets: `card % 13`
+    ## picks the rank from `ranks` and `card / 13` the suit from `suits`, and a
+    ## letter that is not there reads as `?`. Apps with ace-high or other suit
+    ## orders pass their own alphabets, such as "23456789TJQKA" and "CDSH".
+    name_in : U64, List(U8), List(U8) -> Str
+    name_in = |card, ranks, suits| Str.from_utf8_lossy([List.get(ranks, card % 13) ?? 63, List.get(suits, card / 13) ?? 63])
+
+    ## Read a card written with `name_in`'s alphabets, in either case, with
+    ## `10` accepted for the rank letter `T`.
+    parse_in : Str, List(U8), List(U8) -> Try(U64, [NotACard])
+    parse_in = |written, ranks, suits| {
+        bytes = List.map(Str.to_utf8(written), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
+        len = List.len(bytes)
+        rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
+        st = position(suits, List.last(bytes) ?? 0)
+        rk = if rank_bytes == [49, 48] { position(ranks, 84) } else if List.len(rank_bytes) == 1 { position(ranks, List.first(rank_bytes) ?? 0) } else { 13 }
+        if st < 4 and rk < 13 { Ok(st * 13 + rk) } else { Err(NotACard) }
+    }
+
     ## What one viewer may see of every hand: their own cards and only a count
     ## for everyone else. A viewer past the last seat sees no cards at all.
     project : List(List(U64)), U64 -> List({ seat : U64, count : U64, cards : List(U64) })
@@ -118,3 +137,9 @@ when_set = |cards, index, value|
         Ok(updated) => updated
         Err(_) => cards
     }
+
+position : List(U8), U8 -> U64
+position = |letters, b| {
+    n = List.len(letters)
+    List.fold(List.map_with_index(letters, |x, i| { x, i }), n, |found, e| if found == n and e.x == b { e.i } else { found })
+}

@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import lib.RocList
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -142,11 +143,11 @@ apply = |model, words| {
             if chosen.ok { roll_times(chosen, 1) } else { chosen }
         }
     } else if command == "seed" and count == 2 {
-        seed = digits(Str.to_utf8(arg(words, 1)), 10)
+        seed = digits(Str.to_utf8(arg(words, 1)), 19)
         if seed.ok {
             settle({ ..model, seed: seed.value, rng: start_rng(seed.value), rolls: 0, last: [] })
         } else {
-            refuse(model, "Enter a seed as a whole number of at most 10 digits.")
+            refuse(model, "Enter a seed as a whole number of at most 19 digits.")
         }
     } else if count == 1 and parse_dice(command).ok {
         choose_dice(model, command)
@@ -334,7 +335,7 @@ total_text = |dice, sum| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 pad3 : U64 -> Str
 pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
@@ -513,6 +514,8 @@ expect snapshot(fixture) == "seed 0; dice 4d6kh3"
 expect restore(snapshot(fixture)) == fixture
 expect snapshot(seeded) == "seed 42; dice 4d6kh3; roll 2"
 expect restore(snapshot(seeded)) == seeded
+# A browser starts the lab with the clock as its seed, and a save keeps it.
+expect restore(snapshot(init(1766560007919))).seed == 1766560007919
 expect restore(snapshot(init(7))) == init(7)
 expect restore("seed 0; dice 4d6kh9") == init(0) and restore("seed 0; nope") == init(0) and restore("") == init(0)
 expect view(restore(snapshot(seeded))) == view(seeded)

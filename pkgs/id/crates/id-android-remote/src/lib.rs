@@ -559,7 +559,9 @@ pub fn parse_endpoint_addr(text: &str) -> Result<EndpointAddr> {
     Ok(EndpointAddr::from(endpoint_id))
 }
 
-#[cfg(target_os = "android")]
+// `host-jni-check` compiles the JNI surface on the host for CI; the
+// library only loads it on Android.
+#[cfg(any(target_os = "android", feature = "host-jni-check"))]
 mod android_jni;
 
 #[cfg(test)]

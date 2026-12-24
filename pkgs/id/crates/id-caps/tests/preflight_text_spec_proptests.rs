@@ -26,8 +26,11 @@ const SAMPLE_CAPS: &[&str] = &["time.now", "chat.say", "players", "kv.get", "kv.
 const SAMPLE_COMPONENTS: &[&str] = &["gateway", "renderer", "audio", "storage"];
 
 fn arb_cap_set() -> impl Strategy<Value = BTreeSet<String>> {
-    prop::collection::btree_set(0usize..SAMPLE_CAPS.len(), 0..=SAMPLE_CAPS.len())
-        .prop_map(|idxs| idxs.into_iter().map(|i| SAMPLE_CAPS[i].to_owned()).collect())
+    prop::collection::btree_set(0usize..SAMPLE_CAPS.len(), 0..=SAMPLE_CAPS.len()).prop_map(|idxs| {
+        idxs.into_iter()
+            .map(|i| SAMPLE_CAPS[i].to_owned())
+            .collect()
+    })
 }
 
 fn arb_component_set() -> impl Strategy<Value = BTreeSet<String>> {

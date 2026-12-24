@@ -357,15 +357,15 @@ program-only router (one listener pinned to one world) registers 10 more.
 Every gallery route answers 404 unless a gallery was wired in with
 `--gallery-dir` or `ID_GALLERY_DIR`.
 
-| Route                                        | Method | Description                           |
-| -------------------------------------------- | ------ | ------------------------------------- |
-| `/api/gallery/records`                       | GET    | Signed bundle records list            |
+| Route                                        | Method | Description                                                                                                      |
+| -------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------- |
+| `/api/gallery/records`                       | GET    | Signed bundle records list                                                                                       |
 | `/api/gallery/bundles/{content_hash}`        | GET    | Bundle bytes as an attachment (`nosniff`), immutable cache; safe ASCII filename is derived from the content hash |
-| `/api/gallery/search`                        | GET    | Search bundles                        |
-| `/api/gallery/authors/{author}`              | GET    | Author page by key                    |
-| `/api/gallery/collections`                   | GET    | Operator-signed featured collections  |
-| `/api/gallery/collections/{operator}/{name}` | GET    | One collection                        |
-| `/api/gallery/transparency`                  | GET    | Removals, refusals and reinstatements |
+| `/api/gallery/search`                        | GET    | Search bundles                                                                                                   |
+| `/api/gallery/authors/{author}`              | GET    | Author page by key                                                                                               |
+| `/api/gallery/collections`                   | GET    | Operator-signed featured collections                                                                             |
+| `/api/gallery/collections/{operator}/{name}` | GET    | One collection                                                                                                   |
+| `/api/gallery/transparency`                  | GET    | Removals, refusals and reinstatements                                                                            |
 
 ### Runs
 

@@ -8,6 +8,36 @@ Panel := {}.{
     Action : { id : Str, action : Str, label : Str }
     Entry : { label : Str, verb : Str, submit : Str, limit : U64, value : Str }
 
+    ## The terminal view of a table or board game: its status line, each
+    ## table row indented by two spaces, then the last message.
+    table_text : Str, List(Str), Str -> Str
+    table_text = |status, rows, message| Line.format_lines(List.append(List.prepend(List.map(rows, |row| "  ${row}"), status), message))
+
+    ## The view of a seated table game as one viewer sees it: a heading,
+    ## the last message, the table rows, the last 12 journal lines and a
+    ## status bar with the viewport size (80x24 when a size is 0), with
+    ## New match and Help actions.
+    seated_table : { title : Str, app_id : Str, viewer : Str, message : Str, table : List(Str), journal : List(Str), status : Str, width : U64, height : U64 } -> Str
+    seated_table = |t| {
+        w = if t.width == 0 { 80 } else { t.width }
+        h = if t.height == 0 { 24 } else { t.height }
+        n = List.len(t.journal)
+        journal = List.map(List.drop_first(t.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+        root = Ui.document([
+            Ui.page(t.title, [
+                Ui.heading(1, "${t.title} as seen by ${t.viewer}"),
+                Ui.alert("info", t.message),
+                Ui.panel("Table", [Ui.list("unordered", List.map(t.table, Ui.item_text))]),
+                Ui.panel("Journal", [Ui.list("ordered", journal)]),
+                Ui.status_bar_text(t.app_id, "${t.status} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+            ]),
+        ])
+        Ui.render_json(Ui.doc(t.title, root, [
+            Ui.action("new", "new 1", "New match"),
+            Ui.action("help", "help", "Help"),
+        ]))
+    }
+
     ## A general action list supports app-specific flows beyond example/reset.
     render : Data, List(Action) -> Str
     render = |data, actions| {

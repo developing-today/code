@@ -214,7 +214,9 @@ def audit_live_repo_drift() -> int:
     )
     print(f"  Missing from Surface 4 ({len(missing_s4)}): {missing_s4}")
     print(f"  Orphaned in Surface 4 ({len(orphaned_s4)}): {orphaned_s4}")
-    print(f"  Cadence drifts in Surface 4 ({len(cadence_drifts_s4)}): {cadence_drifts_s4}")
+    print(
+        f"  Cadence drifts in Surface 4 ({len(cadence_drifts_s4)}): {cadence_drifts_s4}"
+    )
 
     # Surface 7 vs wrangler*.{toml,jsonc,json}
     s7_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 7"))
@@ -309,7 +311,9 @@ class FleetScheduleRegistryInvariantsTest(unittest.TestCase):
         self.assertEqual(sorted(parsed.keys()), ["alpha.yml", "beta.yml"])
         self.assertEqual(parsed["beta.yml"][1], "`0 2 * * *`")
         self.assertEqual(
-            extract_active_workflow_crons("  # - cron: '0 0 * * *'\n  - cron: '17 7 * * *'\n"),
+            extract_active_workflow_crons(
+                "  # - cron: '0 0 * * *'\n  - cron: '17 7 * * *'\n"
+            ),
             ["17 7 * * *"],
         )
 

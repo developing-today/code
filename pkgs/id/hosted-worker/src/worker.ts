@@ -49,6 +49,8 @@ import {
   HDR_REGISTRY_STAMP,
   RegistryRowCache,
   dropRegistryStamp,
+  HDR_REGISTRY_CACHED,
+  REGISTRY_REPLAY_BODY_MAX,
   registryCacheTtl,
   registryStamp,
 } from "./registry-stamp.ts";
@@ -156,7 +158,11 @@ interface Env extends CapabilitiesEnv {
 async function tenantWorkerFetch(req: Request, env: Env): Promise<Response> {
   const databaseId = env.TENANT_DB_ID;
   if (!databaseId || req.headers.get(HDR_TENANT_DATABASE_ID) !== databaseId) {
-    throw new FailClosed(503, "tenant_worker_mismatch", "tenant Worker binding does not match the routed database; failing closed");
+    throw new FailClosed(
+      503,
+      "tenant_worker_mismatch",
+      "tenant Worker binding does not match the routed database; failing closed",
+    );
   }
   if (req.headers.has("authorization") || req.headers.get(HDR_ROUTED) !== "restricted") {
     throw new FailClosed(403, "invalid_tenant_worker_route", "tenant Worker accepts only front-door routed requests");
@@ -306,22 +312,25 @@ function validWorldSessionTransport(request: Request): boolean {
   }
   const sessionPath = /^\/id\/session\/[^/]+$/.test(url.pathname);
   const streamPath = /^\/id\/session\/[^/]+\/stream$/.test(url.pathname);
-  return (sessionPath && (request.method === "POST" || request.method === "DELETE"))
-    || (streamPath && request.method === "GET");
+  return (
+    (sessionPath && (request.method === "POST" || request.method === "DELETE")) ||
+    (streamPath && request.method === "GET")
+  );
 }
 
 function worldCallerContextConfig(env: Env): WorldCallerContextConfig {
   const secret = env.WORLD_CALLER_CONTEXT_SECRET;
   const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
   const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
-  if (typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32
-      || typeof issuer !== "string" || issuer.trim() === ""
-      || typeof audience !== "string" || audience.trim() === "") {
-    throw new FailClosed(
-      503,
-      "world_session_unavailable",
-      "world caller context is not configured; failing closed",
-    );
+  if (
+    typeof secret !== "string" ||
+    new TextEncoder().encode(secret).byteLength < 32 ||
+    typeof issuer !== "string" ||
+    issuer.trim() === "" ||
+    typeof audience !== "string" ||
+    audience.trim() === ""
+  ) {
+    throw new FailClosed(503, "world_session_unavailable", "world caller context is not configured; failing closed");
   }
   return { secret: new TextEncoder().encode(secret), issuer, audience };
 }
@@ -330,9 +339,13 @@ function withoutCallerOverrides(url: URL): URL {
   const stripped = new URL(url);
   for (const key of [...stripped.searchParams.keys()]) {
     const normalized = key.toLowerCase().replace(/[-_]/g, "");
-    if (normalized.includes("jurisdiction") || normalized.includes("binding")
-        || normalized.includes("caller") || normalized.includes("partition")
-        || normalized === "region") {
+    if (
+      normalized.includes("jurisdiction") ||
+      normalized.includes("binding") ||
+      normalized.includes("caller") ||
+      normalized.includes("partition") ||
+      normalized === "region"
+    ) {
       stripped.searchParams.delete(key);
     }
   }
@@ -366,16 +379,31 @@ async function worldSessionFetch(
 
   const headers = new Headers(request.headers);
   for (const name of [
-    "authorization", "x-binding-id", "x-jurisdiction", "x-iroh-id", HDR_IROH,
-    "x-client-side-encryption", HDR_CSE, HDR_MIGRATION, HDR_ROUTED, HDR_TENANT_DATABASE_ID,
-    WORLD_CALLER_CONTEXT_HEADER, "x-world-caller-context", "x-caller-context", "x-caller-jurisdiction",
+    "authorization",
+    "x-binding-id",
+    "x-jurisdiction",
+    "x-iroh-id",
+    HDR_IROH,
+    "x-client-side-encryption",
+    HDR_CSE,
+    HDR_MIGRATION,
+    HDR_ROUTED,
+    HDR_TENANT_DATABASE_ID,
+    WORLD_CALLER_CONTEXT_HEADER,
+    "x-world-caller-context",
+    "x-caller-context",
+    "x-caller-jurisdiction",
   ]) {
     headers.delete(name);
   }
   for (const name of [...headers.keys()]) {
     const normalized = name.toLowerCase().replace(/[-_]/g, "");
-    if (normalized.includes("jurisdiction") || normalized.includes("binding")
-        || normalized.includes("caller") || normalized.includes("partition")) {
+    if (
+      normalized.includes("jurisdiction") ||
+      normalized.includes("binding") ||
+      normalized.includes("caller") ||
+      normalized.includes("partition")
+    ) {
       headers.delete(name);
     }
   }
@@ -417,6 +445,16 @@ function registryCacheableRoute(pathname: string): boolean {
   return !isWorldSessionPath(pathname);
 }
 
+/** Whether a request's body, if any, can be held for one retry: no
+ * body, or a declared length within `REGISTRY_REPLAY_BODY_MAX`
+ * (#30040). A body of unknown length is streamed and never held. */
+function replayableBody(req: Request): boolean {
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  const declared = req.headers.get("content-length")?.trim();
+  if (declared === undefined || !/^\d+$/.test(declared)) return false;
+  return Number(declared) <= REGISTRY_REPLAY_BODY_MAX;
+}
+
 async function isRegistryStale(response: Response): Promise<boolean> {
   if (response.status !== 409) return false;
   try {
@@ -455,9 +493,7 @@ const frontDoor = {
       if (url.pathname === "/v1/capabilities") {
         return handleCapabilitiesRequest(req, env, {
           hasPrimaryUserNamespace: Boolean(
-            env.USERS &&
-              typeof env.USERS.get === "function" &&
-              typeof env.USERS.jurisdiction === "function",
+            env.USERS && typeof env.USERS.get === "function" && typeof env.USERS.jurisdiction === "function",
           ),
         });
       }
@@ -492,15 +528,16 @@ const frontDoor = {
       // reads are independent, so all three start together and a
       // request pays one round trip, not two. Their results are still
       // checked in the same order: the registry refusals come first.
-      // A bodyless data-plane request may route on a cached row when
-      // the cache is on: the UserDO verifies the forwarded stamp, and
-      // a stale one is retried once below on a fresh read. Bodies are
-      // never replayed, so requests with one always read fresh.
+      // A data-plane request may route on a cached row when the cache
+      // is on: the UserDO verifies the forwarded stamp, and a stale
+      // one is retried once below on a fresh read. A request with a
+      // body qualifies only when its declared length is small enough
+      // to hold for that retry (#30040); others read fresh and stream.
       const registryTtl = registryCacheTtl(env.REGISTRY_CACHE_TTL_MS);
       const registryCacheable =
         registryTtl > 0 &&
         !env.HOSTED_DIRECTORY &&
-        (req.method === "GET" || req.method === "HEAD") &&
+        replayableBody(req) &&
         !freshRegistryRead.has(req) &&
         registryCacheableRoute(url.pathname);
       const cachedRow = registryCacheable ? registryRows.get(bindingId, registryTtl) : null;
@@ -532,8 +569,11 @@ const frontDoor = {
       // The central tenant row owns the active routing jurisdiction. The
       // authenticated caller's jurisdiction is a consistency check and the
       // pre-tenant-row fallback; HOSTED_DIRECTORY never chooses the route.
-      if (binding.tenantJurisdiction !== null && binding.tenantJurisdiction !== undefined &&
-          binding.tenantJurisdiction !== caller.jurisdiction) {
+      if (
+        binding.tenantJurisdiction !== null &&
+        binding.tenantJurisdiction !== undefined &&
+        binding.tenantJurisdiction !== caller.jurisdiction
+      ) {
         throw new FailClosed(
           403,
           "registry_jurisdiction_mismatch",
@@ -642,7 +682,11 @@ const frontDoor = {
         throw new FailClosed(503, "tenant_d1_database_missing", "D1 tenant has no database id in the central registry");
       }
       if (tenantDatabaseId !== null && binding.tenantBackend !== "d1") {
-        throw new FailClosed(503, "invalid_tenant_database_record", "central registry associates a D1 id with a non-D1 tenant");
+        throw new FailClosed(
+          503,
+          "invalid_tenant_database_record",
+          "central registry associates a D1 id with a non-D1 tenant",
+        );
       }
       // A D1 database id selects the script identity, but does not
       // prove that its script-local UserDO contains this tenant's
@@ -699,13 +743,18 @@ const frontDoor = {
       // read the central registry, so they get none.
       headers.delete(HDR_REGISTRY_STAMP);
       headers.delete(HDR_REGISTRY_DROP);
+      headers.delete(HDR_REGISTRY_CACHED);
       const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
       if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (stamp !== null && cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
       if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);
+      // #30040: a body routed on a cached row is held, so the retry on
+      // a stale row can send it again. Its declared length bounds it.
+      const heldBody = cachedRow && hasBody ? await req.arrayBuffer() : null;
       const forwarded = new Request(req.url, {
         method: req.method,
         headers,
-        body: hasBody ? (req.body ?? undefined) : undefined,
+        body: heldBody ?? (hasBody ? (req.body ?? undefined) : undefined),
         duplex: "half",
       } as RequestInit);
       const response = await stub.fetch(forwarded);
@@ -713,8 +762,10 @@ const frontDoor = {
         // The cached row is stale: forget it and route once more on a
         // fresh read. A retry that is refused again is answered as is.
         registryRows.delete(bindingId);
-        freshRegistryRead.add(req);
-        return await frontDoor.fetch(req, env);
+        const retry =
+          heldBody === null ? req : new Request(req.url, { method: req.method, headers: req.headers, body: heldBody });
+        freshRegistryRead.add(retry);
+        return await frontDoor.fetch(retry, env);
       }
       return response;
     } catch (e) {

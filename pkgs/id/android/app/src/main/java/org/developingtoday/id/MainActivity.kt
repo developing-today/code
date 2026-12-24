@@ -2,6 +2,7 @@ package org.developingtoday.id
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.nfc.NdefMessage
@@ -246,6 +247,38 @@ class MainActivity : Activity() {
             setOnClickListener { sendTyped(typed, status) }
         }
         surface.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> sendGrid(view as TextView) }
+        // #29615 follow-up: the keys a terminal app reads that a phone
+        // keyboard lacks, plus a paste of the clipboard's text.
+        val keys = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for ((label, spoken, key) in REMOTE_KEYS) {
+                addView(
+                    Button(this@MainActivity).apply {
+                        text = label
+                        isAllCaps = false
+                        // Eight buttons share one row: drop the theme's
+                        // minimum width so each takes its weighted share.
+                        minWidth = 0
+                        minimumWidth = 0
+                        setPadding(0, paddingTop, 0, paddingBottom)
+                        contentDescription = spoken
+                        setOnClickListener { sendKey(key, status) }
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f),
+                )
+            }
+            addView(
+                Button(this@MainActivity).apply {
+                    text = "Paste"
+                    isAllCaps = false
+                    minWidth = 0
+                    minimumWidth = 0
+                    contentDescription = "Paste the clipboard into the live app"
+                    setOnClickListener { pasteClipboard(status) }
+                },
+                LinearLayout.LayoutParams(0, -2, 1.6f),
+            )
+        }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -262,6 +295,7 @@ class MainActivity : Activity() {
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
             addView(typed, LinearLayout.LayoutParams(-1, -2))
             addView(send, LinearLayout.LayoutParams(-1, -2))
+            addView(keys, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -565,6 +599,39 @@ class MainActivity : Activity() {
         if (sent) field.text.clear()
     }
 
+    private fun sendKey(key: Int, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before typing."
+            return
+        }
+        // A refused key shows its reason as the session notice.
+        native.nativeKey(sessionId, key)
+    }
+
+    private fun pasteClipboard(status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before pasting."
+            return
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        val text = clipboard?.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(this)
+            ?.toString()
+            .orEmpty()
+        if (text.isEmpty()) {
+            status.text = "The clipboard has no text to paste."
+            return
+        }
+        // Over 4096 bytes is refused as one frame; the notice says so.
+        native.nativeText(sessionId, text)
+    }
+
     /** Tell the host the surface's cell grid once per session and size. */
     private fun sendGrid(surface: TextView) {
         val native = bridge ?: return
@@ -602,6 +669,16 @@ class MainActivity : Activity() {
 
     internal companion object {
         private const val LOG_TAG = "IdRemote"
+        // Label, spoken label and `NativeBridge.KEY_*` code for each key button.
+        private val REMOTE_KEYS = listOf(
+            Triple("←", "Left arrow", NativeBridge.KEY_LEFT),
+            Triple("↑", "Up arrow", NativeBridge.KEY_UP),
+            Triple("↓", "Down arrow", NativeBridge.KEY_DOWN),
+            Triple("→", "Right arrow", NativeBridge.KEY_RIGHT),
+            Triple("⌫", "Backspace", NativeBridge.KEY_BACKSPACE),
+            Triple("Tab", "Tab", NativeBridge.KEY_TAB),
+            Triple("Esc", "Escape", NativeBridge.KEY_ESCAPE),
+        )
         // Alpha for a host 0xRRGGBB color.
         private const val OPAQUE: Int = -0x1000000
         private const val STATE_ADDRESS = "remoteDraftAddress"

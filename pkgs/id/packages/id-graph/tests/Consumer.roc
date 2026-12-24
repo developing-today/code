@@ -1,5 +1,6 @@
 import graph.Graph
 import graph.RunGraph
+import graph.Backup
 
 Consumer := {}.{}
 
@@ -632,4 +633,18 @@ expect {
 expect {
     many = List.map(List.repeat("p", 40), |name| { name, command: "x" })
     Graph.workspace_proposal({ app_id: "demo", snapshot: "", persistence_hint: "ephemeral", rev: 0, pinned: Bool.False, presets: many }) == "{\"operations\":[]}"
+}
+
+## Backup entries measure UTF-8 bytes, and the manifest carries its digest,
+## which changes with the backup id and with each entry.
+expect {
+    a = Backup.artifact("instances/demo/workspace.json", "application/json", "{\"é\":1}")
+    one = Backup.manifest_json("demo", "demo-rev-1", [a])
+    two = Backup.manifest_json("demo", "demo-rev-2", [a])
+    d1 = Backup.digest("demo-rev-1", ["demo"], [a])
+    d2 = Backup.digest("demo-rev-1", ["demo"], [{ ..a, length: 9 }])
+    a.length == 8 and a.kind == "instance_artifact" and Str.count_utf8_bytes(a.blake3) == 64
+        and Str.starts_with(one, "{\"schema\":\"id.backup/v2\",\"node_id\":\"local-node\",\"backup_id\":\"demo-rev-1\",\"created_at_ms\":0,\"stores\":[],\"worlds\":[],\"instances\":[\"demo\"],\"entries\":[{\"name\":\"instances/demo/workspace.json\"")
+        and Str.ends_with(one, "\"manifest_digest\":\"${d1}\"}")
+        and one != two and d1 != d2
 }

@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
+use id_android_remote::check_client_frame;
 use id_android_remote::resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -14,7 +15,6 @@ use id_android_remote::text_input::{
     MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, grid_for_surface, key_frame,
     resize_frame, text_frame,
 };
-use id_android_remote::check_client_frame;
 use tokio::time::Instant;
 
 #[test]
@@ -147,7 +147,9 @@ fn remote_key_codes_and_key_frames_match_shell_contract() -> Result<(), String> 
         let key = RemoteKey::from_code(code)
             .ok_or_else(|| format!("expected RemoteKey for code {code}"))?;
         if key != expected_key {
-            return Err(format!("code {code} mapped to {key:?}, expected {expected_key:?}"));
+            return Err(format!(
+                "code {code} mapped to {key:?}, expected {expected_key:?}"
+            ));
         }
         if key.bytes() != expected_bytes {
             return Err(format!(
@@ -156,8 +158,7 @@ fn remote_key_codes_and_key_frames_match_shell_contract() -> Result<(), String> 
                 expected_bytes
             ));
         }
-        let frame = key_frame(key)
-            .map_err(|err| format!("key_frame failed for {key:?}: {err}"))?;
+        let frame = key_frame(key).map_err(|err| format!("key_frame failed for {key:?}: {err}"))?;
         if frame["type"] != "input" || frame["data_hex"] != expected_hex {
             return Err(format!("unexpected key_frame for {key:?}: {frame}"));
         }
@@ -186,7 +187,10 @@ fn text_frame_and_resize_frame_enforce_contract_bounds() -> Result<(), String> {
     // 4-byte UTF-8 emoji repeated to hit MAX_TEXT_BYTES exactly.
     let exact = "😀".repeat(MAX_TEXT_BYTES / 4);
     if exact.len() != MAX_TEXT_BYTES {
-        return Err(format!("expected {MAX_TEXT_BYTES} bytes, got {}", exact.len()));
+        return Err(format!(
+            "expected {MAX_TEXT_BYTES} bytes, got {}",
+            exact.len()
+        ));
     }
     let ok_frame = text_frame(&exact)
         .map_err(|err| format!("exact MAX_TEXT_BYTES text_frame failed: {err}"))?;
@@ -199,12 +203,14 @@ fn text_frame_and_resize_frame_enforce_contract_bounds() -> Result<(), String> {
         return Err("text_frame exceeding MAX_TEXT_BYTES must fail".to_owned());
     }
 
-    let min_resize = resize_frame(1, 1)
-        .map_err(|err| format!("minimum resize_frame(1, 1) failed: {err}"))?;
+    let min_resize =
+        resize_frame(1, 1).map_err(|err| format!("minimum resize_frame(1, 1) failed: {err}"))?;
     let max_resize = resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)
         .map_err(|err| format!("maximum resize_frame failed: {err}"))?;
     if min_resize["type"] != "resize" || max_resize["width"] != MAX_GRID_COLUMNS {
-        return Err(format!("unexpected resize frames: {min_resize} / {max_resize}"));
+        return Err(format!(
+            "unexpected resize frames: {min_resize} / {max_resize}"
+        ));
     }
 
     for (cols, rows) in [
