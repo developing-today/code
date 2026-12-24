@@ -139,7 +139,7 @@ mod tests {
         );
         assert_eq!(
             Token::parse("abcde+fghjkmnpqrsu"),
-            Err(TokenError::PlusPosition)
+            Err(TokenError::Symbol('+'))
         );
         assert_eq!(
             Token::parse("abcdef+ghjkmnpqrs0"),
