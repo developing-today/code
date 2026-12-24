@@ -525,7 +525,7 @@ impl B02SnapshotPublisher {
     #[must_use]
     pub fn refresh_due_at_ms(&self) -> Option<u64> {
         self.last_published_at_ms
-            .map(|issued| issued + self.ttl_ms / 2)
+            .map(|issued| issued.saturating_add(self.ttl_ms / 2))
     }
 
     /// Whether a refresh publish is due at `now_ms`: always true
@@ -976,22 +976,22 @@ pub struct TransferReport {
 impl TransferReport {
     /// Folds `other` into this report; its heads are the newer ones.
     fn add(&mut self, other: &TransferReport) {
-        self.events += other.events;
-        self.calls += other.calls;
-        self.accepted += other.accepted;
-        self.duplicate += other.duplicate;
-        self.waiting += other.waiting;
-        self.forks += other.forks;
+        self.events = self.events.saturating_add(other.events);
+        self.calls = self.calls.saturating_add(other.calls);
+        self.accepted = self.accepted.saturating_add(other.accepted);
+        self.duplicate = self.duplicate.saturating_add(other.duplicate);
+        self.waiting = self.waiting.saturating_add(other.waiting);
+        self.forks = self.forks.saturating_add(other.forks);
         self.refused.extend(other.refused.iter().cloned());
         self.heads.clone_from(&other.heads);
     }
 
     fn tally_push(&mut self, outcome: &PushOutcome) {
         match outcome {
-            PushOutcome::Accepted { .. } => self.accepted += 1,
-            PushOutcome::Duplicate { .. } => self.duplicate += 1,
-            PushOutcome::Waiting { .. } => self.waiting += 1,
-            PushOutcome::Fork { .. } => self.forks += 1,
+            PushOutcome::Accepted { .. } => self.accepted = self.accepted.saturating_add(1),
+            PushOutcome::Duplicate { .. } => self.duplicate = self.duplicate.saturating_add(1),
+            PushOutcome::Waiting { .. } => self.waiting = self.waiting.saturating_add(1),
+            PushOutcome::Fork { .. } => self.forks = self.forks.saturating_add(1),
             PushOutcome::Refused { reason, message } => {
                 self.refused.push(format!("{reason}: {message}"));
             }
@@ -1000,10 +1000,12 @@ impl TransferReport {
 
     fn tally_ingest(&mut self, outcome: &Ingest) {
         match outcome {
-            Ingest::Accepted { .. } | Ingest::Voided { .. } => self.accepted += 1,
-            Ingest::Duplicate { .. } => self.duplicate += 1,
-            Ingest::Waiting { .. } => self.waiting += 1,
-            Ingest::Fork { .. } => self.forks += 1,
+            Ingest::Accepted { .. } | Ingest::Voided { .. } => {
+                self.accepted = self.accepted.saturating_add(1);
+            }
+            Ingest::Duplicate { .. } => self.duplicate = self.duplicate.saturating_add(1),
+            Ingest::Waiting { .. } => self.waiting = self.waiting.saturating_add(1),
+            Ingest::Fork { .. } => self.forks = self.forks.saturating_add(1),
             Ingest::Refused(refusal) => self.refused.push(match refusal {
                 Refusal::Malformed(message) => format!("malformed: {message}"),
                 Refusal::Frozen => "frozen: the event is above its author's fork point".to_owned(),
@@ -1349,7 +1351,11 @@ pub const MAX_LOG_POLL: usize = 64;
 /// again while it holds the lease gets the same range back.
 #[must_use]
 pub fn log_poll_max(limits: &BridgeLimits, max_response_bytes: usize) -> usize {
-    let per_entry = limits.max_event_bytes.div_ceil(3) * 4 + 512;
+    let per_entry = limits
+        .max_event_bytes
+        .div_ceil(3)
+        .saturating_mul(4)
+        .saturating_add(512);
     (max_response_bytes.saturating_sub(4096) / per_entry).clamp(1, MAX_LOG_POLL)
 }
 
