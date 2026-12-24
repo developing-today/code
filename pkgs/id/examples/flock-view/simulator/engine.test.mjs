@@ -1,3 +1,5 @@
+// Pure-JS Node test oracle for `./engine.mjs`; invokes no Wasm guest ABI
+// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {performance} from "node:perf_hooks";
