@@ -1,4 +1,6 @@
 """Inspect fixture bids without calling a service or placing bids."""
+# Native stdio smoke test for `main.roc`/`build.sh` on `../roc-stdio/platform.roc`;
+# invokes no Wasm guest ABI exports (see `../roc-world/ABI.md` for Wasm32 ABI v1).
 from pathlib import Path
 import re
 import subprocess

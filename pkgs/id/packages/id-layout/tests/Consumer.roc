@@ -209,3 +209,24 @@ expect match (
     (Err(NotFound), Err(NotFound)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    fixtures = Layout.solve(Layout.preset_quarters, { x: 0, y: 0, width: 40, height: 20 })
+    match List.first(fixtures) {
+        Err(_) => Bool.False
+        Ok(template) => {
+            huge = { ..template, rect: { x: 0, y: 0, width: 4294967295, height: 4294967295 } }
+            huge_hidden = { ..huge, active: Bool.False }
+            match (
+                Layout.total_active_area_checked(fixtures),
+                Layout.total_active_area_checked([huge, huge_hidden]),
+                Layout.total_active_area_checked([huge, huge]),
+            ) {
+                (Ok(normal), Ok(single), Err(Overflow)) =>
+                    normal == 800 and single == 18446744065119617025
+                    and Layout.total_active_area([huge, huge]) == 18446744073709551615
+                _ => Bool.False
+            }
+        }
+    }
+}

@@ -12,11 +12,11 @@ Reach three peaks before nightfall while racing an AI rival up the mountain. Eac
 
 ## Forked Alpine Routes
 
-| Key | Route | Stamina | Progress | Slip Risk (Clear / Gusty / Blizzard) | Special |
-|-----|-------|---------|----------|--------------------------------------|---------|
-| `1` | **Sheltered** | 1 | +1 step (+2 doubles) | 0% / 0% / 0% | Safe lower traverse; immune to slips and avalanches |
-| `2` | **Glacier** | 1 (+1 on slip) | +1 step (+2 doubles) | 0% / 20% / 40% | Every 2nd safe pitch finds a gear cache (+1 rope, +2 pts) |
-| `3` | **Ridge** | 2 | +2 steps (+1 spill on rope) | 10% / 40% / 70% | +2 exposure pts per safe pitch; Blizzard without rope risks avalanche |
+| Key | Route         | Stamina        | Progress                    | Slip Risk (Clear / Gusty / Blizzard) | Special                                                               |
+| --- | ------------- | -------------- | --------------------------- | ------------------------------------ | --------------------------------------------------------------------- |
+| `1` | **Sheltered** | 1              | +1 step (+2 doubles)        | 0% / 0% / 0%                         | Safe lower traverse; immune to slips and avalanches                   |
+| `2` | **Glacier**   | 1 (+1 on slip) | +1 step (+2 doubles)        | 0% / 20% / 40%                       | Every 2nd safe pitch finds a gear cache (+1 rope, +2 pts)             |
+| `3` | **Ridge**     | 2              | +2 steps (+1 spill on rope) | 10% / 40% / 70%                      | +2 exposure pts per safe pitch; Blizzard without rope risks avalanche |
 
 ## Weather, Stamina & Falls
 
@@ -29,6 +29,7 @@ Reach three peaks before nightfall while racing an AI rival up the mountain. Eac
 An AI rival climbs deterministically under the same weather front, choosing routes and base camps based on stamina and slip pressure. At `summited`, `nightfall`, or `fallen`, the view prints a side-by-side **score breakdown** (`Steps`, `Peaks ×5`, `Speed`, `Bonus`, `Camps`, `Lost`, and `TOTAL`) plus verdict (`VICTORY`, `TIE`, or `RIVAL LED`).
 
 Scoring:
+
 - **1 pt** per step kept
 - **5 pts** per peak (3 steps on one trail)
 - **2 pts** per unused pitch when `summited`
@@ -40,4 +41,15 @@ Send `xdxddddaa` one letter per input on the default `Sheltered` route. The resu
 
 ## Portability
 
-This pure solo game runs on `roc-world`, `roc-web-wasm`, and `roc-stdio`. Seeds repeat every 6,000 starting positions. The `M1` save format stores the 4-digit offset seed and up to 24 action characters (at most 30 bytes total: one optional route switch plus one pitch action per pitch). Loading replays the choices and verifies the exact canonical encoding; invalid data resets to seed `0`.
+This pure solo game (`purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 29 inline `expect` tests in `game/Game.roc`) runs on all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/summit-dice`, and `wasm_bundle = "web/summit-dice-web.wasm"`. Seeds repeat every 6,000 starting positions. The `M1` save format stores the 4-digit offset seed and up to 24 action characters (at most 30 bytes total: one optional route switch plus one pitch action per pitch). Loading replays the choices and verifies the exact canonical encoding; invalid data resets to seed `0`.
+
+## Build and test
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

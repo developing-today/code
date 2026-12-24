@@ -80,6 +80,7 @@ fn harness() -> Harness {
         },
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![REDIRECT_URI.to_string()],

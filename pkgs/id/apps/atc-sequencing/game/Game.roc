@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A compact, deterministic single-runway sequencing puzzle. Fuel is a
 # landing deadline measured in ticks; the runway needs two full ticks
@@ -143,7 +144,7 @@ records = |m| {
 }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 snapshot : Model -> Str
 snapshot = |m| "A1${pair(m.seed)}${m.tape}"

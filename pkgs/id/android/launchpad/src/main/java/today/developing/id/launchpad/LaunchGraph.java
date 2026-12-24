@@ -182,7 +182,10 @@ final class LaunchGraph {
     }
 
     Node resolve(Node n) {
-        return nodes.containsKey(n.key) ? nodes.get(n.key) : room(n.key.substring("room:".length()));
+        if (n == null || n.key == null) throw new IllegalArgumentException("Invalid node");
+        if (nodes.containsKey(n.key)) return nodes.get(n.key);
+        if (!n.key.startsWith("room:")) throw new IllegalArgumentException("Unknown node");
+        return room(n.key.substring("room:".length()));
     }
 
     /** Return a native graph key, never a URL or executable app action. */
@@ -370,8 +373,8 @@ final class LaunchGraph {
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(bytes);
             }
-            if (!tmp.renameTo(target) && target.delete()) {
-                tmp.renameTo(target);
+            if (!tmp.renameTo(target) && (!target.delete() || !tmp.renameTo(target))) {
+                tmp.delete();
             }
         } catch (IOException | RuntimeException ignored) {
             tmp.delete();

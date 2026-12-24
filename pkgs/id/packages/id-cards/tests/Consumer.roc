@@ -79,3 +79,28 @@ expect {
     Cards.project(hands, 1) == [{ seat: 0, count: 2, cards: [] }, { seat: 1, count: 1, cards: [3] }, { seat: 2, count: 3, cards: [] }]
     and List.all(Cards.project(hands, 9), |row| row.cards == [])
 }
+
+## draw_order over the 52 numbers is draw_shuffle; over a short deck it is a
+## permutation of that deck and nothing else.
+expect {
+    skat = List.map_with_index(List.repeat(0, 32), |_z, i| i)
+    out = Cards.draw_order(skat, 99).deck
+    Cards.draw_order(Cards.fresh_deck, 42) == Cards.draw_shuffle(42)
+        and List.len(out) == 32
+        and List.all(skat, |c| List.contains(out, c))
+        and Cards.draw_order([], 5) == { state: 5, deck: [] }
+}
+
+## name_in and parse_in round-trip every card in an ace-high alphabet and
+## take 10 for T in either case.
+expect {
+    ranks = Str.to_utf8("23456789TJQKA")
+    suits = Str.to_utf8("CDSH")
+    round = List.all(Cards.fresh_deck, |c| Cards.parse_in(Cards.name_in(c, ranks, suits), ranks, suits) == Ok(c))
+    round
+        and Cards.name_in(12, ranks, suits) == "AC"
+        and Cards.parse_in("10h", ranks, suits) == Ok(3 * 13 + 8)
+        and Cards.parse_in("1H", ranks, suits) == Err(NotACard)
+        and Cards.parse_in("", ranks, suits) == Err(NotACard)
+        and Cards.name_in(52, ranks, suits) == "2?"
+}

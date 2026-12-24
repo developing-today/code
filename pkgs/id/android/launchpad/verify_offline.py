@@ -31,9 +31,34 @@ def _read_player_file(player, rel_path):
         raise ValueError(f"Missing Worker file {rel_path}") from exc
 
 
+def _parse_json(raw, source):
+    try:
+        return json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid JSON in {source}") from exc
+
+
+def _check_duplicate_apk_entries(apk):
+    seen = set()
+    duplicates = set()
+    for name in apk.namelist():
+        relevant = (
+            name in ("assets/packaged.json", "assets/try/player/catalog.json")
+            or (name.startswith("assets/try/player/apps/") and name.endswith("-web.wasm"))
+        )
+        if not relevant:
+            continue
+        if name in seen:
+            duplicates.add(name)
+        seen.add(name)
+    if duplicates:
+        raise ValueError("Duplicate APK entry(s): " + ", ".join(sorted(duplicates)))
+
+
 def verify(apk_path, player):
     with zipfile.ZipFile(apk_path) as apk:
-        roster = json.loads(_read_apk_member(apk, "assets/packaged.json"))
+        _check_duplicate_apk_entries(apk)
+        roster = _parse_json(_read_apk_member(apk, "assets/packaged.json"), "APK assets/packaged.json")
         if not isinstance(roster, list):
             raise ValueError("APK packaged roster must be a JSON list")
         apps = []
@@ -45,10 +70,14 @@ def verify(apk_path, player):
                 raise ValueError("APK packaged roster 'service' flag must be a boolean")
             if not service:
                 apps.append(entry)
-        catalog = json.loads(_read_player_file(player, "catalog.json"))
+        catalog = _parse_json(_read_player_file(player, "catalog.json"), "Worker catalog.json")
         if not isinstance(catalog, list) or not apps or len(catalog) != len(apps):
             raise ValueError("Android and Worker catalog sizes disagree")
-        if json.loads(_read_apk_member(apk, "assets/try/player/catalog.json")) != catalog:
+        apk_catalog = _parse_json(
+            _read_apk_member(apk, "assets/try/player/catalog.json"),
+            "APK assets/try/player/catalog.json",
+        )
+        if apk_catalog != catalog:
             raise ValueError("APK does not contain the Worker catalog")
         seen_ids = set()
         for app, entry in zip(apps, catalog):

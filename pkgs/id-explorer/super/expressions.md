@@ -11,3 +11,15 @@ The build stages expressions.mjs and avatars/actions.mjs, bundles marks.mjs with
 ## Verification
 
 From pkgs/id-explorer run node --test super/expressions.test.mjs super/art.test.mjs super/labels.test.mjs super/history.test.mjs test/super-cache.test.mjs. Run node super/online-smoke.mjs for two Chromium visitors, peer chat, wave, rave and goal sticker, then inspect the greeting and sticker screenshots. Use the release smoke test after staging to confirm a real offline shell reload with all three modules. A passing simulation alone does not verify a live deployment.
+
+## Implementation contract (`expressions.mjs`)
+
+- **Exports & catalogs**: `expressions.mjs` exports 7 symbols:
+  - `gestures`: `['wave', 'dance', 'dance_rave', 'cheer', 'tip_hat', 'shrug', 'sleep']` (7 gestures).
+  - `stickers`: `['♥', '★', '☕', '♫', '⚽', '🥂', '✦']` (7 stickers, omitting any decorative trophy glyph).
+  - `choices`: `[id, label]` pairs combining `gestures` (raw `'wave'`/`'dance'`, `ACTION_CATALOG[id].label` for the rest) and `stickers`.
+  - `duration(id)`: returns `ACTION_CATALOG[id].durationMs ?? 0` for gestures, `5500` ms for `'trophy'`, and `4000` ms for stickers or other IDs.
+  - `interrupt(id, moving, jumping)`: checks `ACTION_CATALOG[id].interruptOnMove` and `interruptOnJump` (`false` for non-gestures).
+  - `poseClock()`: validates with `isValidAction(action)`, tracks per-actor `{ actionId, startedAtMs }` with a 256-actor eviction cap (`active.size >= 256`), and delegates to `computeActionFrame(state, now, { reducedMotion: still })`.
+  - `speech()`: returns `{ push, lines, delete }`, retaining up to 3 newest-first lines per speaker (`{ text, until: now + 6200 }`, 6,200 ms TTL) with a 128-speaker eviction cap (`active.size >= 128`).
+- **Test coverage**: `super/expressions.test.mjs` runs 6 named tests (`Action clock`, `Gesture log`, `Chat`, `Portrait`, `Stickers`, and `Verified badge oracle (S5.12)` confirming catalog-validated server badges ignore forged cosmetic fields and reject unknown or Pool IDs).

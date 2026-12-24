@@ -3,6 +3,8 @@ id = "fifteen-puzzle"
 name = "Fifteen Puzzle"
 version = "0.1.0"
 description = "The fifteen puzzle: slide numbered tiles in a 4x4 frame into order, with seeded deals made by random walks from the solved frame so every deal can be solved."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

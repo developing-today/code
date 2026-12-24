@@ -10,15 +10,11 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "493b8042f5bb93796942ae3b3710aa7b12f2688d5bcac9bbe9bd2df7d1e8cbd7",
-  "handlers": [
-    "fetch"
-  ],
+  "handlers": ["fetch"],
   "named_handlers": [
     {
       "name": "GatewayMiddleware",
-      "handlers": [
-        "handle"
-      ]
+      "handlers": ["handle"]
     }
   ],
   "last_deployed_from": "cf_cli",

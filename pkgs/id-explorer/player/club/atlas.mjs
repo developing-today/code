@@ -11,7 +11,7 @@ function renderer(id) {
   return drawRetro;
 }
 
-export function atlas(id,send) {
+export function atlas(id,send,vertical=()=>false) {
   const canvas=document.createElement("canvas");
   const c=canvas.getContext("2d",{alpha:false});
   const draw=renderer(id);
@@ -37,19 +37,22 @@ export function atlas(id,send) {
   return (view,state,scale=window.devicePixelRatio||1)=>{
     if(!c) return null;
     const density=Math.max(1,Math.min(3,scale));
-    if(canvas.width!==Math.round(480*density)){
-      canvas.width=Math.round(480*density);
-      canvas.height=Math.round(288*density);
+    const upright=(id==="asteroids" || id==="pacifism") && vertical();
+    const width=upright ? 260 : 480;
+    const height=upright ? (id==="asteroids" ? 500 : 400) : 288;
+    if(canvas.width!==Math.round(width*density) || canvas.height!==Math.round(height*density)){
+      canvas.width=Math.round(width*density);
+      canvas.height=Math.round(height*density);
     }
     canvas.midwayFigures=[];
     zones=[];
     c.save();
     try {
-      c.setTransform(canvas.width/480,0,0,canvas.height/288,0,0);
+      c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
       c.fillStyle="#0e1a2e";
-      c.fillRect(0,0,480,288);
+      c.fillRect(0,0,width,height);
       c.beginPath();
-      if(draw(c,id,view,state,bind)===false) return null;
+      if(draw(c,id,view,state,bind,upright)===false) return null;
       if(zones.length) canvas.classList.add("selectable");
       return canvas;
     } catch(e) {

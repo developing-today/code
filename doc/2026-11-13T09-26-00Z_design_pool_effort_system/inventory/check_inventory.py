@@ -9,6 +9,7 @@ design folder (the parent of this inventory/ directory). Rules whose source is
 "launch-packet" are checked against LAUNCH_PACKET below, a verbatim copy of the
 launch packet's standing-rules paragraph; the packet is not a file in the repo.
 """
+
 import json
 import re
 import sys
@@ -19,16 +20,41 @@ LAUNCH_PACKET = (
     "GitHub via gh CLI only; merge commits only, never force-push main; CI runs on main only; "
     "secrets by name only; a 100%-walled pool leg is never attempted; parked/abandoned design states "
     "are Drew's alone to set; starter issue is an epic under EPIC GUARD (never closed merely because "
-    "subtasks complete); per-provider question \"is a native decision model worth it vs a cheap LLM "
-    "(DeepSeek Flash class)\" must be answered with measured data; _commandcode seats are suspect "
+    'subtasks complete); per-provider question "is a native decision model worth it vs a cheap LLM '
+    '(DeepSeek Flash class)" must be answered with measured data; _commandcode seats are suspect '
     "(Command Code lost Sol plan coverage, free Beam tier ended permanently, monthly credits exhausted; "
     "PR #9401 removed it from six pools)."
 )
 
-KINDS = {"requirement", "preference", "example", "constraint", "fact-v1", "question", "rule"}
+KINDS = {
+    "requirement",
+    "preference",
+    "example",
+    "constraint",
+    "fact-v1",
+    "question",
+    "rule",
+}
 THEMES = {
-    "T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9",
-    "T10", "T11", "T12", "T13", "T14", "T15", "T16", "T17", "T18",
+    "T0",
+    "T1",
+    "T2",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8",
+    "T9",
+    "T10",
+    "T11",
+    "T12",
+    "T13",
+    "T14",
+    "T15",
+    "T16",
+    "T17",
+    "T18",
 }
 DISPOSITIONS = {"v1-exists", "new-design", "new-slice", "research", "ruling-needed"}
 COVERAGE = {"full", "partial", "related"}
@@ -70,7 +96,9 @@ def main():
         if theme_code not in THEMES:
             failures.append(f"{sid}: unknown theme {r.get('theme')!r}")
         if r.get("disposition_hint") not in DISPOSITIONS:
-            failures.append(f"{sid}: unknown disposition_hint {r.get('disposition_hint')!r}")
+            failures.append(
+                f"{sid}: unknown disposition_hint {r.get('disposition_hint')!r}"
+            )
         for ex in r.get("existing_issues", []):
             if ex.get("coverage") not in COVERAGE:
                 failures.append(f"{sid}: bad coverage {ex.get('coverage')!r}")
@@ -87,13 +115,18 @@ def main():
                 sources[source] = None
         body = sources[source]
         if body is not None and normalise(r.get("text", "")) not in body:
-            failures.append(f"{sid}: text not found verbatim in {source}: {r.get('text', '')[:80]!r}")
+            failures.append(
+                f"{sid}: text not found verbatim in {source}: {r.get('text', '')[:80]!r}"
+            )
 
     by_theme = Counter(r.get("theme", "") for r in rows)
     by_kind = Counter(r.get("kind", "") for r in rows)
     print(f"statements: {len(rows)}")
     print("per theme:")
-    for theme in sorted(by_theme, key=lambda t: (int(t.split(" ")[0][1:]) if t.split(" ")[0][1:].isdigit() else 99)):
+    for theme in sorted(
+        by_theme,
+        key=lambda t: int(t.split(" ")[0][1:]) if t.split(" ")[0][1:].isdigit() else 99,
+    ):
         print(f"  {by_theme[theme]:4d}  {theme}")
     print("per kind:")
     for kind in sorted(by_kind):

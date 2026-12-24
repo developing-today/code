@@ -3,6 +3,8 @@ id = "sale-price"
 name = "Sale Price"
 version = "0.1.0"
 description = "See how much you save and what you pay after a discount and sales tax."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

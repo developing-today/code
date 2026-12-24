@@ -1,8 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {movement,catalog,near} from './play.mjs'
-test('oracle • all run-jump phases stay off the table and within the declared speed',()=>{
-  const table={x:30,y:320,width:40,w:40,h:60,solid:true,kind:'table',label:'Cards'}
+test('oracle • all run-jump phases stay outside a tall cabinet and within the declared speed',()=>{
+  const table={x:30,y:320,width:40,w:40,h:60,solid:true,kind:'cabinet',label:'Play'}
   for(let offset=0;offset<40;offset++){
     const p={x:-50,y:320},m=movement(p,{read:()=>false,sound(){}})
     for(let i=0;i<80;i++){

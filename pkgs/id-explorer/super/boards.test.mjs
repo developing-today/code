@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {record,personal,signedStandings,isPoolGame} from './boards.mjs'
+import {record,personal,resultArchive,signedStandings,isPoolGame,createBoardSource,resolveBoardSource} from './boards.mjs'
 import {createRun} from './sdk.mjs'
 import {rallyGame,over} from './rally.mjs'
 
@@ -22,6 +22,7 @@ function run(seed=3,{mode='easy',offline=false,assist=false,adjust=false,early=f
 test('Projection oracle • consent, no pool, replay integrity, completed rounds, profile isolation and no cached rank',()=>{
   const api=device(), other=device()
   const valid=run()
+  api.save('records.enabled.v1',false)
   assert.equal(record(api,game,valid).ok,false)
   api.save('records.enabled.v1',true)
   assert.equal(record(api,{...game,id:'pool'},valid).ok,false)
@@ -305,4 +306,334 @@ test('Boards UI oracle • Pool hides save & boardSource (incl. M23 non-pool gam
     for(const close of closers)close()
     globalThis.document=prevDoc
   }
+})
+
+const toBase64=bytes=>Buffer.from(bytes).toString('base64')
+const toBase64Url=bytes=>Buffer.from(bytes).toString('base64').replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+
+test('createBoardSource oracle • rejects Pool, bad keys/metadata, non-same-origin/non-HTTPS URLs, unsigned feeds, non-canonical sigs and oversized streams',async()=>{
+  const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+  const ecPair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])
+  const origin='https://id.example'
+  const base={game:'rally',build:'v1',mode:'standard',season:'2026-w1',key:pair.publicKey,url:'/try/boards/rally'}
+  const noopFetch=async()=>{throw Error('should not fetch')}
+
+  for(const poolId of ['pool','super-backroom-pool','pool\u200btable','%70%6f%6f%6c']){
+    assert.throws(()=>createBoardSource({...base,game:poolId},{origin,fetchImpl:noopFetch}))
+  }
+  for(const badCfg of [
+    null,
+    [],
+    {...base,game:''},
+    {...base,game:'constructor'},
+    {...base,build:''},
+    {...base,mode:''},
+    {...base,season:''},
+    {...base,key:null},
+    {...base,key:pair.privateKey},
+    {...base,key:ecPair.publicKey},
+    {...base,key:{type:'public',algorithm:{name:'Ed25519'},usages:['verify']}},
+    {...base,url:'https://evil.example/try/boards/rally'},
+    {...base,url:'//evil.example/try/boards/rally'},
+    {...base,url:'http://id.example/try/boards/rally'},
+    {...base,url:'https://user:pass@id.example/try/boards/rally'},
+    {...base,url:'https://id.example/try/boards/rally#frag'},
+    {...base,url:'/\\evil.example/rally'},
+    {...base,url:' /try/boards/rally'},
+    {...base,url:'javascript:alert(1)'},
+  ]){
+    assert.throws(()=>createBoardSource(badCfg,{origin,fetchImpl:noopFetch}),`expected config rejection: ${String(badCfg?.url??badCfg?.game??badCfg)}`)
+  }
+  // Missing or non-HTTPS origin fails closed.
+  assert.throws(()=>createBoardSource(base,{origin:undefined,fetchImpl:noopFetch}))
+  assert.throws(()=>createBoardSource(base,{origin:'http://localhost:8787',fetchImpl:noopFetch}))
+
+  const body='{"game":"rally","build":"v1","mode":"standard","season":"2026-w1","issued":1000,"expires":2000,"rows":[]}'
+  const sig=new Uint8Array(await crypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode('super-board/v1\n'+body)))
+  const sigB64=toBase64(sig)
+
+  // Unsigned Launchpad /try/league/api JSON response is rejected.
+  const unsignedSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>new Response(JSON.stringify({format:'id.leaderboard/v1',scope:'rally',rows:[{score:99}]}),{
+      status:200,
+      headers:{'content-type':'application/json'},
+    }),
+  })
+  await assert.rejects(unsignedSrc.load())
+
+  // Envelope smuggling extra fields (key/url) is rejected.
+  const smuggleSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>new Response(JSON.stringify({body,signature:sigB64,key:'evil',url:'https://evil.example'}),{
+      status:200,
+      headers:{'content-type':'application/json'},
+    }),
+  })
+  await assert.rejects(smuggleSrc.load())
+
+  // Non-canonical base64 signature (non-zero trailing padding bit) is rejected.
+  const lastZeroBytes=new Uint8Array(sig)
+  lastZeroBytes[63]=0
+  const canon=toBase64(lastZeroBytes)
+  const badPad=canon.slice(0,85)+'B=='
+  assert.notEqual(badPad,canon)
+  const nonCanonSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>new Response(body,{
+      status:200,
+      headers:{'content-type':'application/json','x-board-signature':badPad},
+    }),
+  })
+  await assert.rejects(nonCanonSrc.load())
+
+  // Redirected / wrong-URL / non-200 / wrong content-type responses are rejected.
+  const redirSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>({
+      status:200,
+      redirected:true,
+      url:'https://id.example/try/boards/rally',
+      headers:new Headers({'content-type':'application/json','x-board-signature':sigB64}),
+      body:null,
+    }),
+  })
+  await assert.rejects(redirSrc.load())
+
+  const wrongUrlSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>({
+      status:200,
+      redirected:false,
+      url:'https://evil.example/try/boards/rally',
+      headers:new Headers({'content-type':'application/json','x-board-signature':sigB64}),
+      body:null,
+    }),
+  })
+  await assert.rejects(wrongUrlSrc.load())
+
+  const htmlSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>new Response('<html></html>',{status:200,headers:{'content-type':'text/html'}}),
+  })
+  await assert.rejects(htmlSrc.load())
+
+  // Oversized Content-Length cancels stream without buffering.
+  let cancelledLen=false
+  const bigLenSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>({
+      status:200,
+      redirected:false,
+      url:'https://id.example/try/boards/rally',
+      headers:new Headers({'content-type':'application/json','x-board-signature':sigB64,'content-length':'65537'}),
+      body:{cancel:async()=>{cancelledLen=true},getReader:()=>{throw Error('must not read')}},
+    }),
+  })
+  await assert.rejects(bigLenSrc.load())
+  assert.equal(cancelledLen,true)
+
+  // Lying Content-Length with chunked stream > 65536 cancels reader mid-stream before buffering all chunks.
+  let pulled=0
+  let cancelledStream=false
+  const streamSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>({
+      status:200,
+      redirected:false,
+      url:'https://id.example/try/boards/rally',
+      headers:new Headers({'content-type':'application/json','x-board-signature':sigB64,'content-length':'10'}),
+      body:new ReadableStream({
+        pull(controller){
+          pulled++
+          controller.enqueue(new Uint8Array(32768))
+        },
+        cancel(){cancelledStream=true},
+      },{highWaterMark:0}),
+    }),
+  })
+  await assert.rejects(streamSrc.load())
+  assert.equal(cancelledStream,true)
+  assert.equal(pulled,3,`expected stream abort on 3rd chunk, pulled=${pulled}`)
+
+  // Oversized JSON envelope (> 81920 bytes) rejected.
+  const bigEnvSrc=createBoardSource(base,{
+    origin,
+    fetchImpl:async()=>new Response(JSON.stringify({body:'a'.repeat(90000),signature:sigB64}),{
+      status:200,
+      headers:{'content-type':'application/json'},
+    }),
+  })
+  await assert.rejects(bigEnvSrc.load())
+})
+
+test('createBoardSource oracle • enforces safe fetch options, passes AbortSignal, supports header and envelope formats, and integrates with signedStandings',async()=>{
+  const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+  const origin='https://id.example'
+  const board={game:'rally',build:'v1',mode:'standard',season:'2026-w1'}
+  const now=Date.now()
+  const body=JSON.stringify({...board,issued:now-1000,expires:now+60000,rows:[{id:'p1',name:'Ada',score:120},{id:'p2',name:'Bo',score:120},{id:'p3',name:'Cy',score:80}]})
+  const sig=new Uint8Array(await crypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode('super-board/v1\n'+body)))
+  const ctrl=new AbortController()
+  const seen=[]
+
+  // 1. Relative URL + X-Board-Signature (unpadded base64url).
+  const headerSrc=createBoardSource({...board,key:pair.publicKey,url:'/try/boards/rally'},{
+    origin,
+    fetchImpl:async(url,init)=>{
+      seen.push({url,init})
+      return new Response(body,{
+        status:200,
+        headers:{'content-type':'application/json','x-board-signature':toBase64Url(sig)},
+      })
+    },
+  })
+  assert.equal(Object.isFrozen(headerSrc),true)
+  assert.equal(headerSrc.url,'https://id.example/try/boards/rally')
+  const env1=await headerSrc.load(ctrl.signal)
+  assert.equal(seen[0].url,'https://id.example/try/boards/rally')
+  assert.equal(seen[0].init.method,'GET')
+  assert.equal(seen[0].init.credentials,'omit')
+  assert.equal(seen[0].init.cache,'no-store')
+  assert.equal(seen[0].init.redirect,'error')
+  assert.equal(seen[0].init.referrerPolicy,'no-referrer')
+  assert.equal(seen[0].init.signal,ctrl.signal)
+  const verified1=await signedStandings(headerSrc,env1,now)
+  assert.deepEqual(verified1.rows.map(r=>r.place),[1,1,3])
+
+  // 2. Same-origin HTTPS URL + JSON envelope { body, signature } (standard base64).
+  const envelopeSrc=createBoardSource({...board,key:pair.publicKey,url:'https://id.example/try/boards/rally.json'},{
+    origin,
+    fetchImpl:async()=>new Response(JSON.stringify({body,signature:toBase64(sig)}),{
+      status:200,
+      headers:{'content-type':'application/json; charset=utf-8'},
+    }),
+  })
+  const verified2=await signedStandings(envelopeSrc,await envelopeSrc.load(ctrl.signal),now)
+  assert.deepEqual(verified2.rows.map(r=>r.name),['Ada','Bo','Cy'])
+})
+
+test('resolveBoardSource oracle • fails closed when unconfigured/Pool/mismatched/proto, returns validated source for pinned cabinet',async()=>{
+  const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+  const origin='https://id.example'
+  const fetchImpl=async()=>new Response('',{status:503})
+  const opts={origin,fetchImpl}
+
+  assert.equal(resolveBoardSource('rally',undefined,opts),undefined)
+  assert.equal(resolveBoardSource('rally',null,opts),undefined)
+  assert.equal(resolveBoardSource(undefined,{rally:{}},opts),undefined)
+
+  const registry={
+    rally:{game:'rally',build:'v1',mode:'standard',season:'s1',key:pair.publicKey,url:'/try/boards/rally'},
+    'pool-chemistry':{game:'pool-chemistry',build:'v1',mode:'standard',season:'s1',key:pair.publicKey,url:'/try/boards/chem'},
+    'super-backroom-pool':{game:'super-backroom-pool',build:'v1',mode:'standard',season:'s1',key:pair.publicKey,url:'/try/boards/pool'},
+    mismatched:{game:'rally',build:'v1',mode:'standard',season:'s1',key:pair.publicKey,url:'/try/boards/rally'},
+    invalid:{game:'invalid',build:'v1',mode:'standard',season:'s1',key:null,url:'http://evil.example/x'},
+  }
+  assert.equal(resolveBoardSource('super-backroom-pool',registry,opts),undefined)
+  assert.equal(resolveBoardSource('pool',registry,opts),undefined)
+  assert.equal(resolveBoardSource('mismatched',registry,opts),undefined)
+  assert.equal(resolveBoardSource('invalid',registry,opts),undefined)
+  assert.equal(resolveBoardSource('constructor',registry,opts),undefined)
+  assert.equal(resolveBoardSource('toString',registry,opts),undefined)
+  assert.equal(resolveBoardSource('missing',registry,opts),undefined)
+
+  const chem=resolveBoardSource('pool-chemistry',registry,opts)
+  assert.ok(chem)
+  assert.equal(chem.game,'pool-chemistry')
+  assert.equal(chem.url,'https://id.example/try/boards/chem')
+  assert.equal(Object.isFrozen(chem),true)
+
+  const rally=resolveBoardSource('rally',registry,opts)
+  assert.ok(rally)
+  assert.equal(rally.game,'rally')
+})
+
+test('main.mjs wiring oracle • wires fail-closed boardSource getter and never passes invalid &app= param to /try/league/api',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const main=readFileSync(new URL('./main.mjs',import.meta.url),'utf8')
+  assert.match(main,/import\s+\{[^}]*resolveBoardSource[^}]*\}\s+from\s+'\.\/boards\.mjs'/)
+  assert.match(main,/get boardSource\(\)\{return resolveBoardSource\(api\.currentGame\?\.id\)\}/)
+  assert.doesNotMatch(main,/\/try\/league\/api[^'"`]*[?&]app=/)
+  assert.match(main,/Launchpad league feed \(unsigned JSON\)/)
+})
+
+
+function fixtureStore(){
+  const map=new Map()
+  return {
+    get length(){return map.size},key:i=>[...map.keys()][i],
+    getItem:key=>map.get(key)??null,setItem:(k,v)=>map.set(k,v),removeItem:key=>map.delete(key),
+  }
+}
+
+test('Archive oracle • non-best scores persist, offline retry survives reload, only private summaries leave this profile',async t=>{
+  const owner='u-'+'a'.repeat(64), storage=fixtureStore(), api=device(), cloud=new Map()
+  let current=owner,online=false,calls=0
+  const page=async(id,command,bytes)=>{
+    calls++
+    assert.equal(id,owner)
+    if(command.op==='list')return {items:[...cloud.keys()].map(name=>({name,rev:'r1'}))}
+    if(command.op==='read')return cloud.get(command.name)
+    assert.equal(command.op,'write')
+    assert.equal(command.base,null)
+    assert.match(command.name,/^super\/results\/v1\/hotel\/counter\/run-/)
+    const row=JSON.parse(new TextDecoder().decode(bytes))
+    assert.equal(row.trust,'personal')
+    assert.equal(row.frames,undefined)
+    assert.equal(row.rank,undefined)
+    cloud.set(command.name,bytes)
+    return {item:{name:command.name,rev:'r1'}}
+  }
+  const open=()=>resultArchive({storage,owner,prefix:'self.',current:()=>current,ready:()=>online,page})
+  api.results=open()
+  t.after(()=>api.results.stop())
+  for(let i=0;i<15;i++)assert.ok(record(api,game,run(i)).archived)
+  assert.equal(record(api,game,run(3)).duplicate,true)
+  assert.equal(personal(api)[0].length,10)
+  assert.equal(api.results.rows().length,15)
+  const first=api.results.rows()[0]
+  assert.equal(api.results.receipt(first.game,first.id),'pending')
+  assert.equal(calls,0)
+  api.results.stop()
+  api.results=open()
+  current='guest';online=true
+  await api.results.sync()
+  assert.equal(calls,0)
+  assert.deepEqual(api.results.rows(),[])
+  assert.equal(api.results.receipt(first.game,first.id),null)
+  current=owner
+  await api.results.sync()
+  assert.equal(cloud.size,15)
+  assert.equal(api.results.receipt(first.game,first.id),'private')
+  await api.results.sync()
+  assert.equal(calls,15)
+  assert.ok(api.results.clear())
+  assert.equal(await api.results.restore(),15)
+  assert.equal(await api.results.restore(),0)
+  assert.equal(api.results.rows().length,15)
+  assert.equal(personal(api)[0][0].score,14)
+})
+
+test('Receipt oracle • missing or lost receipt stays pending, clearing during upload never recreates a round',async t=>{
+  const api=device(), storage=fixtureStore(), names=[]
+  const owner='u-'+'b'.repeat(64)
+  const page=async(_,command)=>{
+    names.push(command.name)
+    if(names.length===1)throw Error('Lost receipt')
+    if(names.length===2)return {item:{name:'wrong',rev:'wrong'}}
+    api.results.clear()
+    return {item:{name:command.name,rev:'r1'}}
+  }
+  api.results=resultArchive({storage,owner,prefix:'test.',current:()=>owner,ready:()=>true,page})
+  t.after(()=>api.results.stop())
+  assert.ok(record(api,game,run(21)).ok)
+  await api.results.sync()
+  assert.match(api.results.status(),/pending/)
+  await api.results.sync()
+  assert.match(api.results.status(),/pending/)
+  await api.results.sync()
+  assert.equal(names.length,3)
+  assert.equal(new Set(names).size,1)
+  assert.equal(storage.length,0)
 })

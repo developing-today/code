@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `street-brawler` |
-| **Title** | Street Brawler |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
+| Field                  | Value                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| **Slug**               | `street-brawler`                                                                              |
+| **Title**              | Street Brawler                                                                                |
+| **Status**             | `branch-ci-gated`                                                                             |
+| **Type**               | `game`                                                                                        |
 | **Genre / Tags / Era** | 2.5D beat-'em-up / arcade action; combos, parries, pickups, boss-duels; modern-arcade-revival |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5 arcade revival/fighting/action) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/street-brawler/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5 arcade revival/fighting/action)                                         |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)               |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/street-brawler/` (CI-gated awaiting Roc CI)`              |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`).                                                       |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                  |
 
 ## Core Concept
 
@@ -47,12 +47,12 @@ Classic arcade 2.5D belt-scrolling beat-'em-up featuring three playable fighters
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Playable fighters | `3` |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/street-brawler` |
+| Field             | Value / Target                           |
+| ----------------- | ---------------------------------------- |
+| Playable fighters | `3`                                      |
+| Purity / perms    | `pure` (`graph`, `graph.read`)           |
+| Targets           | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route             | `/street-brawler`                        |
 
 ## UX & Accessibility Rules
 

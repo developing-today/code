@@ -13,9 +13,10 @@ Use `replay: "../package.roc"` in a sibling consumer such as
 ## API overview (`Overlay`)
 
 - **Timeline construction**:
-  - `Overlay.empty` (default cap `64`), `Overlay.empty_with_cap(cap)`
+  - `Overlay.empty` (default cap `Overlay.default_max_attempts` = `64`), `Overlay.empty_with_cap(cap)`
   - `Overlay.add_attempt(timeline, attempt)` stably sorts frames by `tick` and evicts oldest attempts when over `max_attempts`
   - `Overlay.duration_ticks(timeline)` returns the maximum tick across all frames and failure events
+  - `Overlay.attempt_count(timeline)`, `is_empty(timeline)`, `cleared_count(timeline)`, `failed_count(timeline)`, and `clear_attempts(timeline)` (clears retained attempts while preserving `max_attempts`)
 - **Filtering**:
   - `Overlay.filter_attempts(timeline, filter)` supports `All`, `LastN(n)`, `WinnersOnly`, `FailuresOnly`, and `ByPlayer(id)`
 - **Simultaneous sampling & markers**:
@@ -23,12 +24,15 @@ Use `replay: "../package.roc"` in a sibling consumer such as
   - `Overlay.failure_markers(timeline, up_to_tick)` returns exact `{ x, y, attempt_id, label, cause, tick }` markers stably ordered by failure tick
 - **Playback controller (fixed-point hundredths)**:
   - `Overlay.control_init`, `play`, `pause`, `toggle_play`
-  - `Overlay.set_speed_x100(ctrl, speed)` clamped to `25..1600` (e.g. `25`, `50`, `100`, `200`, `400`, `800`, `1600`)
+  - `Overlay.set_speed_x100(ctrl, speed)` clamped to `Overlay.min_speed_x100`..`Overlay.max_speed_x100` (`25..1600`, defaulting to `Overlay.default_speed_x100` = `100`; e.g. `25`, `50`, `100`, `200`, `400`, `800`, `1600`)
   - `Overlay.set_loop(ctrl, enabled)`, `playhead_tick(ctrl)`
   - `Overlay.step_ticks(ctrl, delta)`, `seek(ctrl, tick)`, `seek_clamped(ctrl, duration, tick)`
   - `Overlay.advance(ctrl, duration, dt_ticks_x100)` scales by `speed_x100 / 100`, wrapping when looping and clamping + pausing at `duration` when not looping
+  - `Overlay.is_at_end(ctrl, duration)`, `reset_playhead(ctrl)` (rewinds to tick `0` and pauses), and `progress_permille(ctrl, duration)` (integer fixed-point progress in `[0, 1000]`, returning `0` for zero duration)
 - **Serialization**:
+  - `Overlay.status_label(status)` formats a `GhostStatus` variant as a lowercase label string
   - `Overlay.encode_json(timeline)` emits compact canonical JSON with schema `"id.replay-overlay/v1"` and properly escaped strings
+- **Exported type aliases**: `Frame`, `FailureInfo`, `Outcome`, `Attempt`, `Filter`, `GhostStatus`, `GhostSample`, `FailureMarker`, `Timeline`, and `Control`.
 
 ## JSON schema
 

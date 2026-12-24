@@ -13,8 +13,8 @@
 //!   rejected here for TLS sessions.
 
 use idp_provider::syslog_framing::{
-    encode_frame, verify_config, FrameDecoder, FrameError, Framing, SyslogPolicyViolation,
-    SyslogTransportConfig, SYSLOG_PLAINTEXT_PORT, SYSLOG_TLS_PORT,
+    FrameDecoder, FrameError, Framing, SYSLOG_PLAINTEXT_PORT, SYSLOG_TLS_PORT,
+    SyslogPolicyViolation, SyslogTransportConfig, encode_frame, verify_config,
 };
 
 fn compliant() -> SyslogTransportConfig {
@@ -120,7 +120,10 @@ fn back_to_back_frames_decode_in_order() {
         decoder.next_frame().unwrap().as_deref(),
         Some(&b"two\nwith newline"[..])
     );
-    assert_eq!(decoder.next_frame().unwrap().as_deref(), Some(&b"three"[..]));
+    assert_eq!(
+        decoder.next_frame().unwrap().as_deref(),
+        Some(&b"three"[..])
+    );
     assert_eq!(decoder.next_frame().unwrap(), None);
 }
 

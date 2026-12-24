@@ -30,6 +30,7 @@ updates:
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
+      - "/pkgs/fleet/feature-flags"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
@@ -85,8 +86,10 @@ updates:
     # legitimate and rely on the #14496 gate + same-PR hash refresh, not
     # exclusion; bun2nix-generated dep sets (pkgs/id/*/bun.nix), which are
     # regenerated from bun.lock by tooling.
-    # because Dependabot's security-update discovery can still select a
-    # lock-only directory and then fail if its package.json is absent.
+    # Keep exclude-paths in place because Dependabot's security-update
+    # discovery can still select a lock-only directory and fail if its
+    # package.json is absent; pm-stack/voice-line-worker/** is excluded
+    # here because it is managed by the Bun ecosystem block below.
     exclude-paths:
       - "pkgs/cf/**"
       - "pkgs/grok-cli/**"
@@ -215,6 +218,12 @@ updates:
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: "bevy_*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # accesskit must match the version bevy_a11y re-exports: id-native-shell
+      # builds AccessibilityNode from accesskit::Node, and a second accesskit
+      # in the lock breaks that From impl. Bump it with bevy, by hand.
+      - dependency-name: "accesskit"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
       # jni 0.x minors change the JNIEnv API that id-android-remote's

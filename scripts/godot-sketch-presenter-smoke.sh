@@ -6,23 +6,23 @@
 # ID_GODOT_PROJECT may select a temporary baseline project for failing-first runs.
 # Capabilities travel only in environment variables and browser runtime memory.
 set -euo pipefail
-if [[ "$#" -ne 0 ]]; then
+if [[ $# -ne 0 ]]; then
   echo "Usage: bash scripts/godot-sketch-presenter-smoke.sh (no arguments; unexpected: $1)" >&2
   exit 2
 fi
-if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 && "${ID_GODOT_OMIT_EXPECTED_HASH:-0}" == 1 ]]; then
+if [[ ${ID_GODOT_RED_GREEN:-0} == 1 && ${ID_GODOT_OMIT_EXPECTED_HASH:-0} == 1 ]]; then
   echo 'godot-sketch-presenter-smoke: RED_GREEN and OMIT_EXPECTED_HASH are exclusive' >&2
   exit 2
 fi
 repo_root="$(git rev-parse --show-toplevel)"
-if [[ "${ID_GODOT_PRESENTER_CALLBACK:-0}" == 1 ]]; then
+if [[ ${ID_GODOT_PRESENTER_CALLBACK:-0} == 1 ]]; then
   : "${ID_GODOT_SMOKE_TMP:?presenter preparation is missing}"
   : "${ID_WORLD_WS_URL:?host URL is missing}"
   : "${ID_WORLD_CAPABILITY:?capability is missing}"
   : "${ID_WORLD_NAME:?world is missing}"
   # Never enable shell tracing, browser tracing, HAR, console forwarding or raw
   # native log artifacts here. The helper emits only validated allowlisted data.
-  if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then
+  if [[ ${ID_GODOT_RED_GREEN:-0} == 1 ]]; then
     ID_GODOT_EXPECT_FAILURE=1 ID_GODOT_EXPORT_DIR="$ID_GODOT_SMOKE_TMP/export-red" \
       node "$ID_GODOT_SMOKE_TMP/runner.mjs"
   fi
@@ -57,7 +57,7 @@ if text.count(line) != 1:
 path.write_text(text.replace(line, ''))
 PY
 }
-if [[ "${ID_GODOT_OMIT_EXPECTED_HASH:-0}" == 1 ]]; then
+if [[ ${ID_GODOT_OMIT_EXPECTED_HASH:-0} == 1 ]]; then
   omit_join_hash "$tmp/project"
   export ID_GODOT_EXPECT_FAILURE=1
 fi
@@ -69,7 +69,7 @@ printf '%s  %s\n' f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea2480
 unzip -q "$tmp/engine.zip" -d "$tmp"
 engine="$tmp/Godot_v4.7.2-stable_linux.x86_64"
 version="$("$engine" --version)"
-if [[ "$version" != 4.7.2.stable.official.ed1daf0bf ]]; then
+if [[ $version != 4.7.2.stable.official.ed1daf0bf ]]; then
   echo 'godot-sketch-presenter-smoke: unexpected engine version' >&2
   exit 1
 fi
@@ -84,7 +84,7 @@ test -s "$tmp/export/id-godot-shell.x86_64"
 test -s "$tmp/export/web/index.wasm"
 # Optional before/after run reuses one host, engine and matching templates.
 # The only mutation is omission of expected_module_hash from the join frame.
-if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then
+if [[ ${ID_GODOT_RED_GREEN:-0} == 1 ]]; then
   cp -a "$tmp/project" "$tmp/project-red"
   omit_join_hash "$tmp/project-red"
   mkdir -p "$tmp/export-red/web"
@@ -94,7 +94,7 @@ if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then
   test -s "$tmp/export-red/id-godot-shell.x86_64"
   test -s "$tmp/export-red/web/index.wasm"
 fi
-printf '%s\n' '{"private":true,"dependencies":{"playwright":"1.58.2"}}' > "$tmp/package.json"
+printf '%s\n' '{"private":true,"dependencies":{"playwright":"1.58.2"}}' >"$tmp/package.json"
 bun install --cwd "$tmp" --ignore-scripts
 "$tmp/node_modules/.bin/playwright" install chromium
 cp "$repo_root/scripts/godot-sketch-presenter-runner.mjs" "$tmp/runner.mjs"
@@ -103,15 +103,15 @@ cp "$repo_root/scripts/godot-web-diagnostics.mjs" "$tmp/godot-web-diagnostics.mj
 cp "$repo_root/scripts/godot-websocket-proxy.mjs" "$tmp/godot-websocket-proxy.mjs"
 # Export only credential-free binaries before starting the disposable host, so
 # a failed scene oracle can be diagnosed without rebuilding the same source.
-if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
+if [[ ${ID_GODOT_SAVE_RUNTIME:-0} == 1 ]]; then
   artifact="$repo_root/fleet-output/godot-runtime"
   mkdir -p "$artifact"
   scene_dirs=(export)
-  if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then scene_dirs+=(export-red); fi
+  if [[ ${ID_GODOT_RED_GREEN:-0} == 1 ]]; then scene_dirs+=(export-red); fi
   tar -czf "$artifact/scenes.tar.gz" -C "$tmp" "${scene_dirs[@]}"
-  git rev-parse HEAD > "$artifact/source-sha.txt"
-  printf '%s\n' "$version" > "$artifact/engine-version.txt"
-  sha256sum "$tmp/engine.zip" "$tmp/templates.tpz" | sed "s|$tmp/||g" > "$artifact/engine-digests.txt"
+  git rev-parse HEAD >"$artifact/source-sha.txt"
+  printf '%s\n' "$version" >"$artifact/engine-version.txt"
+  sha256sum "$tmp/engine.zip" "$tmp/templates.tpz" | sed "s|$tmp/||g" >"$artifact/engine-digests.txt"
   chmod 755 "$repo_root/fleet-output" "$artifact"
   chmod 644 "$artifact/scenes.tar.gz" "$artifact/source-sha.txt" "$artifact/engine-version.txt" "$artifact/engine-digests.txt"
 fi

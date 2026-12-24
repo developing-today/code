@@ -168,8 +168,10 @@ def main() -> int:
         stopped += t.stopped_on_success
         cyc += sum(1 for o, _ in t.events if o == "cycle-skipped")
     assert n >= 500
-    print(f"PASS {n} random graphs (seeds 0..599): {stopped} stopped on success, "
-          f"{cyc} cycle-skipped edges observed, invariants held")
+    print(
+        f"PASS {n} random graphs (seeds 0..599): {stopped} stopped on success, "
+        f"{cyc} cycle-skipped edges observed, invariants held"
+    )
     return 0
 
 

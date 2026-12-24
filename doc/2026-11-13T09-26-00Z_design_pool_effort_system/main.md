@@ -13,12 +13,12 @@ audits) and `research/` (state of the art), and the statement-to-issue map in
 
 ## 0. Version ladder (used by every child design)
 
-| Version | Meaning | Gate to enter |
-| --- | --- | --- |
-| **V1** | What exists on main and on the machine today (2026-11-13). Documented, not redesigned. | — |
-| **V2** | Config-level and small-code changes that make the brief's asks expressible and honest: tiers, overlays, aliases, decision pool, executor, records. Hand-tuned values. | V1 audit merged. |
-| **V3** | Measured and automatic: values derived from the stats store and trials; guards that fail on drift; outcome capture feeding scores. | V2 records exist long enough to be measured (≥ 14 days of events per decision being tuned). |
-| **V4** | Learned and adaptive: bandit allocation inside a safe set, self-switching informed by calibrated decisions, fixpoint pool composition, hosted editions. | V3 metrics show the hand-tuned baseline is the limiting factor. |
+| Version | Meaning                                                                                                                                                               | Gate to enter                                                                               |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **V1**  | What exists on main and on the machine today (2026-11-13). Documented, not redesigned.                                                                                | —                                                                                           |
+| **V2**  | Config-level and small-code changes that make the brief's asks expressible and honest: tiers, overlays, aliases, decision pool, executor, records. Hand-tuned values. | V1 audit merged.                                                                            |
+| **V3**  | Measured and automatic: values derived from the stats store and trials; guards that fail on drift; outcome capture feeding scores.                                    | V2 records exist long enough to be measured (≥ 14 days of events per decision being tuned). |
+| **V4**  | Learned and adaptive: bandit allocation inside a safe set, self-switching informed by calibrated decisions, fixpoint pool composition, hosted editions.               | V3 metrics show the hand-tuned baseline is the limiting factor.                             |
 
 ## 1. Facts from V1 that bind the design
 
@@ -68,7 +68,7 @@ expansion time from a single rung table. A tier a leaf cannot honour is an
 expansion-time **error recorded as `unsupported-tier`** (the leaf is skipped,
 counted, never silently remapped). Remaps become explicit rung-table rows
 (`deepseek-flash@go: medium → high, declared=true, reason=...`) so the record
-always says what actually ran. *Amended after D2:* callers (OpenChamber
+always says what actually ran. _Amended after D2:_ callers (OpenChamber
 categories today) already put efforts in the `variant` field of a pool
 ref, so the resolver accepts both a canonical tier and a native variant
 string there; native strings are normalised through the alias table first.
@@ -108,7 +108,7 @@ Leg order is **free → plan → PAYG** with a burn-first budget leg for any
 included allowance (Cloudflare neurons), and **Luna @100k #medium pinned
 directly as the last resort** (never `small`). If every leg fails, the
 request's (or config's) **default answer** is returned and recorded as such.
-*Amended after the D5 draft:* "byte-compatible" means the standard request
+_Amended after the D5 draft:_ "byte-compatible" means the standard request
 and response **shapes** are unchanged; the set of accepted model ids widens
 to decision pools. Unknown `x-` keys are **ignored** on the way in (never a
 400), and the façade reply always carries `model` (the SDK client requires
@@ -119,8 +119,8 @@ text only.
 tier overlays, decision pools — carries one per-call visited set. A pool
 already on it counts as fully processed (all weighted, round-robin, and
 ordered options checked) and is skipped with outcome `cycle-skipped`, distinct
-from `failed`. *Amended after D5 (the traversal prototype caught a leaf
-attempted twice via two pools):* **leaves join the visited set too**, keyed
+from `failed`. _Amended after D5 (the traversal prototype caught a leaf
+attempted twice via two pools):_ **leaves join the visited set too**, keyed
 by `(door, model, native variant)`; a leaf already attempted in this call is
 `cycle-skipped`. A 100 %-walled leg is never attempted (standing rule): it is
 `walled-skipped`. Fixpoint-style mutual references are V4 research.
@@ -153,7 +153,7 @@ draws inside the trial's safe set.
 **AD10 — Self-switching is bounded and recorded.** A session may suggest or
 switch its own model only to an `opencode-route/*` pool or an OpenChamber
 category pool, through one tool whose calls are recorded as decisions (AD7).
-*Amended 2026-11-13 after the D2 draft:* the fork already ships an
+_Amended 2026-11-13 after the D2 draft:_ the fork already ships an
 in-place switch, `opencode.session_switch_model`
 (`packages/core/src/tool/plugin/opencode.ts:168`; takes effect next turn,
 prompt cache does not carry over), gated only by subtree model governance —
@@ -166,14 +166,14 @@ preserve-cache rule is the prior art).
 
 ## 3. Component designs (children of this program)
 
-| ID | Design | Themes (inventory) | File |
-| --- | --- | --- | --- |
-| D1 | Effort tiers, overlays, aliases, equivalence, per-tier limits | T3, T4, T7 | `designs/D1-effort-tiers.md` |
-| D2 | OpenChamber categories, Auto, self-switching and sub-session guidance | T1, T2 | `designs/D2-categories-auto-switching.md` |
-| D3 | Granular stats store and data basis | T5, T6 | `designs/D3-stats-store.md` |
-| D4 | Trials, dominated-model replacement, variant splits, provider coverage | T7, T8 | `designs/D4-trials-coverage.md` |
-| D5 | Decision system: endpoint, decision pools, executor, LLM-decider protocol, effort lean, conditional clauses, cycle-safe traversal | T9–T12, T14, T15, T17 | `designs/D5-decision-system.md` |
-| D6 | Decision record, outcome capture, feedback gauges, PM review surface | T11, T13, T16 | `designs/D6-outcomes-review.md` |
+| ID  | Design                                                                                                                            | Themes (inventory)    | File                                      |
+| --- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------- |
+| D1  | Effort tiers, overlays, aliases, equivalence, per-tier limits                                                                     | T3, T4, T7            | `designs/D1-effort-tiers.md`              |
+| D2  | OpenChamber categories, Auto, self-switching and sub-session guidance                                                             | T1, T2                | `designs/D2-categories-auto-switching.md` |
+| D3  | Granular stats store and data basis                                                                                               | T5, T6                | `designs/D3-stats-store.md`               |
+| D4  | Trials, dominated-model replacement, variant splits, provider coverage                                                            | T7, T8                | `designs/D4-trials-coverage.md`           |
+| D5  | Decision system: endpoint, decision pools, executor, LLM-decider protocol, effort lean, conditional clauses, cycle-safe traversal | T9–T12, T14, T15, T17 | `designs/D5-decision-system.md`           |
+| D6  | Decision record, outcome capture, feedback gauges, PM review surface                                                              | T11, T13, T16         | `designs/D6-outcomes-review.md`           |
 
 Dependencies: D1 ← D3 (values) ← D4 (trials); D5 ← D1 (effort lean uses tier
 classes), D5 → D6 (records), D6 → D3 (export). D2 consumes D1 (category

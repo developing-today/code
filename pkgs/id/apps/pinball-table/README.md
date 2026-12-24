@@ -66,6 +66,15 @@ left, score, phase and the table row by row, with an `app_result` score. A
 snapshot holds the seed and the actions so far; restoring replays them and
 checks the tick and score, so an edited snapshot restores a fresh game.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (web route `/pinball-table`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pinball-table-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` subscribes to `time.tick:50` while in `"play"` phase)
+- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
 ## Tests
 
 `roc test game/main.roc` checks the arithmetic, the table, a launch, the

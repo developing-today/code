@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Operator contract: `python3 -I summarize-query.py < query-samples.ndjson`; no arguments."""
+# Offline NDJSON summarizer for `measure-query.py`; invokes no Wasm guest ABI
+# exports (see `../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 
 from collections import defaultdict
 import json
