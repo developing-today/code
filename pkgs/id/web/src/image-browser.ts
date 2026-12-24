@@ -7,6 +7,8 @@
 
 import type { Schema } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
+import { altTextFromFileName } from "./image-node-view";
+import { fetchWorldGet } from "./world-http";
 
 // ============================================================================
 // Types
@@ -297,7 +299,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         card.setAttribute("aria-pressed", "true");
         if (selectedImage !== img) {
           selectedImage = img;
-          alt.value = img.name.trim();
+          alt.value = altTextFromFileName(img.name);
           decorative.checked = false;
         }
         updateInsertState();
@@ -417,7 +419,7 @@ function parseImagePage(data: unknown): ImageListPage {
 
 async function fetchImagePage(after?: string): Promise<ImageListPage> {
   const query = after !== undefined ? `?after=${encodeURIComponent(after)}` : "";
-  const response = await fetch(`/api/images${query}`);
+  const response = await fetchWorldGet(fetch, `/api/images${query}`);
   if (!response.ok) {
     throw new Error(`Failed to fetch images: ${response.status}`);
   }

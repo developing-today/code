@@ -506,4 +506,3 @@ print(
     f"PASS: Iroh relay ping allowlist parity verified ({len(expected_hosts)} hosts across contract, HostedLinks.java, iroh-relays.mjs)"
 )
 PY
-

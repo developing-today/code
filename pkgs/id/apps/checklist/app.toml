@@ -3,6 +3,8 @@ id = "checklist"
 name = "Checklist"
 version = "0.1.0"
 description = "Offline shared checklists on a mergeable operation log: writers tick, reword and reorder items apart, sync in any order, and see concurrent edits as marked conflicts."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

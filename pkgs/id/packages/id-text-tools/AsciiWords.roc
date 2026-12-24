@@ -101,6 +101,55 @@ AsciiWords := {}.{
         }
     }
 
+    ## Whether non-empty text within budget is already in canonical kebab-case.
+    is_kebab_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_kebab_case = |text, limit| match convert(text, limit, Style.Kebab) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical snake_case.
+    is_snake_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_snake_case = |text, limit| match convert(text, limit, Style.Snake) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical CONSTANT_CASE.
+    is_constant_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_constant_case = |text, limit| match convert(text, limit, Style.Constant) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical camelCase.
+    is_camel_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_camel_case = |text, limit| match convert(text, limit, Style.Camel) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical PascalCase.
+    is_pascal_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_pascal_case = |text, limit| match convert(text, limit, Style.Pascal) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical dot.case.
+    is_dot_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_dot_case = |text, limit| match convert(text, limit, Style.Dot) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical Title Case.
+    is_title_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_title_case = |text, limit| match convert(text, limit, Style.Title) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
 }
 
 is_upper : U8 -> Bool
@@ -141,3 +190,20 @@ expect AsciiWords.is_ascii_identifier("_valid_id9", 64) == Ok(Bool.True)
 expect AsciiWords.is_ascii_identifier("9invalid", 64) == Ok(Bool.False)
 expect AsciiWords.is_ascii_identifier("", 64) == Ok(Bool.False)
 expect AsciiWords.is_ascii_identifier("has-dash", 64) == Ok(Bool.False)
+expect AsciiWords.is_kebab_case("http-server2-config", 64) == Ok(Bool.True)
+expect AsciiWords.is_kebab_case("http--server", 64) == Ok(Bool.False)
+expect AsciiWords.is_kebab_case("", 64) == Ok(Bool.False)
+expect AsciiWords.is_snake_case("http_server2_config", 64) == Ok(Bool.True)
+expect AsciiWords.is_snake_case("Http_Server", 64) == Ok(Bool.False)
+expect AsciiWords.is_constant_case("HTTP_SERVER2_CONFIG", 64) == Ok(Bool.True)
+expect AsciiWords.is_constant_case("http_server", 64) == Ok(Bool.False)
+expect AsciiWords.is_camel_case("httpServer2Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_camel_case("HttpServer2Config", 64) == Ok(Bool.False)
+expect AsciiWords.is_pascal_case("HttpServer2Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_pascal_case("httpServer2Config", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("http.server2.config", 64) == Ok(Bool.True)
+expect AsciiWords.is_dot_case("http..server", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("Http Server2 Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_title_case("http server2 config", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("", 64) == Ok(Bool.False)
