@@ -24,6 +24,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
     values : DenseGrid(a) -> List(a)
     values = |grid| grid.cells
 
+    ## Total number of cells stored in the grid.
+    len : DenseGrid(a) -> U64
+    len = |grid| List.len(grid.cells)
+
+    ## Whether `(x, y)` lies inside the grid's bounds.
+    contains : DenseGrid(a), U64, U64 -> Bool
+    contains = |grid, x, y| x < grid.columns and y < grid.rows
+
+    ## Count cells satisfying `predicate` without allocating an intermediate list.
+    count_if : DenseGrid(a), (a -> Bool) -> U64
+    count_if = |grid, predicate| List.fold(grid.cells, 0, |total, cell|
+        if predicate(cell) { total + 1 } else { total })
+
+    ## Transform a single in-bounds cell in place, leaving all other cells intact.
+    update : DenseGrid(a), U64, U64, (a -> a) -> Try(DenseGrid(a), [Outside])
+    update = |grid, x, y, transform| match get(grid, x, y) {
+        Err(Outside) => Err(Outside)
+        Ok(current) => set(grid, x, y, transform(current))
+    }
+
     get : DenseGrid(a), U64, U64 -> Try(a, [Outside])
     get = |grid, x, y| match offset(grid, x, y) {
         Err(Outside) => Err(Outside)
@@ -559,5 +579,22 @@ expect match (
     DenseGrid.fill_rectangle(window_fixture, 3, 1, 2, 2, 4, 77),
 ) {
     (Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
+
+expect DenseGrid.len(window_fixture) == 12
+expect DenseGrid.contains(window_fixture, 3, 2)
+expect !DenseGrid.contains(window_fixture, 4, 0)
+expect !DenseGrid.contains(window_fixture, 0, 3)
+expect DenseGrid.count_if(window_fixture, |v| v % 2 == 0) == 6
+
+expect match DenseGrid.update(window_fixture, 2, 1, |v| v + 100) {
+    Err(_) => Bool.False
+    Ok(updated) => DenseGrid.get(updated, 2, 1) == Ok(106)
+        and DenseGrid.get(window_fixture, 2, 1) == Ok(6)
+}
+
+expect match DenseGrid.update(window_fixture, 4, 1, |v| v + 1) {
+    Err(Outside) => Bool.True
     _ => Bool.False
 }

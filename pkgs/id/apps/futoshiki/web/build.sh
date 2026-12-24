@@ -14,3 +14,5 @@ mv futoshiki-web.wasm.opt futoshiki-web.wasm
 $WASM_TOOLS strip futoshiki-web.wasm -o futoshiki-web.wasm.stripped
 mv futoshiki-web.wasm.stripped futoshiki-web.wasm
 $WASM_TOOLS validate futoshiki-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget futoshiki futoshiki-web.wasm

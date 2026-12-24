@@ -3,6 +3,8 @@ id = "bastion-turn"
 name = "Bastion Turn"
 version = "0.1.0"
 description = "Deterministic tactical squad roguelike with telegraphed enemy intents, push combos, flood-lock hazards, and persistent run history."
+primary_genre = "tactics"
+genres = ["tactics", "roguelike", "strategy"]
 
 [program]
 kind = "roc-world"

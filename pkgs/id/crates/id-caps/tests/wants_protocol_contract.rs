@@ -122,7 +122,9 @@ fn parse_wants_enforces_size_count_duplicate_key_args_and_loc_watch_limits()
 
     // Duplicate keys anywhere must fail.
     assert!(parse_wants(r#"{"v":1,"v":2}"#).is_err());
-    assert!(parse_wants(r#"{"requests":[{"id":"r0","cap":"time.now","cap":"chat.say"}]}"#).is_err());
+    assert!(
+        parse_wants(r#"{"requests":[{"id":"r0","cap":"time.now","cap":"chat.say"}]}"#).is_err()
+    );
 
     // args must be an object or null/absent.
     assert!(parse_wants(r#"{"requests":[{"id":"r0","cap":"time.now","args":null}]}"#).is_ok());
@@ -134,13 +136,23 @@ fn parse_wants_enforces_size_count_duplicate_key_args_and_loc_watch_limits()
 
     // MAX_LOC_WATCHES = 4 enforced at parse time.
     let watches_4: Vec<String> = (0..MAX_LOC_WATCHES)
-        .map(|i| format!("\"loc.watch:{}\"", MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1_000))
+        .map(|i| {
+            format!(
+                "\"loc.watch:{}\"",
+                MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1_000
+            )
+        })
         .collect();
     let doc_w4 = format!("{{\"subscribe\":[{}]}}", watches_4.join(","));
     assert!(parse_wants(&doc_w4).is_ok());
 
     let watches_5: Vec<String> = (0..=MAX_LOC_WATCHES)
-        .map(|i| format!("\"loc.watch:{}\"", MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1_000))
+        .map(|i| {
+            format!(
+                "\"loc.watch:{}\"",
+                MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1_000
+            )
+        })
         .collect();
     let doc_w5 = format!("{{\"subscribe\":[{}]}}", watches_5.join(","));
     assert!(parse_wants(&doc_w5).is_err());
@@ -153,7 +165,10 @@ fn ungranted_cap_emits_cap_denied_and_granted_cap_emits_ok() -> Result<(), Box<d
     // allowed-but-ungranted cap and Allow for a granted cap; result_event and
     // subscription_refused_event serialize the exact wire shapes.
     let mut ledger = CapLedger::new(BTreeSet::from(["time.now".to_owned()]), false);
-    ledger.set_allowed(BTreeSet::from(["time.now".to_owned(), "chat.say".to_owned()]));
+    ledger.set_allowed(BTreeSet::from([
+        "time.now".to_owned(),
+        "chat.say".to_owned(),
+    ]));
 
     match ledger.decide("chat.say") {
         Decision::Deny(err) => {

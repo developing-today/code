@@ -524,19 +524,25 @@ jobs:
 ### pm-scheduled — the reusable scheduled workflow
 
 `.github/workflows/pm-scheduled.yml` is the fleet's single
-scheduled-agents runner: a reusable workflow (`workflow_call`) with
-exactly one job, `run`. A run dispatches each task in its resolved
-task list through one `pm-dispatch-task` step per task (THE LIST in
-the workflow: `bolt`, `palette`, `suggestions`, in that order), and
-a final `always()` step writes each task step's outputs (`task_id`,
-`session_id`, `issue_number`, `issue_url` — blank when the step was
-skipped) to the step summary under the repo name. It declares no
-permissions of its own: a reusable workflow runs with the calling
-job's token, so callers grant `id-token: write` + `contents: read`.
+scheduled-agents runner: a reusable workflow (`workflow_call` +
+`workflow_dispatch`) with exactly one job, `run`. Before dispatching,
+the job resolves the commit SHA it is running from via OIDC
+(`job_workflow_sha`) or `github.sha` (self-pinning, #15764) and checks
+out `developing-today/code` at that exact SHA into `.pm-central` so
+the resolver script and `./.pm-central/.github/actions/pm-dispatch-task`
+run locally (#4742). A run dispatches each task in its resolved task
+list through one `pm-dispatch-task` step per task (THE LIST in the
+workflow: `bolt`, `palette`, `suggestions`, in that order). When the
+target repo is `developing-today/code`, an additional step runs
+`.github/scripts/attach-scheduled-issues-to-epic.sh` to attach created
+issues to the scheduled-tasks epic. A final `always()` step writes
+each task step's outputs (`task_id`, `session_id`, `issue_number`,
+`issue_url` — blank when the step was skipped) to the step summary
+under the repo name.
 
-The callers are the thin per-repo `agents.yml` files, which carry
-only triggers (their cron lines, `workflow_dispatch`, ...) and pass
-the fired schedule through:
+`jobs.run` declares `permissions: id-token: write`, `contents: read`,
+and `issues: write` (needed for direct `workflow_dispatch` runs and
+to bound reusable calls); callers must grant those same permissions:
 
 ```yaml
 jobs:
@@ -545,6 +551,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      issues: write
     with:
       schedule: ${{ github.event.schedule }}
 ```
@@ -552,23 +559,29 @@ jobs:
 Inputs (all optional strings, default `""`): `schedule` (the cron
 expression that fired), `tasks` (an explicit comma-separated task
 list), and `repo` (target repo; default: the caller's repository).
-Resolution, in the workflow's `resolve` step: a non-empty `tasks`
-input is used verbatim; otherwise `schedule` is mapped through the
-slot table — a bash `case` statement in that step, which is the
-single place schedule → tasks resolution lives (and where future
-repo-name / time filtering will be added; the caller repo is
-available to the case as a variable). The table (cron is UTC;
-America/Chicago / CDT equivalents in the workflow's comments):
+Resolution delegates to the shared contract-tested resolver
+`.github/scripts/resolve-pm-scheduled-tasks.sh` (covered by
+`.github/scripts/resolve-pm-scheduled-tasks.test.sh` and
+`.github/workflows/pm-scheduled-task-resolver.yml`):
 
-- Task slots → `bolt,palette`: `0 1 * * *` (code), `0 2 * * *`
-  (openchamber), `0 0 * * *` (opencode), `0 5 * * *` (nix +
-  dezren39), `30 13 * * *` (zettel).
-- Suggestions slots → `suggestions`: `0 13 * * *` (code 08:00),
-  `0 14 * * *` (openchamber 09:00), `0 15 * * *` (opencode 10:00),
-  `0 16 * * *` (nix 11:00), `0 17 * * *` (zettel 12:00),
-  `0 18 * * *` (dezren39 13:00).
-- An empty or unknown schedule runs all three:
-  `bolt,palette,suggestions`.
+- Non-empty `tasks` input is validated and trimmed per token
+  (`bolt`, `palette`, `suggestions`; empty, duplicate, unknown, or
+  non-ASCII/control-character tokens fail atomically, #24053) and
+  bypasses the slot table.
+- Otherwise `schedule` is validated (rejecting newlines, non-ASCII /
+  control characters, and option-like values, #23837/#24023) and
+  whitespace-normalized before matching the slot table in
+  `resolve-pm-scheduled-tasks.sh` (cron is UTC; America/Chicago / CDT
+  equivalents in the script's comments):
+  - Task slots → `bolt,palette`: `0 1 * * *` (code), `0 2 * * *`
+    (openchamber), `0 0 * * *` (opencode), `0 5 * * *` (darwin-nix +
+    dezren39), `30 13 * * *` (zettel).
+  - Suggestions slots → `suggestions`: `0 13 * * *` (code 08:00),
+    `0 14 * * *` (openchamber 09:00), `0 15 * * *` (opencode 10:00),
+    `0 16 * * *` (darwin-nix 11:00), `0 17 * * *` (zettel 12:00),
+    `0 18 * * *` (dezren39 13:00).
+  - An empty or unknown printable-ASCII schedule runs all three:
+    `bolt,palette,suggestions`.
 
 To add a common task (per the workflow's header comment): add its
 prompt to the pm-dispatch-task prompt library
@@ -676,3 +689,12 @@ bun test        # auth (bearer + stubbed-JWKS OIDC + repo binding),
                 # priority mapping, model parsing, validation, packets
 bunx tsc --noEmit
 ```
+
+## Process intervals
+
+While the dispatch server is running (`pm-stack/dispatch/src/server.ts`), it runs an
+in-process worktree cleanup sweep (`sweepWorktrees()`) immediately at startup and on a
+recurring interval configured by `PM_DISPATCH_WORKTREE_SWEEP_SECONDS` in
+`pm-stack/dispatch/src/config.ts` (default `900` seconds; accepts an integer from `1` to
+`2147483`, or `off` to disable the timer). Update `doc/fleet-schedule-registry.md`
+(Surface 6) in the same pass whenever this interval or default changes.

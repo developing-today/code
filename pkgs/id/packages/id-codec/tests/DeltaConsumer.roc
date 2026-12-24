@@ -312,3 +312,24 @@ expect match (
         Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.OverBudget)) => Bool.True
     _ => Bool.False
 }
+
+# Independently enumerate all binary three-byte before/after frames.
+# The checked inverse must agree with a fresh diff in the other direction.
+expect {
+    samples : List(List(U8))
+    samples = [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1], [1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]]
+    List.all(samples, |before| List.all(samples, |after| match FrameDelta.between(before, after, 3) {
+        Err(_) => Bool.False
+        Ok(forward) => match (FrameDelta.reverse_edits(before, forward, 3), FrameDelta.between(after, before, 3)) {
+            (Ok(inverse), Ok(direct)) => {
+                edit_pairs = |edits| List.map(edits, |edit| (edit.index, edit.byte))
+                edit_pairs(inverse) == edit_pairs(direct)
+                    and match FrameDelta.apply(after, inverse, 3) {
+                        Ok(restored) => restored == before
+                        Err(_) => Bool.False
+                    }
+            }
+            _ => Bool.False
+        }
+    }))
+}
