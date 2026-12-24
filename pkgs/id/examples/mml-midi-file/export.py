@@ -1,4 +1,8 @@
 """Convert a small MML text file to a Standard MIDI File using the native player."""
+# Drives the native x64musl `mml-midi` binary built on the 3-callback
+# stdio ABI (`roc_init`, `roc_update`, `roc_view`) in `../roc-stdio/platform.roc`
+# (distinct from the 16-export wasm32 `plaza_*` ABI in `../roc-world/ABI.md`
+# and the 14-export wasm32 `web_*` ABI in `../roc-web-wasm/ABI.md`).
 
 import argparse
 from pathlib import Path
