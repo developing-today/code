@@ -25,6 +25,53 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-KU guards
+        run: |
+          python3 -m unittest tests.test_id_core_app_model_guard tests.test_graph_query_capability_guard tests.test_guest_profile_pin_guard tests.test_store_port_boundary_guard -v
+          python3 scripts/id_core_app_model_guard.py
+          python3 scripts/graph_query_capability_guard.py
+          python3 scripts/guest_profile_pin_guard.py
+          python3 scripts/store_port_boundary_guard.py
+      - name: Run graph-app-kind/passkey-binding/fair-guest-scheduler/restore-verification tests (#21458 #13973 #15577 #13463 lane-KV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_app_kind_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_passkey_binding_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fair_guest_scheduler_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restore_verification_rotation.py' -v
+          python3 scripts/graph_app_kind_policy.py
+          python3 scripts/passkey_binding_policy.py
+          python3 scripts/fair_guest_scheduler_policy.py
+          python3 scripts/restore_verification_rotation.py
+      - name: Run cargo-fetch/cargo-add/cargo-remove/csi-capacity guard tests (#25870 #25879 #25888 #25894 lane-KH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_fetch_layer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_add_dryrun_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_remove_prune_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_csi_storage_capacity_guard.py' -v
+          python3 scripts/cargo_fetch_layer_guard.py --self-check
+          python3 scripts/cargo_add_dryrun_guard.py --self-check
+          python3 scripts/cargo_remove_prune_guard.py --self-check
+          python3 scripts/csi_storage_capacity_guard.py --self-check
+      - name: lane-KN Astra umbrella tranche 14 checks
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_view_migration_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_catalogue_example_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conformance_witness_age_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rng_migration_order_guard.py' -v
+          python3 scripts/hidden_view_migration_guard.py --self-check
+          python3 scripts/roc_catalogue_example_guard.py --self-check
+          python3 scripts/conformance_witness_age_guard.py --self-check
+          python3 scripts/rng_migration_order_guard.py --self-check
+      - name: Run t3-proxy/openclaw-picker/push-registry-d1/nixos-autorebuild guard tests (#17171 #9551 #15561 #18338 lane-KF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_t3_proxy_provisioning_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_picker_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_registry_d1_move_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nixos_autorebuild_health_gate.py' -v
+          python3 scripts/t3_proxy_provisioning_guard.py
+          python3 scripts/openclaw_picker_policy.py
+          python3 scripts/push_registry_d1_move_guard.py
+          python3 scripts/nixos_autorebuild_health_gate.py
       - name: Run bidi-isolation/metadata-readback/ledger-continuation/parked-revalidation guard tests (#22028 #16096 #26732 #16006 lane-KI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bidi_isolation_guard.py' -v
