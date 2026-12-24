@@ -47,3 +47,9 @@ RFC 9700 warns against allowing clients to register wildcard or pattern-based re
 - [RFC 9700 (BCP 240): Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/info/rfc9700/)
 - [OAuth 2.0 Security Best Current Practice -- OAuth.net](https://oauth.net/2/oauth-best-practice/)
 - [Updates to OAuth 2.0 Security Best Current Practice (Internet-Draft) -- IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-oauth-security-topics-update/)
+- Bind the exact `redirect_uri` used in the authorization request to the issued authorization code and verify it on token exchange; merely checking that the token-endpoint `redirect_uri` matches *some* registered URI fails to catch tampering. When request origin and integrity are cryptographically verified (e.g., via JAR RFC 9101 or PAR RFC 9126 with client authentication), the authorization server may rely on that integrity check.
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Token or code theft via wildcard redirect URIs | Pattern-matched `redirect_uri` combined with an open redirector on the client | Enforce exact string comparison for registered `redirect_uri` values and bind the request URI to the issued code |
+| Front-channel access token leakage | Use of legacy Implicit grant (`response_type=token`) returning tokens in URL fragments | Disable Implicit grant; require Authorization Code + PKCE (`S256`) for all browser and native clients |
+| Multi-AS mix-up code exfiltration | Single callback URL shared across multiple authorization servers without issuer binding | Require RFC 9207 `iss` verification or distinct per-AS redirection endpoints |

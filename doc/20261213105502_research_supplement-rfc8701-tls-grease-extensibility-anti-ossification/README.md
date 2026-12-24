@@ -46,3 +46,8 @@ Because browsers insert a random GREASE value (1 of 16) on every connection, nai
 
 - [RFC 8701: Applying Generate Random Extensions And Sustain Extensibility (GREASE) to TLS Extensibility -- RFC Editor](https://www.rfc-editor.org/info/rfc8701/)
 - [JA4 Fingerprinting and GREASE Handling -- ThumbmarkJS](https://www.thumbmarkjs.com/content/ja4-fingerprint/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| TLS server or firewall rejects modern clients | Implementation aborts on unrecognized `ClientHello` cipher/extension IDs instead of ignoring them | Ensure TLS stacks and L7 inspection proxies strictly ignore unknown advertised values per RFC 8446 / RFC 8701 |
+| Security telemetry explodes into 16x fingerprint cardinality | JA3/JA4 parser fails to filter `0x?a?a` GREASE values in extensions or signature algorithms | Strip all 16 RFC 8701 GREASE code points before computing TLS fingerprints |
+| Client leaks static identity across connections | Hardcoding a single fixed GREASE value instead of randomizing per handshake | Select GREASE code points uniformly at random per handshake per RFC 8701 Section 5 |

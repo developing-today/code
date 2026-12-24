@@ -39,3 +39,8 @@ This supplement synthesizes Jaeger v2's OpenTelemetry Collector-based architectu
 - [Architecture -- Jaeger v2 Documentation](https://www.jaegertracing.io/docs/2.dev/architecture/)
 - [Configuration -- Jaeger v2 Documentation](https://www.jaegertracing.io/docs/2.dev/deployment/configuration/)
 - [Download & Component Lifecycle -- Jaeger](https://www.jaegertracing.io/download/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent config regressions when migrating from Jaeger v1 to v2 | Relying on legacy Jaeger v1 environment variables that v2 ignores | Translate all v1 flags/env vars into an explicit OTel-style YAML config using `${env:NAME:-default}` interpolation |
+| Trace loss on container restart or traffic spikes | Running `all-in-one` with in-memory storage or direct-to-storage under bursty workloads | Use an external storage backend with split `collector`/`query` roles, adding Kafka + `ingester` for burst absorption |
+| Unbounded index growth on Elasticsearch backends | Elasticsearch does not enforce native trace TTL | Schedule `jaeger-es-index-cleaner` (or ILM policies) alongside Jaeger v2 |

@@ -50,3 +50,13 @@ OpenTelemetry Profiles links directly to traces, metrics, and logs along two ort
 
 - [Profiles -- OpenTelemetry Documentation](https://opentelemetry.io/docs/concepts/signals/profiles/)
 - [OpenTelemetry Profiles Enters Public Alpha -- OpenTelemetry Blog](https://opentelemetry.io/blog/2026/profiles-alpha/)
+Whereas **metrics** detect resource anomalies (CPU/memory spikes) and **traces** map request latency across distributed services, **profiles** record code-level resource consumption -- aggregated stack traces paired with sample counts, timestamps, and metadata -- answering *which functions* consumed CPU, memory, or wall-clock time.
+  - *On-CPU*: Functions actively executing on processor cores when sampled.
+  - *Off-CPU*: Threads blocked or waiting on locks, mutexes, or I/O.
+  - *Instrumentation-based*: Language-runtime hooks reporting memory allocations, lock acquisitions, or GC events with stack traces (complementing existing runtime profilers such as Go `pprof` and Java JFR).
+| Dimension | Consideration | Recommended Guardrail |
+| --- | --- | --- |
+| Signal maturity | Profiles is in **Alpha** (wire schema and Collector pipelines may evolve) | Isolate OTLP Profiles behind dedicated Collector pipelines and version-pin schemas |
+| Stack unwinding quality | Native binaries stripped of frame pointers / unwind tables produce broken stacks | Compile Rust/C/C++ production builds with `-C force-frame-pointers=yes` or preserve `.eh_frame` / debug symbols for symbolization |
+| Profiling overhead vs resolution | Excessively high sampling frequencies inflate CPU overhead and OTLP ingest volume | Start with conservative continuous sampling rates (e.g., 19-99 Hz prime/non-harmonic frequencies to avoid lockstep aliasing) |
+| Symbol privacy & build metadata | Symbol tables can reveal internal crate/function names if exported to third-party SaaS | Perform symbolization inside trusted Collector/backend boundaries or restrict exported symbol scopes |
