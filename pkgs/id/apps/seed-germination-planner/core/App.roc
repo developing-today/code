@@ -275,18 +275,34 @@ four_digits = |value| {
 two_digits : U64 -> Str
 two_digits = |value| if value < 10 { "0${value.to_str()}" } else { value.to_str() }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| if !model.planned { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| if !model.planned { "" } else {
     "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if text == "" or !Str.starts_with(text, "plan ") {
         init(0)
     } else {
         restored = update(init(0), 1, text)
-        if restored.ok and snapshot(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
+        if restored.ok and snapshot_body(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
     }
 }
 
@@ -304,8 +320,8 @@ fixture = update(init(0), 1, "plan 2026-04-15 8 7 65 50 85 2")
 expect expected_seedlings(fixture) == 43
 expect Str.contains(stdio_view(fixture), "Expected seedlings: 43 of 50")
 expect Str.contains(view(fixture), "Seed Germination Planner")
-expect snapshot(restore(snapshot(fixture))) == snapshot(fixture)
-expect lines(restore(snapshot(fixture))) == lines(fixture)
+expect snapshot_body(restore_body(snapshot_body(fixture))) == snapshot_body(fixture)
+expect lines(restore_body(snapshot_body(fixture))) == lines(fixture)
 
 ## Boundary and calendar oracles: zero offsets, leap-day crossing and malformed fields.
 expect format_date(next_day({ year: 2028, month: 2, day: 28 }).value) == "2028-02-29"
@@ -323,5 +339,5 @@ expect !update(init(0), 1, "plan 2026-02-29 8 7 65 50 85 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 eighty-five 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 53 7 65 50 85 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 101 2").ok
-expect snapshot(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot(fixture)
-expect snapshot(update(fixture, 1, "reset")) == ""
+expect snapshot_body(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot_body(fixture)
+expect snapshot_body(update(fixture, 1, "reset")) == ""

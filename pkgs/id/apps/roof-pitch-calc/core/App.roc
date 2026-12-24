@@ -55,8 +55,24 @@ Model : { words : List(Str), message : Str, ok : Bool }
 init : U64 -> Model
 init = |_seed| { words: [], message: help, ok: Bool.True }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
 
 decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
@@ -280,8 +296,8 @@ area_lines = |words| {
     ]
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "pitch ") or Str.starts_with(text, "rafter ") or Str.starts_with(text, "area ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "pitch ") or Str.starts_with(text, "rafter ") or Str.starts_with(text, "area ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: published pitch tables — a 6:12 pitch is 26.57 degrees and a
 ## 50.0% grade; 12:12 is exactly 45 degrees. Rafter: sqrt(6^2 + 12^2) =
@@ -296,7 +312,7 @@ expect lines(update(init(0), 1, "area 15.65 10 10")) == ["Roof area: 156.50", "W
 expect !update(init(0), 1, "pitch 6 0").ok
 expect !update(init(0), 1, "rafter 6 12").ok
 expect !update(init(0), 1, "area 15.65 10 101").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "rafter 6 12 2"))) == update(init(0), 1, "rafter 6 12 2")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "rafter 6 12 2"))) == update(init(0), 1, "rafter 6 12 2")
 expect Str.contains(records(update(init(0), 1, "rafter 6 12 2")), "Rafter length: 15.65")
 expect Str.contains(view(example(init(0))), "Roof Pitch & Rafter Length Calculator")

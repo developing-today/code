@@ -488,15 +488,31 @@ lines = |model| match model.kind {
     _ => []
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| match m.kind {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| match m.kind {
     1 => "chord ${root_name(m)}${quality_at(m.item).suffix}"
     2 => "scale ${root_name(m)} ${scale_at(m.item).key}"
     _ => ""
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     known = Str.starts_with(text, "chord ") or Str.starts_with(text, "scale ")
     restored = update(init(0), 1, text)
     if known and restored.ok { restored } else { init(0) }
@@ -565,12 +581,12 @@ expect lines(update(example(init(0)), 1, "chord X")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 expect update(init(0), 1, "help").ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "chord C"
-expect snapshot(update(init(0), 1, "chord bb M7")) == "chord Bbmaj7"
-expect snapshot(update(init(0), 1, "scale a aeolian")) == "scale A minor"
-expect restore(snapshot(update(init(0), 1, "scale D# harmonic minor"))) == update(init(0), 1, "scale D# harmonic minor")
-expect restore("") == init(0) and snapshot(init(0)) == "" and restore("chord Q") == init(0) and restore("help") == init(0)
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "chord C"
+expect snapshot_body(update(init(0), 1, "chord bb M7")) == "chord Bbmaj7"
+expect snapshot_body(update(init(0), 1, "scale a aeolian")) == "scale A minor"
+expect restore_body(snapshot_body(update(init(0), 1, "scale D# harmonic minor"))) == update(init(0), 1, "scale D# harmonic minor")
+expect restore_body("") == init(0) and snapshot_body(init(0)) == "" and restore_body("chord Q") == init(0) and restore_body("help") == init(0)
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Guitar Chord & Scale Finder") and Str.contains(records(example(init(0))), "C major triad")
 expect Str.contains(stdio_view(update(init(0), 1, "scale A minor")), "A B C D E F G")
 ## Every shape plays only the chord's notes, with the root in the bass. A

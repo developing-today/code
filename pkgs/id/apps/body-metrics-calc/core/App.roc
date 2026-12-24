@@ -55,8 +55,24 @@ Model : { words : List(Str), message : Str, ok : Bool }
 init : U64 -> Model
 init = |_seed| { words: [], message: help, ok: Bool.True }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
 
 decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
@@ -228,8 +244,8 @@ tdee_lines = |words| {
     ]
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "bmi ") or Str.starts_with(text, "bmr ") or Str.starts_with(text, "tdee ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "bmi ") or Str.starts_with(text, "bmr ") or Str.starts_with(text, "tdee ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: hand arithmetic. BMI for 70 kg at 175 cm is 70 / 1.75^2 =
 ## 22.857, displayed 22.9, in the healthy range. Mifflin-St Jeor for a
@@ -246,7 +262,7 @@ expect !update(init(0), 1, "bmi 70 0").ok
 expect !update(init(0), 1, "bmr x 70 175 30").ok
 expect !update(init(0), 1, "tdee m 70 175 30 extreme").ok
 expect !update(init(0), 1, "bmr m 70 175 0").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "tdee m 70 175 30 moderate"))) == update(init(0), 1, "tdee m 70 175 30 moderate")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "tdee m 70 175 30 moderate"))) == update(init(0), 1, "tdee m 70 175 30 moderate")
 expect Str.contains(records(update(init(0), 1, "bmr m 70 175 30")), "BMR: 1649 kcal/day")
 expect Str.contains(view(example(init(0))), "Body Metrics Calculator")

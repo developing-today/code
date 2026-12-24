@@ -470,21 +470,37 @@ lines = |model| {
     List.concat(result, saved_lines(model))
 }
 
-## The commands that rebuild the state, joined by semicolons.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## The commands that rebuild the state, joined by semicolons.
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     kept = List.map(m.saved, |id| "inspect ${canonical(id)};save")
     current = if m.mode == "" { [] } else { ["${m.mode} ${Str.join_with(List.map(m.ids, canonical), " ")}"] }
     Str.join_with(List.concat(kept, current), ";")
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     steps = Str.split_on(text, ";")
     if text == "" or Str.count_utf8_bytes(text) > 1200 or List.len(steps) > 2 * max_saved + 1 { init(0) }
     else {
         rebuilt = List.fold(steps, init(0), |m, step| update(m, 1, step))
-        if rebuilt.ok and snapshot(rebuilt) == text { rebuilt } else { init(0) }
+        if rebuilt.ok and snapshot_body(rebuilt) == text { rebuilt } else { init(0) }
     }
 }
 
@@ -554,11 +570,11 @@ expect {
     List.len(full.saved) == 8 and !full.ok and full.message == "Up to 8 identifiers can be saved. Enter forget to clear them."
 }
 # Snapshots are the commands that rebuild the state.
-expect snapshot(two_saved) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8"
-expect restore(snapshot(two_saved)).saved == two_saved.saved and lines(restore(snapshot(two_saved))) == lines(two_saved)
+expect snapshot_body(two_saved) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8"
+expect restore_body(snapshot_body(two_saved)).saved == two_saved.saved and lines(restore_body(snapshot_body(two_saved))) == lines(two_saved)
 expect {
     sorted = update(init(0), 1, "sort 919108F752D143209BACF847DB4148A8 01an4z07by79ka1307sr9x4mv3")
-    snapshot(sorted) == "sort 919108f7-52d1-4320-9bac-f847db4148a8 01AN4Z07BY79KA1307SR9X4MV3" and lines(restore(snapshot(sorted))) == lines(sorted)
+    snapshot_body(sorted) == "sort 919108f7-52d1-4320-9bac-f847db4148a8 01AN4Z07BY79KA1307SR9X4MV3" and lines(restore_body(snapshot_body(sorted))) == lines(sorted)
 }
-expect snapshot(init(0)) == "" and restore("") == init(0) and restore("inspect nope") == init(0) and restore("inspect 919108F7-52D1-4320-9BAC-F847DB4148A8") == init(0)
-expect restore("forget;inspect 01AN4Z07BY79KA1307SR9X4MV3") == init(0)
+expect snapshot_body(init(0)) == "" and restore_body("") == init(0) and restore_body("inspect nope") == init(0) and restore_body("inspect 919108F7-52D1-4320-9BAC-F847DB4148A8") == init(0)
+expect restore_body("forget;inspect 01AN4Z07BY79KA1307SR9X4MV3") == init(0)

@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the last outcome; the body is the app state.
+const snapshotBody = (text) => text.split("\n#outcome ")[0];
 
 const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1], stop: [0, 0] };
 const DIAG = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
@@ -214,7 +216,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
       const { outcome, app_result, waves, ...rest } = r;
       assert.deepEqual(rest, records(m), where);
       assert.equal(app_result.score, m.score, where);
-      assert.equal(app.snapshot(), snapshot(m), where);
+      assert.equal(snapshotBody(app.snapshot()), snapshot(m), where);
       if (!restored && m.t >= 300) {
         restored = true;
         const snap = app.snapshot();

@@ -402,13 +402,37 @@ records = |model| encode_or_crash(
     ]),
 )
 
-## The run depends only on the seed and the tick count, so a snapshot
-## holds just those and restore replays the ticks.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the last outcome, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| "ant-colony v1 seed ${model.seed.to_str()} tick ${model.ticks.to_str()}"
+snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
 
 restore : Str -> Model
-restore = |text| {
+restore = |snap_text| {
+    snap_parts = Str.split_on(snap_text, outcome_marker)
+    snap_body = List.first(snap_parts) ?? ""
+    if List.len(snap_parts) == 2 {
+        snap_restored = restore_body(snap_body)
+        if snapshot_body(snap_restored) == snap_body {
+            { ..snap_restored, outcome: List.last(snap_parts) ?? "" }
+        } else {
+            snap_restored
+        }
+    } else {
+        restore_body(snap_text)
+    }
+}
+
+outcome_marker : Str
+outcome_marker = "\n#outcome "
+
+## The run depends only on the seed and the tick count, so a snapshot
+## holds just those and restore replays the ticks.
+snapshot_body : Model -> Str
+snapshot_body = |model| "ant-colony v1 seed ${model.seed.to_str()} tick ${model.ticks.to_str()}"
+
+restore_body : Str -> Model
+restore_body = |text| {
     words = Str.split_on(RocText.trim(text), " ")
     seed = digits_any(List.get(words, 3) ?? "")
     ticks = digits_any(List.get(words, 5) ?? "")
@@ -490,11 +514,11 @@ expect food_left(forty_two) + carrying(forty_two) + forty_two.stored == total_fo
 expect update(seed0, 1, "{\"v\":1,\"cap\":\"time.tick\"}").ants == one.ants
 
 # Snapshots restore by replay, and the run continues identically.
-expect snapshot(hundred) == "ant-colony v1 seed 0 tick 100"
-expect restore(snapshot(hundred)) == { ..hundred, outcome: "" }
-expect update(restore(snapshot(hundred)), 1, "step 7").ants == update(hundred, 1, "step 7").ants
-expect restore("ant-colony v1 seed 0 tick 20001") == init(0)
-expect restore("ant-colony v2 seed 0 tick 3") == init(0) and restore("nonsense") == init(0) and restore("") == init(0)
+expect snapshot_body(hundred) == "ant-colony v1 seed 0 tick 100"
+expect restore_body(snapshot_body(hundred)) == { ..hundred, outcome: "" }
+expect update(restore_body(snapshot_body(hundred)), 1, "step 7").ants == update(hundred, 1, "step 7").ants
+expect restore_body("ant-colony v1 seed 0 tick 20001") == init(0)
+expect restore_body("ant-colony v2 seed 0 tick 3") == init(0) and restore_body("nonsense") == init(0) and restore_body("") == init(0)
 
 # Bad commands change nothing but the outcome.
 expect update(hundred, 1, "step 0").outcome == "refused" and update(hundred, 1, "step 1001").ants == hundred.ants

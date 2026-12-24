@@ -119,7 +119,7 @@ apply = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -145,7 +145,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -154,7 +154,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -224,13 +224,29 @@ lines = |m| {
     else { calc_lines(m) }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.px == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.px == 0 { "" } else {
     "print ${m.px.to_str()} ${m.py.to_str()} ${fixed(m.width)} ${fixed(m.height)}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "print ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "print ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracle: 3600 by 2400 fits 10 inches at 360 ppi. Filling 8 inches
 ## takes 300 ppi and trims 600 of 3600 pixels horizontally.
@@ -239,31 +255,31 @@ expect lines(example(init(0))) == [
     "Fill the paper at 10.00 by 8.00 in", "Fill resolution is 300 ppi",
     "Filling trims 16.67% of the image width",
 ]
-expect lines(restore("print 2400 3600 8 10")) == [
+expect lines(restore_body("print 2400 3600 8 10")) == [
     "Fit the full photo at 6.67 by 10.00 in", "Fit resolution is 360 ppi",
     "Fill the paper at 8.00 by 10.00 in", "Fill resolution is 300 ppi",
     "Filling trims 16.67% of the image height",
 ]
-expect arg(lines(restore("print 1200 1800 4 6")), 4) == "No cropping needed"
-expect arg(lines(restore("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
-expect arg(lines(restore("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
+expect arg(lines(restore_body("print 1200 1800 4 6")), 4) == "No cropping needed"
+expect arg(lines(restore_body("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
+expect arg(lines(restore_body("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
 expect ppi(1, 200) == "under 1 ppi" and ppi(100, 300) == "33 ppi" and size_text(0) == "under 0.01"
-expect snapshot(restore("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
-expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore(text).ok)
+expect snapshot_body(restore_body("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
+expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore_body(text).ok)
 ## Pixel input is a whole-number token. Exercise decimal normalization
 ## only in the two fields that take fractional inches.
 expect List.all(["1", "13", "157", "999999"], |side| {
-    m = restore("print ${side} ${side} 3.5 3.50")
-    m.ok and snapshot(m) == "print ${side} ${side} 3.50 3.50" and
-        arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
+    m = restore_body("print ${side} ${side} 3.5 3.50")
+    m.ok and snapshot_body(m) == "print ${side} ${side} 3.50 3.50" and
+        arg(lines(m), 4) == "No cropping needed" and restore_body(snapshot_body(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
 expect {
     m = update(init(4), 1, "example")
     rejected = update(m, 1, "bad")
-    !rejected.ok and lines(rejected) == [] and snapshot(rejected) == snapshot(m)
-    and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
+    !rejected.ok and lines(rejected) == [] and snapshot_body(rejected) == snapshot_body(m)
+    and restore_body(snapshot_body(m)) == m and snapshot_body(update(m, 1, "reset")) == ""
     and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
     and Str.contains(view(m), title) and wants(m) == "{}"
 }
@@ -277,12 +293,12 @@ expect {
     m5 = update(m4, 1, "preset load portrait")
     m6 = update(m5, 1, "preset del portrait")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "print 2400 3600 8.00 10.00"
+    m2.ok and m5.ok and snapshot_body(m5) == "print 2400 3600 8.00 10.00"
         and List.any(lines(m4), |l| Str.contains(l, "portrait:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load portrait").ok
-        and restore("print 3600 2400 10 8") == example(init(0))
+        and restore_body("print 3600 2400 10 8") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -310,11 +326,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "print 2400 3600 8.00 10.00"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "print 2400 3600 8.00 10.00"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "print 2400 3600 8.00 10.00"
-        and r2.ok and snapshot(r2) == "print 3600 2400 10.00 8.00"
+        and r1.ok and snapshot_body(r1) == "print 2400 3600 8.00 10.00"
+        and r2.ok and snapshot_body(r2) == "print 3600 2400 10.00 8.00"
         and !update(r2, 1, "redo").ok
 }
 

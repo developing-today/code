@@ -143,7 +143,7 @@ apply = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -169,7 +169,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -178,7 +178,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -238,29 +238,45 @@ lines = |m| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.count == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.count == 0 { "" } else {
     "shift ${time_text(m.start)} ${time_text(m.finish)} ${m.pause.to_str()} ${m.count.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "shift ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "shift ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: hand-counted minutes crossing midnight and final-only rounding.
 expect lines(example(init(0))) == ["Per shift: 7 h 15 min (7.25 hours)", "Total: 29 h 0 min (29.00 hours)", "Overnight shift"]
-expect lines(restore("shift 09:00 09:20 0 3")) == ["Per shift: 0 h 20 min (0.33 hours)", "Total: 1 h 0 min (1.00 hours)", "Same-day shift"]
-expect lines(restore("shift 23:59 00:00 0 31")) == ["Per shift: 0 h 1 min (0.02 hours)", "Total: 0 h 31 min (0.52 hours)", "Overnight shift"]
-expect !restore("shift 15:30 15:30 0 1").ok
-expect !restore("shift 09:00 09:30 30 1").ok
-expect !restore("shift 9:00 11:30 0 1").ok
-expect !restore("shift 23:59 24:00 0 1").ok
-expect !restore("shift 09:00 16:60 0 1").ok
-expect !restore("shift 09:00 16:00 0.5 1").ok
-expect !restore("shift 09:00 16:00 0 32").ok
-expect !restore("shift 09:00 16:00 0 0").ok
-expect snapshot(restore("shift 00:01 23:59 1 31")) == "shift 00:01 23:59 1 31"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect lines(restore_body("shift 09:00 09:20 0 3")) == ["Per shift: 0 h 20 min (0.33 hours)", "Total: 1 h 0 min (1.00 hours)", "Same-day shift"]
+expect lines(restore_body("shift 23:59 00:00 0 31")) == ["Per shift: 0 h 1 min (0.02 hours)", "Total: 0 h 31 min (0.52 hours)", "Overnight shift"]
+expect !restore_body("shift 15:30 15:30 0 1").ok
+expect !restore_body("shift 09:00 09:30 30 1").ok
+expect !restore_body("shift 9:00 11:30 0 1").ok
+expect !restore_body("shift 23:59 24:00 0 1").ok
+expect !restore_body("shift 09:00 16:60 0 1").ok
+expect !restore_body("shift 09:00 16:00 0.5 1").ok
+expect !restore_body("shift 09:00 16:00 0 32").ok
+expect !restore_body("shift 09:00 16:00 0 0").ok
+expect snapshot_body(restore_body("shift 00:01 23:59 1 31")) == "shift 00:01 23:59 1 31"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Shift Hours")
 
 ## Workspace oracle: presets save/load/list/del and legacy snapshot round-trip.
@@ -272,12 +288,12 @@ expect {
     m5 = update(m4, 1, "preset load day")
     m6 = update(m5, 1, "preset del day")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "shift 09:00 17:00 30 5"
+    m2.ok and m5.ok and snapshot_body(m5) == "shift 09:00 17:00 30 5"
         and List.any(lines(m4), |l| Str.contains(l, "day:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load day").ok
-        and restore("shift 22:30 06:15 30 4") == example(init(0))
+        and restore_body("shift 22:30 06:15 30 4") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -305,11 +321,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "shift 09:00 17:00 30 5"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "shift 09:00 17:00 30 5"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "shift 09:00 17:00 30 5"
-        and r2.ok and snapshot(r2) == "shift 22:30 06:15 30 4"
+        and r1.ok and snapshot_body(r1) == "shift 09:00 17:00 30 5"
+        and r2.ok and snapshot_body(r2) == "shift 22:30 06:15 30 4"
         and !update(r2, 1, "redo").ok
 }
 

@@ -171,8 +171,24 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if !model.has_value {
         ""
     } else if model.is_ind {
@@ -182,8 +198,8 @@ snapshot = |model| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "cap ") or Str.starts_with(text, "ind ") {
         update(init(0), 1, text)
     } else {
@@ -230,8 +246,8 @@ expect !update(init(0), 1, "cap 10A").ok
 expect !update(init(0), 1, "cap abc").ok
 expect !update(init(0), 1, "ind 2211").ok
 expect update(example(init(0)), 1, "cap 99").base == 100000
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "ind 221"))) == update(init(0), 1, "ind 221")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "ind 221"))) == update(init(0), 1, "ind 221")
 expect Str.contains(records(example(init(0))), "100 nF")
 expect Str.contains(view(example(init(0))), "Capacitor and Inductor Code Decoder")
 expect Str.contains(stdio_view(update(init(0), 1, "ind 221")), "Inductance: 220 uH")

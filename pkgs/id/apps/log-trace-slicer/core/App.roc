@@ -1194,8 +1194,24 @@ workspace_snapshot_json = |model| jobj([
     "\"history\":${jarr(List.map(model.history, jq))}",
 ])
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if model.rev == 0 and !model.pinned and List.is_empty(model.presets) and List.is_empty(model.entries) {
         ""
     } else {
@@ -1419,8 +1435,8 @@ decode_workspace = |root|
         )
     )
 
-restore : Str -> Model
-restore = |raw| {
+restore_body : Str -> Model
+restore_body = |raw| {
     if raw == "" {
         init(0)
     } else {
@@ -1510,9 +1526,9 @@ expect wants(init(0)) == "{}"
 
 expect persistence_hint(init(0)) == "ephemeral"
 
-expect snapshot(init(0)) == ""
+expect snapshot_body(init(0)) == ""
 
-expect restore("") == init(0)
+expect restore_body("") == init(0)
 
 # 5. JSONL ingestion extracts all fields
 expect {
@@ -1678,16 +1694,16 @@ expect {
     m2 = update(m1, 1, "filter service auth")
     m3 = update(m2, 1, "save auth-err")
     m4 = update(m3, 1, "pin")
-    s1 = snapshot(m4)
-    m5 = restore(s1)
-    s2 = snapshot(m5)
+    s1 = snapshot_body(m4)
+    m5 = restore_body(s1)
+    s2 = snapshot_body(m5)
     s1 == s2 and m5.pinned and m5.filters.service == "auth" and List.len(m5.entries) == 10
 }
 
 # 26. restore fails closed on corrupt JSON and wrong app_id
 expect {
-    restore("not-json") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"wrong\"}") == init(0)
+    restore_body("not-json") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"wrong\"}") == init(0)
 }
 
 # 27. records contains workspace_schema, persistence_hint, workspace_export, graph_proposal, backup_manifest
@@ -1750,7 +1766,7 @@ expect {
 # 30. Regression (F3): restore rejects snapshot with seq == 0 (fail-closed) and stats never traps
 expect {
     bad_snap = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"log-trace-slicer\",\"rev\":1,\"pinned\":false,\"next_seq\":2,\"filters\":{\"level\":\"\",\"service\":\"\",\"status_op\":\"\",\"status_val\":0,\"grep\":\"\"},\"entries\":[{\"seq\":0,\"format\":\"jsonl\",\"ts\":0,\"level\":\"error\",\"service\":\"api\",\"status\":500,\"latency_ms\":10,\"msg\":\"boom\"}],\"presets\":[],\"history\":[]}"
-    restored = restore(bad_snap)
+    restored = restore_body(bad_snap)
     st = update(restored, 1, "stats")
     restored == init(0) and st.ok
 }

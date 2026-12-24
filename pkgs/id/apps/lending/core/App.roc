@@ -362,6 +362,9 @@ snapshot = |model| match RocJson.encode(RocJson.Object([
         { key: "equipment", value: RocJson.String(loan.equipment_code) },
         { key: "borrower", value: RocJson.String(loan.borrower_code) },
     ]))) },
+    # The status line is published in records, so a checkpoint keeps it.
+    { key: "message", value: RocJson.String(model.message) },
+    { key: "ok", value: RocJson.Bool(model.ok) },
 ])) {
     Ok(text) => text
     Err(_) => ""
@@ -415,7 +418,10 @@ restore = |text| {
         rejected
     } else {
         match restore_document(initial, text) {
-            Ok(loans) => { ..initial, loans, message: "Local sample loans restored." }
+            Ok(loans) => match RocJson.decode(text) {
+                Ok(doc) => { ..initial, loans, message: RocJson.get_string_or(doc, "message", "Local sample loans restored."), ok: RocJson.get_bool_or(doc, "ok", Bool.True) }
+                Err(_) => { ..initial, loans, message: "Local sample loans restored." }
+            }
             Err(_) => rejected
         }
     }

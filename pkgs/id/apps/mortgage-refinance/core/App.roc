@@ -251,11 +251,27 @@ years = |months| if months == 12 { "1 year" } else { "${(months / 12).to_str()} 
 lines : Model -> List(Str)
 lines = |model| model.lines
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.command
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "refi ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| model.command
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "refi ") { update(init(0), 1, text) } else { init(0) }
 
 ## Hand-checked oracle, from exact fractions: $300,000 over 360 months is
 ## $1,995.91 at 7% and $1,798.65 at 6%, $197.26 less a month, and
@@ -303,9 +319,9 @@ expect !update(init(0), 1, "").ok
 expect lines(update(example(init(0)), 1, "refi 0 7 6 6000")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "refi 300000 7 6 6000"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "refi 300000 7 6 6000 25 30"))) == update(init(0), 1, "refi 300000 7 6 6000 25 30")
-expect restore("") == init(0) and restore("loan 1") == init(0) and snapshot(init(0)) == ""
-expect view(restore("refi 450000 6.875 5.99 8500 28 30")) == view(update(init(0), 1, "refi 450000 6.875 5.99 8500 28 30"))
+expect snapshot_body(example(init(0))) == "refi 300000 7 6 6000"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "refi 300000 7 6 6000 25 30"))) == update(init(0), 1, "refi 300000 7 6 6000 25 30")
+expect restore_body("") == init(0) and restore_body("loan 1") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body("refi 450000 6.875 5.99 8500 28 30")) == view(update(init(0), 1, "refi 450000 6.875 5.99 8500 28 30"))
 expect Str.contains(view(example(init(0))), "Mortgage Refinance") and Str.contains(records(example(init(0))), "Saves $197.26 a month")

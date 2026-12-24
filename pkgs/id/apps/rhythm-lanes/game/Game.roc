@@ -298,16 +298,40 @@ records = |model| encode_or_crash(
     ]),
 )
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the last outcome, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Str.split_on(snap_text, outcome_marker)
+    snap_body = List.first(snap_parts) ?? ""
+    if List.len(snap_parts) == 2 {
+        snap_restored = restore_body(snap_body)
+        if snapshot_body(snap_restored) == snap_body {
+            { ..snap_restored, outcome: List.last(snap_parts) ?? "" }
+        } else {
+            snap_restored
+        }
+    } else {
+        restore_body(snap_text)
+    }
+}
+
+outcome_marker : Str
+outcome_marker = "\n#outcome "
+
 ## The chart comes from the seed, so a snapshot holds the seed, the
 ## clock, the scores and one digit per note.
-snapshot : Model -> Str
-snapshot = |model| {
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     marks = Str.join_with(List.map(model.marks, |m| m.to_str()), "")
     "rhythm-lanes v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${model.score.to_str()} ${model.combo.to_str()} ${model.best.to_str()} ${marks}"
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     words = Str.split_on(RocText.trim(text), " ")
     field = |i| digits(Str.to_utf8(List.get(words, i) ?? ""), 19)
     seed = field(2)
@@ -429,13 +453,13 @@ expect update(seed0, 0, "{\"v\":1,\"cap\":\"time.tick\"}").ticks == 1
 # Snapshots restore the same game, and it plays on identically.
 midway : Model
 midway = autoplay(seed0, 200, |i| List.get([0, 1, 2, -2], i % 4) ?? 0, |i| i % 5 == 4)
-expect restore(snapshot(midway)) == { ..midway, outcome: "", last: "" }
-expect autoplay(restore(snapshot(midway)), 220, |i| List.get([0, 1, 2, -2], i % 4) ?? 0, |i| i % 5 == 4).score == mixed.score
-expect restore(snapshot(perfect_run)) == { ..perfect_run, outcome: "", last: "" }
-expect restore("rhythm-lanes v1 0 40 0 0 0 00000000000000000000000000") == init(0)
-expect restore("rhythm-lanes v1 0 10 0 0 0 30000000000000000000000000") == init(0)
-expect restore("rhythm-lanes v1 0 40 0 0 9 30000000000000000000000000") == init(0)
-expect restore("nonsense") == init(0) and restore("") == init(0)
+expect restore_body(snapshot_body(midway)) == { ..midway, outcome: "", last: "" }
+expect autoplay(restore_body(snapshot_body(midway)), 220, |i| List.get([0, 1, 2, -2], i % 4) ?? 0, |i| i % 5 == 4).score == mixed.score
+expect restore_body(snapshot_body(perfect_run)) == { ..perfect_run, outcome: "", last: "" }
+expect restore_body("rhythm-lanes v1 0 40 0 0 0 00000000000000000000000000") == init(0)
+expect restore_body("rhythm-lanes v1 0 10 0 0 0 30000000000000000000000000") == init(0)
+expect restore_body("rhythm-lanes v1 0 40 0 0 9 30000000000000000000000000") == init(0)
+expect restore_body("nonsense") == init(0) and restore_body("") == init(0)
 
 expect update(seed0, 1, "dance").outcome == "refused" and update(seed0, 1, "step 0").outcome == "refused"
 expect update(mixed, 1, "reset").ticks == 0 and update(mixed, 1, "reset").score == 0

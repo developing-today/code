@@ -219,11 +219,27 @@ lines = |model| match model.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "decode ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "decode ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracle: the filed fixture label (wash 40, do not bleach, tumble low)
 ## decodes to exactly its three plain-language instructions, in order.
@@ -236,7 +252,7 @@ expect !update(init(0), 1, "decode steamfresh").ok
 expect !update(init(0), 1, "decode").ok
 expect !update(init(0), 1, "wash40").ok
 expect !update(init(0), 1, "decode wash40 bogus").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(records(update(init(0), 1, "decode wash40 nobleach tumblelow")), "Do not bleach.")
 expect Str.contains(view(example(init(0))), "Laundry & Fabric Care Symbol Decoder")
 
@@ -325,9 +341,9 @@ expect {
 
 ## Workspace oracle: legacy plain-command snapshot restores identically.
 expect {
-    legacy = restore("decode wash30 iron")
+    legacy = restore_body("decode wash30 iron")
     legacy.ok and
         lines(legacy) == ["Machine wash cold, at most 30 degrees C.", "Iron on medium heat, at most 150 degrees C."] and
-        snapshot(legacy) == "decode wash30 iron" and
-        restore("unknown legacy") == init(0)
+        snapshot_body(legacy) == "decode wash30 iron" and
+        restore_body("unknown legacy") == init(0)
 }

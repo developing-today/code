@@ -412,9 +412,25 @@ lines = |model| {
     List.concat(result, saved_lines(model))
 }
 
-## The commands that rebuild the state, joined by semicolons.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## The commands that rebuild the state, joined by semicolons.
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     kept = List.map(m.saved, |p| "contrast ${hex(p.fg)} ${hex(p.bg)};save")
     current =
         if m.mode == "contrast" { ["contrast ${hex(m.first)} ${hex(m.second)}"] }
@@ -424,13 +440,13 @@ snapshot = |m| {
     Str.join_with(List.concat(kept, current), ";")
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     steps = Str.split_on(text, ";")
     if text == "" or Str.count_utf8_bytes(text) > 600 or List.len(steps) > 2 * max_saved + 1 { init(0) }
     else {
         rebuilt = List.fold(steps, init(0), |m, step| update(m, 1, step))
-        if rebuilt.ok and snapshot(rebuilt) == text { rebuilt } else { init(0) }
+        if rebuilt.ok and snapshot_body(rebuilt) == text { rebuilt } else { init(0) }
     }
 }
 
@@ -516,16 +532,16 @@ expect {
     List.len(full.saved) == 8 and !full.ok and full.message == "Up to 8 pairs can be saved. Enter forget to clear them."
 }
 # Snapshots are the commands that rebuild the state.
-expect snapshot(two_saved) == "contrast #000000 #FFFFFF;save;contrast #777777 #FFFFFF;save;contrast #777777 #FFFFFF"
-expect lines(restore(snapshot(two_saved))) == lines(two_saved) and restore(snapshot(two_saved)).saved == two_saved.saved
+expect snapshot_body(two_saved) == "contrast #000000 #FFFFFF;save;contrast #777777 #FFFFFF;save;contrast #777777 #FFFFFF"
+expect lines(restore_body(snapshot_body(two_saved))) == lines(two_saved) and restore_body(snapshot_body(two_saved)).saved == two_saved.saved
 expect {
     pal = update(init(0), 1, "palette hsl(210,50%,40%)")
-    restored = restore(snapshot(pal))
-    snapshot(pal) == "palette #336699" and restored == pal and view(restored) == view(pal)
+    restored = restore_body(snapshot_body(pal))
+    snapshot_body(pal) == "palette #336699" and restored == pal and view(restored) == view(pal)
 }
-expect restore("convert #336699") == update(init(0), 1, "convert #336699")
-expect restore("") == init(0) and restore("convert #369") == init(0) and restore("convert #GGGGGG") == init(0) and snapshot(init(0)) == ""
-expect restore("save;contrast #000000 #FFFFFF") == init(0) and restore("contrast #000000 #FFFFFF;save;contrast #000000 #FFFFFF;save") == init(0)
+expect restore_body("convert #336699") == update(init(0), 1, "convert #336699")
+expect restore_body("") == init(0) and restore_body("convert #369") == init(0) and restore_body("convert #GGGGGG") == init(0) and snapshot_body(init(0)) == ""
+expect restore_body("save;contrast #000000 #FFFFFF") == init(0) and restore_body("contrast #000000 #FFFFFF;save;contrast #000000 #FFFFFF;save") == init(0)
 expect Str.contains(view(checked_pair), "Color Contrast") and Str.contains(records(checked_pair), "21.00:1 (AAA)")
 expect Str.contains(stdio_view(update(init(0), 1, "palette #336699")), "Complement: #996633")
 expect List.len(linear) == 256 and channel(255) == 10000000000 and channel(119) == 1844749945

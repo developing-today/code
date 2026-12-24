@@ -375,8 +375,24 @@ instant_lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     zone = if m.offset == 0 { [] } else { ["zone ${zone_text(m.east, m.offset)}"] }
     shown = match m.mode {
         1 => ["millis ${m.value.to_str()}"]
@@ -386,8 +402,8 @@ snapshot = |m| {
     Str.join_with(List.concat(zone, shown), "; ")
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "zone ") or Str.starts_with(part, "millis ") or Str.starts_with(part, "duration ")
@@ -449,13 +465,13 @@ expect !update(init(0), 1, "convert 0").ok
 expect lines(update(example(init(0)), 1, "epoch nope")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "millis 0"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect snapshot(update(update(init(0), 1, "zone +05:30"), 1, "duration 61")) == "zone +05:30; duration 61"
-expect restore("zone +05:30; duration 61") == update(update(init(0), 1, "zone +05:30"), 1, "duration 61")
-expect restore(snapshot(update(init(0), 1, "zone -08:00"))) == update(init(0), 1, "zone -08:00")
-expect restore("") == init(0) and snapshot(init(0)) == ""
-expect restore("epoch 0") == init(0) and restore("millis 0; nope 1") == init(0) and restore("millis -1") == init(0)
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "millis 0"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect snapshot_body(update(update(init(0), 1, "zone +05:30"), 1, "duration 61")) == "zone +05:30; duration 61"
+expect restore_body("zone +05:30; duration 61") == update(update(init(0), 1, "zone +05:30"), 1, "duration 61")
+expect restore_body(snapshot_body(update(init(0), 1, "zone -08:00"))) == update(init(0), 1, "zone -08:00")
+expect restore_body("") == init(0) and snapshot_body(init(0)) == ""
+expect restore_body("epoch 0") == init(0) and restore_body("millis 0; nope 1") == init(0) and restore_body("millis -1") == init(0)
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Epoch & Duration Converter") and Str.contains(records(example(init(0))), "UTC: 1970-01-01T00:00:00Z")
 expect Str.contains(stdio_view(update(init(0), 1, "duration 90061")), "Duration: 1d 1h 1m 1s")

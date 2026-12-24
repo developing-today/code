@@ -421,3 +421,17 @@ expect {
 
 ## Panel.table_text puts the status first, indents each row, and ends with the message.
 expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.") == "TURN p1\n  hand: 2C\n  trick: (empty)\nYour lead."
+
+## Oracle: a snapshot keeps the status line, older snapshots read as a bare
+## body, and a body that itself has several lines survives.
+expect Panel.with_status("calc 3", "Saved", Bool.True) == "calc 3\n#status {\"ok\":true,\"message\":\"Saved\"}"
+expect {
+    kept = Panel.split_status(Panel.with_status("seed 0\nphrase 5", "Line one\nline two", Bool.False))
+    kept.body == "seed 0\nphrase 5" and kept.has_status and kept.message == "Line one\nline two" and !kept.ok
+}
+expect {
+    old = Panel.split_status("seed 0\nphrase 5")
+    old.body == "seed 0\nphrase 5" and !old.has_status and old.message == "" and old.ok
+}
+expect Panel.split_status("calc 3\n#status not json").body == "calc 3\n#status not json"
+expect Panel.split_status(Panel.with_status("", "", Bool.True)).has_status

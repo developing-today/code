@@ -169,7 +169,7 @@ apply = |model, words| match parse_rain_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace: ws, extra_lines: [] }
@@ -218,7 +218,7 @@ handle_sample = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -250,7 +250,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
     } else {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
         } else {
@@ -487,11 +487,27 @@ is_clean_ascii_78 = |text| {
     })
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "yield ") or Str.starts_with(text, "size ") or Str.starts_with(text, "flush ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "yield ") or Str.starts_with(text, "size ") or Str.starts_with(text, "flush ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: hand-computed catchment arithmetic (50 m2 * 20 mm * 90% =
 ## 900 litres; the first 0.5 mm over 50 m2 is 25 litres) and a 14-day
@@ -506,11 +522,11 @@ expect !update(init(0), 1, "yield 0 20 90").ok
 expect !update(init(0), 1, "yield 50 20 0").ok
 expect !update(init(0), 1, "size 100 366").ok
 expect !update(init(0), 1, "flush 0").ok
-expect snapshot(restore("yield 50 20 90")) == "yield 50.0 20.0 90"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "size 100 14"))) == update(init(0), 1, "size 100 14")
-expect restore("unknown cmd") == init(0)
-expect restore("") == init(0)
+expect snapshot_body(restore_body("yield 50 20 90")) == "yield 50.0 20.0 90"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "size 100 14"))) == update(init(0), 1, "size 100 14")
+expect restore_body("unknown cmd") == init(0)
+expect restore_body("") == init(0)
 expect Str.contains(records(update(init(0), 1, "size 100 14")), "1400 litres")
 expect Str.contains(view(example(init(0))), "Rainwater Harvesting Calculator")
 expect Str.contains(stdio_view(example(init(0))), "900.0 litres")
@@ -526,9 +542,9 @@ expect {
     m5 = update(m4, 1, "preset del house")
     m6 = update(m5, 1, "presets")
     List.len(lines(s0)) == 4
-        and s1.ok and snapshot(s1) == "yield 120.0 25.0 90"
+        and s1.ok and snapshot_body(s1) == "yield 120.0 25.0 90"
         and !update(s1, 1, "sample unknown").ok
-        and m1.ok and m4.ok and snapshot(m4) == "yield 120.0 25.0 90"
+        and m1.ok and m4.ok and snapshot_body(m4) == "yield 120.0 25.0 90"
         and List.any(lines(m3), |l| Str.contains(l, "house:"))
         and m5.ok and lines(m6) == ["No saved presets."]
         and !update(m5, 1, "preset load house").ok
@@ -566,11 +582,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "size 100 14"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "size 100 14"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "size 100 14"
-        and r2.ok and snapshot(r2) == "flush 50.0"
+        and r1.ok and snapshot_body(r1) == "size 100 14"
+        and r2.ok and snapshot_body(r2) == "flush 50.0"
         and !update(r2, 1, "redo").ok
 }
 

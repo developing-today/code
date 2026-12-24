@@ -338,11 +338,27 @@ split_lines = |km, base, rem, k, cum, acc| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| if model.km == 0 { "" } else { "pace ${fmt(model.secs)} ${model.km.to_str()}" }
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "pace ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| if model.km == 0 { "" } else { "pace ${fmt(model.secs)} ${model.km.to_str()}" }
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "pace ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: the filed worked example (a 50:00 10K needs 5:00/km even
 ## splits, all ten kilometre splits listed, summing to 50:00), an
@@ -357,7 +373,7 @@ expect !update(init(0), 1, "pace ten 10").ok
 expect !update(init(0), 1, "pace 50:00 0").ok
 expect !update(init(0), 1, "pace 50:99 10").ok
 expect !update(init(0), 1, "stroll 50:00 10").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "Km 10: 50:00")
 expect Str.contains(view(example(init(0))), "Race Pace & Split Calculator")
 
@@ -417,8 +433,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "pace 50:00 10" and
-        snapshot(m4) == "pace 20:00 5" and
+        snapshot_body(m3) == "pace 50:00 10" and
+        snapshot_body(m4) == "pace 20:00 5" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -441,6 +457,6 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore("pace 50:00 10")
+    legacy = restore_body("pace 50:00 10")
     legacy.ok and legacy == example(init(0))
 }

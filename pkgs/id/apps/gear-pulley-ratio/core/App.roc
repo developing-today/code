@@ -188,11 +188,27 @@ scaled = |n, places| {
 lines : Model -> List(Str)
 lines = |model| model.lines
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.command
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "gear ") or Str.starts_with(text, "pulley ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| model.command
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "gear ") or Str.starts_with(text, "pulley ") { update(init(0), 1, text) } else { init(0) }
 
 ## Hand-checked oracles: 12 teeth driving 36 turn 900 RPM into 900 x 12 / 36
 ## = 300 RPM at 3x the torque. A 100 mm pulley driving 300 mm on 500 mm
@@ -224,9 +240,9 @@ expect !update(init(0), 1, "belt 100 300 1500").ok
 expect lines(update(example(init(0)), 1, "gear 12 0 900")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "gear 12 36 900"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "pulley 100 300 1500 500"))) == update(init(0), 1, "pulley 100 300 1500 500")
-expect restore("") == init(0) and restore("belt 1") == init(0) and snapshot(init(0)) == ""
-expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
+expect snapshot_body(example(init(0))) == "gear 12 36 900"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "pulley 100 300 1500 500"))) == update(init(0), 1, "pulley 100 300 1500 500")
+expect restore_body("") == init(0) and restore_body("belt 1") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")

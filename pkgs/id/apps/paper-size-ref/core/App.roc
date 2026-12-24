@@ -218,11 +218,27 @@ decimal2 = |hundredths| {
     "${(hundredths / 100).to_str()}.${zero}${part.to_str()}"
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "paper ") or Str.starts_with(text, "photo ") or Str.starts_with(text, "ring ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "paper ") or Str.starts_with(text, "photo ") or Str.starts_with(text, "ring ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: the filed fixtures — A4 is 210 x 297 mm (8.27 x 11.69 in)
 ## and US ring size 7 is 54.4 mm in circumference (EU 54, 17.3 mm
@@ -238,7 +254,7 @@ expect !update(init(0), 1, "paper A7").ok
 expect !update(init(0), 1, "photo 6x8").ok
 expect !update(init(0), 1, "ring 7.3").ok
 expect !update(init(0), 1, "ring 20").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "ring 7"))) == update(init(0), 1, "ring 7")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "ring 7"))) == update(init(0), 1, "ring 7")
 expect Str.contains(records(update(init(0), 1, "paper A4")), "8.27 x 11.69 in")
 expect Str.contains(view(example(init(0))), "Paper, Photo & Ring Size Reference")

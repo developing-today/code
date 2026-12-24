@@ -704,7 +704,7 @@ workspace_export_json = |model| {
 
 graph_proposal_str : Model -> Str
 graph_proposal_str = |model|
-    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+    Graph.workspace_proposal({ app_id, snapshot: snapshot_body(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {
@@ -726,8 +726,24 @@ records = |model| {
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if !has_workspace_state(model) {
         model.command
     } else {
@@ -843,8 +859,8 @@ restore_json = |text| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if text == "" or Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else if Str.starts_with(text, "{") {
@@ -884,8 +900,8 @@ expect !update(init(0), 1, "decode %ff").ok
 expect !update(init(0), 1, "parse x.test/p").ok
 expect !update(init(0), 1, "parse https:///p").ok
 expect update(example(init(0)), 1, "decode a%2").result == ["Encoded: a%20b%26c"]
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "parse https://x.test/p?q=1#f"))) == update(init(0), 1, "parse https://x.test/p?q=1#f")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "parse https://x.test/p?q=1#f"))) == update(init(0), 1, "parse https://x.test/p?q=1#f")
 expect Str.contains(records(example(init(0))), "a%20b%26c")
 expect Str.contains(view(example(init(0))), "URL and Percent-Encoding Workbench")
 expect Str.contains(stdio_view(update(init(0), 1, "parse https://x.test/p?q=1#f")), "Fragment: f")
@@ -927,10 +943,10 @@ expect {
     m2 = update(m1, 1, "pin")
     m3 = update(m2, 1, "parse https://x.test/p?q=1")
     m4 = update(m3, 1, "load demo")
-    snap = snapshot(m2)
-    restored = restore(snap)
+    snap = snapshot_body(m2)
+    restored = restore_body(snap)
     rec = records(m2)
-    snapshot(m0) == "encode a b&c"
+    snapshot_body(m0) == "encode a b&c"
     and Str.starts_with(snap, "{")
     and restored.presets == m2.presets
     and restored.pinned == Bool.True
@@ -941,14 +957,14 @@ expect {
     and Str.contains(rec, "\"graph_proposal\":")
     and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
     and Str.contains(records(m0), "\"persistence_hint\":\"auto_saved\"")
-    and restore("{bad json") == init(0)
+    and restore_body("{bad json") == init(0)
 }
 
 # Regression (F1): direct recursive preset and mutually recursive presets fail cleanly without stack overflow.
 expect {
-    direct = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"loop\",\"command\":\"load loop\"}],\"history\":[]}")
+    direct = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"loop\",\"command\":\"load loop\"}],\"history\":[]}")
     r_direct = update(direct, 1, "load loop")
-    mutual = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"a\",\"command\":\"load b\"},{\"name\":\"b\",\"command\":\"load a\"}],\"history\":[]}")
+    mutual = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"a\",\"command\":\"load b\"},{\"name\":\"b\",\"command\":\"load a\"}],\"history\":[]}")
     r_mutual = update(mutual, 1, "load a")
     !r_direct.ok
     and r_direct.message == "Nested load is not allowed."
@@ -958,7 +974,7 @@ expect {
 
 # Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
 expect {
-    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
+    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
 }

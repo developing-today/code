@@ -202,9 +202,25 @@ lines = |model| {
     }
 }
 
-## Snapshot the validated input, never the calculated result.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## Snapshot the validated input, never the calculated result.
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if model.series == 0 {
         ""
     } else if model.crate > 0 {
@@ -214,8 +230,8 @@ snapshot = |model| {
     }
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "pack ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "pack ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: the issue's worked example (4S2P of 3.7 V, 3.0 Ah cells is
 ## 14.8 V, 6.0 Ah, 88.8 Wh by hand calculation), C-rate current, typed
@@ -246,8 +262,8 @@ expect !update(init(0), 1, "pack 3.7 3.0 4").ok
 expect !update(init(0), 1, "pack x 3.0 4 2").ok
 expect !update(init(0), 1, "pack 3.705 3.0 4 2").ok
 expect update(example(init(0)), 1, "pack 3.7 3.0 0 2").cell_v == 370
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "pack 3.7 3.0 4 2 10"))) == update(init(0), 1, "pack 3.7 3.0 4 2 10")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "pack 3.7 3.0 4 2 10"))) == update(init(0), 1, "pack 3.7 3.0 4 2 10")
 expect Str.contains(records(example(init(0))), "88.8 Wh")
 expect Str.contains(view(example(init(0))), "Battery Pack Calculator")
 expect Str.contains(stdio_view(example(init(0))), "Pack voltage: 14.8 V")

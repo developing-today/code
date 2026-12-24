@@ -284,8 +284,24 @@ compare_slots = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     legacy = legacy_snapshot(m)
     if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -296,8 +312,8 @@ snapshot = |m| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -412,14 +428,14 @@ expect !update(init(0), 1, "feed 10 0 2").ok
 expect !update(init(0), 1, "feed 10 350 11").ok
 expect !update(init(0), 1, "dose 10 0").ok
 expect !update(init(0), 1, "dose ten 5").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "dose 10 5"))) == update(init(0), 1, "dose 10 5")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "dose 10 5"))) == update(init(0), 1, "dose 10 5")
 expect Str.contains(records(update(init(0), 1, "feed 10 350 2")), "Food amount: 57 g per day")
 expect Str.contains(view(example(init(0))), "Pet Feeding & Dose Calculator")
 
 ## Workspace oracles: presets, history ring, A/B compare, undo/redo, exports, ws1 snapshot, ASCII view.
-expect snapshot(example(init(0))) == "feed 10 350 2"
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect snapshot_body(example(init(0))) == "feed 10 350 2"
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save beagle")
@@ -484,17 +500,17 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "dose 10 5")
     m5 = update(m4, 1, "pin b")
-    restored = restore(snapshot(m5))
-    Str.starts_with(snapshot(m5), "ws1\n") and
+    restored = restore_body(snapshot_body(m5))
+    Str.starts_with(snapshot_body(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
 expect {
-    restore("ws1\nbad") == init(0) and
-        restore("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore("ws1\nstate\tfeed 0 350 2\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
-        restore("garbage") == init(0)
+    restore_body("ws1\nbad") == init(0) and
+        restore_body("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore_body("ws1\nstate\tfeed 0 350 2\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore_body("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
+        restore_body("garbage") == init(0)
 }
 expect {
     m0 = init(0)

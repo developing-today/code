@@ -298,13 +298,29 @@ drop_word = |bytes| match List.first(bytes) {
     Err(_) => bytes
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.command
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| {
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| model.command
+
+restore_body : Str -> Model
+restore_body = |text| {
     restored = update(init(0), 1, text)
-    if text != "" and restored.ok and snapshot(restored) == text { restored } else { init(0) }
+    if text != "" and restored.ok and snapshot_body(restored) == text { restored } else { init(0) }
 }
 
 hello_lines : List(Str)
@@ -364,7 +380,7 @@ expect update(init(0), 1, "detect deadbeef").message == "Hex, Base32, Base58, Ba
 expect update(init(0), 1, "detect 0Ol!").message == "No encoding accepts this text."
 expect List.all(["encode hello  world ", "base58 StV1DL6CwTryKyV", "detect deadbeef"], |command| {
     shown_before = update(init(0), 1, command)
-    restore(snapshot(shown_before)) == shown_before
+    restore_body(snapshot_body(shown_before)) == shown_before
 })
-expect restore("") == init(0)
-expect restore("hex zz") == init(0)
+expect restore_body("") == init(0)
+expect restore_body("hex zz") == init(0)

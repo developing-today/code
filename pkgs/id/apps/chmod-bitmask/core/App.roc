@@ -508,7 +508,7 @@ bit_yn = |d, mask| if U64.bitwise_and(d, mask) > 0 { "y" } else { "n" }
 
 records : Model -> Str
 records = |model| {
-    snap = snapshot(model)
+    snap = snapshot_body(model)
     presets = List.map(Workspace.list_presets(model.workspace), |p| { name: p.name, command: p.input })
     pinned = Workspace.has_comparison(model.workspace)
     hint = if pinned { "pin" } else { "local" }
@@ -531,10 +531,26 @@ records = |model| {
     ], ",")
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
 ## Snapshot workspace state via Workspace.encode_lines (`ws1`), keeping
 ## empty pristine state as "".
-snapshot : Model -> Str
-snapshot = |model|
+snapshot_body : Model -> Str
+snapshot_body = |model|
     if !model.has_value and Workspace.is_pristine(model.workspace) {
         ""
     } else {
@@ -568,8 +584,8 @@ load_from_command = |cmd, workspace, msg, use_calc_msg| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "ws1\n") {
         match Workspace.decode_lines(text, Workspace.initial(Workspace.default_history_cap)) {
             Err(_) => init(0)
@@ -623,9 +639,9 @@ expect !update(init(0), 1, "symbolic rwxr-x--y").ok
 expect !update(init(0), 1, "symbolic rwxr-x--").ok
 expect !update(init(0), 1, "umask 022 888").ok
 expect update(example(init(0)), 1, "mode 888").value == 488
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "umask 022 666"))) == update(init(0), 1, "umask 022 666")
-expect restore(snapshot(update(init(0), 1, "symbolic rwxr-x---"))).value == 488
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "umask 022 666"))) == update(init(0), 1, "umask 022 666")
+expect restore_body(snapshot_body(update(init(0), 1, "symbolic rwxr-x---"))).value == 488
 expect Str.contains(records(example(init(0))), "rwxr-x---")
 expect Str.contains(view(example(init(0))), "chmod and umask Helper")
 expect Str.contains(stdio_view(update(init(0), 1, "umask 022 777")), "Result: 755")
@@ -680,8 +696,8 @@ expect {
         and exp.ok
         and Str.contains(rec, "\"id.backup/v2\"")
         and Str.contains(rec, "\"workspace_schema\":\"id.workspace/v1\"")
-        and restore(snapshot(m4)).value == m4.value
-        and restore(snapshot(m4)).workspace == m4.workspace
-        and restore(snapshot(m4)).rev == m4.rev
+        and restore_body(snapshot_body(m4)).value == m4.value
+        and restore_body(snapshot_body(m4)).workspace == m4.workspace
+        and restore_body(snapshot_body(m4)).rev == m4.rev
         and !List.any(Str.to_utf8(stdio_view(tbl)), |b| b == 27)
 }

@@ -437,8 +437,24 @@ is_legacy_ws_ok = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     legacy = legacy_snapshot(model)
     if is_legacy_ws_ok(model) {
         legacy
@@ -447,8 +463,8 @@ snapshot = |model| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -484,7 +500,7 @@ expect !update(init(0), 1, "scale 0 1 5 g salt").ok
 expect !update(init(0), 1, "scale 3 1 0 g salt").ok
 expect {
     recipe = update(example(init(0)), 1, "scale 4 6 2 eggs")
-    restored = restore(snapshot(recipe))
+    restored = restore_body(snapshot_body(recipe))
     lines(update(restored, 1, "servings 4 4")) == ["For 4 servings", "1.5 cups flour", "2 eggs"]
     and lines(update(restored, 1, "remove cups flour")) == ["For 6 servings", "3 eggs"]
 }
@@ -496,12 +512,12 @@ expect {
     counts = update(init(0), 1, "servings 2 3")
     recipe = update(counts, 1, "scale 2 3 4 eggs")
     shown = update(recipe, 1, "example")
-    snapshot(update(counts, 1, "example")) == snapshot(counts) and
-        snapshot(shown) == snapshot(recipe) and lines(shown) == ["For 3 servings", "6 eggs"]
+    snapshot_body(update(counts, 1, "example")) == snapshot_body(counts) and
+        snapshot_body(shown) == snapshot_body(recipe) and lines(shown) == ["For 3 servings", "6 eggs"]
 }
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
-expect snapshot(example(init(0))) == "servings 4 6\nscale 4 6 1.5 cups flour"
+expect snapshot_body(example(init(0))) == "servings 4 6\nscale 4 6 1.5 cups flour"
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save pancake")
@@ -560,8 +576,8 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "servings 4 8")
     m5 = update(m4, 1, "pin b")
-    restored = restore(snapshot(m5))
-    Str.starts_with(snapshot(m5), "ws1\n") and
+    restored = restore_body(snapshot_body(m5))
+    Str.starts_with(snapshot_body(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }

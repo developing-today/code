@@ -358,8 +358,24 @@ move_lines = |model| {
     ]
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     held = List.map(m.holidays, |h| "holiday ${date_text(h)}")
     kind = if m.business { " business" } else { "" }
     verb = if m.back { "subtract" } else { "add" }
@@ -371,8 +387,8 @@ snapshot = |m| {
     Str.join_with(List.concat(held, shown), "; ")
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
@@ -437,13 +453,13 @@ expect !update(init(0), 1, "").ok
 expect lines(update(example(init(0)), 1, "between nope 2026-12-15")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "between 2026-12-01 2026-12-15"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect snapshot(update(with_holidays, 1, "subtract 2026-12-28 1 business")) == "holiday 2026-12-25; holiday 2026-12-26; subtract 2026-12-28 1 business"
-expect restore(snapshot(update(with_holidays, 1, "subtract 2026-12-28 1 business"))) == update(with_holidays, 1, "subtract 2026-12-28 1 business")
-expect restore(snapshot(with_holidays)) == with_holidays
-expect restore("") == init(0) and snapshot(init(0)) == ""
-expect restore("between 2026-12-01 2026-12-32") == init(0) and restore("between 2026-12-01 2026-12-15; nope") == init(0)
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "between 2026-12-01 2026-12-15"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect snapshot_body(update(with_holidays, 1, "subtract 2026-12-28 1 business")) == "holiday 2026-12-25; holiday 2026-12-26; subtract 2026-12-28 1 business"
+expect restore_body(snapshot_body(update(with_holidays, 1, "subtract 2026-12-28 1 business"))) == update(with_holidays, 1, "subtract 2026-12-28 1 business")
+expect restore_body(snapshot_body(with_holidays)) == with_holidays
+expect restore_body("") == init(0) and snapshot_body(init(0)) == ""
+expect restore_body("between 2026-12-01 2026-12-32") == init(0) and restore_body("between 2026-12-01 2026-12-15; nope") == init(0)
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Date Difference & Business Days") and Str.contains(records(example(init(0))), "Business days: 10")
 expect Str.contains(stdio_view(update(init(0), 1, "add 2026-12-11 5 business")), "Result: 2026-12-18 Fri")

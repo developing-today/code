@@ -510,10 +510,26 @@ compare_slots = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
 ## Canonical snapshot: empty when untouched; otherwise ws1\n... encoding
 ## active input, saved entries, presets, history, pinned slots, and undo/redo.
-snapshot : Model -> Str
-snapshot = |model| {
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if model.input == "" and List.is_empty(model.saved) and Workspace.is_pristine(model.workspace) {
         ""
     } else {
@@ -521,8 +537,8 @@ snapshot = |model| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if text == "" {
         init(0)
     } else if Str.starts_with(text, "ws1\n") {
@@ -879,7 +895,7 @@ expect {
 }
 ## 17. Legacy snapshot compatibility for saved/input lines.
 expect {
-    recovered = restore("saved Hello, World App!\ninput Hello, World App!")
+    recovered = restore_body("saved Hello, World App!\ninput Hello, World App!")
     recovered.input == "Hello, World App!" and recovered.saved == ["Hello, World App!"]
 }
 ## 18. Canonical ws1 snapshot round-trip preserves saved entries, presets, history, and slots.
@@ -890,16 +906,16 @@ expect {
     m4 = update(m3, 1, "pin a")
     m5 = update(m4, 1, "convert GetUserProfileV2")
     m6 = update(m5, 1, "pin b")
-    snap = snapshot(m6)
-    restored = restore(snap)
+    snap = snapshot_body(m6)
+    restored = restore_body(snap)
     Str.starts_with(snap, "ws1\n") and restored.input == "GetUserProfileV2" and
         restored.saved == ["HTTPServer2Mode"] and restored.workspace == m6.workspace
 }
 ## 19. Malformed snapshots fall back cleanly to init(0).
 expect {
-    restore("junk payload") == init(0) and
-        restore("ws1\nstate\tHello") == init(0) and
-        restore("ws1\nbad\trow") == init(0)
+    restore_body("junk payload") == init(0) and
+        restore_body("ws1\nstate\tHello") == init(0) and
+        restore_body("ws1\nbad\trow") == init(0)
 }
 ## 20. Escape-free ASCII view (no 0x1B, <= 78 cols) across views and records.
 expect {

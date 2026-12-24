@@ -1040,8 +1040,24 @@ workspace_snapshot_json = |model| jobj([
     "\"history\":${jarr(List.map(model.history, jq))}",
 ])
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     if model.rev == 0 and !model.pinned and List.is_empty(model.presets) and model.req.url == "" and model.req.body == "" {
         ""
     } else {
@@ -1226,8 +1242,8 @@ decode_workspace = |root|
         )
     )
 
-restore : Str -> Model
-restore = |raw| {
+restore_body : Str -> Model
+restore_body = |raw| {
     if raw == "" {
         init(0)
     } else {
@@ -1317,9 +1333,9 @@ expect wants(init(0)) == "{}"
 
 expect persistence_hint(init(0)) == "ephemeral"
 
-expect snapshot(init(0)) == ""
+expect snapshot_body(init(0)) == ""
 
-expect restore("") == init(0)
+expect restore_body("") == init(0)
 
 # 5. method sets valid method (case-insensitive) and rejects invalid method
 expect {
@@ -1514,16 +1530,16 @@ expect {
     m1 = update(init(0), 1, "example")
     m2 = update(m1, 1, "save deploy")
     m3 = update(m2, 1, "pin")
-    s1 = snapshot(m3)
-    m4 = restore(s1)
-    s2 = snapshot(m4)
+    s1 = snapshot_body(m3)
+    m4 = restore_body(s1)
+    s2 = snapshot_body(m4)
     s1 == s2 and m4.pinned and List.len(m4.presets) == 1 and m4.req.url == "https://api.example.com/v1/events"
 }
 
 # 26. restore fails closed on corrupt JSON and wrong app_id
 expect {
-    restore("{broken") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other\"}") == init(0)
+    restore_body("{broken") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other\"}") == init(0)
 }
 
 # 27. records contains workspace_schema, persistence_hint, workspace_export, graph_proposal, backup_manifest

@@ -598,10 +598,34 @@ records = |model| encode_or_crash(
 
 # --- snapshot ----------------------------------------------------------------
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the last outcome, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Str.split_on(snap_text, outcome_marker)
+    snap_body = List.first(snap_parts) ?? ""
+    if List.len(snap_parts) == 2 {
+        snap_restored = restore_body(snap_body)
+        if snapshot_body(snap_restored) == snap_body {
+            { ..snap_restored, outcome: List.last(snap_parts) ?? "" }
+        } else {
+            snap_restored
+        }
+    } else {
+        restore_body(snap_text)
+    }
+}
+
+outcome_marker : Str
+outcome_marker = "\n#outcome "
+
 ## The seed, the clock and every change of direction with its tick; the
 ## rest replays.
-snapshot : Model -> Str
-snapshot = |model| {
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     log = if List.is_empty(model.log) { "-" } else { Str.join_with(model.log, ",") }
     "twinstick-arena v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${log}"
 }
@@ -609,8 +633,8 @@ snapshot = |model| {
 ## Replays a snapshot. Anything play could not have written, such as a
 ## change logged after the game ended or one that changes nothing,
 ## restores a new game on seed 0.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     words = Str.split_on(RocText.trim(text), " ")
     seed = digits(Str.to_utf8(List.get(words, 2) ?? ""), 19)
     ticks = digits(Str.to_utf8(List.get(words, 3) ?? ""), 9)
@@ -735,19 +759,19 @@ expect pilot(seed0, 60).wave == 2 and pilot(seed0, 60).score == 1350 and pilot(s
 expect pilot(seed0, 60).px == 1 and pilot(seed0, 60).py == 5 and List.len(pilot(seed0, 60).queue) == 7
 expect flown.score == 1900 and flown.lives == 3 and flown.kills == 8 and flown.rescued == 1 and List.len(flown.enemies) == 4 and List.len(flown.queue) == 4
 expect flown.px == 18 and flown.py == 1 and List.len(flown.log) == 26
-expect snapshot(flown) == "twinstick-arena v1 0 100 0:m:e,4:f:e,6:f:stop,8:f:nw,18:f:w,20:m:s,22:f:nw,28:f:w,31:f:nw,38:f:stop,40:m:w,48:f:w,49:f:stop,52:f:ne,54:f:stop,56:f:ne,60:m:n,62:f:e,64:f:se,78:f:e,80:m:ne,80:f:se,85:f:stop,88:f:nw,89:f:w,90:f:sw"
+expect snapshot_body(flown) == "twinstick-arena v1 0 100 0:m:e,4:f:e,6:f:stop,8:f:nw,18:f:w,20:m:s,22:f:nw,28:f:w,31:f:nw,38:f:stop,40:m:w,48:f:w,49:f:stop,52:f:ne,54:f:stop,56:f:ne,60:m:n,62:f:e,64:f:se,78:f:e,80:m:ne,80:f:se,85:f:stop,88:f:nw,89:f:w,90:f:sw"
 expect pilot(seed0, 200).score == 2100 and pilot(seed0, 200).lives == 1 and pilot(seed0, 200).kills == 12 and pilot(seed0, 200).py == 10
 expect pilot(init(42), 100).score == 1550 and pilot(init(42), 100).kills == 11 and List.len(pilot(init(42), 100).queue) == 1
 expect pilot(init(42), 200).score == 1650 and pilot(init(42), 200).lives == 1 and pilot(init(42), 200).px == 9
 
 ## Save at tick 100, restore and fly on: the same game.
-expect restore(snapshot(flown)) == { ..flown, outcome: "" }
-expect pilot(restore(snapshot(flown)), 100) == pilot(flown, 100)
-expect restore(snapshot(seed0)) == seed0 and snapshot(seed0) == "twinstick-arena v1 0 0 -"
-expect restore("twinstick-arena v1 0 10 5:m:e,3:f:n") == init(0)
-expect restore("twinstick-arena v1 7 10 5:m:stop") == init(0)
-expect restore("twinstick-arena v1 0 300 200:m:e") == init(0)
-expect restore("twinstick-arena v1 0 10 5:m:up") == init(0) and restore("arena") == init(0)
+expect restore_body(snapshot_body(flown)) == { ..flown, outcome: "" }
+expect pilot(restore_body(snapshot_body(flown)), 100) == pilot(flown, 100)
+expect restore_body(snapshot_body(seed0)) == seed0 and snapshot_body(seed0) == "twinstick-arena v1 0 0 -"
+expect restore_body("twinstick-arena v1 0 10 5:m:e,3:f:n") == init(0)
+expect restore_body("twinstick-arena v1 7 10 5:m:stop") == init(0)
+expect restore_body("twinstick-arena v1 0 300 200:m:e") == init(0)
+expect restore_body("twinstick-arena v1 0 10 5:m:up") == init(0) and restore_body("arena") == init(0)
 
 ## Commands.
 expect update(seed0, 1, "move ne").move == "ne" and update(seed0, 1, "move ne").outcome == "moving"

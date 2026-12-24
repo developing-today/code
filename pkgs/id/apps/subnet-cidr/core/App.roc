@@ -608,8 +608,24 @@ workspace_snapshot_json = |model| jobj([
     "\"command\":${jq(model.command)}",
 ])
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model|
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model|
     if model.command == "" and !model.pinned and model.rev == 0 {
         ""
     } else {
@@ -694,8 +710,8 @@ restore_workspace_json = |root|
         _ => init(0)
     }
 
-restore : Str -> Model
-restore = |raw|
+restore_body : Str -> Model
+restore_body = |raw|
     if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
         init(0)
     } else if Str.starts_with(raw, "{") {
@@ -861,18 +877,18 @@ expect List.all([
 ], |command| {
     good = update(init(0), 1, "192.168.1.0/26")
     m = update(good, 1, command)
-    !m.ok and m.output == good.output and snapshot(m) == snapshot(good)
+    !m.ok and m.output == good.output and snapshot_body(m) == snapshot_body(good)
 })
 expect lines_of("1:2:3:4:5:6:7::") == ["Compressed: 1:2:3:4:5:6:7:0", "Expanded: 0001:0002:0003:0004:0005:0006:0007:0000"]
 
 ## Save and restore.
 expect List.all(["192.168.1.0/26", "split 192.168.1.0/24 26", "aggregate 10.0.0.0/24 10.0.1.0/24", "range 10.0.0.1 10.0.0.9", "mask 255.255.255.192", "hosts 500", "2001:db8::1/64"], |command| {
     m = update(init(0), 1, command)
-    r = restore(snapshot(m))
-    Str.contains(snapshot(m), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot(m), "\"app_id\":\"subnet-cidr\"") and r == m and view(r) == view(m)
+    r = restore_body(snapshot_body(m))
+    Str.contains(snapshot_body(m), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot_body(m), "\"app_id\":\"subnet-cidr\"") and r == m and view(r) == view(m)
 })
-expect restore("") == init(0) and restore("help") == init(0) and restore("bogus") == init(0) and restore("reset") == init(0)
-expect restore("192.168.1.0/26").command == "192.168.1.0/26"
+expect restore_body("") == init(0) and restore_body("help") == init(0) and restore_body("bogus") == init(0) and restore_body("reset") == init(0)
+expect restore_body("192.168.1.0/26").command == "192.168.1.0/26"
 expect lines_of("example") == lines_of("192.168.1.0/26") and init(0).output == [] and init(0).ok
 expect Str.contains(view(update(init(0), 1, "example")), "Broadcast: 192.168.1.63")
 
@@ -887,13 +903,13 @@ expect {
     and persistence_hint(m_edit) == "auto_saved"
     and persistence_hint(m1) == "pinned_permanent"
     and persistence_hint(m2) == "auto_saved"
-    and restore(snapshot(m1)) == m1
+    and restore_body(snapshot_body(m1)) == m1
 }
 expect {
-    restore("{corrupt") == init(0)
-    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
-    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+    restore_body("{corrupt") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
+    and restore_body(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
 }
 expect {
     m = update(update(init(0), 1, "192.168.1.0/26"), 1, "pin")

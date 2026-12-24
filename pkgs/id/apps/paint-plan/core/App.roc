@@ -122,7 +122,7 @@ apply = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -148,7 +148,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -157,7 +157,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -220,31 +220,47 @@ lines = |m| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.coverage == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.coverage == 0 { "" } else {
     "paint ${hundredths(m.area)} ${m.coats.to_str()} ${hundredths(m.coverage)} ${m.extra.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "paint ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "paint ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: exact multiples, the smallest positive excess and maximum inputs.
 expect lines(example(init(0))) == ["Buy 3 cans", "Area with extra: 924.00", "Coverage left: 126.00"]
-expect lines(restore("paint 350 1 350 0")) == ["Buy 1 can", "Area with extra: 350.00", "Coverage left: 0.00"]
-expect lines(restore("paint 0.01 1 0.01 1")) == ["Buy 2 cans", "Area with extra: 0.0101", "Coverage left: 0.0099"]
-expect lines(restore("paint 999999.99 10 0.01 100")) == ["Buy 1999999980 cans", "Area with extra: 19999999.80", "Coverage left: 0.00"]
-expect !restore("paint 0 1 350 0").ok
-expect !restore("paint 1 1 0 0").ok
-expect !restore("paint 1 0 1 0").ok
-expect !restore("paint 1 11 1 0").ok
-expect !restore("paint 1 1 350 101").ok
-expect !restore("paint 10.001 1 90 0").ok
-expect !restore("paint 10 1.5 90 0").ok
-expect !restore("paint 10 1 90 1.5").ok
-expect !restore("paint 1000000 1 90 0").ok
-expect snapshot(restore("paint 1.5 1 3 20")) == "paint 1.50 1 3.00 20"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect lines(restore_body("paint 350 1 350 0")) == ["Buy 1 can", "Area with extra: 350.00", "Coverage left: 0.00"]
+expect lines(restore_body("paint 0.01 1 0.01 1")) == ["Buy 2 cans", "Area with extra: 0.0101", "Coverage left: 0.0099"]
+expect lines(restore_body("paint 999999.99 10 0.01 100")) == ["Buy 1999999980 cans", "Area with extra: 19999999.80", "Coverage left: 0.00"]
+expect !restore_body("paint 0 1 350 0").ok
+expect !restore_body("paint 1 1 0 0").ok
+expect !restore_body("paint 1 0 1 0").ok
+expect !restore_body("paint 1 11 1 0").ok
+expect !restore_body("paint 1 1 350 101").ok
+expect !restore_body("paint 10.001 1 90 0").ok
+expect !restore_body("paint 10 1.5 90 0").ok
+expect !restore_body("paint 10 1 90 1.5").ok
+expect !restore_body("paint 1000000 1 90 0").ok
+expect snapshot_body(restore_body("paint 1.5 1 3 20")) == "paint 1.50 1 3.00 20"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Paint Plan")
 
 ## Workspace oracle: presets save/load/list/del and legacy snapshot round-trip.
@@ -256,12 +272,12 @@ expect {
     m5 = update(m4, 1, "preset load bath")
     m6 = update(m5, 1, "preset del bath")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "paint 350.00 1 350.00 0"
+    m2.ok and m5.ok and snapshot_body(m5) == "paint 350.00 1 350.00 0"
         and List.any(lines(m4), |l| Str.contains(l, "bath:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load bath").ok
-        and restore("paint 420 2 350 10") == example(init(0))
+        and restore_body("paint 420 2 350 10") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -289,11 +305,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "paint 350.00 1 350.00 0"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "paint 350.00 1 350.00 0"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "paint 350.00 1 350.00 0"
-        and r2.ok and snapshot(r2) == "paint 420.00 2 350.00 10"
+        and r1.ok and snapshot_body(r1) == "paint 350.00 1 350.00 0"
+        and r2.ok and snapshot_body(r2) == "paint 420.00 2 350.00 10"
         and !update(r2, 1, "redo").ok
 }
 

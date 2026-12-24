@@ -222,8 +222,24 @@ compare_slots = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     legacy = legacy_snapshot(m)
     if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -234,8 +250,8 @@ snapshot = |m| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -345,7 +361,7 @@ expect lines(example(init(0))) == ["Free chlorine to add: 2.0 ppm", "Calcium hyp
 expect lines(update(init(0), 1, "dose 10000 20 20")) == ["Free chlorine to add: 0.0 ppm", "Calcium hypochlorite (65%): 0 g", "No dose needed: the current level already meets the target.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."]
 expect !update(init(0), 1, "dose 99 10 30").ok
 expect !update(init(0), 1, "dose 30000 10 101").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "92 g")
 expect Str.contains(view(example(init(0))), "Pool Chemistry Calculator")
 
@@ -353,8 +369,8 @@ expect Str.contains(view(example(init(0))), "Pool Chemistry Calculator")
 expect !update(init(0), 1, "dose 1000001 10 30").ok
 expect !update(init(0), 1, "dose 30000 10").ok
 expect lines(update(init(0), 1, "dose 15000 30 10")) == ["Free chlorine to add: 0.0 ppm", "Calcium hypochlorite (65%): 0 g", "No dose needed: the current level already meets the target.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."]
-expect snapshot(example(init(0))) == "dose 30000 10 30"
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect snapshot_body(example(init(0))) == "dose 30000 10 30"
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save backyard")
@@ -419,17 +435,17 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "dose 10000 10 20")
     m5 = update(m4, 1, "pin b")
-    restored = restore(snapshot(m5))
-    Str.starts_with(snapshot(m5), "ws1\n") and
+    restored = restore_body(snapshot_body(m5))
+    Str.starts_with(snapshot_body(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
 expect {
-    restore("ws1\nbad") == init(0) and
-        restore("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore("ws1\nstate\tdose 5 10 30\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
-        restore("unknown") == init(0)
+    restore_body("ws1\nbad") == init(0) and
+        restore_body("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore_body("ws1\nstate\tdose 5 10 30\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore_body("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
+        restore_body("unknown") == init(0)
 }
 expect {
     m0 = init(0)

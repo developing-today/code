@@ -140,7 +140,7 @@ apply = |model, words| {
     if !next.ok {
         next
     } else {
-        cmd = snapshot(next)
+        cmd = snapshot_body(next)
         summary = summary_line(next)
         committed = Workspace.commit(model.workspace, { input: cmd, summary })
         next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -230,35 +230,51 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.speed == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.speed == 0 { "" } else {
     "drive ${time_text(m.depart)} ${hundredths(m.miles)} ${hundredths(m.speed)} ${m.stops.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "drive ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "drive ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: whole-minute boundary, midnight and multi-day rollover.
 expect lines(example(init(0))) == ["Arrival: 01:45 next day", "Driving: 3 h 0 min", "Stops: 30 min", "Total: 3 h 30 min"]
-expect lines(restore("drive 23:59 0.01 60 0")) == ["Arrival: 00:00 next day", "Driving: 0 h 1 min", "Stops: 0 min", "Total: 0 h 1 min"]
-expect lines(restore("drive 00:00 24 1 1440")) == ["Arrival: 00:00 2 days later", "Driving: 24 h 0 min", "Stops: 1440 min", "Total: 48 h 0 min"]
-expect lines(restore("drive 11:00 60.01 60 0")) == ["Arrival: 12:01 same day", "Driving: 1 h 1 min", "Stops: 0 min", "Total: 1 h 1 min"]
-expect !restore("drive 24:00 1 1 0").ok
-expect !restore("drive 12:60 1 1 0").ok
-expect !restore("drive 1:00 1 1 0").ok
-expect !restore("drive 11:00 0 1 0").ok
-expect !restore("drive 11:00 100000 1 0").ok
-expect !restore("drive 11:00 1 0.99 0").ok
-expect !restore("drive 11:00 1 1000 0").ok
-expect !restore("drive 11:00 1 1 1441").ok
-expect !restore("drive 11:00 1 1 0.5").ok
-expect !restore("drive 11:00 1 1").ok
-expect snapshot(restore("drive 01:23 1 2 3")) == "drive 01:23 1.00 2.00 3"
-expect snapshot(update(example(init(0)), 1, "drive bad")) == snapshot(example(init(0)))
+expect lines(restore_body("drive 23:59 0.01 60 0")) == ["Arrival: 00:00 next day", "Driving: 0 h 1 min", "Stops: 0 min", "Total: 0 h 1 min"]
+expect lines(restore_body("drive 00:00 24 1 1440")) == ["Arrival: 00:00 2 days later", "Driving: 24 h 0 min", "Stops: 1440 min", "Total: 48 h 0 min"]
+expect lines(restore_body("drive 11:00 60.01 60 0")) == ["Arrival: 12:01 same day", "Driving: 1 h 1 min", "Stops: 0 min", "Total: 1 h 1 min"]
+expect !restore_body("drive 24:00 1 1 0").ok
+expect !restore_body("drive 12:60 1 1 0").ok
+expect !restore_body("drive 1:00 1 1 0").ok
+expect !restore_body("drive 11:00 0 1 0").ok
+expect !restore_body("drive 11:00 100000 1 0").ok
+expect !restore_body("drive 11:00 1 0.99 0").ok
+expect !restore_body("drive 11:00 1 1000 0").ok
+expect !restore_body("drive 11:00 1 1 1441").ok
+expect !restore_body("drive 11:00 1 1 0.5").ok
+expect !restore_body("drive 11:00 1 1").ok
+expect snapshot_body(restore_body("drive 01:23 1 2 3")) == "drive 01:23 1.00 2.00 3"
+expect snapshot_body(update(example(init(0)), 1, "drive bad")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "drive bad")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("shift 12:00 1 1 1") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("shift 12:00 1 1 1") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Drive Time")
 expect Str.contains(records(example(init(0))), "01:45")
 expect Str.contains(stdio_view(example(init(0))), "next day")
@@ -322,7 +338,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot(u2) == ""
+    and snapshot_body(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -338,11 +354,11 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore("drive 22:15 180 60 30")
+    legacy = restore_body("drive 22:15 180 60 30")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:drive-time:preset:base")
     and arg(lines(legacy), 0) == "Arrival: 01:45 next day"
-    and snapshot(legacy) == "drive 22:15 180.00 60.00 30"
+    and snapshot_body(legacy) == "drive 22:15 180.00 60.00 30"
 }

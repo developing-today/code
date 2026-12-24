@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/mini-crossword-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const grids = [
@@ -57,7 +59,7 @@ for (let p = 0; p < grids.length; p++) {
     const before = app.records().lines;
     app.update(1, "reset");
     app.restore(snap);
-    assert.equal(app.snapshot(), snap);
+    assert.equal(snapshotBody(app.snapshot()), snapshotBody(snap));
     assert.deepEqual(app.records().lines, before);
     checks++;
   }

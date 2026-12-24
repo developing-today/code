@@ -403,16 +403,32 @@ header_lines = |name, value| match find_header(name) {
     Err(_) => []
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| match m.kind {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| match m.kind {
     1 => "status ${m.code.to_str()}"
     2 => if m.value == "" { "header ${m.header}" } else { "header ${m.header}: ${m.value}" }
     3 => "codes ${m.code.to_str()}xx"
     _ => ""
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     known = Str.starts_with(text, "status ") or Str.starts_with(text, "header ") or Str.starts_with(text, "codes ")
     restored = update(init(0), 1, text)
     if known and restored.ok { restored } else { init(0) }
@@ -459,13 +475,13 @@ expect !update(init(0), 1, "lookup 404").ok
 expect lines(update(example(init(0)), 1, "status 999")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "status 404"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect snapshot(update(init(0), 1, "header cache-control: max-age=60")) == "header Cache-Control: max-age=60"
-expect restore("header Cache-Control: max-age=60") == update(init(0), 1, "header cache-control: max-age=60")
-expect restore(snapshot(update(init(0), 1, "codes 4"))) == update(init(0), 1, "codes 4xx")
-expect restore(snapshot(update(init(0), 1, "header ETag"))) == update(init(0), 1, "header ETag")
-expect restore("") == init(0) and snapshot(init(0)) == "" and restore("status 999") == init(0) and restore("help") == init(0)
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "status 404"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect snapshot_body(update(init(0), 1, "header cache-control: max-age=60")) == "header Cache-Control: max-age=60"
+expect restore_body("header Cache-Control: max-age=60") == update(init(0), 1, "header cache-control: max-age=60")
+expect restore_body(snapshot_body(update(init(0), 1, "codes 4"))) == update(init(0), 1, "codes 4xx")
+expect restore_body(snapshot_body(update(init(0), 1, "header ETag"))) == update(init(0), 1, "header ETag")
+expect restore_body("") == init(0) and snapshot_body(init(0)) == "" and restore_body("status 999") == init(0) and restore_body("help") == init(0)
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "HTTP Status & Header Reference") and Str.contains(records(example(init(0))), "404 Not Found")
 expect Str.contains(stdio_view(update(init(0), 1, "header Cache-Control: max-age=60")), "a 60-second (1m) freshness lifetime")

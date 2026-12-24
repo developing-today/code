@@ -779,8 +779,24 @@ snapshot_mc1 = |m| {
     "MC1|${(m.puzzle + 1).to_str()}|${cells_str(m.cells)}|${marks_str(m.marks)}|${m.cursor.to_str()}|${way}|${m.checks.to_str()}|${m.reveals.to_str()}"
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| encode_or_crash(
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| encode_or_crash(
     RocJson.Object([
         { key: "v", value: RocJson.Number("2") },
         { key: "puzzle", value: RocJson.Number((m.puzzle + 1).to_str()) },
@@ -930,8 +946,8 @@ restore_v2_json = |doc|
         }
     }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     # Single Str.to_utf8 call — never reuse `text` after Str.to_utf8 on wasm32!
     raw_bytes = Str.to_utf8(text)
     if List.len(raw_bytes) > 2048 {
@@ -1009,7 +1025,7 @@ expect List.all(every_puzzle, |p| {
 expect List.all(every_puzzle, |p| {
     key = key_of(p)
     shown = records(fresh(p))
-    snap = snapshot(fresh(p))
+    snap = snapshot_body(fresh(p))
     List.all(entries(key), |e| !Str.contains(shown, answer(key, e)) and !Str.contains(snap, answer(key, e)))
 })
 
@@ -1082,7 +1098,7 @@ expect {
     done = List.fold(List.keep_if(entries(key), |e| e.across), shown_c, |m, e| update(m, 1, "across ${e.number.to_str()} ${answer(key, e)}"))
     solved(done) and done.message == "Solved with 0 letters checked and 1 revealed. Enter next for another grid." and
         !update(done, 1, "across 1 crab").ok and !update(done, 1, "check").ok and update(done, 1, "next").puzzle == 1 and
-        update(done, 1, "go 2 2").ok and restore(snapshot(done)).message == done.message
+        update(done, 1, "go 2 2").ok and restore_body(snapshot_body(done)).message == done.message
 }
 expect solved(play(fresh(5), ["reveal 1 2", "reveal 1 3", "reveal 1 4", "across 4 grand", "across 6 audio", "across 7 pilot", "across 8 ten"]))
 
@@ -1103,9 +1119,9 @@ expect !update(fresh(0), 1, Str.from_utf8_lossy(List.repeat(97, 201))).ok and !u
 expect update(started, 1, "help").message == help and update(started, 1, "reset") == init(0) and update(started, 1, "puzzle 4").puzzle == 3
 
 # Snapshots (v2 JSON + legacy MC1 byte-walk parser) & anti-tamper
-expect List.all([fresh(2), wrong, shown_c, started, play(fresh(7), ["go 3 1", "turn", "type eat", "check", "reveal 1 3"])], |m| snapshot(restore(snapshot(m))) == snapshot(m))
-expect restore(snapshot(wrong)).checks == 4 and restore(snapshot(wrong)).marks == wrong.marks and restore(snapshot(shown_c)).reveals == 1
-expect restore("bad") == init(0) and restore("") == init(0) and restore("MC1|17|#.......................#|0000000000000000000000000|1|a|0|0") == init(0)
+expect List.all([fresh(2), wrong, shown_c, started, play(fresh(7), ["go 3 1", "turn", "type eat", "check", "reveal 1 3"])], |m| snapshot_body(restore_body(snapshot_body(m))) == snapshot_body(m))
+expect restore_body(snapshot_body(wrong)).checks == 4 and restore_body(snapshot_body(wrong)).marks == wrong.marks and restore_body(snapshot_body(shown_c)).reveals == 1
+expect restore_body("bad") == init(0) and restore_body("") == init(0) and restore_body("MC1|17|#.......................#|0000000000000000000000000|1|a|0|0") == init(0)
 expect {
     tampered = [
         "MC1|1|..........................|0000000000000000000000000|1|a|0|0",
@@ -1118,9 +1134,9 @@ expect {
         "MC1|1|#.......................#|0000000000000000000000000|01|a|0|0",
         "MC1|1|#.......................#|0000000000000000000000000|1|a|0|0|",
     ]
-    List.all(tampered, |t| restore(t) == init(0))
+    List.all(tampered, |t| restore_body(t) == init(0))
 }
-expect restore("MC1|1|#C......................#|0200000000000000000000000|1|a|0|1").reveals == 1
+expect restore_body("MC1|1|#C......................#|0200000000000000000000000|1|a|0|1").reveals == 1
 
 # Hint (no answer leak!), check-word, streak, canonical app_result & RunGraph
 expect {
@@ -1148,7 +1164,7 @@ expect {
         "across 6 aisle", "across 7 smear", "down 4 beer", "across 8 hens", "down 3 atlas", "down 2 risen"]
     walked = List.fold(steps, { m: fresh(0), ok: Bool.True }, |acc, cmd| {
         next_m = update(acc.m, 1, cmd)
-        { m: next_m, ok: acc.ok and next_m.ok and snapshot(restore(snapshot(next_m))) == snapshot(next_m) }
+        { m: next_m, ok: acc.ok and next_m.ok and snapshot_body(restore_body(snapshot_body(next_m))) == snapshot_body(next_m) }
     })
     walked.ok and solved(walked.m) and walked.m.checks == 5 and walked.m.reveals == 1
 }

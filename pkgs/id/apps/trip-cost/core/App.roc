@@ -125,7 +125,7 @@ apply = |model, words| {
     if !next.ok {
         next
     } else {
-        cmd = snapshot(next)
+        cmd = snapshot_body(next)
         summary = summary_line(next)
         committed = Workspace.commit(model.workspace, { input: cmd, summary })
         next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -218,14 +218,30 @@ lines = |model| {
     }
 }
 
-## Recompute the estimate from canonical inputs, never from displayed gallons.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.people == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## Recompute the estimate from canonical inputs, never from displayed gallons.
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.people == 0 { "" } else {
     "trip ${fixed(m.miles, 100)} ${fixed(m.mpg, 100)} ${fixed(m.mills, 1000)} ${m.people.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "trip ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "trip ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: exact fuel quantities, half cents, unrounded ratios and remainder conservation.
 expect lines(example(init(0))) == ["Fuel cost: $35.00", "Fuel needed: 10.000 gallons", "2 people pay $17.50"]
@@ -242,11 +258,11 @@ expect !update(init(0), 1, "trip 1 10000 2 2").ok
 expect !update(init(0), 1, "trip 1 30 1000 2").ok
 expect !update(init(0), 1, "trip 1 30 2 101").ok
 expect !update(init(0), 1, "trip 1 30 2 1.5").ok
-expect snapshot(update(example(init(0)), 1, "trip 0")) == snapshot(example(init(0)))
+expect snapshot_body(update(example(init(0)), 1, "trip 0")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "trip 0")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("sale 80 25 5.5") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("sale 80 25 5.5") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Trip Cost")
 expect Str.contains(records(example(init(0))), "$17.50")
 
@@ -309,7 +325,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot(u2) == ""
+    and snapshot_body(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -325,11 +341,11 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore("trip 300 30 3.5 2")
+    legacy = restore_body("trip 300 30 3.5 2")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:trip-cost:preset:base")
     and lines(legacy) == ["Fuel cost: $35.00", "Fuel needed: 10.000 gallons", "2 people pay $17.50"]
-    and snapshot(legacy) == "trip 300.00 30.00 3.500 2"
+    and snapshot_body(legacy) == "trip 300.00 30.00 3.500 2"
 }

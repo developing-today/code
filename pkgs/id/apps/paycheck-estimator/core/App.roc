@@ -306,9 +306,25 @@ apply = |model, words| {
     }
 }
 
-## The pay command, then one withhold command a rate.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## The pay command, then one withhold command a rate.
+snapshot_body : Model -> Str
+snapshot_body = |model| {
     period = period_at(model.period).name
     pay = match model.basis {
         1 => ["salary ${hundredths_fixed(model.amount)} ${period}"]
@@ -323,8 +339,8 @@ hundredths_fixed : U64 -> Str
 hundredths_fixed = |n| "${(n / 100).to_str()}.${two(n % 100)}"
 
 ## Replays the snapshot's commands; anything else restores the blank estimator.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     entries = if text == "" { [] } else { Str.split_on(text, "\n") }
     numbered = List.map_with_index(entries, |entry, i| { entry, i })
     replayed = List.fold(numbered, { model: init(0), good: Bool.True }, |st, item| {
@@ -393,11 +409,11 @@ expect {
     after.rates == before.rates and after.amount == before.amount and !after.ok
 }
 # Snapshots restore the same estimate.
-expect snapshot(example(init(0))) == "salary 80000.00 biweekly\nwithhold combined 22.00"
+expect snapshot_body(example(init(0))) == "salary 80000.00 biweekly\nwithhold combined 22.00"
 expect {
     m = run(["hourly 31.5 37.5 semimonthly", "withhold federal 12", "withhold fica 7.65"])
-    restore(snapshot(m)) == m and view(restore(snapshot(m))) == view(m)
+    restore_body(snapshot_body(m)) == m and view(restore_body(snapshot_body(m))) == view(m)
 }
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("") == init(0) and restore("withhold 22") == init(0) and restore("help") == init(0) and restore("salary 1\nsalary 2") == init(0)
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("") == init(0) and restore_body("withhold 22") == init(0) and restore_body("help") == init(0) and restore_body("salary 1\nsalary 2") == init(0)
 expect Str.contains(view(example(init(0))), "Paycheck & Withholding Estimator") and Str.contains(records(example(init(0))), "2,400.00") and Str.contains(stdio_view(example(init(0))), "Net: $2,400.00")

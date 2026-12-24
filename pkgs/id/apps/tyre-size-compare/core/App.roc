@@ -149,7 +149,7 @@ apply = |model, words| match canonical_compare_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace: ws, extra_lines: [] }
@@ -202,7 +202,7 @@ handle_preset = |model, words| {
     sub = arg(words, 1)
     name = Str.join_with(List.drop_first(words, 2), " ")
     if sub == "save" {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a comparison before saving a preset." }
         } else {
@@ -291,7 +291,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
     } else {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a comparison before pinning a slot." }
         } else {
@@ -533,11 +533,27 @@ is_clean_ascii_78 = |text| {
     })
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "compare ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "compare ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: by hand — 225/65R17 has a 146.2 mm sidewall (225 * 65 / 100,
 ## truncated to tenths) and a 431.8 + 292.4 = 724.2 mm diameter;
@@ -551,11 +567,11 @@ expect !update(init(0), 1, "compare 225 19 17 235 60 17 100").ok
 expect !update(init(0), 1, "compare 225 65 9 235 60 17 100").ok
 expect !update(init(0), 1, "compare 225 65 17 235 60 17 301").ok
 expect !update(init(0), 1, "compare 225 65 17").ok
-expect snapshot(restore("compare 0225 65 17 235 60 17 100")) == "compare 225 65 17 235 60 17 100"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("garbage input") == init(0)
-expect restore("") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect snapshot_body(restore_body("compare 0225 65 17 235 60 17 100")) == "compare 225 65 17 235 60 17 100"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("garbage input") == init(0)
+expect restore_body("") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(records(example(init(0))), "713.8 mm")
 expect Str.contains(view(example(init(0))), "Tyre Size Comparator")
 expect Str.contains(stdio_view(example(init(0))), "713.8 mm")
@@ -571,9 +587,9 @@ expect {
     m5 = update(m4, 1, "preset del sedan")
     m6 = update(m5, 1, "presets")
     List.len(lines(s0)) == 4
-        and s1.ok and snapshot(s1) == "compare 205 55 16 225 45 17 100"
+        and s1.ok and snapshot_body(s1) == "compare 205 55 16 225 45 17 100"
         and !update(s1, 1, "sample unknown").ok
-        and m1.ok and m4.ok and snapshot(m4) == "compare 205 55 16 225 45 17 100"
+        and m1.ok and m4.ok and snapshot_body(m4) == "compare 205 55 16 225 45 17 100"
         and List.any(lines(m3), |l| Str.contains(l, "sedan:"))
         and m5.ok and lines(m6) == ["No saved presets."]
         and !update(m5, 1, "preset load sedan").ok
@@ -607,11 +623,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "compare 205 55 16 225 45 17 100"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "compare 205 55 16 225 45 17 100"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "compare 205 55 16 225 45 17 100"
-        and r2.ok and snapshot(r2) == "compare 225 65 17 235 60 17 100"
+        and r1.ok and snapshot_body(r1) == "compare 205 55 16 225 45 17 100"
+        and r2.ok and snapshot_body(r2) == "compare 225 65 17 235 60 17 100"
         and !update(r2, 1, "redo").ok
 }
 

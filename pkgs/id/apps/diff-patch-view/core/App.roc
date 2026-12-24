@@ -588,8 +588,24 @@ workspace_snapshot_json = |model| jobj([
     "\"diff\":${jarr(List.map(model.diff, jq))}",
 ])
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 {
         ""
     } else {
@@ -730,8 +746,8 @@ restore_legacy_dpv1 = |text| {
     }
 }
 
-restore : Str -> Model
-restore = |raw| {
+restore_body : Str -> Model
+restore_body = |raw| {
     if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
         init(0)
     } else if Str.starts_with(raw, "{") {
@@ -994,20 +1010,20 @@ expect {
 }
 
 # Snapshots restore the same state and view.
-expect snapshot(init(0)) == "" and restore("") == init(0) and restore("junk") == init(0)
-expect Str.contains(snapshot(example(init(0))), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot(example(init(0))), "\"app_id\":\"diff-patch-view\"")
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect snapshot_body(init(0)) == "" and restore_body("") == init(0) and restore_body("junk") == init(0)
+expect Str.contains(snapshot_body(example(init(0))), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot_body(example(init(0))), "\"app_id\":\"diff-patch-view\"")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect {
     states = [run(example(init(0)), ["hunk 2"]), run(example(init(0)), ["side 1"]), run(example(init(0)), ["next", "next", "side"])]
-    List.all(states, |s| restore(snapshot(s)) == s and view(restore(snapshot(s))) == view(s))
+    List.all(states, |s| restore_body(snapshot_body(s)) == s and view(restore_body(snapshot_body(s))) == view(s))
 }
 expect {
     slashes = pasted(["@@ -1 +1 @@", "-a\\nb", "+c\\\\d"])
-    restore(snapshot(slashes)) == slashes and slashes.diff == ["@@ -1 +1 @@", "-a\\nb", "+c\\\\d"]
+    restore_body(snapshot_body(slashes)) == slashes and slashes.diff == ["@@ -1 +1 @@", "-a\\nb", "+c\\\\d"]
 }
-expect restore("dpv1 hunk 9 @@ -1 +1 @@\\n-a\\n+b") == init(0)
-expect restore("dpv1 summary 0 @@ -1 +1 @@\\n-a\\x") == init(0)
-expect restore("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").mode == "side"
+expect restore_body("dpv1 hunk 9 @@ -1 +1 @@\\n-a\\n+b") == init(0)
+expect restore_body("dpv1 summary 0 @@ -1 +1 @@\\n-a\\x") == init(0)
+expect restore_body("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").mode == "side"
 expect Str.contains(view(example(init(0))), "Diff & Patch Hunk Viewer") and Str.contains(records(example(init(0))), "greet.txt: 2 hunks, +5 -3")
 expect Str.contains(stdio_view(run(example(init(0)), ["hunk 1"])), "+friend")
 
@@ -1022,31 +1038,31 @@ expect {
     and persistence_hint(m_edit) == "auto_saved"
     and persistence_hint(m1) == "pinned_permanent"
     and persistence_hint(m2) == "auto_saved"
-    and restore(snapshot(m1)) == m1
+    and restore_body(snapshot_body(m1)) == m1
 }
 expect {
-    restore("{corrupt") == init(0)
-    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u0000b\"]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u001bb\"]}") == init(0)
-    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+    restore_body("{corrupt") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u0000b\"]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u001bb\"]}") == init(0)
+    and restore_body(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
 }
 expect {
-    # 220-line legal diff (~71 KB) is refused cleanly during paste without silently wiping restore(snapshot(m))
+    # 220-line legal diff (~71 KB) is refused cleanly during paste without silently wiping restore_body(snapshot_body(m))
     base = example(init(0))
     big_line = Str.concat("+line_", Str.from_utf8_lossy(List.repeat(65, 310)))
     big_diff = List.concat(["--- /dev/null", "+++ b/big.txt", "@@ -0,0 +1,220 @@"], List.repeat(big_line, 220))
     m = run(base, List.concat(["paste"], List.append(big_diff, "end")))
-    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore(snapshot(m)) == base
+    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore_body(snapshot_body(m)) == base
 }
 expect {
-    # 100-line backslash diff (~70.5 KB JSON-escaped) is refused cleanly during paste without silently wiping restore(snapshot(m))
+    # 100-line backslash diff (~70.5 KB JSON-escaped) is refused cleanly during paste without silently wiping restore_body(snapshot_body(m))
     base = example(init(0))
     bs_line = Str.concat("+", Str.from_utf8_lossy(List.repeat(92, 350)))
     bs_diff = List.concat(["--- /dev/null", "+++ b/bs.txt", "@@ -0,0 +1,100 @@"], List.repeat(bs_line, 100))
     m = run(base, List.concat(["paste"], List.append(bs_diff, "end")))
-    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore(snapshot(m)) == base
+    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore_body(snapshot_body(m)) == base
 }
 expect {
     m = run(example(init(0)), ["pin"])
@@ -1079,7 +1095,7 @@ expect {
     body = List.append(List.repeat(Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 395))), 161), Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 313))))
     diff162 = List.concat(hdr, body)
     m = pasted(diff162)
-    !m.ok and m.hunks == [] and snapshot(m) == "" and restore(snapshot(m)) == init(0)
+    !m.ok and m.hunks == [] and snapshot_body(m) == "" and restore_body(snapshot_body(m)) == init(0)
 }
 expect {
     # Largest accepted 162-line diff with gp: 800 stays inside Graph.plan_with_limits even when pinned and with 18-digit rev
@@ -1088,7 +1104,7 @@ expect {
     diff162_ok = List.concat(hdr, body)
     m0 = pasted(diff162_ok)
     m_pin = { ..update(m0, 1, "pin"), rev: 100000000000000000 }
-    ws = snapshot(m_pin)
+    ws = snapshot_body(m_pin)
     gp = build_graph_proposal(m_pin, ws)
     r = records(m_pin)
     m0.ok
@@ -1097,12 +1113,12 @@ expect {
     and Str.count_utf8_bytes(gp) <= max_snapshot_bytes
     and Str.contains(r, "\"graph_proposal\":")
     and !Str.contains(r, "\"graph_proposal\":\"{\\\"operations\\\":[]}\"")
-    and restore(ws) == m_pin
+    and restore_body(ws) == m_pin
 }
 expect {
     nul_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([0], Str.to_utf8("b"))))
     esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
-    restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
+    restore_body(nul_dpv1) == init(0) and restore_body(esc_dpv1) == init(0)
 }
 
 jq : Str -> Str

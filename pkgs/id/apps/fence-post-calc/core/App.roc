@@ -188,7 +188,7 @@ apply_balusters = |model, words| match parse_calc_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next.calc)
     workspace = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace, extra_lines: [] }
@@ -238,7 +238,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model.calc), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model.calc), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -270,7 +270,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
     } else {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
         } else {
@@ -525,8 +525,24 @@ diagram_lines = |calc| match calc {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| match model.calc {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| match model.calc {
     Empty => ""
     Posts(p) => {
         if p.gate > 0 {
@@ -538,8 +554,8 @@ snapshot = |model| match model.calc {
     Balusters(b) => "balusters ${b.width.to_str()} ${b.baluster.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "posts ") or Str.starts_with(text, "balusters ") {
         restored = update(init(0), 1, text)
         if restored.ok and restored.calc != Empty { restored } else { init(0) }
@@ -570,14 +586,14 @@ expect !update(init(0), 1, "posts 12 1.8 12").ok
 expect !update(init(0), 1, "balusters 90 90").ok
 expect !update(init(0), 1, "balusters 2000.5 90").ok
 expect !update(init(0), 1, "unknown 1 2").ok
-expect snapshot(restore("posts 12 1.8")) == "posts 12.00 1.80"
-expect snapshot(restore("posts 12 1.8 0")) == "posts 12.00 1.80"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "balusters 2000 90"))) == update(init(0), 1, "balusters 2000 90")
-expect restore("garbage") == init(0)
-expect restore("posts 0 1.8") == init(0)
-expect restore("posts 12 1.8 12") == init(0)
-expect restore("balusters 90 90") == init(0)
+expect snapshot_body(restore_body("posts 12 1.8")) == "posts 12.00 1.80"
+expect snapshot_body(restore_body("posts 12 1.8 0")) == "posts 12.00 1.80"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "balusters 2000 90"))) == update(init(0), 1, "balusters 2000 90")
+expect restore_body("garbage") == init(0)
+expect restore_body("posts 0 1.8") == init(0)
+expect restore_body("posts 12 1.8 12") == init(0)
+expect restore_body("balusters 90 90") == init(0)
 expect Str.contains(records(update(init(0), 1, "balusters 2000 90")), "Balusters: 10")
 expect Str.contains(view(example(init(0))), "Fence Post & Railing Spacing Calculator")
 
@@ -586,7 +602,7 @@ expect {
     tlist = update(init(0), 1, "templates")
     loaded = update(tlist, 1, "template garden")
     tlist.ok and List.len(lines(tlist)) == 6
-        and loaded.ok and snapshot(loaded) == "posts 12.00 1.80 1.20"
+        and loaded.ok and snapshot_body(loaded) == "posts 12.00 1.80 1.20"
         and !update(loaded, 1, "template nonexistent").ok
 }
 
@@ -599,7 +615,7 @@ expect {
     m5 = update(m4, 1, "preset load yard")
     m6 = update(m5, 1, "preset del yard")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "posts 10.00 2.00"
+    m2.ok and m5.ok and snapshot_body(m5) == "posts 10.00 2.00"
         and List.any(lines(m4), |l| Str.contains(l, "yard:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
@@ -633,11 +649,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "posts 10.00 2.00"
-        and u2.ok and snapshot(u2) == ""
+    u1.ok and snapshot_body(u1) == "posts 10.00 2.00"
+        and u2.ok and snapshot_body(u2) == ""
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "posts 10.00 2.00"
-        and r2.ok and snapshot(r2) == "balusters 2000 90"
+        and r1.ok and snapshot_body(r1) == "posts 10.00 2.00"
+        and r2.ok and snapshot_body(r2) == "balusters 2000 90"
         and !update(r2, 1, "redo").ok
 }
 

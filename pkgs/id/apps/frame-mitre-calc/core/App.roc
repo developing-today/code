@@ -167,7 +167,7 @@ apply = |model, words| match parse_frame_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     workspace = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace, extra_lines: [] }
@@ -226,7 +226,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -258,7 +258,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
     } else {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
         } else {
@@ -453,14 +453,30 @@ diagram_lines = |f| {
     ]
 }
 
-## Store the last valid inputs so a bad edit never overwrites the calculation.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.art_w == Portions.invalid { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## Store the last valid inputs so a bad edit never overwrites the calculation.
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.art_w == Portions.invalid { "" } else {
     "frame ${fixed(m.art_w)} ${fixed(m.art_h)} ${fixed(m.frame_w)} ${fixed(m.mat)}"
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "frame ") {
         restored = update(init(0), 1, text)
         if restored.ok and restored.art_w != Portions.invalid { restored } else { init(0) }
@@ -487,13 +503,13 @@ expect !update(init(0), 1, "frame 30 40 3 -1").ok
 expect !update(init(0), 1, "frame 30 40 3").ok
 expect !update(init(0), 1, "frame 30.005 40 3 5").ok
 expect !update(init(0), 1, "frame 10000 40 3 5").ok
-expect snapshot(update(example(init(0)), 1, "frame 0")) == snapshot(example(init(0)))
-expect snapshot(restore("frame 30 40 3 5")) == "frame 30.00 40.00 3.00 5.00"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("sale 80 25 5.5") == init(0)
-expect restore("frame 0 40 3 5") == init(0)
-expect restore("frame 30 40 3") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect snapshot_body(update(example(init(0)), 1, "frame 0")) == snapshot_body(example(init(0)))
+expect snapshot_body(restore_body("frame 30 40 3 5")) == "frame 30.00 40.00 3.00 5.00"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("sale 80 25 5.5") == init(0)
+expect restore_body("frame 0 40 3 5") == init(0)
+expect restore_body("frame 30 40 3") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Frame & Mitre Calculator")
 expect Str.contains(records(example(init(0))), "204.00")
 
@@ -502,7 +518,7 @@ expect {
     tlist = update(init(0), 1, "templates")
     loaded = update(tlist, 1, "template poster")
     tlist.ok and List.len(lines(tlist)) == 6
-        and loaded.ok and snapshot(loaded) == "frame 50.00 70.00 3.00 5.00"
+        and loaded.ok and snapshot_body(loaded) == "frame 50.00 70.00 3.00 5.00"
         and !update(loaded, 1, "template unknown").ok
 }
 
@@ -515,7 +531,7 @@ expect {
     m5 = update(m4, 1, "preset load desk")
     m6 = update(m5, 1, "preset del desk")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "frame 10.00 15.00 2.00 2.50"
+    m2.ok and m5.ok and snapshot_body(m5) == "frame 10.00 15.00 2.00 2.50"
         and List.any(lines(m4), |l| Str.contains(l, "desk:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
@@ -549,11 +565,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "frame 10.00 10.00 2.00 0.00"
-        and u2.ok and snapshot(u2) == ""
+    u1.ok and snapshot_body(u1) == "frame 10.00 10.00 2.00 0.00"
+        and u2.ok and snapshot_body(u2) == ""
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "frame 10.00 10.00 2.00 0.00"
-        and r2.ok and snapshot(r2) == "frame 30.00 40.00 3.00 5.00"
+        and r1.ok and snapshot_body(r1) == "frame 10.00 10.00 2.00 0.00"
+        and r2.ok and snapshot_body(r2) == "frame 30.00 40.00 3.00 5.00"
         and !update(r2, 1, "redo").ok
 }
 

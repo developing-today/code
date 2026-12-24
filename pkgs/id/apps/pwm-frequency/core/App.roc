@@ -370,11 +370,27 @@ timer = |model, words| {
 error_text : U64 -> Str
 error_text = |ppm| if ppm == 0 { "exactly the target" } else { "off by ${thousandths(div_round(ppm, 10))}% (${ppm.to_str()} ppm)" }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.command
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| {
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| model.command
+
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "pwm ") or Str.starts_with(text, "period ") or Str.starts_with(text, "timer ") {
         restored = update(init(0), 1, text)
         if restored.ok { restored } else { init(0) }
@@ -425,10 +441,10 @@ expect update(example(init(0)), 1, "pwm 0 50").lines == example(init(0)).lines a
 expect run("help").message == help and init(0).lines == [] and init(0).ok
 
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "pwm 1kHz 25% 5V" and snapshot(run("pwm 1.5k 50")) == "pwm 1.5kHz 50%"
-expect snapshot(run("period 20ms 1.5ms")) == "period 20ms 1.5ms" and snapshot(run("timer 16MHz 1kHz 16 25")) == "timer 16MHz 1kHz 16 25%"
-expect List.all(["pwm 1k 25 5", "pwm 16MHz 33.33 3.3", "pwm 0.001 50", "period 1us 250ns", "period 1000s 0.5ns", "timer 16MHz 3kHz 8", "timer 1000MHz 1Hz 32 0.01"], |line| restore(snapshot(run(line))) == run(line))
-expect restore("") == init(0) and restore("pwm 0 50") == init(0) and restore("battery 1 2") == init(0) and snapshot(init(0)) == ""
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "pwm 1kHz 25% 5V" and snapshot_body(run("pwm 1.5k 50")) == "pwm 1.5kHz 50%"
+expect snapshot_body(run("period 20ms 1.5ms")) == "period 20ms 1.5ms" and snapshot_body(run("timer 16MHz 1kHz 16 25")) == "timer 16MHz 1kHz 16 25%"
+expect List.all(["pwm 1k 25 5", "pwm 16MHz 33.33 3.3", "pwm 0.001 50", "period 1us 250ns", "period 1000s 0.5ns", "timer 16MHz 3kHz 8", "timer 1000MHz 1Hz 32 0.01"], |line| restore_body(snapshot_body(run(line))) == run(line))
+expect restore_body("") == init(0) and restore_body("pwm 0 50") == init(0) and restore_body("battery 1 2") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "PWM Calculator") and Str.contains(records(example(init(0))), "Average 1.25 V from 5 V")
 expect Str.contains(stdio_view(example(init(0))), "High 250 us, low 750 us (25% duty)")

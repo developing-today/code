@@ -470,14 +470,30 @@ lines = |m| match m.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| match m.params {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| match m.params {
     Err(Empty) => ""
     Ok(p) => format_plan_cmd(p)
 }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "plan ") {
         restored = update(init(0), 1, text)
         if restored.ok { restored } else { init(0) }
@@ -527,15 +543,15 @@ expect lines(example(init(0))) == ["Winter tilt: 55 degrees", "Summer tilt: 25 d
 expect lines(update(init(0), 1, "plan 10 0")) == ["Winter tilt: 25 degrees", "Summer tilt: 0 degrees", "Year-round tilt: 10 degrees", "Solar noon: 12:00 (before any daylight-saving shift)", "Shading: keep the panel clear of shade between 09:00 and 15:00 solar time for the best yield."]
 expect !update(init(0), 1, "plan 0 5").ok
 expect !update(init(0), 1, "plan 40 61").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "55 degrees")
 expect Str.contains(view(example(init(0))), "Solar Tilt Planner")
 
 ## Snapshot oracle: canonical format, boundaries, and malformed fallback.
-expect snapshot(init(0)) == ""
-expect snapshot(example(init(0))) == "plan 40 5"
-expect restore("") == init(0) and restore("plan bad") == init(0) and restore("plan 0 5") == init(0) and restore("plan 71 0") == init(0) and restore("charge 60 20 80 7.4 30 5") == init(0)
-expect snapshot(update(example(init(0)), 1, "plan 99 5")) == "plan 40 5"
+expect snapshot_body(init(0)) == ""
+expect snapshot_body(example(init(0))) == "plan 40 5"
+expect restore_body("") == init(0) and restore_body("plan bad") == init(0) and restore_body("plan 0 5") == init(0) and restore_body("plan 71 0") == init(0) and restore_body("charge 60 20 80 7.4 30 5") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "plan 99 5")) == "plan 40 5"
 expect clock(720 - 4 * 60) == "8:00"
 
 ## Preset oracle: save, list, load, delete, and featured defaults.
@@ -560,7 +576,7 @@ expect {
     m1.ok and
         m2.ok and
         List.len(Workspace.list_presets(m1.workspace)) == 3 and
-        snapshot(m2) == "plan 60 10"
+        snapshot_body(m2) == "plan 60 10"
 }
 
 ## History oracle: newest-first ordering and clear preserves presets and pins.
@@ -602,8 +618,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "plan 40 5" and
-        snapshot(m4) == "plan 25 10" and
+        snapshot_body(m3) == "plan 40 5" and
+        snapshot_body(m4) == "plan 25 10" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok

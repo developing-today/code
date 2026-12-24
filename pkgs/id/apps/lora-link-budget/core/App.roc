@@ -373,8 +373,24 @@ lines = |m| {
 
 ## ---- snapshot and restore ------------------------------------------------------
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     if !m.set {
         ""
     } else {
@@ -384,11 +400,11 @@ snapshot = |m| {
     }
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     commands = Str.split_on(text, "; ")
     replayed = List.fold(commands, init(0), |m, c| if m.ok { update(m, 1, c) } else { m })
-    if text != "" and replayed.ok and Str.starts_with(text, "link ") and snapshot(replayed) == text { replayed } else { init(0) }
+    if text != "" and replayed.ok and Str.starts_with(text, "link ") and snapshot_body(replayed) == text { replayed } else { init(0) }
 }
 
 ## ---- oracles: hand calculation ----------------------------------------------------
@@ -446,16 +462,16 @@ expect List.all([
 ], |command| {
     good = List.fold(["link 14 2 2 -137 915", "distance 10"], init(0), |m, c| update(m, 1, c))
     m = update(good, 1, command)
-    !m.ok and lines(m) == lines(good) and snapshot(m) == snapshot(good)
+    !m.ok and lines(m) == lines(good) and snapshot_body(m) == snapshot_body(good)
 })
 expect !update(init(0), 1, "distance 10").ok and lines(init(0)) == [] and init(0).ok
 
 ## Save and restore.
 expect {
     m = List.fold(["link 14 2 2 -137 915", "distance 2.5", "loss 1.5", "fade 10"], init(0), |s, c| update(s, 1, c))
-    text = snapshot(m)
-    r = restore(text)
-    text == "link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0" and lines(r) == lines(m) and snapshot(r) == text
+    text = snapshot_body(m)
+    r = restore_body(text)
+    text == "link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0" and lines(r) == lines(m) and snapshot_body(r) == text
 }
-expect restore("") == init(0) and restore("help") == init(0) and restore("link 99 2 2 -137 915") == init(0) and restore("distance 5") == init(0)
+expect restore_body("") == init(0) and restore_body("help") == init(0) and restore_body("link 99 2 2 -137 915") == init(0) and restore_body("distance 5") == init(0)
 expect Str.contains(view(update(init(0), 1, "example")), "Free-space range: 1,466.2 km")

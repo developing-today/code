@@ -291,33 +291,49 @@ lines = |m| match m.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.income == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.income == 0 { "" } else {
     format_rent_cmd({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "rent ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "rent ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: the filed worked example ($60,000 at the 30% rule -> $1,500 ceiling;
 ## $1,500 rent + 1-month deposit + $200 fees -> $3,200 move-in), exact division,
 ## and one cent past a boundary.
 expect lines(example(init(0))) == ["Rent ceiling: $1500.00 per month", "Move-in total: $3200.00", "Deposit: $1500.00", "Months to save: 8"]
-expect lines(restore("rent 12000 25 0 0 250")) == ["Rent ceiling: $250.00 per month", "Move-in total: $250.00", "Deposit: $0.00", "Months to save: 1"]
-expect lines(restore("rent 100 100 12 0 1")) == ["Rent ceiling: $8.33 per month", "Move-in total: $108.29", "Deposit: $99.96", "Months to save: 109"]
-expect !restore("rent 0 30 1 200 400").ok
-expect !restore("rent 60000 0 1 200 400").ok
-expect !restore("rent 60000 101 1 200 400").ok
-expect !restore("rent 60000 30 13 200 400").ok
-expect !restore("rent 60000 30 1 200 0").ok
-expect !restore("rent 60000 30 1 200 400.005").ok
-expect !restore("rent 60000 30").ok
-expect snapshot(restore("rent 1 2 3 4 5")) == "rent 1.00 2 3 4.00 5.00"
-expect snapshot(update(example(init(0)), 1, "rent bad")) == snapshot(example(init(0)))
+expect lines(restore_body("rent 12000 25 0 0 250")) == ["Rent ceiling: $250.00 per month", "Move-in total: $250.00", "Deposit: $0.00", "Months to save: 1"]
+expect lines(restore_body("rent 100 100 12 0 1")) == ["Rent ceiling: $8.33 per month", "Move-in total: $108.29", "Deposit: $99.96", "Months to save: 109"]
+expect !restore_body("rent 0 30 1 200 400").ok
+expect !restore_body("rent 60000 0 1 200 400").ok
+expect !restore_body("rent 60000 101 1 200 400").ok
+expect !restore_body("rent 60000 30 13 200 400").ok
+expect !restore_body("rent 60000 30 1 200 0").ok
+expect !restore_body("rent 60000 30 1 200 400.005").ok
+expect !restore_body("rent 60000 30").ok
+expect snapshot_body(restore_body("rent 1 2 3 4 5")) == "rent 1.00 2 3 4.00 5.00"
+expect snapshot_body(update(example(init(0)), 1, "rent bad")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "rent bad")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("drive 12:00 1 1 1") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("drive 12:00 1 1 1") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Rent Affordability")
 expect Str.contains(records(example(init(0))), "$3200.00")
 expect Str.contains(stdio_view(example(init(0))), "Rent ceiling: $1500.00 per month")
@@ -378,8 +394,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "rent 60000.00 30 1 200.00 400.00" and
-        snapshot(m4) == "rent 84000.00 25 1 100.00 500.00" and
+        snapshot_body(m3) == "rent 60000.00 30 1 200.00 400.00" and
+        snapshot_body(m4) == "rent 84000.00 25 1 100.00 500.00" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -402,6 +418,6 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore("rent 60000 30 1 200 400")
+    legacy = restore_body("rent 60000 30 1 200 400")
     legacy.ok and legacy == example(init(0))
 }

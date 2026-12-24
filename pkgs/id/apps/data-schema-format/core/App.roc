@@ -1546,9 +1546,25 @@ workspace_snapshot_json = |model| jobj([
     "\"lines\":${jarr(List.map(model.lines, jq))}",
 ])
 
-## A snapshot holds id.workspace/v1 metadata plus syntax, lines, and last action.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| workspace_snapshot_json(model)
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## A snapshot holds id.workspace/v1 metadata plus syntax, lines, and last action.
+snapshot_body : Model -> Str
+snapshot_body = |model| workspace_snapshot_json(model)
 
 parse_u64_str : Str -> Try(U64, [Bad])
 parse_u64_str = |s| {
@@ -1658,8 +1674,8 @@ settle_restored = |syntax, lines, action, rev, pinned| {
     }
 }
 
-restore : Str -> Model
-restore = |raw| {
+restore_body : Str -> Model
+restore_body = |raw| {
     bytes = Str.to_utf8(raw)
     n = List.len(bytes)
     if n == 0 or n > max_snapshot_bytes {
@@ -1871,13 +1887,13 @@ expect {
         init(0), run(["json {\"a\":1}"]), run(["json {\"a\":1}", "format"]), run(["json {\"a\":1}", "minify"]),
         run(List.append(toml_session, "check")), run([mixed, "to kdl"]), run([mixed, "to toml"]), example(init(0)),
     ]
-    List.all(states, |m| restore(snapshot(m)) == m and view(restore(snapshot(m))) == view(m))
+    List.all(states, |m| restore_body(snapshot_body(m)) == m and view(restore_body(snapshot_body(m))) == view(m))
 }
-expect snapshot(run(["json {\"a\":1}", "format"])) == "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":2,\"pinned\":false,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{\\\"a\\\":1}\"]}"
-expect restore("not json") == init(0)
-expect restore("{\"v\":1,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{oops\"]}") == init(0)
-expect restore("{\"v\":1,\"syntax\":\"toml\",\"action\":\"from json\",\"lines\":[\"b = 1\",\"a = 1\"]}") != init(0)
-expect restore("{\"v\":2,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
+expect snapshot_body(run(["json {\"a\":1}", "format"])) == "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":2,\"pinned\":false,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{\\\"a\\\":1}\"]}"
+expect restore_body("not json") == init(0)
+expect restore_body("{\"v\":1,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{oops\"]}") == init(0)
+expect restore_body("{\"v\":1,\"syntax\":\"toml\",\"action\":\"from json\",\"lines\":[\"b = 1\",\"a = 1\"]}") != init(0)
+expect restore_body("{\"v\":2,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
 expect Str.contains(records(example(init(0))), "Formatted JSON")
 
 # R24-M4 persistence parity: wants, persistence_hint, id.workspace/v1, id.backup/v2 BLAKE3 digest, bounded tamper-reject restore
@@ -1891,15 +1907,15 @@ expect {
     and persistence_hint(m_edit) == "auto_saved"
     and persistence_hint(m1) == "pinned_permanent"
     and persistence_hint(m2) == "auto_saved"
-    and restore(snapshot(m1)) == m1
+    and restore_body(snapshot_body(m1)) == m1
 }
 expect {
-    restore("{corrupt") == init(0)
-    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u0000b\"]}") == init(0)
-    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u001bb\"]}") == init(0)
-    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+    restore_body("{corrupt") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u0000b\"]}") == init(0)
+    and restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u001bb\"]}") == init(0)
+    and restore_body(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
 }
 expect {
     m = run(["json {\"a\":1}", "format", "pin"])
@@ -1930,9 +1946,9 @@ expect {
     dup_v99 = "{\"schema\":\"id.workspace/v99\",\"schema\":\"evil\",\"v\":1,\"app_id\":\"other-app\",\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"pwned\\\":1}\"]}"
     dup_v1_v99 = "{\"schema\":\"id.workspace/v1\",\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"other\",\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"a\\\":1}\"]}"
     dup_both_v99 = "{\"schema\":\"id.workspace/v99\",\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"other\",\"rev\":99,\"pinned\":true,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"hijack\\\":true}\"]}"
-    restore(dup_v99) == init(0)
-    and restore(dup_v1_v99) == init(0)
-    and restore(dup_both_v99) == init(0)
+    restore_body(dup_v99) == init(0)
+    and restore_body(dup_v1_v99) == init(0)
+    and restore_body(dup_both_v99) == init(0)
 }
 expect {
     base = run(["json {\"a\":1}"])
@@ -1949,7 +1965,7 @@ expect {
     bs_900 = Str.from_utf8_lossy(List.repeat(92, 1800))
     arr_items = Str.join_with(List.repeat("\"${bs_900}\"", 20), ",")
     over_16k = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[${arr_items}]}"
-    Str.count_utf8_bytes(over_16k) < max_snapshot_bytes and restore(over_16k) == init(0)
+    Str.count_utf8_bytes(over_16k) < max_snapshot_bytes and restore_body(over_16k) == init(0)
 }
 
 # Iter 4 regressions (rev2 Finding 1): convert() enforces max_lines, max_line, and max_bytes before settled()
@@ -1967,7 +1983,7 @@ expect {
     and res.action == loaded.action
     and res.output == loaded.output
     and res.rev == loaded.rev
-    and restore(snapshot(res)) == loaded
+    and restore_body(snapshot_body(res)) == loaded
 }
 expect {
     hdr = "json ${Str.join_with(List.repeat("{\"a\":", 40), "")}{"
@@ -1984,7 +2000,7 @@ expect {
     and res.action == loaded.action
     and res.output == loaded.output
     and res.rev == loaded.rev
-    and restore(snapshot(res)) == loaded
+    and restore_body(snapshot_body(res)) == loaded
 }
 expect {
     hdr = "toml [${Str.join_with(List.repeat("a", 40), ".")}]"
@@ -1997,7 +2013,7 @@ expect {
     and res.syntax == 0
     and doc_total_bytes(res.lines) <= max_bytes
     and List.len(res.lines) <= max_lines
-    and restore(snapshot(res)) == res
+    and restore_body(snapshot_body(res)) == res
 }
 expect {
     nums = Str.join_with(List.map_with_index(List.repeat(0, 205), |_, i| i.to_str()), ",")
@@ -2011,7 +2027,7 @@ expect {
     and res.action == loaded.action
     and res.output == loaded.output
     and res.rev == loaded.rev
-    and restore(snapshot(res)) == loaded
+    and restore_body(snapshot_body(res)) == loaded
 }
 expect {
     s60 = Str.from_utf8_lossy(List.repeat(120, 60))
@@ -2026,7 +2042,7 @@ expect {
     and res.action == loaded.action
     and res.output == loaded.output
     and res.rev == loaded.rev
-    and restore(snapshot(res)) == loaded
+    and restore_body(snapshot_body(res)) == loaded
 }
 
 jq : Str -> Str

@@ -192,7 +192,7 @@ apply = |model, words| match parse_tile(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace: ws, extra_lines: [] }
@@ -254,7 +254,7 @@ handle_sample = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -286,7 +286,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
     } else {
-        current = snapshot(model)
+        current = snapshot_body(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
         } else {
@@ -535,34 +535,50 @@ is_clean_ascii_78 = |text| {
     })
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.length_m == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.length_m == 0 { "" } else {
     "tile ${hundredths(m.length_m)} ${hundredths(m.width_m)} ${m.tile_cm.to_str()} ${m.waste.to_str()} ${m.joint_mm.to_str()} ${m.depth_mm.to_str()} ${m.per_box.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "tile ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "tile ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: the filed worked example (3 x 4 m floor, 30 x 30 cm tiles, 10%
 ## waste -> 147 tiles: 12 / 0.09 = 133.33, x 1.1 = 146.67, rounded up),
 ## exact coverage, and the grout model (2.40 L for 3 mm joints 10 mm deep).
 expect lines(example(init(0))) == ["Tiles: 147", "Boxes: 13", "Grout: 2.40 L"]
-expect lines(restore("tile 1 1 100 0 1 1 1")) == ["Tiles: 1", "Boxes: 1", "Grout: 0.00 L"]
-expect lines(restore("tile 2 2 50 0 5 10 4")) == ["Tiles: 16", "Boxes: 4", "Grout: 0.80 L"]
-expect !restore("tile 0 4 30 10 3 10 12").ok
-expect !restore("tile 3 4 0 10 3 10 12").ok
-expect !restore("tile 3 4 30 101 3 10 12").ok
-expect !restore("tile 3 4 30 10 0 10 12").ok
-expect !restore("tile 3 4 30 10 3 10 0").ok
-expect !restore("tile 3 4 30.5 10 3 10 12").ok
-expect !restore("tile 3 4 30").ok
-expect snapshot(restore("tile 1 2 3 4 5 6 7")) == "tile 1.00 2.00 3 4 5 6 7"
-expect snapshot(update(example(init(0)), 1, "tile bad")) == snapshot(example(init(0)))
+expect lines(restore_body("tile 1 1 100 0 1 1 1")) == ["Tiles: 1", "Boxes: 1", "Grout: 0.00 L"]
+expect lines(restore_body("tile 2 2 50 0 5 10 4")) == ["Tiles: 16", "Boxes: 4", "Grout: 0.80 L"]
+expect !restore_body("tile 0 4 30 10 3 10 12").ok
+expect !restore_body("tile 3 4 0 10 3 10 12").ok
+expect !restore_body("tile 3 4 30 101 3 10 12").ok
+expect !restore_body("tile 3 4 30 10 0 10 12").ok
+expect !restore_body("tile 3 4 30 10 3 10 0").ok
+expect !restore_body("tile 3 4 30.5 10 3 10 12").ok
+expect !restore_body("tile 3 4 30").ok
+expect snapshot_body(restore_body("tile 1 2 3 4 5 6 7")) == "tile 1.00 2.00 3 4 5 6 7"
+expect snapshot_body(update(example(init(0)), 1, "tile bad")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "tile bad")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("drive 12:00 1 1 1") == init(0)
-expect restore("") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("drive 12:00 1 1 1") == init(0)
+expect restore_body("") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Tile & Grout Calculator")
 expect Str.contains(records(example(init(0))), "147")
 expect Str.contains(stdio_view(example(init(0))), "Grout: 2.40 L")
@@ -578,9 +594,9 @@ expect {
     m5 = update(m4, 1, "preset del bath")
     m6 = update(m5, 1, "presets")
     List.len(lines(s0)) == 4
-        and s1.ok and snapshot(s1) == "tile 2.50 2.00 20 10 3 8 25"
+        and s1.ok and snapshot_body(s1) == "tile 2.50 2.00 20 10 3 8 25"
         and !update(s1, 1, "sample unknown").ok
-        and m1.ok and m4.ok and snapshot(m4) == "tile 2.50 2.00 20 10 3 8 25"
+        and m1.ok and m4.ok and snapshot_body(m4) == "tile 2.50 2.00 20 10 3 8 25"
         and List.any(lines(m3), |l| Str.contains(l, "bath:"))
         and m5.ok and lines(m6) == ["No saved presets."]
         and !update(m5, 1, "preset load bath").ok
@@ -614,11 +630,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "tile 2.00 2.00 50 0 5 10 4"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "tile 2.00 2.00 50 0 5 10 4"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "tile 2.00 2.00 50 0 5 10 4"
-        and r2.ok and snapshot(r2) == "tile 3.00 4.00 30 10 3 10 12"
+        and r1.ok and snapshot_body(r1) == "tile 2.00 2.00 50 0 5 10 4"
+        and r2.ok and snapshot_body(r2) == "tile 3.00 4.00 30 10 3 10 12"
         and !update(r2, 1, "redo").ok
 }
 

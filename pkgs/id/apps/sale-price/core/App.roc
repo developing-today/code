@@ -120,7 +120,7 @@ apply = |model, words| {
     if !next.ok {
         next
     } else {
-        cmd = snapshot(next)
+        cmd = snapshot_body(next)
         summary = summary_line(next)
         committed = Workspace.commit(model.workspace, { input: cmd, summary })
         next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -201,14 +201,30 @@ lines = |model| {
     }
 }
 
-## Store the last valid inputs so a bad edit never overwrites the calculation.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.cents == Portions.invalid { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## Store the last valid inputs so a bad edit never overwrites the calculation.
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.cents == Portions.invalid { "" } else {
     "sale ${fixed(m.cents, 100)} ${fixed(m.discount, 100)} ${fixed(m.tax, 100)}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "sale ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "sale ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: a receipt, exact half-cent boundaries, zero and full discounts.
 expect lines(example(init(0))) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
@@ -220,11 +236,11 @@ expect !update(init(0), 1, "sale 1 0 100.01").ok
 expect !update(init(0), 1, "sale 1.009 10 0").ok
 expect !update(init(0), 1, "sale 1 0 -1").ok
 expect !update(init(0), 1, "sale 1 0 1.005").ok
-expect snapshot(update(example(init(0)), 1, "sale 0")) == snapshot(example(init(0)))
+expect snapshot_body(update(example(init(0)), 1, "sale 0")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "sale 0")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("trip 300 30 3.5 2") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("trip 300 30 3.5 2") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Sale Price")
 expect Str.contains(records(example(init(0))), "$63.30")
 
@@ -287,7 +303,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot(u2) == ""
+    and snapshot_body(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -303,11 +319,11 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore("sale 80 25 5.5")
+    legacy = restore_body("sale 80 25 5.5")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:sale-price:preset:base")
     and lines(legacy) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
-    and snapshot(legacy) == "sale 80.00 25.00 5.50"
+    and snapshot_body(legacy) == "sale 80.00 25.00 5.50"
 }

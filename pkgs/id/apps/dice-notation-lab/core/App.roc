@@ -434,16 +434,32 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     seed = ["seed ${m.seed.to_str()}"]
     dice = if m.picked { ["dice ${m.label}"] } else { [] }
     rolled = if m.rolls == 0 { [] } else { ["roll ${m.rolls.to_str()}"] }
     Str.join_with(List.concat(List.concat(seed, dice), rolled), "; ")
 }
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     parts = Str.split_on(text, "; ")
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "seed ") or Str.starts_with(part, "dice ") or Str.starts_with(part, "roll ")
@@ -510,14 +526,14 @@ expect !update(fixture, 1, "seed -1").ok and !update(fixture, 1, "").ok
 expect lines(update(fixture, 1, "dice nope")) == lines(fixture)
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(fixture) == "seed 0; dice 4d6kh3"
-expect restore(snapshot(fixture)) == fixture
-expect snapshot(seeded) == "seed 42; dice 4d6kh3; roll 2"
-expect restore(snapshot(seeded)) == seeded
+expect snapshot_body(fixture) == "seed 0; dice 4d6kh3"
+expect restore_body(snapshot_body(fixture)) == fixture
+expect snapshot_body(seeded) == "seed 42; dice 4d6kh3; roll 2"
+expect restore_body(snapshot_body(seeded)) == seeded
 # A browser starts the lab with the clock as its seed, and a save keeps it.
-expect restore(snapshot(init(1766560007919))).seed == 1766560007919
-expect restore(snapshot(init(7))) == init(7)
-expect restore("seed 0; dice 4d6kh9") == init(0) and restore("seed 0; nope") == init(0) and restore("") == init(0)
-expect view(restore(snapshot(seeded))) == view(seeded)
+expect restore_body(snapshot_body(init(1766560007919))).seed == 1766560007919
+expect restore_body(snapshot_body(init(7))) == init(7)
+expect restore_body("seed 0; dice 4d6kh9") == init(0) and restore_body("seed 0; nope") == init(0) and restore_body("") == init(0)
+expect view(restore_body(snapshot_body(seeded))) == view(seeded)
 expect Str.contains(view(fixture), "Dice Notation & Probability Lab") and Str.contains(records(fixture), "Mean: 12.2446")
 expect Str.contains(stdio_view(update(init(0), 1, "2d6")), "7: 6/36 16.67%")

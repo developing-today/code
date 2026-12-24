@@ -255,11 +255,27 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.years == 0 { "" } else { "grow ${decimal(m.principal)} ${decimal(m.rate)} ${m.years.to_str()} ${decimal(m.yearly)}" }
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "grow ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.years == 0 { "" } else { "grow ${decimal(m.principal)} ${decimal(m.rate)} ${m.years.to_str()} ${decimal(m.yearly)}" }
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "grow ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles worked by hand: 10000 * 1.07^10 = 19671.5135..., so $19,671.51;
 ## 72 / 8 = 9.00 and ln 2 / ln 1.08 = 9.006...; contributions at year end:
@@ -292,10 +308,10 @@ expect update(init(0), 1, "grow 999999.99 100 50 999999.99").message == "The bal
 expect lines(update(example(init(0)), 1, "grow 100 7 0")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "grow 10000.00 7.00 10 0.00"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "grow 1000 10 3 100"))) == update(init(0), 1, "grow 1000 10 3 100")
-expect restore("") == init(0) and restore("plant 1 2 3") == init(0) and snapshot(init(0)) == ""
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "grow 10000.00 7.00 10 0.00"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "grow 1000 10 3 100"))) == update(init(0), 1, "grow 1000 10 3 100")
+expect restore_body("") == init(0) and restore_body("plant 1 2 3") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Compound Growth") and Str.contains(records(example(init(0))), "$19,671.51 after 10 years")
 expect Str.contains(stdio_view(example(init(0))), "Year 10: $19,671.51")

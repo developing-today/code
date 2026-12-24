@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/uuid-ulid-inspect-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -23,7 +25,7 @@ for (let round = 0; round < 60; round++) {
   app.update(1, "inspect " + toUuid(v7).toUpperCase());
   let lines = app.records().lines;
   assert.deepEqual(lines, [`UUID ${toUuid(v7)}`, "Version 7: Unix time, ordered", "Variant: RFC 4122 (RFC 9562)", `Time: ${iso(ms)}`, `Unix milliseconds: ${grouped(ms)}`, `As ULID: ${toUlid(v7)}`]);
-  assert.equal(app.snapshot(), "inspect " + toUuid(v7));
+  assert.equal(snapshotBody(app.snapshot()), "inspect " + toUuid(v7));
   app.update(1, "reset");
   app.restore("inspect " + toUuid(v7));
   assert.deepEqual(app.records().lines, lines);

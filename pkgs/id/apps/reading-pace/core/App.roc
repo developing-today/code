@@ -125,7 +125,7 @@ apply = |model, words| {
     if !next.ok {
         next
     } else {
-        cmd = snapshot(next)
+        cmd = snapshot_body(next)
         summary = summary_line(next)
         committed = Workspace.commit(model.workspace, { input: cmd, summary })
         next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -220,13 +220,29 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.pages == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.pages == 0 { "" } else {
     "read ${m.pages.to_str()} ${m.done.to_str()} ${m.days.to_str()} ${m.pace.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "read ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "read ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracle: 248 = 10 * 18 + 4 * 17. The first interval ends after page 252.
 expect lines(example(init(0))) == [
@@ -234,25 +250,25 @@ expect lines(example(init(0))) == [
     "Days 1 to 10 at 18 pages per day (36 min). Finish page 252.",
     "Days 11 to 14 at 17 pages per day (34 min). Finish page 320.",
 ]
-expect lines(restore("read 50 49 4 20")) == [
+expect lines(restore_body("read 50 49 4 20")) == [
     "1 page left", "Today, read page 50", "Estimated time remaining is 3 min",
     "Day 1 at 1 page per day (3 min). Finish page 50.", "Finish early on day 1",
 ]
-expect lines(restore("read 123 123 1 20")) == ["Book finished", "0 pages left"]
-expect arg(lines(restore("read 500 0 2 20")), 3) == "Days 1 to 2 at 250 pages per day (12 h 30 min). Finish page 500."
+expect lines(restore_body("read 123 123 1 20")) == ["Book finished", "0 pages left"]
+expect arg(lines(restore_body("read 500 0 2 20")), 3) == "Days 1 to 2 at 250 pages per day (12 h 30 min). Finish page 500."
 expect duration(1, 1000) == "1 min" and duration(1, 7) == "9 min"
-expect List.all(["read 0 0 10 2", "read 200 201 1 1", "read 50 2 0 5", "read 50 2 366 10", "read 10 0 3 0", "read 10 2 1 1001", "read 1 0 1.5 2", "read 1 0 1"], |text| !restore(text).ok)
+expect List.all(["read 0 0 10 2", "read 200 201 1 1", "read 50 2 0 5", "read 50 2 366 10", "read 10 0 3 0", "read 10 2 1 1001", "read 1 0 1.5 2", "read 1 0 1"], |text| !restore_body(text).ok)
 expect List.all([1, 2, 5, 17, 42, 365], |days| {
-    m = restore("read 999999 1 ${days.to_str()} 1000")
-    through(m, 0) == 1 and through(m, days) == 999999 and restore(snapshot(m)) == m
+    m = restore_body("read 999999 1 ${days.to_str()} 1000")
+    through(m, 0) == 1 and through(m, days) == 999999 and restore_body(snapshot_body(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
 expect {
     m = update(init(4), 1, "example")
     rejected = update(m, 1, "bad")
-    !rejected.ok and lines(rejected) == [] and snapshot(rejected) == snapshot(m)
-    and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
+    !rejected.ok and lines(rejected) == [] and snapshot_body(rejected) == snapshot_body(m)
+    and restore_body(snapshot_body(m)) == m and snapshot_body(update(m, 1, "reset")) == ""
     and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
     and Str.contains(view(m), title) and wants(m) == "{}"
 }
@@ -316,7 +332,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot(u2) == ""
+    and snapshot_body(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -332,11 +348,11 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore("read 320 72 14 30")
+    legacy = restore_body("read 320 72 14 30")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:reading-pace:preset:base")
     and arg(lines(legacy), 0) == "248 pages left"
-    and snapshot(legacy) == "read 320 72 14 30"
+    and snapshot_body(legacy) == "read 320 72 14 30"
 }

@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/regex-glob-test-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 let tested = 0;
@@ -12,7 +14,7 @@ function check(command, expected) {
   const records = app.records();
   assert.equal(records.ok, true, command);
   assert.deepEqual(records.lines, expected, command);
-  assert.equal(app.snapshot(), command);
+  assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
   assert.deepEqual(app.records().lines, expected, command);

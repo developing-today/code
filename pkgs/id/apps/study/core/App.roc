@@ -605,6 +605,8 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
     { key: "selected", value: RocJson.Number(U64.to_str(model.selected)) },
     { key: "revealed", value: RocJson.Bool(model.revealed) },
+    # The status line is published in records, so a checkpoint keeps it.
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]))
 
 restore : Str -> Model
@@ -637,7 +639,7 @@ restore = |raw| {
                             fresh
                         } else {
                             { ..fresh, cards: cards, reviews: progress.reviews, day: progress.day,
-                                selected: selected, revealed: revealed and can_show, next_id: 1, last_msg: "RESUMED study" }
+                                selected: selected, revealed: revealed and can_show, next_id: 1, last_msg: json_str_or(doc, "last_msg", "RESUMED study") }
                         }
                     }
                 }

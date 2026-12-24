@@ -506,10 +506,26 @@ item_lines = |units| List.map(catalog, |c| {
 
 # --- Snapshots -----------------------------------------------------------------
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
 ## `mle1 <units> <mode> <focus or -> <room>/<item>/<count> ...`, or "" for a
 ## fresh estimate.
-snapshot : Model -> Str
-snapshot = |m| {
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     if List.is_empty(m.entries) and m.units == "m" and m.mode == "load" {
         ""
     } else {
@@ -521,8 +537,8 @@ snapshot = |m| {
 
 ## Replays the snapshot through the same commands, and keeps the result only
 ## when it snapshots back to the same text.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     words = List.keep_if(Str.split_on(text, " "), |w| w != "")
     if arg(words, 0) != "mle1" or List.len(words) < 4 {
         init(0)
@@ -540,7 +556,7 @@ restore = |text| {
         measured = apply(filled.model, ["units", arg(words, 1)])
         mode = arg(words, 2)
         viewed = if mode == "items" { apply(measured, ["items"]) } else if mode == "room" { apply(measured, ["room", arg(words, 3)]) } else { apply(measured, ["load"]) }
-        if filled.good and measured.ok and viewed.ok and snapshot(viewed) == text { viewed } else { init(0) }
+        if filled.good and measured.ok and viewed.ok and snapshot_body(viewed) == text { viewed } else { init(0) }
     }
 }
 
@@ -635,11 +651,11 @@ expect run(["add hall sofa", "room hall", "remove hall sofa"]).mode == "load" an
 expect lines(init(0)) == [] and init(0).message == help and init(0).ok
 
 # Snapshots restore the same state and view.
-expect snapshot(init(0)) == "" and restore("") == init(0) and snapshot(run(["units ft"])) == "mle1 ft load -"
-expect snapshot(run(["add hall medium 2", "add den 200x90x85cm"])) == "mle1 m load - hall/medium/2 den/200x90x85/1"
-expect List.all([example(init(0)), update(example(init(0)), 1, "room kitchen"), update(example(init(0)), 1, "units ft"), run(["units ft", "items"]), run(["add hall 10x20x30 7", "add Den bike"])], |m| restore(snapshot(m)) == m)
-expect view(restore(snapshot(update(example(init(0)), 1, "room bedroom")))) == view(update(example(init(0)), 1, "room bedroom"))
-expect restore("mle1 m load - hall/piano/2") == init(0) and restore("mle1 yards load -") == init(0) and restore("mle1 m room den hall/medium/2") == init(0)
-expect restore("mle1 m load - hall/medium/2 hall/medium/3") == init(0) and restore("mle2 m load -") == init(0) and restore("mle1 m load - hall/medium") == init(0)
+expect snapshot_body(init(0)) == "" and restore_body("") == init(0) and snapshot_body(run(["units ft"])) == "mle1 ft load -"
+expect snapshot_body(run(["add hall medium 2", "add den 200x90x85cm"])) == "mle1 m load - hall/medium/2 den/200x90x85/1"
+expect List.all([example(init(0)), update(example(init(0)), 1, "room kitchen"), update(example(init(0)), 1, "units ft"), run(["units ft", "items"]), run(["add hall 10x20x30 7", "add Den bike"])], |m| restore_body(snapshot_body(m)) == m)
+expect view(restore_body(snapshot_body(update(example(init(0)), 1, "room bedroom")))) == view(update(example(init(0)), 1, "room bedroom"))
+expect restore_body("mle1 m load - hall/piano/2") == init(0) and restore_body("mle1 yards load -") == init(0) and restore_body("mle1 m room den hall/medium/2") == init(0)
+expect restore_body("mle1 m load - hall/medium/2 hall/medium/3") == init(0) and restore_body("mle2 m load -") == init(0) and restore_body("mle1 m load - hall/medium") == init(0)
 expect Str.contains(view(example(init(0))), "Moving Load Estimator") and Str.contains(records(example(init(0))), "Recommended: a large van (12 m³)")
 expect Str.contains(stdio_view(example(init(0))), "Total 7.46 m³ (263.4 ft³)")

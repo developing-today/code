@@ -235,10 +235,26 @@ hundredths = |value| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
 ## `btu <length> <width> <height> <insulation> <delta> <windows>` in metres,
 ## degrees and square metres, with dashes for a room not entered yet.
-snapshot : Model -> Str
-snapshot = |m| {
+snapshot_body : Model -> Str
+snapshot_body = |m| {
     l = if m.length == 0 { "-" } else { hundredths(m.length) }
     w = if m.length == 0 { "-" } else { hundredths(m.width) }
     h = if m.length == 0 { "-" } else { hundredths(m.height) }
@@ -247,8 +263,8 @@ snapshot = |m| {
 
 ## Restore replays the snapshot through the same commands a person types,
 ## so it accepts exactly what those commands accept.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     parts = Str.split_on(text, " ")
     if List.len(parts) != 7 or (List.first(parts) ?? "") != "btu" {
         init(0)
@@ -258,7 +274,7 @@ restore = |text| {
         s2 = if s1.ok { apply(s1, ["delta", field(5)]) } else { s1 }
         s3 = if s2.ok { apply(s2, ["windows", field(6)]) } else { s2 }
         s4 = if !s3.ok or field(1) == "-" { s3 } else { apply(s3, ["room", field(1), field(2), field(3)]) }
-        if s4.ok and snapshot(s4) == text { s4 } else { init(0) }
+        if s4.ok and snapshot_body(s4) == text { s4 } else { init(0) }
     }
 }
 
@@ -319,11 +335,11 @@ expect !update(init(0), 1, "").ok
 ## Snapshot and restore round-trip exactly; anything else restores fresh.
 expect {
     m = List.fold(["room 4.25 3.1 2.45", "insulation good", "delta 35", "windows 2.05"], init(0), |s, line| update(s, 1, line))
-    restore(snapshot(m)) == m
+    restore_body(snapshot_body(m)) == m
 }
-expect snapshot(init(0)) == "btu - - - standard 20 0"
-expect restore(snapshot(init(0))) == init(0)
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("btu 5 4 2.6 standard 20 0.0") == init(0)
-expect restore("btu 5 4 2.6 nice 20 0") == init(0)
+expect snapshot_body(init(0)) == "btu - - - standard 20 0"
+expect restore_body(snapshot_body(init(0))) == init(0)
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("btu 5 4 2.6 standard 20 0.0") == init(0)
+expect restore_body("btu 5 4 2.6 nice 20 0") == init(0)
 expect Str.contains(view(example(init(0))), "BTU")

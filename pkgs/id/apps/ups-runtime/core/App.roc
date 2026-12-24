@@ -674,13 +674,29 @@ lines = |m| match m.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.load == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.load == 0 { "" } else {
     format_runtime_cmd({ battery: m.battery, load: m.load, efficiency: m.efficiency, depth: m.depth })
 }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "runtime ") {
         restored = update(init(0), 1, text)
         if restored.ok { restored } else { init(0) }
@@ -749,11 +765,11 @@ expect !update(init(0), 1, "battery 1000 200").ok
 expect lines(update(example(init(0)), 1, "runtime 1000 0")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view, with malformed fallback.
-expect snapshot(example(init(0))) == "runtime 1000 200 85 80"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "runtime 12.5 7.5 92.5 50"))) == update(init(0), 1, "runtime 12.5 7.5 92.5 50")
-expect restore("") == init(0) and restore("battery 1 2") == init(0) and restore("runtime 1000 0") == init(0) and snapshot(init(0)) == ""
-expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect snapshot_body(example(init(0))) == "runtime 1000 200 85 80"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "runtime 12.5 7.5 92.5 50"))) == update(init(0), 1, "runtime 12.5 7.5 92.5 50")
+expect restore_body("") == init(0) and restore_body("battery 1 2") == init(0) and restore_body("runtime 1000 0") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "UPS Runtime") and Str.contains(records(example(init(0))), "Runs about 3 h 24 min (3.4 hours)")
 expect Str.contains(stdio_view(example(init(0))), "At 600 W: 1 h 8 min")
 
@@ -779,7 +795,7 @@ expect {
     m1.ok and
         m2.ok and
         List.len(Workspace.list_presets(m1.workspace)) == 3 and
-        snapshot(m2) == "runtime 3000 750 92 80"
+        snapshot_body(m2) == "runtime 3000 750 92 80"
 }
 
 ## History oracle: newest-first and clear preserves presets and pins.
@@ -820,8 +836,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "runtime 1000 200 85 80" and
-        snapshot(m4) == "runtime 500 250 90 80" and
+        snapshot_body(m3) == "runtime 1000 200 85 80" and
+        snapshot_body(m4) == "runtime 500 250 90 80" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok

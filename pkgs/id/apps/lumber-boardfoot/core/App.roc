@@ -210,11 +210,27 @@ pad = |text, width| if List.len(Str.to_utf8(text)) >= width { text } else { pad(
 lines : Model -> List(Str)
 lines = |model| model.lines
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.command
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "board ") or Str.starts_with(text, "deck ") { update(init(0), 1, text) } else { init(0) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| model.command
+
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "board ") or Str.starts_with(text, "deck ") { update(init(0), 1, text) } else { init(0) }
 
 ## Hand-checked oracles: 2 x 6 x 8 / 12 = 8 board feet; ten of them at $4.50
 ## cost $360. A 3 m wide deck of 140 mm boards with 5 mm gaps takes
@@ -250,9 +266,9 @@ expect lines(update(example(init(0)), 1, "board 2 6 -8")) == lines(example(init(
 expect lines(init(0)) == [] and init(0).ok
 expect commas("1") == "1" and commas("1000") == "1,000" and commas("123456789") == "123,456,789"
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "board 2 6 8"
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "deck 4 3 140 5"))) == update(init(0), 1, "deck 4 3 140 5")
-expect restore("") == init(0) and restore("plank 1") == init(0) and snapshot(init(0)) == ""
-expect view(restore("board 2 6 8 10 4.50")) == view(update(init(0), 1, "board 2 6 8 10 4.50"))
+expect snapshot_body(example(init(0))) == "board 2 6 8"
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "deck 4 3 140 5"))) == update(init(0), 1, "deck 4 3 140 5")
+expect restore_body("") == init(0) and restore_body("plank 1") == init(0) and snapshot_body(init(0)) == ""
+expect view(restore_body("board 2 6 8 10 4.50")) == view(update(init(0), 1, "board 2 6 8 10 4.50"))
 expect Str.contains(view(example(init(0))), "Lumber Board-Foot") and Str.contains(records(example(init(0))), "8 board feet per board")

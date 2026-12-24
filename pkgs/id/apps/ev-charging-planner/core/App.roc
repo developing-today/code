@@ -542,14 +542,30 @@ lines = |m| match m.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| match m.params {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| match m.params {
     Err(Empty) => ""
     Ok(p) => format_charge_cmd(p)
 }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "charge ") {
         restored = update(init(0), 1, text)
         if restored.ok { restored } else { init(0) }
@@ -639,17 +655,17 @@ expect !update(init(0), 1, "charge 60 80 20 7.4 30 5").ok
 expect !update(init(0), 1, "charge 60 20 101 7.4 30 5").ok
 expect !update(init(0), 1, "charge 60 20 80 0 30 5").ok
 expect !update(init(0), 1, "charge 60 20 80 7.4 30").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "Charge cost: $10.80")
 expect Str.contains(view(example(init(0))), "EV Charging Time & Cost Planner")
 
 ## Snapshot oracle: canonical format and malformed fallback.
-expect snapshot(init(0)) == ""
-expect snapshot(example(init(0))) == "charge 60.0 20 80 7.4 30 5.0"
-expect restore("") == init(0) and restore("charge bad") == init(0) and restore("charge 60 90 20 7.4 30 5") == init(0) and restore("plan 40 5") == init(0)
+expect snapshot_body(init(0)) == ""
+expect snapshot_body(example(init(0))) == "charge 60.0 20 80 7.4 30 5.0"
+expect restore_body("") == init(0) and restore_body("charge bad") == init(0) and restore_body("charge 60 90 20 7.4 30 5") == init(0) and restore_body("plan 40 5") == init(0)
 
 ## Error oracle: rejected command leaves active plan unchanged.
-expect snapshot(update(example(init(0)), 1, "charge 60 20 80 0 30 5")) == "charge 60.0 20 80 7.4 30 5.0"
+expect snapshot_body(update(example(init(0)), 1, "charge 60 20 80 0 30 5")) == "charge 60.0 20 80 7.4 30 5.0"
 
 ## Preset oracle: save, list, load, delete, and featured defaults.
 expect {
@@ -673,7 +689,7 @@ expect {
     m1.ok and
         m2.ok and
         List.len(Workspace.list_presets(m1.workspace)) == 3 and
-        snapshot(m2) == "charge 82.0 10 80 150.0 42 5.2"
+        snapshot_body(m2) == "charge 82.0 10 80 150.0 42 5.2"
 }
 
 ## History oracle: newest-first ordering and clear preserves presets and pins.
@@ -715,8 +731,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "charge 60.0 20 80 7.4 30 5.0" and
-        snapshot(m4) == "charge 40.0 20 80 11.0 25 5.0" and
+        snapshot_body(m3) == "charge 60.0 20 80 7.4 30 5.0" and
+        snapshot_body(m4) == "charge 40.0 20 80 11.0 25 5.0" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok

@@ -290,36 +290,52 @@ lines = |m| match m.mode {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.days == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.days == 0 { "" } else {
     format_power_cmd({ watts: m.watts, hours: m.hours, days: m.days, rate: m.rate })
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "power ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "power ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: round the whole period once, including half-cent and tiny loads.
 expect lines(example(init(0))) == ["Cost: $29.70", "Energy: 180.000 kWh", "Daily use: 6.000 kWh"]
-expect lines(restore("power 500 1 1 1")) == ["Cost: $0.01", "Energy: 0.500 kWh", "Daily use: 0.500 kWh"]
-expect lines(restore("power 500 1 2 1")) == ["Cost: $0.01", "Energy: 1.000 kWh", "Daily use: 0.500 kWh"]
-expect lines(restore("power 0.1 0.01 1 0")) == ["Cost: $0.00", "Energy: under 0.001 kWh", "Daily use: under 0.001 kWh"]
-expect lines(restore("power 100 0 366 12")) == ["Cost: $0.00", "Energy: 0.000 kWh", "Daily use: 0.000 kWh"]
-expect !restore("power 0 1 1 1").ok
-expect !restore("power 100000 1 1 1").ok
-expect !restore("power 0.01 1 1 1").ok
-expect !restore("power 1 24.01 1 1").ok
-expect !restore("power 1 1 0 1").ok
-expect !restore("power 1 1 367 1").ok
-expect !restore("power 1 1 1.1 1").ok
-expect !restore("power 1 1 1 1000").ok
-expect !restore("power 1 1 1 1.0001").ok
-expect !restore("power 1 1 1").ok
-expect snapshot(restore("power 1 2 3 4")) == "power 1.0 2.00 3 4.000"
-expect snapshot(update(example(init(0)), 1, "power bad")) == snapshot(example(init(0)))
+expect lines(restore_body("power 500 1 1 1")) == ["Cost: $0.01", "Energy: 0.500 kWh", "Daily use: 0.500 kWh"]
+expect lines(restore_body("power 500 1 2 1")) == ["Cost: $0.01", "Energy: 1.000 kWh", "Daily use: 0.500 kWh"]
+expect lines(restore_body("power 0.1 0.01 1 0")) == ["Cost: $0.00", "Energy: under 0.001 kWh", "Daily use: under 0.001 kWh"]
+expect lines(restore_body("power 100 0 366 12")) == ["Cost: $0.00", "Energy: 0.000 kWh", "Daily use: 0.000 kWh"]
+expect !restore_body("power 0 1 1 1").ok
+expect !restore_body("power 100000 1 1 1").ok
+expect !restore_body("power 0.01 1 1 1").ok
+expect !restore_body("power 1 24.01 1 1").ok
+expect !restore_body("power 1 1 0 1").ok
+expect !restore_body("power 1 1 367 1").ok
+expect !restore_body("power 1 1 1.1 1").ok
+expect !restore_body("power 1 1 1 1000").ok
+expect !restore_body("power 1 1 1 1.0001").ok
+expect !restore_body("power 1 1 1").ok
+expect snapshot_body(restore_body("power 1 2 3 4")) == "power 1.0 2.00 3 4.000"
+expect snapshot_body(update(example(init(0)), 1, "power bad")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "power bad")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("drive 12:00 1 1 1") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("drive 12:00 1 1 1") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Power Cost")
 expect Str.contains(records(example(init(0))), "$29.70")
 expect Str.contains(stdio_view(example(init(0))), "6.000 kWh")
@@ -380,8 +396,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot(m3) == "power 1500.0 4.00 30 16.500" and
-        snapshot(m4) == "power 100.0 24.00 30 20.000" and
+        snapshot_body(m3) == "power 1500.0 4.00 30 16.500" and
+        snapshot_body(m4) == "power 100.0 24.00 30 20.000" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -404,6 +420,6 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore("power 1500 4 30 16.5")
+    legacy = restore_body("power 1500 4 30 16.5")
     legacy.ok and legacy == example(init(0))
 }

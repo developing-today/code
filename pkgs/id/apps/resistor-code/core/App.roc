@@ -348,13 +348,29 @@ apply = |model, words| match arg(words, 0) {
     _ => fail(model, "Try bands4 yellow violet red gold, smd 473, eia96 01B or encode 4700. Enter help for the colour list.")
 }
 
-## Snapshot the canonical command, never a derived band list for encodes:
-## for an encode the saved text is the band command it produced.
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| model.saved
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| if text == "" { init(0) } else { update(init(0), 1, text) }
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+## Snapshot the canonical command, never a derived band list for encodes:
+## for an encode the saved text is the band command it produced.
+snapshot_body : Model -> Str
+snapshot_body = |model| model.saved
+
+restore_body : Str -> Model
+restore_body = |text| if text == "" { init(0) } else { update(init(0), 1, text) }
 
 ## Oracles: standard colour codes, EIA-96 table edges and round trips.
 expect lines(example(init(0))) == ["Resistance: 4700 Ω", "Tolerance: ±5%"]
@@ -377,5 +393,5 @@ expect !update(init(0), 1, "eia96 97A").ok
 expect !update(init(0), 1, "eia96 01G").ok
 expect !update(init(0), 1, "encode 473").ok
 expect !update(init(0), 1, "encode 0").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
 expect Str.contains(view(example(init(0))), "Resistor Code")

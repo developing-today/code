@@ -338,15 +338,31 @@ ms_text = |value| hundredths(value)
 csv : List(U64) -> Str
 csv = |values| if List.is_empty(values) { "-" } else { Str.join_with(List.map(values, |v| v.to_str()), ",") }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
+snapshot : Model -> Str
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
 ## `metronome <bpm> <beats>/<unit> <accents> <taps> <show>`, where empty
 ## lists are written as a dash.
-snapshot : Model -> Str
-snapshot = |m| "metronome ${hundredths(m.bpm)} ${m.beats.to_str()}/${m.unit.to_str()} ${csv(m.accents)} ${csv(m.taps)} ${m.show.to_str()}"
+snapshot_body : Model -> Str
+snapshot_body = |m| "metronome ${hundredths(m.bpm)} ${m.beats.to_str()}/${m.unit.to_str()} ${csv(m.accents)} ${csv(m.taps)} ${m.show.to_str()}"
 
 ## Restore replays the snapshot through the same commands a person types,
 ## so it accepts exactly what those commands accept.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     parts = Str.split_on(text, " ")
     if List.len(parts) != 6 or (List.first(parts) ?? "") != "metronome" {
         init(0)
@@ -366,7 +382,7 @@ restore = |text| {
         tap_list = items(field(4))
         s4 = if !s3.ok or List.is_empty(tap_list) { s3 } else { apply(s3, List.concat(["taps"], tap_list)) }
         s5 = if s4.ok { apply(s4, ["beats", field(5)]) } else { s4 }
-        if s5.ok and snapshot(s5) == text { s5 } else { init(0) }
+        if s5.ok and snapshot_body(s5) == text { s5 } else { init(0) }
     }
 }
 
@@ -428,9 +444,9 @@ expect lines(update(init(0), 1, "bpm 92.5")) == ["Tempo: 92.5 BPM", "Time signat
 ## Snapshot and restore round-trip exactly; anything else restores fresh.
 expect {
     m = List.fold(["taps 0 480 1000", "sig 6/8", "accent 1 4", "beats 3"], init(0), |s, line| update(s, 1, line))
-    restore(snapshot(m)) == m
+    restore_body(snapshot_body(m)) == m
 }
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("metronome 120 4/4 1 - 0x") == init(0)
-expect restore("metronome 400 4/4 1 - 0") == init(0)
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("metronome 120 4/4 1 - 0x") == init(0)
+expect restore_body("metronome 400 4/4 1 - 0") == init(0)
 expect Str.contains(view(example(init(0))), "Metronome")

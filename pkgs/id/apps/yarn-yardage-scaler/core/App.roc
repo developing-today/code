@@ -240,11 +240,27 @@ lines = |model| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| if model.has_result { model.last_input } else { "" }
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| {
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| if model.has_result { model.last_input } else { "" }
+
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "scale ") and List.len(Str.to_utf8(text)) <= 160 {
         update(init(0), 1, text)
     } else {
@@ -299,14 +315,14 @@ expect {
     bad = update(good, 1, "scale 1000 worsted dk 0 50")
     malformed = update(init(0), 1, "scale 1.0000 worsted dk 1 50")
     empty = update(init(0), 1, "")
-    !bad.ok and snapshot(bad) == snapshot(good) and !malformed.ok and !empty.ok
+    !bad.ok and snapshot_body(bad) == snapshot_body(good) and !malformed.ok and !empty.ok
 }
 
 ## Snapshot and restore preserve the accepted calculation and its view.
 expect {
     state = update(init(0), 1, "scale 1000 worsted dk 150 50")
-    restored = restore(snapshot(state))
-    snapshot(restored) == snapshot(state)
+    restored = restore_body(snapshot_body(state))
+    snapshot_body(restored) == snapshot_body(state)
         and lines(restored) == lines(state)
         and Str.contains(view(restored), "Yarn Yardage & Substitution Scaler")
 }

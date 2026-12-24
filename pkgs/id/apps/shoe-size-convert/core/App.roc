@@ -112,7 +112,7 @@ apply = |model, words| {
     if !next.ok {
         next
     } else {
-        cmd = snapshot(next)
+        cmd = snapshot_body(next)
         summary = summary_line(next)
         next_ws = Workspace.finish_calculation(model.workspace, cmd, { input: cmd, summary })
         { ..next, workspace: next_ws, workspace_view: Calc }
@@ -233,7 +233,7 @@ apply_snapshot = |model, next_ws, input, msg| {
 
 save_preset : Model, Str -> Model
 save_preset = |model, raw_name| {
-    cmd = snapshot(model)
+    cmd = snapshot_body(model)
     name = Str.trim(raw_name)
     if cmd == "" or !model.ok {
         { ..model, ok: Bool.False, message: "Convert a valid size before saving a preset." }
@@ -307,7 +307,7 @@ current_entry = |model, cmd| {
 
 pin_current : Model, [SlotA, SlotB] -> Model
 pin_current = |model, slot| {
-    cmd = snapshot(model)
+    cmd = snapshot_body(model)
     slot_label = match slot {
         SlotA => "A"
         SlotB => "B"
@@ -634,11 +634,27 @@ is_escape_free_ascii_78 = |text| {
     })
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.words, " ")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
 
 restore : Str -> Model
-restore = |text| {
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.words, " ")
+
+restore_body : Str -> Model
+restore_body = |text| {
     if Str.starts_with(text, "shoe ") or Str.starts_with(text, "clothing ") {
         restored = update(init(0), 1, text)
         if restored.ok { restored } else { init(0) }
@@ -659,16 +675,16 @@ expect !update(init(0), 1, "shoe men 9.3").ok
 expect !update(init(0), 1, "shoe men 20").ok
 expect !update(init(0), 1, "shoe kids 9").ok
 expect !update(init(0), 1, "clothing XS").ok
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore(snapshot(update(init(0), 1, "clothing M"))) == update(init(0), 1, "clothing M")
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body(snapshot_body(update(init(0), 1, "clothing M"))) == update(init(0), 1, "clothing M")
 expect Str.contains(records(update(init(0), 1, "shoe women 8")), "EU 39.0")
 expect Str.contains(view(example(init(0))), "Shoe & Clothing Size Converter")
 
 ## Malformed snapshot fallback oracle: bad/legacy/empty text returns init(0).
-expect restore("{{corrupt") == init(0)
-expect restore("shoe men 999") == init(0)
-expect restore("clothing XXXXL") == init(0)
-expect restore("") == init(0)
+expect restore_body("{{corrupt") == init(0)
+expect restore_body("shoe men 999") == init(0)
+expect restore_body("clothing XXXXL") == init(0)
+expect restore_body("") == init(0)
 
 ## Invalid input preserves previous valid result lines.
 expect lines(update(example(init(0)), 1, "shoe men 99")) == ["US men's 9.0", "UK 8.5", "EU 42.5", "JP 27.0 cm"]

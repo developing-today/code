@@ -127,7 +127,7 @@ apply = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot(next)
+    input = snapshot_body(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -154,7 +154,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -163,7 +163,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -228,35 +228,51 @@ lines = |m| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |m| if m.coverage == 0 { "" } else {
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |m| if m.coverage == 0 { "" } else {
     "floor ${hundredths(m.length_ft)} ${hundredths(m.width_ft)} ${hundredths(m.coverage)} ${hundredths(m.price)} ${m.extra.to_str()}"
 }
 
-restore : Str -> Model
-restore = |text| if Str.starts_with(text, "floor ") { update(init(0), 1, text) } else { init(0) }
+restore_body : Str -> Model
+restore_body = |text| if Str.starts_with(text, "floor ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracles: whole packages, exact coverage and one fraction past the boundary.
 expect lines(example(init(0))) == ["Buy 10 boxes", "Total: $365.00", "Floor area: 180.00 sq ft", "Extra area: 20.00 sq ft"]
-expect lines(restore("floor 0.01 0.01 0.01 2 0")) == ["Buy 1 box", "Total: $2.00", "Floor area: 0.0001 sq ft", "Extra area: 0.0099 sq ft"]
-expect lines(restore("floor 1 1 1 0 0")) == ["Buy 1 box", "Total: $0.00", "Floor area: 1.00 sq ft", "Extra area: 0.00 sq ft"]
-expect lines(restore("floor 1 1 1 2 1")) == ["Buy 2 boxes", "Total: $4.00", "Floor area: 1.00 sq ft", "Extra area: 1.00 sq ft"]
-expect lines(restore("floor 1.25 0.80 1.25 2 25")) == ["Buy 1 box", "Total: $2.00", "Floor area: 1.00 sq ft", "Extra area: 0.25 sq ft"]
-expect !restore("floor 1 1 0 4 0").ok
-expect !restore("floor 1 1 10000 4 0").ok
-expect !restore("floor 1 1 1 0.005 0").ok
-expect !restore("floor 1 1 1 10000 0").ok
-expect !restore("floor 1000 1 1 2 0").ok
-expect !restore("floor 1 0 1 2 0").ok
-expect !restore("floor 1 1 1 2 101").ok
-expect !restore("floor 1 1 1 2 0.5").ok
-expect !restore("floor 1 1").ok
-expect snapshot(restore("floor 1 2 3 4 5")) == "floor 1.00 2.00 3.00 4.00 5"
-expect snapshot(update(example(init(0)), 1, "floor bad")) == snapshot(example(init(0)))
+expect lines(restore_body("floor 0.01 0.01 0.01 2 0")) == ["Buy 1 box", "Total: $2.00", "Floor area: 0.0001 sq ft", "Extra area: 0.0099 sq ft"]
+expect lines(restore_body("floor 1 1 1 0 0")) == ["Buy 1 box", "Total: $0.00", "Floor area: 1.00 sq ft", "Extra area: 0.00 sq ft"]
+expect lines(restore_body("floor 1 1 1 2 1")) == ["Buy 2 boxes", "Total: $4.00", "Floor area: 1.00 sq ft", "Extra area: 1.00 sq ft"]
+expect lines(restore_body("floor 1.25 0.80 1.25 2 25")) == ["Buy 1 box", "Total: $2.00", "Floor area: 1.00 sq ft", "Extra area: 0.25 sq ft"]
+expect !restore_body("floor 1 1 0 4 0").ok
+expect !restore_body("floor 1 1 10000 4 0").ok
+expect !restore_body("floor 1 1 1 0.005 0").ok
+expect !restore_body("floor 1 1 1 10000 0").ok
+expect !restore_body("floor 1000 1 1 2 0").ok
+expect !restore_body("floor 1 0 1 2 0").ok
+expect !restore_body("floor 1 1 1 2 101").ok
+expect !restore_body("floor 1 1 1 2 0.5").ok
+expect !restore_body("floor 1 1").ok
+expect snapshot_body(restore_body("floor 1 2 3 4 5")) == "floor 1.00 2.00 3.00 4.00 5"
+expect snapshot_body(update(example(init(0)), 1, "floor bad")) == snapshot_body(example(init(0)))
 expect lines(update(example(init(0)), 1, "floor bad")) == []
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("drive 12:00 1 1 1") == init(0)
-expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("drive 12:00 1 1 1") == init(0)
+expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Floor Pack")
 expect Str.contains(records(example(init(0))), "$365.00")
 expect Str.contains(stdio_view(example(init(0))), "Buy 10 boxes")
@@ -270,12 +286,12 @@ expect {
     m5 = update(m4, 1, "preset load den")
     m6 = update(m5, 1, "preset del den")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot(m5) == "floor 10.00 10.00 20.00 30.00 0"
+    m2.ok and m5.ok and snapshot_body(m5) == "floor 10.00 10.00 20.00 30.00 0"
         and List.any(lines(m4), |l| Str.contains(l, "den:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load den").ok
-        and restore("floor 15 12 20 36.50 10") == example(init(0))
+        and restore_body("floor 15 12 20 36.50 10") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -303,11 +319,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot(u1) == "floor 10.00 10.00 20.00 30.00 0"
-        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+    u1.ok and snapshot_body(u1) == "floor 10.00 10.00 20.00 30.00 0"
+        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot(r1) == "floor 10.00 10.00 20.00 30.00 0"
-        and r2.ok and snapshot(r2) == "floor 15.00 12.00 20.00 36.50 10"
+        and r1.ok and snapshot_body(r1) == "floor 10.00 10.00 20.00 30.00 0"
+        and r2.ok and snapshot_body(r2) == "floor 15.00 12.00 20.00 36.50 10"
         and !update(r2, 1, "redo").ok
 }
 
