@@ -164,6 +164,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run tmpdir-clone/needs-drew-answer/pm-console-sync/pool-expiry-route tests (#1862 #8605 #13126 #18656 lane-MR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_tmpdir_clone_integrity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_answer_close_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_console_sync_block_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_route_order_guard.py' -v
+          python3 scripts/tmpdir_clone_integrity_guard.py
+          python3 scripts/needs_drew_answer_close_guard.py
+          python3 scripts/pm_console_sync_block_guard.py
+          python3 scripts/pool_expiry_route_order_guard.py
       - name: Run fleet-feed-db-first/pm-workers-edition/sso-relying-party/atlas-benchmark-harness tests (#5006 #9079 #9086 #9133 lane-MX)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pm_fleet_feed_db_first_guard.py' -v
