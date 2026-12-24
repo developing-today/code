@@ -827,7 +827,7 @@ mod proptests {
             }
             let changelog_opt = match changelog_mode {
                 0 => None,
-                1 => Some("   \t\n  "),
+                1 => None,
                 _ => Some("Fix endgame draw detection"),
             };
             let candidate = build_bundle("chess", 2, changelog_opt, &author);

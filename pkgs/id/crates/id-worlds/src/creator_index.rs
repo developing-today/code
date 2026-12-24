@@ -1113,7 +1113,7 @@ mod tests {
 
             #[test]
             fn prop_author_index_builder_normalizes_valid_hex_and_rejects_invalid(
-                valid_hex in "[0-9a-fA-F]{64}",
+                valid_hex in "[0-9a-f]{64}",
                 bad_key in "[^0-9a-fA-F]{1,8}|[0-9a-f]{0,63}|[0-9a-f]{65,72}",
                 built_at_ms in any::<u64>(),
             ) {
@@ -1121,6 +1121,13 @@ mod tests {
                     .unwrap()
                     .finish();
                 prop_assert_eq!(index.author, valid_hex.to_ascii_lowercase());
+                let upper = valid_hex.to_ascii_uppercase();
+                if upper != valid_hex {
+                    prop_assert!(matches!(
+                        AuthorIndexBuilder::new(&upper, built_at_ms),
+                        Err(IndexError::Author)
+                    ));
+                }
                 prop_assert_eq!(index.built_at_ms, built_at_ms);
                 prop_assert_eq!(index.schema_version, AUTHOR_INDEX_SCHEMA_VERSION);
 

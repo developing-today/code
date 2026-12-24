@@ -1402,13 +1402,13 @@ mod tests {
 
         let frame = begin_ok(&broker);
         assert_eq!(broker.pending_count(), 1);
-        assert_eq!(broker.pending_count_for_provider("client.file.read"), 1);
+        assert_eq!(broker.pending_count_for_provider(TEST_MANIFEST.name), 1);
         assert_eq!(broker.pending_count_for_provider("client.other"), 0);
         assert_eq!(broker.queued_completion_count(), 0);
 
         adapter.handle(&broker, &frame).expect("reply handled");
         assert_eq!(broker.pending_count(), 0);
-        assert_eq!(broker.pending_count_for_provider("client.file.read"), 0);
+        assert_eq!(broker.pending_count_for_provider(TEST_MANIFEST.name), 0);
         assert_eq!(broker.queued_completion_count(), 1);
 
         let _ = drain_one(&broker);

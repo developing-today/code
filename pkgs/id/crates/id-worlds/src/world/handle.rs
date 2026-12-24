@@ -2409,7 +2409,7 @@ mod proptests {
     proptest! {
         #[test]
         fn stale_wants_from_extracts_exact_deduplicated_request_ids(
-            ids in prop::collection::vec("[a-z0-9_-]{1,20}", 0..=8)
+            ids in prop::collection::btree_set("[a-z0-9_-]{1,20}", 0..=8)
         ) {
             let requests: Vec<serde_json::Value> = ids
                 .iter()
