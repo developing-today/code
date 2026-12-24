@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NN effort/m tranche 20 guards (#9461 #9462 #9464 #9473)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bounded_hydration_summary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hydration_migration_rollback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_note_status_reason_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_safe_mobile_controls_guard.py' -v
+          python3 scripts/bounded_hydration_summary_guard.py
+          python3 scripts/hydration_migration_rollback_guard.py
+          python3 scripts/private_note_status_reason_guard.py
+          python3 scripts/safe_mobile_controls_guard.py
+          echo LANE-NN-VERIFY-PASS
       - name: lane-NA effort/s tranche 22 guards (#2170 #1097 #14524 #26822)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_alignment_channel_contract_guard.py' -v
