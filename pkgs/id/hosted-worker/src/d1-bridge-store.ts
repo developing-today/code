@@ -382,7 +382,9 @@ const RANGE_REBUILD_ROWS = 20_000;
 
 /** Buckets one `bucketKeysMany` query reads: twelve bound values a
  * bucket, under D1's 100. */
-const BUCKETS_PER_QUERY = 8;
+// Each (group, author, bucket) is bound once in a VALUES list the three
+// tables read through (#30012), within D1's 100 bound values.
+const BUCKETS_PER_QUERY = 33;
 
 /** One entry of the log's commit order (#22870). */
 export interface D1LogOffset {
@@ -1274,7 +1276,7 @@ export class D1BridgeStore {
   }
 
   /** The sync-set keys of each `(author, bucket)`, keyed `author/bucket`,
-   * eight buckets a query. Each id once, as `syncEntries` lists it. */
+   * 33 buckets a query. Each id once, as `syncEntries` lists it. */
   async bucketKeysMany(
     pairs: readonly { author: string; bucket: number }[],
   ): Promise<Map<string, { author: string; seq: number; id: string }[]>> {
@@ -1282,16 +1284,18 @@ export class D1BridgeStore {
     const span = 2 ** RANGE_BUCKET_SHIFT;
     for (let i = 0; i < pairs.length; i += BUCKETS_PER_QUERY) {
       const chunk = pairs.slice(i, i + BUCKETS_PER_QUERY);
-      const parts: string[] = [];
-      const binds: (string | number)[] = [];
-      chunk.forEach((p, g) => {
-        for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
-          parts.push(`SELECT ? AS g, seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`);
-          binds.push(g, p.author, p.bucket * span, (p.bucket + 1) * span);
-        }
-      });
+      const values = chunk.map((_, g) => `(?${3 * g + 1}, ?${3 * g + 2}, ?${3 * g + 3})`).join(", ");
+      const binds = chunk.flatMap((p, g) => [g, p.author, p.bucket * span]);
+      // The pairs drive each read (a CROSS JOIN keeps that order), so
+      // every part is a seek on its table's (author, seq) index.
+      const part = (table: string) =>
+        `SELECT p.g AS g, t.seq AS seq, t.id AS id FROM p CROSS JOIN ${table} t
+          WHERE t.author = p.author AND t.seq >= p.lo AND t.seq < p.lo + ${span}`;
       const { results } = await this.db
-        .prepare(parts.join(" UNION ALL "))
+        .prepare(
+          `WITH p(g, author, lo) AS (VALUES ${values})
+           ${["bridge_events", "bridge_proof_headers", "bridge_waiting"].map(part).join(" UNION ALL ")}`,
+        )
         .bind(...binds)
         .all<{ g: unknown; seq: unknown; id: unknown }>();
       const seen = chunk.map(() => new Map<string, { author: string; seq: number; id: string }>());

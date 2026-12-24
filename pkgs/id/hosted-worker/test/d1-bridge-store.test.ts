@@ -611,3 +611,31 @@ test("a pull page over 30 authors is one tops read and three group reads, not 31
   );
   assert.equal(prepares, 4);
 });
+
+test("bucketKeysMany reads 33 buckets a query, each bound once (#30012)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 40 }, (_, i) => (i + 1).toString(16).padStart(64, "a"));
+  const idOf = (author: string) => `e${author.slice(1)}`;
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: idOf(author), bytes: EVENT_BYTES });
+  }
+  prepares = 0;
+  const keys = await store.bucketKeysMany(authors.map((author) => ({ author, bucket: 0 })));
+  assert.equal(prepares, 2, "40 buckets are two queries");
+  for (const author of authors) {
+    assert.deepEqual(keys.get(`${author}/0`), [{ author, seq: 0, id: idOf(author) }]);
+  }
+  assert.deepEqual((await store.bucketKeysMany([{ author: authors[0], bucket: 1 }])).get(`${authors[0]}/1`), []);
+});

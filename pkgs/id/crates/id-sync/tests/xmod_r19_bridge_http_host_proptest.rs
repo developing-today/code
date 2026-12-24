@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `bridge`, `bridge_http`, and `host`
 //! (Refs #3818, #4406, #6520, #14644, #16360, #19800, #20206).
 
+#![expect(clippy::expect_used)]
+
 use id_sync::bridge::{BridgeLimits, auth_transcript, body_hash_hex, decode_batch, encode_batch};
 use id_sync::bridge_http::{
     B02_SNAPSHOT_MAX_TTL_MS, B02SnapshotPublisher, HttpResponse, b02_snapshot_wire,

@@ -9,8 +9,8 @@ use id_store::documents::{
 };
 use id_store::note_checkpoints::{GroupRoles, NoteCheckpoints};
 use id_store::notes::{
-    CREATE_KIND, MAX_PARENTS, NoteAccess, NoteGrant, NoteOp, NotePrincipal, NoteRole,
-    REVISE_KIND, SET_ACCESS_KIND, check_note_op, is_note_kind,
+    CREATE_KIND, MAX_PARENTS, NoteAccess, NoteGrant, NoteOp, NotePrincipal, NoteRole, REVISE_KIND,
+    SET_ACCESS_KIND, check_note_op, is_note_kind,
 };
 use p2panda_core::Hash;
 use proptest::prelude::*;
