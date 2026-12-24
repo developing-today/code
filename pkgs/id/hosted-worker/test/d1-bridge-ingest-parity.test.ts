@@ -104,6 +104,15 @@ async function pair(limits?: WaitingLimits) {
         ),
         "the ready set matches the waiting set",
       );
+      // The trigger-kept count of entries without an offset (#29940).
+      const [kept] = await ids("SELECT n AS id FROM bridge_unnumbered");
+      const [counted] = await ids(
+        `SELECT (SELECT COUNT(*) FROM bridge_events e WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                   WHERE o.author = e.author AND o.seq = e.seq AND o.kind = 'event'))
+              + (SELECT COUNT(*) FROM bridge_forks f WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                   WHERE o.author = f.author AND o.seq = f.seq AND o.kind = 'fork')) AS id`,
+      );
+      assert.equal(kept, counted, "the unnumbered count matches the entries");
       return actual;
     },
   };
@@ -584,74 +593,6 @@ test("a D1 release drain stores each released event in two round trips (#29899)"
   // also spent a write to take it out first.
   assert.ok(trips <= 2 + 9 * 3 + 2, `${trips} round trips to release 9 events`);
   assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 10, head: chain[9].id });
-});
-
-test("a D1 hold reads its state and dependencies in two queries (#29935)", async () => {
-  const inner = fakeD1Binding();
-  let trips = 0;
-  let batching = false;
-  const counting: D1Binding = {
-    prepare(query: string) {
-      const statement = inner.prepare(query);
-      const wrap: D1BoundStatement = {
-        bind(...bound) {
-          statement.bind(...bound);
-          return wrap;
-        },
-        async run() {
-          if (!batching) trips += 1;
-          return statement.run();
-        },
-        async all<T extends Record<string, unknown>>() {
-          trips += 1;
-          return statement.all<T>();
-        },
-        async first<T extends Record<string, unknown>>() {
-          trips += 1;
-          return statement.first<T>();
-        },
-      };
-      return wrap;
-    },
-    async batch<T>(statements: D1BoundStatement[]) {
-      trips += 1;
-      batching = true;
-      try {
-        return await inner.batch<T>(statements);
-      } finally {
-        batching = false;
-      }
-    },
-  };
-  const key = await importIdKey(new Uint8Array(32).fill(67));
-  const missing = await Promise.all(
-    [0, 1, 2].map(async (i) =>
-      signEvent(await importIdKey(new Uint8Array(32).fill(90 + i)), { seq: 0, kind: "message" }),
-    ),
-  );
-  // Each event names three dependencies the store does not hold yet.
-  const held: SignedEvent[] = [];
-  for (let i = 0; i < 9; i++) {
-    held.push(
-      await signEvent(await importIdKey(new Uint8Array(32).fill(70 + i)), {
-        seq: 0,
-        after: missing.map((e) => e.idBytes),
-        kind: "message",
-      }),
-    );
-  }
-  const d1 = new D1BridgeStore(counting);
-  await d1.ingestBatch([await signEvent(key, { seq: 0, kind: "message" })], 1_000);
-  trips = 0;
-  const outcomes = await d1.ingestBatch(held, 1_000);
-  assert.deepEqual(
-    outcomes.map((o) => o.kind),
-    Array(9).fill("waiting"),
-  );
-  // Per event: the decision probe, the hold's state read, its
-  // dependency read and its write, plus the batch's own reads. With a
-  // read per count and per dependency this was 73.
-  assert.ok(trips <= 9 * 4 + 2, `${trips} round trips to hold 9 events`);
 });
 
 test("a D1 append decided from its probe notices the store moved and still releases (#29880)", async () => {

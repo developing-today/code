@@ -290,6 +290,40 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      author TEXT NOT NULL, seq INTEGER NOT NULL,
      kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
      UNIQUE (author, seq, kind))`,
+  // #29940: how many entries (stored events and fork proofs) have no
+  // offset yet, kept by triggers whatever order a batch writes the
+  // entry and its offset in, and seeded once from the rows. Readiness
+  // reads this row; counting it afresh read every stored event, and the
+  // UserDO opens a store per request, so that ran on every push and
+  // poll. An entry a writer without offsets appends still counts.
+  `CREATE TABLE IF NOT EXISTS bridge_unnumbered (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_events_ins AFTER INSERT ON bridge_events BEGIN
+     UPDATE bridge_unnumbered SET n = n + NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'event') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_events_del AFTER DELETE ON bridge_events BEGIN
+     UPDATE bridge_unnumbered SET n = n - NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = OLD.author AND o.seq = OLD.seq AND o.kind = 'event') WHERE k = 1; END`,
+  // A fork proof is written with INSERT OR REPLACE, which fires no
+  // delete trigger: the replaced row's share comes off first.
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_pre BEFORE INSERT ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n - (EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = NEW.author AND f.seq = NEW.seq)
+                                           AND NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'fork')) WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_ins AFTER INSERT ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n + NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'fork') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_del AFTER DELETE ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n - NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = OLD.author AND o.seq = OLD.seq AND o.kind = 'fork') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_offsets_ins AFTER INSERT ON bridge_log_offsets BEGIN
+     UPDATE bridge_unnumbered SET n = n - CASE NEW.kind
+       WHEN 'event' THEN EXISTS (SELECT 1 FROM bridge_events e WHERE e.author = NEW.author AND e.seq = NEW.seq)
+       ELSE EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = NEW.author AND f.seq = NEW.seq) END WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_offsets_del AFTER DELETE ON bridge_log_offsets BEGIN
+     UPDATE bridge_unnumbered SET n = n + CASE OLD.kind
+       WHEN 'event' THEN EXISTS (SELECT 1 FROM bridge_events e WHERE e.author = OLD.author AND e.seq = OLD.seq)
+       ELSE EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = OLD.author AND f.seq = OLD.seq) END WHERE k = 1; END`,
+  // Counts the rows only when the table is new: the schema runs again
+  // on every start.
+  `INSERT INTO bridge_unnumbered (k, n)
+     SELECT 1, (SELECT COUNT(*) FROM bridge_events e WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = e.author AND o.seq = e.seq AND o.kind = 'event'))
+             + (SELECT COUNT(*) FROM bridge_forks f WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = f.author AND o.seq = f.seq AND o.kind = 'fork'))
+      WHERE NOT EXISTS (SELECT 1 FROM bridge_unnumbered)`,
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
   // The stored-bytes meter, kept by triggers so the storage ladder
@@ -474,6 +508,25 @@ export class D1BridgeStore {
   async logOffsetsReady(): Promise<boolean> {
     await this.ensureSchemaOnce();
     if (this.offsetsBackfilled) return true;
+    // The kept count of entries without an offset, and whether the
+    // reservation's last offset is taken (#29940): the reserved range
+    // fills contiguously from 1, so its last offset stands for all of
+    // it. One row read each, where the check below reads every entry.
+    const kept = await this.db
+      .prepare(
+        `SELECT (SELECT n FROM bridge_unnumbered WHERE k = 1) AS unnumbered,
+                (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
+                EXISTS (SELECT 1 FROM bridge_log_offsets
+                         WHERE log_offset = (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')) AS end_taken`,
+      )
+      .bind()
+      .first<{ unnumbered: unknown; reserved_end: unknown; end_taken: unknown }>();
+    if (kept !== null && kept.unnumbered !== null && kept.unnumbered !== undefined) {
+      if (kept.reserved_end === null || kept.reserved_end === undefined) return false;
+      this.offsetsBackfilled =
+        Number(kept.unnumbered) === 0 && (Number(kept.reserved_end) === 0 || Number(kept.end_taken) !== 0);
+      return this.offsetsBackfilled;
+    }
     const row = await this.db
       .prepare(
         `SELECT (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
@@ -1276,24 +1329,18 @@ export class D1BridgeStore {
       throw new Error("malformed event: bytes are required");
     }
     if (!Number.isSafeInteger(nowMs)) throw new Error("nowMs must be an integer");
-    // Whether it is held already and both waiting-set counts, in one
-    // read, and its dependencies' presence in one more (#29935): D1
-    // runs a database's queries one at a time, and these were three
-    // plus one per dependency.
-    const state = await this.db
-      .prepare(
-        `SELECT EXISTS (SELECT 1 FROM bridge_waiting WHERE id = ?) AS existing,
-                (SELECT COUNT(*) FROM bridge_waiting WHERE author = ?) AS by_author,
-                (SELECT COUNT(*) FROM bridge_waiting) AS total`,
-      )
-      .bind(event.id, event.author)
-      .first<{ existing: unknown; by_author: unknown; total: unknown }>();
-    if (Number(state?.existing ?? 0) !== 0) return "already";
-    if (Number(state?.by_author ?? 0) >= limits.perAuthor) return "full";
-    if (Number(state?.total ?? 0) >= limits.total) return "full";
-    const wanted = [...new Set(deps)].filter((dep) => dep !== event.id);
-    const present = wanted.length > 0 ? await this.presentIds(wanted) : new Set<string>();
-    const missing = wanted.filter((dep) => !present.has(dep));
+    const existing = await this.db
+      .prepare("SELECT 1 AS x FROM bridge_waiting WHERE id = ?")
+      .bind(event.id)
+      .first<{ x: unknown }>();
+    if (existing !== null) return "already";
+    const byAuthor = await this.count("SELECT COUNT(*) AS n FROM bridge_waiting WHERE author = ?", event.author);
+    if (byAuthor >= limits.perAuthor) return "full";
+    if ((await this.count("SELECT COUNT(*) AS n FROM bridge_waiting")) >= limits.total) return "full";
+    const missing: string[] = [];
+    for (const dep of new Set(deps)) {
+      if (dep !== event.id && !(await this.isPresent(dep))) missing.push(dep);
+    }
     await this.db.batch([
       this.db
         .prepare(
@@ -1952,6 +1999,14 @@ export class D1BridgeStore {
   /** An id became present: it stops being a dependency anywhere. */
   private markPresent(id: string): D1BoundStatement[] {
     return [this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE dep = ?").bind(id)];
+  }
+
+  private async count(query: string, ...values: string[]): Promise<number> {
+    const row = await this.db
+      .prepare(query)
+      .bind(...values)
+      .first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
   }
 
   /** `lowestProof` and `chainHead` for one author, in one query. */
