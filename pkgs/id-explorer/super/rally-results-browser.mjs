@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 
-async function mount(){
+async function mount(game='rally'){
+  const {cabinetView}=await import('./cabinet.mjs')
+  const {lanterns}=await import('./lanterns.mjs')
   const {rally}=await import('./rally.mjs')
   const {resultArchive}=await import('./boards.mjs')
   const {idle,startTurn,applyBatch,finishTurn}=await import('./scores.mjs')
@@ -15,7 +17,7 @@ async function mount(){
   const results=resultArchive({storage:localStorage,prefix:'test.scores.',owner,
     current:()=>owner,ready:()=>online,page:async(_,command,body)=>{
       const row=JSON.parse(new TextDecoder().decode(body))
-      if('frames' in row||row.game!=='rally')throw Error('Unexpected private data')
+      if('frames' in row||row.game!==game)throw Error('Unexpected private data')
       return {item:{name:command.name,rev:'test-'+row.id}}
     }})
   window.receipt=async()=>{online=true;await results.sync()}
@@ -29,9 +31,14 @@ async function mount(){
   window.controls=log
   const api={
     player,place:true,results,people:()=>[],online:()=>true,
-    panel:()=>document.querySelector('#content'),
+    panel:title=>{
+      document.querySelector('h2').textContent=title
+      const root=document.querySelector('#content')
+      root.replaceChildren()
+      return root
+    },
     watch:(key,fn)=>callbacks.set(key,fn),onClose(){},
-    local:(key,empty)=>JSON.parse(localStorage.getItem(key))??empty,
+    local:(key,empty)=>key==='muted'||(JSON.parse(localStorage.getItem(key))??empty),
     save:(key,value)=>localStorage.setItem(key,JSON.stringify(value)),
     log:(_,event)=>{if(event.action==='input')log.push(event)},say(){},sound(){},
     read:()=>room,write(_,value){
@@ -54,8 +61,11 @@ async function mount(){
     },
     rallyScores:()=>rows
   }
-  document.querySelector('dialog').showModal()
-  rally(api)
+  const dialog=document.querySelector('dialog')
+  dialog.showModal()
+  if(game==='rally')rally(api)
+  else lanterns(api)
+  cabinetView(api,dialog,null,{fullScreen:false},{id:game})
 }
 
 async function exercise(browser,mobile){
@@ -70,7 +80,7 @@ async function exercise(browser,mobile){
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:`
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="fixtures.css"><link rel="stylesheet" href="hotel.css">
-      <dialog class="game-view" id="panel"><h3>Rally</h3><div id="content"></div></dialog>`})
+      <dialog id="panel"><header><h2></h2><button id="exit">×</button></header><div id="content"></div></dialog>`})
     if(!/^\/[a-z-]+\.(css|mjs)$/.test(url.pathname))return route.abort()
     return route.fulfill({path:'super'+url.pathname,
       contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript'})
@@ -81,11 +91,17 @@ async function exercise(browser,mobile){
   try{
     await page.goto('https://rally.test/')
     await page.evaluate(mount)
+    assert.equal(await page.locator('.cabinet-watch-runs').count(),0)
+    const scores='header [aria-label="View Rally scores"]'
+    await take(scores)
+    assert.equal(await page.locator('[data-ranks]').evaluate(d=>d.open),true)
+    assert.equal(await page.locator('.cabinet-scores').count(),0)
     assert.ok(await fit())
     assert.equal(await page.locator('[data-share]').isChecked(),false)
     assert.ok(await page.locator('[data-share]').isVisible())
     await take('[data-share]')
     await take('[data-play]')
+    assert.equal(await page.locator(scores).isDisabled(),true)
     assert.match(await text('output'),/Jade.*Turn 1\/6/)
     const court=await page.locator('canvas').boundingBox()
     if(mobile){
@@ -123,6 +139,20 @@ async function exercise(browser,mobile){
     assert.match(await text('[data-own]'),new RegExp('Best '+points+' pts'))
     assert.deepEqual(errors,[])
     console.log('PASS Rally',mobile?'phone portrait and landscape':'desktop','late board, receipt, controls, replay, pause')
+    await page.goto('https://rally.test/')
+    await page.evaluate(mount,'lanterns')
+    const records='header [aria-label="View Lanterns records"]'
+    assert.equal(await page.locator('.cabinet-watch-runs').count(),0)
+    await take('[data-start="rush"]')
+    assert.equal(await page.locator(records).isDisabled(),true)
+    await page.locator('output').filter({hasText:'Private backup pending'}).waitFor({timeout:33000})
+    await page.evaluate(()=>window.receipt())
+    assert.match(await text('output'),/Backed up privately/)
+    await take(records)
+    assert.equal(await text('h2'),'Personal records')
+    assert.equal(await page.locator('.cabinet-scores').count(),0)
+    assert.deepEqual(errors,[])
+    console.log('PASS Lanterns',mobile?'landscape':'desktop','receipt and personal records')
   }finally{
     if(errors.length)console.error(errors)
     await page.close()
