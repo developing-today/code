@@ -49,6 +49,8 @@ import {
   HDR_REGISTRY_STAMP,
   RegistryRowCache,
   dropRegistryStamp,
+  HDR_REGISTRY_CACHED,
+  REGISTRY_REPLAY_BODY_MAX,
   registryCacheTtl,
   registryStamp,
 } from "./registry-stamp.ts";
@@ -443,6 +445,16 @@ function registryCacheableRoute(pathname: string): boolean {
   return !isWorldSessionPath(pathname);
 }
 
+/** Whether a request's body, if any, can be held for one retry: no
+ * body, or a declared length within `REGISTRY_REPLAY_BODY_MAX`
+ * (#30040). A body of unknown length is streamed and never held. */
+function replayableBody(req: Request): boolean {
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  const declared = req.headers.get("content-length")?.trim();
+  if (declared === undefined || !/^\d+$/.test(declared)) return false;
+  return Number(declared) <= REGISTRY_REPLAY_BODY_MAX;
+}
+
 async function isRegistryStale(response: Response): Promise<boolean> {
   if (response.status !== 409) return false;
   try {
@@ -516,15 +528,16 @@ const frontDoor = {
       // reads are independent, so all three start together and a
       // request pays one round trip, not two. Their results are still
       // checked in the same order: the registry refusals come first.
-      // A bodyless data-plane request may route on a cached row when
-      // the cache is on: the UserDO verifies the forwarded stamp, and
-      // a stale one is retried once below on a fresh read. Bodies are
-      // never replayed, so requests with one always read fresh.
+      // A data-plane request may route on a cached row when the cache
+      // is on: the UserDO verifies the forwarded stamp, and a stale
+      // one is retried once below on a fresh read. A request with a
+      // body qualifies only when its declared length is small enough
+      // to hold for that retry (#30040); others read fresh and stream.
       const registryTtl = registryCacheTtl(env.REGISTRY_CACHE_TTL_MS);
       const registryCacheable =
         registryTtl > 0 &&
         !env.HOSTED_DIRECTORY &&
-        (req.method === "GET" || req.method === "HEAD") &&
+        replayableBody(req) &&
         !freshRegistryRead.has(req) &&
         registryCacheableRoute(url.pathname);
       const cachedRow = registryCacheable ? registryRows.get(bindingId, registryTtl) : null;
@@ -730,13 +743,18 @@ const frontDoor = {
       // read the central registry, so they get none.
       headers.delete(HDR_REGISTRY_STAMP);
       headers.delete(HDR_REGISTRY_DROP);
+      headers.delete(HDR_REGISTRY_CACHED);
       const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
       if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (stamp !== null && cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
       if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);
+      // #30040: a body routed on a cached row is held, so the retry on
+      // a stale row can send it again. Its declared length bounds it.
+      const heldBody = cachedRow && hasBody ? await req.arrayBuffer() : null;
       const forwarded = new Request(req.url, {
         method: req.method,
         headers,
-        body: hasBody ? (req.body ?? undefined) : undefined,
+        body: heldBody ?? (hasBody ? (req.body ?? undefined) : undefined),
         duplex: "half",
       } as RequestInit);
       const response = await stub.fetch(forwarded);
@@ -744,8 +762,10 @@ const frontDoor = {
         // The cached row is stale: forget it and route once more on a
         // fresh read. A retry that is refused again is answered as is.
         registryRows.delete(bindingId);
-        freshRegistryRead.add(req);
-        return await frontDoor.fetch(req, env);
+        const retry =
+          heldBody === null ? req : new Request(req.url, { method: req.method, headers: req.headers, body: heldBody });
+        freshRegistryRead.add(retry);
+        return await frontDoor.fetch(retry, env);
       }
       return response;
     } catch (e) {

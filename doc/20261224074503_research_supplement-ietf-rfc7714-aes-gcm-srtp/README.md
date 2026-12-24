@@ -1,6 +1,6 @@
 # IETF RFC 7714: AES-GCM Authenticated Encryption in SRTP
 
-- **Primary Source**: [IETF RFC 7714](https://www.rfc-editor.org/info/rfc7714/) -- *AES-GCM Authenticated Encryption in the Secure Real-time Transport Protocol (SRTP)*, D. McGrew, K. Igoe (December 2015, Proposed Standard)
+- **Primary Source**: [IETF RFC 7714](https://www.rfc-editor.org/info/rfc7714/) -- _AES-GCM Authenticated Encryption in the Secure Real-time Transport Protocol (SRTP)_, D. McGrew, K. Igoe (December 2015, Proposed Standard)
 - **Batch / Track**: `21513-b622` / Track B (`B823-B825`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

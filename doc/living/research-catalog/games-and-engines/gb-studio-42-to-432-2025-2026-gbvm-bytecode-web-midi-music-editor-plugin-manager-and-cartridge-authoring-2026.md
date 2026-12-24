@@ -24,11 +24,11 @@
 
 ## 3. Release Timeline (`4.1.x` → `4.3.2`)
 
-| Version | Date | Verified Highlights ([Devlog](https://chrismaltby.itch.io/gb-studio/devlog), [GitHub Releases](https://github.com/chrismaltby/gb-studio/releases)) |
-| :--- | :--- | :--- |
-| **`4.1.0`–`4.1.3`** | Sep 2024 | Project-file format upgrade; fixed large-project build freezes, GBVM script-calling bugs, and missing build error reporting. |
-| **`4.2.0`–`4.2.2`** | Feb 13–24, 2026 | 180+ changes/improvements/fixes; `4.2.2` resolved off-screen actors briefly flickering on scene load and post-upgrade build failures. |
-| **`4.3.0`–`4.3.2`** | Jun 8–22, 2026 | Integrated `music.gbstudio.dev` music editor with MIDI input, world-view notes, expanded plugin previews, and music/event editor stability fixes. |
+| Version             | Date            | Verified Highlights ([Devlog](https://chrismaltby.itch.io/gb-studio/devlog), [GitHub Releases](https://github.com/chrismaltby/gb-studio/releases)) |
+| :------------------ | :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`4.1.0`–`4.1.3`** | Sep 2024        | Project-file format upgrade; fixed large-project build freezes, GBVM script-calling bugs, and missing build error reporting.                       |
+| **`4.2.0`–`4.2.2`** | Feb 13–24, 2026 | 180+ changes/improvements/fixes; `4.2.2` resolved off-screen actors briefly flickering on scene load and post-upgrade build failures.              |
+| **`4.3.0`–`4.3.2`** | Jun 8–22, 2026  | Integrated `music.gbstudio.dev` music editor with MIDI input, world-view notes, expanded plugin previews, and music/event editor stability fixes.  |
 
 ## 4. Failure Modes & Design Trade-Offs
 

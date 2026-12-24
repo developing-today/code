@@ -19,6 +19,7 @@ Between 2025 and 2026, **`p2panda`** completed a major architectural pivot from 
 ## 2. Modular Crate Architecture (`0.8.x`)
 
 Verified from [Lib.rs Cryptography](https://lib.rs/cryptography), [Lib.rs Network Programming](https://lib.rs/network-programming?sort=popular.atom), and [Docs.rs `p2panda-stream 0.8.1`](https://docs.rs/crate/p2panda-stream/latest):
+
 - **`p2panda-core ^0.8.1` & `p2panda-store ^0.8.1`**: Cryptographically signed, Ed25519-authenticated append-only operations and hash-chained logs decoupled from any fixed schema or query engine.
 - **`p2panda-stream 0.8.1`**: Composable async stream combinators for ingesting, validating, ordering, and pruning replicated operations (`0.4.0` Jul 2025 → `0.5.0` Jan 2026 → `0.8.1` 2026).
 - **`p2panda-net`**: Data-type-agnostic P2P networking, peer discovery, gossip, and local-network sync (built to pair cleanly with modern QUIC/Iroh transports rather than reinventing NAT traversal from scratch).
@@ -26,11 +27,11 @@ Verified from [Lib.rs Cryptography](https://lib.rs/cryptography), [Lib.rs Networ
 
 ## 3. Trade-Offs vs. Iroh & Willow
 
-| Dimension | `p2panda 0.8.x` | `iroh 1.0` | `Willow` / `Meadowcap` |
-| :--- | :--- | :--- | :--- |
-| **Core Abstraction** | Modular Rust crates for signed logs, gossip, and decentralized group E2EE | QUIC P2P transport, relays, `iroh-blobs` (BLAKE3/`bao-tree`), `irpc` | 3D range-based set reconciliation (`namespace`, `subspace`, `path` + `time`) + capability tokens |
-| **Group E2EE Story** | First-class (`p2panda-encryption v0.8.3`: PCS + optional FS for offline groups) | Transport-layer TLS/QUIC (application brings its own at-rest group E2EE) | Specification-level capability scoping; payload encryption is application-defined |
-| **Ecosystem Maturity** | Rapidly stabilizing toward `v1.0.0-rc`; legacy `aquadoggo` archived | Production Rust transport/blob stack (`1.0` line) | Detailed specs (`willow25`), WIP reference implementations ([OpenHaven](https://openhaven.net/protocols/willow/)) |
+| Dimension              | `p2panda 0.8.x`                                                                 | `iroh 1.0`                                                               | `Willow` / `Meadowcap`                                                                                            |
+| :--------------------- | :------------------------------------------------------------------------------ | :----------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| **Core Abstraction**   | Modular Rust crates for signed logs, gossip, and decentralized group E2EE       | QUIC P2P transport, relays, `iroh-blobs` (BLAKE3/`bao-tree`), `irpc`     | 3D range-based set reconciliation (`namespace`, `subspace`, `path` + `time`) + capability tokens                  |
+| **Group E2EE Story**   | First-class (`p2panda-encryption v0.8.3`: PCS + optional FS for offline groups) | Transport-layer TLS/QUIC (application brings its own at-rest group E2EE) | Specification-level capability scoping; payload encryption is application-defined                                 |
+| **Ecosystem Maturity** | Rapidly stabilizing toward `v1.0.0-rc`; legacy `aquadoggo` archived             | Production Rust transport/blob stack (`1.0` line)                        | Detailed specs (`willow25`), WIP reference implementations ([OpenHaven](https://openhaven.net/protocols/willow/)) |
 
 ## 4. Failure Modes & Operational Considerations
 

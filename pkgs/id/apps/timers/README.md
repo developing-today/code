@@ -33,17 +33,22 @@ paused, cancelled or changed is ignored.
 Snapshot and restore keep the timers, the fires the host holds, the pending
 requests and the queue. At most 16 timers run at once.
 
-## Platforms, build, and test
+## Manifest Contract (`app.toml`)
 
-`app.toml` declares all eight platforms (`roc-world`, `roc-web-wasm`,
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`)
-with `default_surface = "semantic"` (`Ui.render_json` in `core/App.roc`),
-`purity = "impure"`, and `permissions = ["time.now", "schedule.at", "schedule.cancel"]`.
-All 25 `expect` tests live in `core/App.roc`.
+- **App ID / Version**: `timers` (`0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
+- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/timers"`, `wasm_bundle = "web/timers-web.wasm"`
+- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "semantic"` (`Ui.render_json` in `core/App.roc`), `line_mode = true`
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`
+
+## Build & Verification
+
+All `25` inline `expect` tests live in `core/App.roc`.
 
 ```sh
-cd program && bash build.sh   # roc-world wasm
-cd stdio && bash build.sh     # roc-stdio binary
-cd web && bash build.sh       # roc-web-wasm bundle
+cd program && bash build.sh   # roc-world wasm -> program/timers.wasm
+cd stdio && bash build.sh     # roc-stdio binary -> stdio/timers-stdio
+cd web && bash build.sh       # roc-web-wasm bundle -> web/timers-web.wasm
 roc test core/main.roc
 ```
