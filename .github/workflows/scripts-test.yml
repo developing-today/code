@@ -432,7 +432,7 @@ jobs:
           python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
       - name: Run recovery import pipeline tests (#17718)
         run: |
-          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+          for t in test_exact_flags.py test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done
