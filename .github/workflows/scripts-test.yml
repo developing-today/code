@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run launchpad-repair/reserve-5h/sweep-guard/staging-reconcile tests (#30577 #8925 #1862 #3860 lane-GV)
+        run: |
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_reconcile.py' -v
+          bash nixos/home/laptop-scratch-sweep.test.sh
       - name: Run release-publish/tunnel-watchdog/worktree-cleanup/backup-plan tests (#24498 #26532 #27582 #24149 lane-GT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_release_publish_guard.py' -v
