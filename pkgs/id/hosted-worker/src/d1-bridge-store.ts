@@ -422,9 +422,16 @@ function anyBeyond(tops: ReadonlyMap<string, number>, positions: ReadonlyMap<str
   return false;
 }
 
-/** Ids one `heldIds` query checks: each id is bound once per table,
- * and D1 allows at most 100 bound parameters a query. */
-export const HELD_IDS_PER_QUERY = 33;
+/** Ids one `heldIds` query checks. D1 allows at most 100 bound
+ * parameters a query; each id is bound once, as a numbered parameter
+ * every table's list reuses (#29915), where binding it once a table
+ * held a query to 33. */
+export const HELD_IDS_PER_QUERY = 99;
+
+/** `?1, ?2, ... ?n`: numbered parameters a query can name again. */
+function numberedMarks(n: number): string {
+  return Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
+}
 
 export class D1BridgeStore {
   private offsetsBackfilled = false;
@@ -1079,14 +1086,14 @@ export class D1BridgeStore {
     const unique = [...new Set(ids)];
     for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
       const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
-      const marks = chunk.map(() => "?").join(", ");
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT id FROM bridge_events WHERE id IN (${marks})
            UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})
            UNION SELECT id FROM bridge_waiting WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ id: unknown }>();
       for (const row of results) held.add(String(row.id));
     }
@@ -1097,21 +1104,21 @@ export class D1BridgeStore {
    * signed bytes, as `heldEvent` reads one: a stored event before a
    * proof header before a waiting one. One query answers up to
    * `HELD_IDS_PER_QUERY` ids (#29745), so a session answering a
-   * 512-id want reads 16 times, not 512. Absent ids are not in the
+   * 512-id want reads 6 times, not 512. Absent ids are not in the
    * map. */
   async heldEventsById(ids: readonly string[]): Promise<Map<string, HeldEvent>> {
     const found = new Map<string, HeldEvent & { ord: number }>();
     const unique = [...new Set(ids)];
     for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
       const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
-      const marks = chunk.map(() => "?").join(", ");
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT 1 AS ord, id, author, seq, bytes FROM bridge_events WHERE id IN (${marks})
            UNION ALL SELECT 2 AS ord, id, author, seq, bytes FROM bridge_proof_headers WHERE id IN (${marks})
            UNION ALL SELECT 3 AS ord, id, author, seq, bytes FROM bridge_waiting WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ ord: unknown; id: unknown; author: unknown; seq: unknown; bytes: unknown }>();
       for (const row of results) {
         const id = String(row.id);
@@ -1872,19 +1879,19 @@ export class D1BridgeStore {
   }
 
   /** The ids among `ids` stored or held as a proof header (what
-   * `isPresent` answers for one), in one query per 50 ids. */
+   * `isPresent` answers for one), in one query per 99 ids (#29915). */
   private async presentIds(ids: readonly string[]): Promise<Set<string>> {
     const present = new Set<string>();
     const unique = [...new Set(ids)];
-    for (let i = 0; i < unique.length; i += 50) {
-      const chunk = unique.slice(i, i + 50);
-      const marks = chunk.map(() => "?").join(", ");
+    for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
+      const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT id FROM bridge_events WHERE id IN (${marks})
            UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ id: unknown }>();
       for (const row of results) present.add(String(row.id));
     }
