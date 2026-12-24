@@ -17,7 +17,7 @@
 Two December 2026 Kubernetes engineering updates directly improve how clusters schedule bursty AI/batch workloads and diagnose tail-latency spikes on shared nodes:
 
 1. **Kueue `v0.21` + Karpenter `v1.14` `CapacityBuffers` (`KEP-5133`, Dec 8, 2026)**: Closes the long-standing admission gap where Kueue could admit GPU jobs before Karpenter had actually provisioned nodes (since Karpenter does not implement `ProvisioningRequest`). With the alpha `CapacityBuffer` admission check (`CapacityBufferACC` in Kueue, `CapacityBuffer` in Karpenter), Kueue holds quota until Karpenter confirms capacity or releases quota on `timeoutSeconds` ([Kueue + Karpenter CapacityBuffers](https://kubernetes.io/blog/2026/12/08/kueue-karpenter-capacitybuffers/)).
-2. **Linux Pressure Stall Information (PSI) Metrics GA (`v1.36+`, May 12 & Dec 1, 2026)**: Now stable and enabled by default in kubelet (`/metrics/cadvisor` & Summary API) on Linux `>= 4.20` with `cgroup v2` and `CONFIG_PSI=y`, PSI measures *waiting time* (`avg10`, `avg60`, `avg300`) at negligible overhead (`<= 0.1` cores / ~2.5% in SIG Node 80+ pod tests), exposing hidden scheduling contention that `kubectl top` CPU utilization completely misses ([K8s 1.36 PSI GA](https://kubernetes.io/blog/2026/05/12/kubernetes-v1-36-psi-metrics-ga/), [Beyond CPU Utilization: Using PSI](https://kubernetes.io/blog/2026/12/01/using-psi-to-diagnose-kubernetes-resource-contention/)).
+2. **Linux Pressure Stall Information (PSI) Metrics GA (`v1.36+`, May 12 & Dec 1, 2026)**: Now stable and enabled by default in kubelet (`/metrics/cadvisor` & Summary API) on Linux `>= 4.20` with `cgroup v2` and `CONFIG_PSI=y`, PSI measures _waiting time_ (`avg10`, `avg60`, `avg300`) at negligible overhead (`<= 0.1` cores / ~2.5% in SIG Node 80+ pod tests), exposing hidden scheduling contention that `kubectl top` CPU utilization completely misses ([K8s 1.36 PSI GA](https://kubernetes.io/blog/2026/05/12/kubernetes-v1-36-psi-metrics-ga/), [Beyond CPU Utilization: Using PSI](https://kubernetes.io/blog/2026/12/01/using-psi-to-diagnose-kubernetes-resource-contention/)).
 
 ## Technical Deep-Dive (Verified)
 
@@ -25,11 +25,11 @@ Two December 2026 Kubernetes engineering updates directly improve how clusters s
 
 In the Kubernetes SIG Node / December 1, 2026 benchmark (2 CPUs on a worker node, `cgroup v2` + PSI):
 
-| Scenario | Workload Shape | What `kubectl top` Shows | What Pod-Level CPU PSI (`some`) Shows | Operational Diagnosis |
-| --- | --- | --- | --- | --- |
-| **Run A** | 1 pod, 2 busy loops on 2 CPUs | High utilization | **Low pressure** | Work fits cleanly; utilization alone is not a problem |
-| **Run B** | 3 pods, 6 busy loops on 2 CPUs | ~616m–708m per pod (looks deceptively calm) | **69%, 99.73%, 99.79% CPU pressure** | Severe runnable-queue contention; fix placement/requests |
-| **Run C** | Pod with 500m CPU limit on idle node | Node has spare CPU | **High pressure on that pod** | Self-inflicted CFS throttling; check throttling counters, don't add nodes |
+| Scenario  | Workload Shape                       | What `kubectl top` Shows                    | What Pod-Level CPU PSI (`some`) Shows | Operational Diagnosis                                                     |
+| --------- | ------------------------------------ | ------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------- |
+| **Run A** | 1 pod, 2 busy loops on 2 CPUs        | High utilization                            | **Low pressure**                      | Work fits cleanly; utilization alone is not a problem                     |
+| **Run B** | 3 pods, 6 busy loops on 2 CPUs       | ~616m–708m per pod (looks deceptively calm) | **69%, 99.73%, 99.79% CPU pressure**  | Severe runnable-queue contention; fix placement/requests                  |
+| **Run C** | Pod with 500m CPU limit on idle node | Node has spare CPU                          | **High pressure on that pod**         | Self-inflicted CFS throttling; check throttling counters, don't add nodes |
 
 ### 2. Kueue `v0.21` + Karpenter `v1.14` `CapacityBuffers` Workflow & Alpha Caveats
 

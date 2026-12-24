@@ -53,6 +53,11 @@ export const HOLDER_SHARD_HEX = 2;
 
 const SHARD_RE = new RegExp(`^[0-9a-f]{${HOLDER_SHARD_HEX}}$`);
 
+/** Fast non-throwing predicate for a valid lowercase hex holder shard. */
+export function isValidHolderShard(raw: unknown): raw is string {
+  return typeof raw === "string" && SHARD_RE.test(raw);
+}
+
 /** The shard that owns a content hash. */
 export function holderShard(contentId: string): string {
   return parseContentId(contentId).slice(0, HOLDER_SHARD_HEX);
@@ -101,6 +106,16 @@ export interface HolderSweepResult {
   due: number;
   rescued: string[];
   deleted: string[];
+}
+
+export interface HolderLedgerStatus {
+  jurisdiction: Jurisdiction;
+  shard: string;
+  mode: LedgerMode;
+  backfillEpoch: string | null;
+  drySweeps: number;
+  drySweepsRemaining: number;
+  readyToPromote: boolean;
 }
 
 const META_SCHEMA = `CREATE TABLE IF NOT EXISTS blob_holder_meta (
@@ -229,6 +244,73 @@ export class BlobHolderLedger {
 
   mode(): LedgerMode {
     return this.meta("mode") === "live" ? "live" : "dry";
+  }
+
+  /** Operator telemetry snapshot of backfill and promotion readiness. */
+  status(): HolderLedgerStatus {
+    const mode = this.mode();
+    const backfillEpoch = this.meta("backfill_epoch");
+    const rawDry = Number(this.meta("dry_sweeps") ?? "0");
+    const drySweeps = Number.isFinite(rawDry) && rawDry >= 0 ? Math.floor(rawDry) : 0;
+    const drySweepsRemaining =
+      backfillEpoch === null ? DRY_SWEEPS_BEFORE_LIVE : Math.max(0, DRY_SWEEPS_BEFORE_LIVE - drySweeps);
+    return {
+      jurisdiction: this.jurisdiction,
+      shard: this.shard,
+      mode,
+      backfillEpoch,
+      drySweeps,
+      drySweepsRemaining,
+      readyToPromote: mode === "dry" && backfillEpoch !== null && drySweepsRemaining === 0,
+    };
+  }
+
+  /** Admit a batch of `(contentId, binding)` holders with a single index consume pass. */
+  admitBatch(
+    entries: readonly { contentId: string; binding: string }[],
+    opts: { now?: string } = {},
+  ): AdmitHolderResult[] {
+    if (entries.length === 0) return [];
+    const now = opts.now ?? new Date().toISOString();
+    const validated = entries.map((e) => ({
+      id: this.own(e.contentId),
+      holder: parseBindingId(e.binding),
+    }));
+    const results: AdmitHolderResult[] = [];
+    for (const { id, holder } of validated) {
+      const { action } = this.gc.admitReference(id, { now });
+      const { created } = this.store.createReference({ contentId: id, refClass: "standard", createdBy: holder, now });
+      this.index.notePublished(id, this.locator, { now, provenance: "holder-admit" });
+      results.push({ action, created });
+    }
+    this.index.consume(this.store, { now });
+    return results;
+  }
+
+  /** Release a batch of `(contentId, binding)` holders with a single index consume pass. */
+  releaseBatch(
+    entries: readonly { contentId: string; binding: string }[],
+    opts: { now?: string } = {},
+  ): { released: number; results: boolean[] } {
+    if (entries.length === 0) return { released: 0, results: [] };
+    const now = opts.now ?? new Date().toISOString();
+    const validated = entries.map((e) => ({
+      id: this.own(e.contentId),
+      holder: parseBindingId(e.binding),
+    }));
+    const results: boolean[] = [];
+    let releasedCount = 0;
+    for (const { id, holder } of validated) {
+      let released = false;
+      for (const row of this.store.referencesFor(id)) {
+        if (row.tombstoned_at !== null || row.created_by !== holder) continue;
+        released = this.store.removeReference(row.reference_id, { actor: holder, now }) || released;
+      }
+      if (released) releasedCount += 1;
+      results.push(released);
+    }
+    if (releasedCount > 0) this.index.consume(this.store, { now });
+    return { released: releasedCount, results };
   }
 
   /** Record that a backfill registered every reference that existed

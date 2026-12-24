@@ -99,6 +99,11 @@ those commands from id-utility-kit instead of writing them again. A seated
 table game's view is `Panel.seated_table`, and a table or board game's
 terminal view is `Panel.table_text`.
 
+Read a mouse or touch release with `tap = Pointer.read(event)` from `lib`. Its
+`release` is true only for a pointer release whose `x` and `y` are both
+whole numbers, so a game tests `tap.release`, then its own rule for
+`tap.button` and `tap.is_click`, and uses `tap.x` and `tap.y` as the cell.
+
 ## Saves and records
 
 A seeded game saves as a tag, its seed and level, and the keys it accepted:
@@ -131,7 +136,16 @@ bash scripts/roc-check-apps.sh --jobs 4 --tests
 ```
 
 This runs `roc check` on every entrypoint and `roc test` on every app and
-shared package. `roc-test.sh` also refuses a change that pastes back one of
+shared package. Before merging a branch, the quick form checks only what it can
+break: the apps and packages it changed and every app or package that
+imports a changed package, however indirectly.
+
+```sh
+bash scripts/roc-check-apps.sh --jobs 4 --tests --changed origin/main
+```
+
+A change to a widely shared package, such as `examples/roc-world`, still
+reaches nearly every app. `roc-test.sh` also refuses a change that pastes back one of
 the shared helpers listed in [Shared Roc helpers](roc-shared-helpers.md).
 A warning fails the check, so name unused parameters with a leading
 underscore and never shadow a module-level name.
