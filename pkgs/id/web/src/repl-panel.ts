@@ -82,9 +82,7 @@ export class ReplSession {
       return { line, ok: false, output: `error: not JSON (${(err as Error).message})` };
     }
     const type =
-      typeof frame === "object" && frame !== null && "type" in frame
-        ? (frame as { type: unknown }).type
-        : undefined;
+      typeof frame === "object" && frame !== null && "type" in frame ? (frame as { type: unknown }).type : undefined;
     if (typeof type !== "string" || !(type in this.#contract.client_frames)) {
       return {
         line,
