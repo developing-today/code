@@ -1,14 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {pegJumps,bridgeLayout,bridgesCross,laserEdges,setCards,mixedTrait,matchingTiles,usesPuzzleDeck} from "../player/club/grid-canvas.mjs";
+import {pegJumps,bridgeLayout,bridgesCross,laserEdges,laserPlan,setCards,mixedTrait,matchingTiles,usesPuzzleDeck} from "../player/club/grid-canvas.mjs";
 import {hasArcadeControls} from "../super/arcade-games.mjs";
 
-test("Four variable boards join cabinet rotation. The fixed optical demonstration stays in the library",()=>{
-  for(const id of ["peg-solitaire","hashi-bridges","mahjong-solitaire","set-daily"]){
+test("Five interactive puzzle boards can join cabinet rotation",()=>{
+  for(const id of ["peg-solitaire","hashi-bridges","mahjong-solitaire","set-daily","mirror-lasers"]){
     assert.ok(hasArcadeControls({id,surface:"text"})&&usesPuzzleDeck(id));
   }
-  assert.ok(usesPuzzleDeck("mirror-lasers"));
-  assert.equal(hasArcadeControls({id:"mirror-lasers",surface:"text"}),false);
 });
 
 test("English peg solitaire only permits jumps into the open centre, including an existing selection",()=>{
@@ -61,4 +59,19 @@ test("Trio feedback explains the first two-of-a-kind trait",()=>{
     const third={...cards[2],[key]:key==="fill"?"open":cards[1][key]};
     assert.equal(mixedTrait([...cards.slice(0,2),third]),key);
   }
+});
+
+
+test("Optical hints choose a shortest solution, keep state unchanged and bound imported levels",()=>{
+  const cells=Array(25).fill(0);
+  cells[10]=1;cells[11]=5;cells[12]=3;cells[2]=4;cells[4]=cells[21]=2;
+  const before=cells.slice();
+  assert.deepEqual(laserPlan(cells),[2]);
+  assert.deepEqual(cells,before);
+  cells[2]=3;
+  assert.deepEqual(laserPlan(cells),[]);
+  cells[12]=4;
+  assert.deepEqual(laserPlan(cells),[12]);
+  assert.equal(laserPlan([1,0,0,0,0,2,...Array(19).fill(0)]),null);
+  assert.equal(laserPlan([1,2,...Array(23).fill(3)]),null);
 });

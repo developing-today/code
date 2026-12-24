@@ -135,6 +135,12 @@ fn visibility_and_facts_absent_invariants() {
 
     assert!(!FactsState::Absent.is_verified());
     assert_eq!(FactsState::Absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
-    assert!(matches!(FileOps::validate_name("   "), Err(FileOpError::EmptyName)));
-    assert!(matches!(FileOps::validate_name("C:foo"), Err(FileOpError::InvalidName(_))));
+    assert!(matches!(
+        FileOps::validate_name("   "),
+        Err(FileOpError::EmptyName)
+    ));
+    assert!(matches!(
+        FileOps::validate_name("C:foo"),
+        Err(FileOpError::InvalidName(_))
+    ));
 }

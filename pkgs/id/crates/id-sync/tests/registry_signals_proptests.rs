@@ -13,12 +13,7 @@ use proptest::prelude::*;
 
 const BASE_NOW: u64 = 1_763_500_000;
 
-fn make_announcement(
-    seed: u8,
-    seq: u64,
-    issued_at: u64,
-    expires_at: u64,
-) -> SignedAnnouncement {
+fn make_announcement(seed: u8, seq: u64, issued_at: u64, expires_at: u64) -> SignedAnnouncement {
     let key = SigningKey::from_bytes(&[seed; 32]);
     SignedAnnouncement::sign(
         &key,
