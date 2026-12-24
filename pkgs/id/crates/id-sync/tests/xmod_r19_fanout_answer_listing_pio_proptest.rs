@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `fanout_answer`, `listing`, and `pio`
 //! (Refs #6287, #9111, #10249, #10279, #11414, #18855, #21531).
 
+#![expect(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
