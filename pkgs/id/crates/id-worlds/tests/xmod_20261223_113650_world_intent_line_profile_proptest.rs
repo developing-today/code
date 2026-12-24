@@ -60,14 +60,14 @@ proptest! {
             tick: start_tick,
             entity: "hero".to_owned(),
             action: serde_json::json!({ "move": human_val }),
-            expires_tick: start_tick.saturating_add(5),
+            expires_tick: start_tick,
         };
         let func_doc = IntentDoc {
             intent_version: INTENT_VERSION,
             tick: start_tick,
             entity: "hero".to_owned(),
             action: serde_json::json!({ "move": func_val }),
-            expires_tick: start_tick.saturating_add(5),
+            expires_tick: start_tick,
         };
 
         resolver
@@ -117,8 +117,9 @@ proptest! {
         }
     }
 
-    /// `parse_line` never panics on arbitrary strings, returns `None` for
-    /// whitespace-only lines, maps non-slash text to `WorldLine::Chat`, and
+    /// `parse_line` never panics on arbitrary strings, returns `None` only
+    /// for the empty line, maps non-slash text to `WorldLine::Chat` verbatim
+    /// (world_line.rs's own unit tests pin padded chat preservation), and
     /// parses canonical `/anchor`, `/logs`, `/help`, `/quit` commands accurately.
     #[test]
     fn world_line_parse_invariants(
@@ -129,7 +130,11 @@ proptest! {
     ) {
         let _ = parse_line(&raw);
 
-        prop_assert_eq!(parse_line("   \t  "), None);
+        prop_assert_eq!(parse_line(""), None);
+        prop_assert_eq!(
+            parse_line("   \t  "),
+            Some(WorldLine::Chat("   \t  ".to_owned()))
+        );
         prop_assert_eq!(parse_line("/help"), Some(WorldLine::Help));
         prop_assert_eq!(parse_line("/quit"), Some(WorldLine::Quit));
         prop_assert_eq!(
@@ -147,7 +152,8 @@ proptest! {
     }
 
     /// `RichReplicaTracker` rejects empty room IDs, respects asset-cache capacity
-    /// bounds, and orders prefetched rooms deterministically by descending priority.
+    /// bounds, and keeps prefetched rooms in insertion order (priority only
+    /// drives eviction preference — world_profile.rs insert_bounded).
     #[test]
     fn world_profile_tracker_asset_cache_and_prefetch_ordering(
         room_suffix in "[a-z0-9]{1,8}",
@@ -175,8 +181,9 @@ proptest! {
 
         let rooms = tracker.prefetch_rooms();
         prop_assert_eq!(rooms.len(), priorities.len());
-        for pair in rooms.windows(2) {
-            prop_assert!(pair[0].priority >= pair[1].priority);
+        for (idx, entry) in rooms.iter().enumerate() {
+            prop_assert_eq!(&entry.id, &format!("target-{idx}"));
+            prop_assert_eq!(entry.priority, priorities[idx]);
         }
 
         tracker

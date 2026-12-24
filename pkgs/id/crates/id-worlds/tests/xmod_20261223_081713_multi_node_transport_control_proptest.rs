@@ -164,7 +164,7 @@ proptest! {
             prop_assert!(matches!(
                 receipt,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "assertion failed");
         } else {
             prop_assert_eq!(receipt, Ok(()));
         }

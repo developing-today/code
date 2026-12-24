@@ -42,7 +42,7 @@ fn unique_ring_path(tag: &str) -> PathBuf {
 
 fn make_sealer(secret: [u8; 32], journal_seed: &[u8]) -> (JournalId, SegmentSealer) {
     let key = SigningKey::from_bytes(&secret);
-    let graph = LogicalGraphId::new(raw_content_id(b"xmod-capture-graph"));
+    let graph = LogicalGraphId::new(*raw_content_id(b"xmod-capture-graph").digest());
     let journal_id = EnvelopeId::from_content_id(raw_content_id(journal_seed));
     let writer_set = WriterSetSpec {
         epoch: 1,

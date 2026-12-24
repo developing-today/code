@@ -326,11 +326,12 @@ proptest! {
         let mut presenter = TierPresenter::for_mode(profile, mode);
         prop_assert_eq!(presenter.tier(), tier);
         prop_assert_eq!(presenter.mode(), mode);
+        let expected_frames = u64::from(!next.is_empty());
         let first_delta = presenter.render_text_delta(&next);
         prop_assert_eq!(first_delta.apply(&[]), next);
         // render_text_delta records a frame only for a non-empty delta
         // (world_terminal.rs); from the presenter's empty initial state
         // the delta is empty exactly when `next` is empty.
-        prop_assert_eq!(presenter.counters().frames, u64::from(!next.is_empty()));
+        prop_assert_eq!(presenter.counters().frames, expected_frames);
     }
 }
