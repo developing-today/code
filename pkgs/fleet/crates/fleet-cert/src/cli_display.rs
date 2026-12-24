@@ -16,6 +16,7 @@ use crate::error::{CertError, Result};
 use crate::profile;
 use crate::timeparse::Rfc3339;
 use serde_json::{Value, json};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
