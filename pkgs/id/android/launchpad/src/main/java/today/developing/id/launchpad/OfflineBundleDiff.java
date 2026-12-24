@@ -33,14 +33,35 @@ final class OfflineBundleDiff {
         final Set<String> stale;
 
         RefreshPlan(Set<String> toDownload, Set<String> unchanged, Set<String> removed, Set<String> stale) {
-            this.toDownload = Collections.unmodifiableSet(new TreeSet<String>(toDownload));
-            this.unchanged = Collections.unmodifiableSet(new TreeSet<String>(unchanged));
-            this.removed = Collections.unmodifiableSet(new TreeSet<String>(removed));
-            this.stale = Collections.unmodifiableSet(new TreeSet<String>(stale));
+            this.toDownload = copySorted(toDownload);
+            this.unchanged = copySorted(unchanged);
+            this.removed = copySorted(removed);
+            this.stale = copySorted(stale);
+        }
+
+        private static Set<String> copySorted(Set<String> source) {
+            if (source == null || source.isEmpty()) return Collections.emptySet();
+            return Collections.unmodifiableSet(new TreeSet<String>(source));
         }
 
         boolean hasDownloads() {
             return !toDownload.isEmpty();
+        }
+
+        boolean hasChanges() {
+            return !toDownload.isEmpty() || !removed.isEmpty();
+        }
+
+        boolean isUpToDate() {
+            return toDownload.isEmpty() && removed.isEmpty();
+        }
+
+        int downloadCount() {
+            return toDownload.size();
+        }
+
+        int totalRemoteCount() {
+            return toDownload.size() + unchanged.size();
         }
 
         ModuleState stateOf(String id) {
@@ -88,6 +109,29 @@ final class OfflineBundleDiff {
             this.retainedDigest = retainedDigest;
             this.expectedDigest = expectedDigest;
             this.error = error;
+        }
+
+        boolean isUpToDate() {
+            return state == ModuleState.UNCHANGED && !hasError();
+        }
+
+        boolean hasError() {
+            return error != null && !error.isEmpty();
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof RefreshOutcome)) return false;
+            RefreshOutcome that = (RefreshOutcome) other;
+            return Objects.equals(id, that.id)
+                    && state == that.state
+                    && Objects.equals(retainedDigest, that.retainedDigest)
+                    && Objects.equals(expectedDigest, that.expectedDigest)
+                    && Objects.equals(error, that.error);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(id, state, retainedDigest, expectedDigest, error);
         }
 
         @Override public String toString() {

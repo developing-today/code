@@ -1,8 +1,7 @@
 """Playbook P0.3, P0.4, and P0.7 forensic audit & decision-support planners.
 
 - P0.3: Landed root bottlenecks (#9434, #9443, #9491) with optional read-only git proof
-  on `main` and live direct/transitive unlock counts. NEVER auto-closes without explicit
-  `--allow-close` + verified commit proof.
+  on `main` and live direct/transitive unlock counts. Proof is advisory only (#10136).
 - P0.4: Parked root #8581 owner decision comment plan (never auto-closes) + closed #9084
   stale dependents (#10155, #10156, #10170, #10171, #10173, #10194, #10253).
 - P0.7: Live status audit of all 22 Xaltha close-ready issues, all 10 personal ruleset
@@ -11,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
@@ -21,6 +21,21 @@ from .models import GraphSnapshot, PlannedAction
 from .safety import evaluate_issue_safety
 
 P0_4_DECISION_MARKER = "Graph Hygiene Decision Request (`P0.4`)"
+
+# Leaked git-redirection variables retarget `git -C <repo>` at a decoy repo
+# (#24249); scrub them so the proof judges the named repository only.
+GIT_REDIRECTION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+)
+
+
+def _scrubbed_env() -> dict:
+    return {k: v for k, v in os.environ.items() if k not in GIT_REDIRECTION_VARS}
 
 
 def verify_commit_on_main(
@@ -33,21 +48,45 @@ def verify_commit_on_main(
     run = runner or subprocess.run
     repo_path = str(repo_dir)
 
-    exists_proc = run(
-        ["git", "-C", repo_path, "cat-file", "-e", f"{commit_sha}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        exists_proc = run(
+            ["git", "-C", repo_path, "cat-file", "-e", f"{commit_sha}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+            env=_scrubbed_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return (
+            False,
+            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
+        )
     if exists_proc.returncode != 0:
         return False, f"commit {commit_sha} not found in {repo_path}"
 
-    anc_proc = run(
-        ["git", "-C", repo_path, "merge-base", "--is-ancestor", commit_sha, target_ref],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        anc_proc = run(
+            [
+                "git",
+                "-C",
+                repo_path,
+                "merge-base",
+                "--is-ancestor",
+                commit_sha,
+                target_ref,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+            env=_scrubbed_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return (
+            False,
+            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
+        )
     if anc_proc.returncode == 0:
         return True, f"commit {commit_sha[:10]} verified as ancestor of {target_ref}"
     return False, f"commit {commit_sha[:10]} is NOT an ancestor of {target_ref}"
@@ -62,7 +101,7 @@ def plan_p0_3(
     allow_close: bool = False,
     git_runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> list[PlannedAction]:
-    """Forensic verification & optional gated close plan for P0.3 landed root bottlenecks."""
+    """Forensic verification only for P0.3 landed root bottlenecks."""
     p0_3 = manifest.get("p0_3") or {}
     actions: list[PlannedAction] = []
 
@@ -95,71 +134,33 @@ def plan_p0_3(
                 repo_dir, commit_sha, runner=git_runner
             )
 
-        if allow_close and commit_verified:
-            safety = evaluate_issue_safety(
-                issue,
-                "close_issue",
-                now_utc=now_utc,
-                cooldown_minutes=cooldown_minutes,
+        gate_note = "human review required on GitHub (#10136)"
+        actions.append(
+            PlannedAction(
+                playbook_id="P0.3",
+                action_type="audit_only",
+                issue_number=issue_num,
+                issue_id=issue.id,
+                summary=(
+                    f"P0.3: forensic audit #{issue_num} (PR #{pr_num}, {commit_sha[:9]}; "
+                    f"{commit_detail}; unlocks {len(direct)} direct / {len(transitive)} "
+                    f"transitive open issues) — {gate_note}"
+                ),
+                params={
+                    "pr": pr_num,
+                    "commit": commit_sha,
+                    "commit_verified": commit_verified,
+                    "commit_detail": commit_detail,
+                    "direct_unlock_count": len(direct),
+                    "transitive_unlock_count": len(transitive),
+                    "direct_unlocks": direct,
+                    "transitive_unlocks": transitive,
+                    "allow_close_requested": allow_close,
+                },
+                mutates=False,
+                phase=50,
             )
-            actions.append(
-                PlannedAction(
-                    playbook_id="P0.3",
-                    action_type="close_issue",
-                    issue_number=issue_num,
-                    issue_id=issue.id,
-                    summary=(
-                        f"P0.3: close verified landed root #{issue_num} (PR #{pr_num}, "
-                        f"{commit_sha[:9]} on main; unlocks {len(direct)} direct / "
-                        f"{len(transitive)} transitive open issues)"
-                    ),
-                    params={
-                        "state_reason": "COMPLETED",
-                        "pr": pr_num,
-                        "commit": commit_sha,
-                        "commit_verified": True,
-                        "commit_detail": commit_detail,
-                        "direct_unlocks": direct,
-                        "transitive_unlocks": transitive,
-                    },
-                    reversible=True,
-                    mutates=True,
-                    safety=safety,
-                    phase=50,
-                )
-            )
-        else:
-            gate_note = (
-                "requires --allow-close and verified --repo-dir git proof before closing"
-                if not allow_close
-                else f"close BLOCKED: {commit_detail}"
-            )
-            actions.append(
-                PlannedAction(
-                    playbook_id="P0.3",
-                    action_type="audit_only",
-                    issue_number=issue_num,
-                    issue_id=issue.id,
-                    summary=(
-                        f"P0.3: forensic audit #{issue_num} (PR #{pr_num}, {commit_sha[:9]}; "
-                        f"{commit_detail}; unlocks {len(direct)} direct / {len(transitive)} "
-                        f"transitive open issues) — {gate_note}"
-                    ),
-                    params={
-                        "pr": pr_num,
-                        "commit": commit_sha,
-                        "commit_verified": commit_verified,
-                        "commit_detail": commit_detail,
-                        "direct_unlock_count": len(direct),
-                        "transitive_unlock_count": len(transitive),
-                        "direct_unlocks": direct,
-                        "transitive_unlocks": transitive,
-                        "allow_close_requested": allow_close,
-                    },
-                    mutates=False,
-                    phase=50,
-                )
-            )
+        )
 
     return actions
 

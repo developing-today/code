@@ -26,3 +26,16 @@ the Iroh license notices. It contains no account settings or credentials.
 Review the generated service name and bindings before using a Cloudflare
 account. Building the archive and running locally leave production unchanged.
 To change rules or visuals, edit the source project and build the room again.
+
+## Runtime and ABI contract
+
+The room Worker (`worker.mjs`, configured by `wrangler.jsonc` with
+`compatibility_date` `2026-10-01` and `preview_urls: false`) serves static
+assets through the `ASSETS` binding and routes live room traffic to the
+`GameRoom` Durable Object (`ROOMS` binding, migrated via
+`new_sqlite_classes: ["GameRoom"]`). `GameRoom.fetch` passes the bundled
+import-free `wasm32` guest module (`./public/try/live/game.wasm`, compiled
+against the [`roc-web-wasm` ABI v1](../../roc-web-wasm/ABI.md)) into
+`serveLive(this, request, game)` so both browser clients and the Durable
+Object execute the same deterministic `web_*` guest boundary (14 `web_*`
+exports plus linear `memory`, with `web_abi_version() -> u32` returning `1`).

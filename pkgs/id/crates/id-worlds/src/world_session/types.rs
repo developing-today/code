@@ -1331,6 +1331,10 @@ pub struct WorldService {
     /// Optional default billing account for direct `WorldService::update_bundle`
     /// calls when no session caller account is supplied.
     pub(crate) storage_account: Option<String>,
+    /// Optional tombstone set enforced on direct bundle sideloads and updates
+    /// (#28216 item 3). Defaults to `None` for backward compatibility.
+    pub(crate) tombstones:
+        Arc<std::sync::RwLock<Option<crate::program_gallery_admission::TombstoneSet>>>,
 }
 
 impl std::fmt::Debug for WorldService {

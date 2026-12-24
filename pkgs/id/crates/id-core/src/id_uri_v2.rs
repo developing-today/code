@@ -44,6 +44,23 @@ pub enum IdUriV2Error {
     NoncanonicalByteRange(String),
 }
 
+impl IdUriV2Error {
+    /// Stable machine-readable error code for structured diagnostics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidScheme => "invalid_scheme",
+            Self::InvalidCharacter => "invalid_character",
+            Self::InvalidAuthority => "invalid_authority",
+            Self::InvalidPathSegment => "invalid_path_segment",
+            Self::CapabilityInUri(_) => "capability_in_uri",
+            Self::InvalidQueryKey(_) => "invalid_query_key",
+            Self::UndeclaredQueryParameter(_) => "undeclared_query_parameter",
+            Self::NoncanonicalByteRange(_) => "noncanonical_byte_range",
+        }
+    }
+}
+
 /// Optional byte range addressed by a `/bytes/<start>-<end>` suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteRange {
@@ -51,6 +68,24 @@ pub struct ByteRange {
     pub start: u64,
     /// Inclusive end byte offset.
     pub end: u64,
+}
+
+impl ByteRange {
+    /// Number of bytes covered by this inclusive range (saturating at `u64::MAX`).
+    #[must_use]
+    pub const fn len(self) -> u64 {
+        if self.end < self.start {
+            0
+        } else {
+            (self.end - self.start).saturating_add(1)
+        }
+    }
+
+    /// Whether `offset` falls within `[start, end]` inclusive.
+    #[must_use]
+    pub const fn contains(self, offset: u64) -> bool {
+        offset >= self.start && offset <= self.end
+    }
 }
 
 /// Parsed, canonical D1 v2 `id://` URI.
@@ -72,7 +107,7 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &["cap", "capability", "token", "secret", 
 const DECLARED_QUERY_KEYS: &[&str] = &["via"];
 
 fn decode_query_key(raw: &str) -> Result<String, IdUriV2Error> {
-    fn hex_value(byte: u8) -> Option<u8> {
+    const fn hex_value(byte: u8) -> Option<u8> {
         match byte {
             b'0'..=b'9' => Some(byte - b'0'),
             b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -129,6 +164,37 @@ fn parse_canonical_u64(raw: &str) -> Option<u64> {
 }
 
 impl IdUriV2 {
+    /// Whether this URI carries a `/bytes/<start>-<end>` selector.
+    #[must_use]
+    pub const fn has_byte_range(&self) -> bool {
+        self.byte_range.is_some()
+    }
+
+    /// Whether this URI carries a client-local fragment.
+    #[must_use]
+    pub const fn has_fragment(&self) -> bool {
+        self.fragment.is_some()
+    }
+
+    /// First query parameter value matching `key`, if present.
+    #[must_use]
+    pub fn query_value(&self, key: &str) -> Option<&str> {
+        self.query
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// All declared `via` resolver hints, in URI order.
+    #[must_use]
+    pub fn via_hints(&self) -> Vec<&str> {
+        self.query
+            .iter()
+            .filter(|(k, _)| k == "via")
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
+
     /// Parse and validate a canonical `id://` v2 URI.
     ///
     /// # Errors
@@ -359,5 +425,34 @@ mod tests {
             IdUriV2::parse("id://node.example/objects/abc/bytes/10-5"),
             Err(IdUriV2Error::NoncanonicalByteRange(_))
         ));
+    }
+
+    #[test]
+    fn byte_range_query_and_error_code_helpers_work() {
+        let range = ByteRange { start: 4, end: 9 };
+        assert_eq!(range.len(), 6);
+        assert!(range.contains(4));
+        assert!(range.contains(9));
+        assert!(!range.contains(3));
+        assert!(!range.contains(10));
+
+        let uri =
+            IdUriV2::parse("id://node.example/objects/abc/bytes/4-9?via=broker:a&via=pkarr:b#sec1")
+                .unwrap();
+        assert!(uri.has_byte_range());
+        assert!(uri.has_fragment());
+        assert_eq!(uri.query_value("via"), Some("broker:a"));
+        assert_eq!(uri.query_value("missing"), None);
+        assert_eq!(uri.via_hints(), vec!["broker:a", "pkarr:b"]);
+
+        assert_eq!(IdUriV2Error::InvalidScheme.code(), "invalid_scheme");
+        assert_eq!(
+            IdUriV2Error::CapabilityInUri("cap".to_owned()).code(),
+            "capability_in_uri"
+        );
+        assert_eq!(
+            IdUriV2Error::NoncanonicalByteRange("05-9".to_owned()).code(),
+            "noncanonical_byte_range"
+        );
     }
 }

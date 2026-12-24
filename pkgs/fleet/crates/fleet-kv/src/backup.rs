@@ -262,7 +262,11 @@ fn complete_manifest(copy: &Connection, id: i64) -> Result<Manifest, BackupError
 /// that it passes `PRAGMA integrity_check`, then copies it into place
 /// atomically. Refuses to overwrite an existing store (or its WAL).
 pub fn restore(snapshot: &Path, target: &Path) -> Result<Manifest, BackupError> {
-    for path in [target.to_path_buf(), sidecar(target, "-wal")] {
+    for path in [
+        target.to_path_buf(),
+        sidecar(target, "-wal"),
+        sidecar(target, "-shm"),
+    ] {
         if path.exists() {
             return Err(BackupError::TargetExists(path));
         }
@@ -299,6 +303,9 @@ pub fn inspect(snapshot: &Path) -> Result<Manifest, BackupError> {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|_| BackupError::NotASnapshot(snapshot.to_path_buf()))?;
+    if version <= 0 {
+        return Err(BackupError::NotASnapshot(snapshot.to_path_buf()));
+    }
     if version > SCHEMA_VERSION {
         return Err(BackupError::UnknownSchemaVersion(version));
     }
@@ -308,9 +315,76 @@ pub fn inspect(snapshot: &Path) -> Result<Manifest, BackupError> {
     if integrity != "ok" {
         return Err(BackupError::Corrupt(integrity));
     }
-    read_latest_manifest(&connection)
+    let manifest = read_latest_manifest(&connection)
         .map_err(|_| BackupError::NotASnapshot(snapshot.to_path_buf()))?
-        .ok_or_else(|| BackupError::NotASnapshot(snapshot.to_path_buf()))
+        .ok_or_else(|| BackupError::NotASnapshot(snapshot.to_path_buf()))?;
+    if manifest.schema_version > SCHEMA_VERSION {
+        return Err(BackupError::UnknownSchemaVersion(manifest.schema_version));
+    }
+    if manifest.schema_version != version {
+        return Err(BackupError::Corrupt(format!(
+            "manifest schema version {} disagrees with database user_version {version}",
+            manifest.schema_version
+        )));
+    }
+    if manifest.id == 0 || manifest.taken_at_ms < 0 {
+        return Err(BackupError::Corrupt(
+            "manifest has invalid id or negative timestamp".to_string(),
+        ));
+    }
+    let negative_pin_lengths: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM kv_backup_pins WHERE manifest_id=?1 AND length < 0",
+            params![signed(manifest.id)],
+            |row| row.get(0),
+        )
+        .map_err(|error| BackupError::Corrupt(error.to_string()))?;
+    if negative_pin_lengths > 0 {
+        return Err(BackupError::Corrupt(
+            "manifest pin has negative length".to_string(),
+        ));
+    }
+    for pin in &manifest.pinned_files {
+        if pin.content_id.is_empty()
+            || pin.content_id.contains('/')
+            || pin.content_id.contains('\\')
+            || pin.content_id.contains("..")
+        {
+            return Err(BackupError::Corrupt(format!(
+                "manifest pin has invalid content_id {:?}",
+                pin.content_id
+            )));
+        }
+        let expected_hash = format!("blake3-256:{}", pin.content_id);
+        if pin.hash != expected_hash {
+            return Err(BackupError::Corrupt(format!(
+                "manifest pin {} hash mismatch",
+                pin.content_id
+            )));
+        }
+    }
+    let actual_overlay_rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM kv_local", [], |row| row.get(0))
+        .map_err(|error| BackupError::Corrupt(error.to_string()))?;
+    if actual_overlay_rows < 0 || unsigned(actual_overlay_rows) != manifest.overlay_rows {
+        return Err(BackupError::Corrupt(format!(
+            "overlay row count {actual_overlay_rows} does not match manifest ({})",
+            manifest.overlay_rows
+        )));
+    }
+    let unpinned_working_files: i64 = connection
+        .query_row(
+            "SELECT COUNT(DISTINCT v.working_id) FROM kv_versions_local v              WHERE v.working_id IS NOT NULL                AND NOT EXISTS (                    SELECT 1 FROM kv_backup_pins p                    WHERE p.manifest_id=?1 AND p.content_id=v.working_id                )",
+            params![signed(manifest.id)],
+            |row| row.get(0),
+        )
+        .map_err(|error| BackupError::Corrupt(error.to_string()))?;
+    if unpinned_working_files > 0 {
+        return Err(BackupError::Corrupt(format!(
+            "snapshot references {unpinned_working_files} unpinned working file(s)"
+        )));
+    }
+    Ok(manifest)
 }
 
 fn read_latest_manifest(connection: &Connection) -> Result<Option<Manifest>, BackupError> {
@@ -604,5 +678,74 @@ mod tests {
         assert_eq!((first.overlay_rows, second.overlay_rows), (1, 2));
         assert_eq!(inspect(&host.path("one.db")).expect("inspect one"), first);
         assert_eq!(inspect(&host.path("two.db")).expect("inspect two"), second);
+    }
+
+    #[test]
+    fn restore_refuses_stray_shm_sidecar() {
+        let host = Scratch::new("shm");
+        let store = LocalStore::open(host.path("local.db")).expect("open");
+        let snapshot = host.path("snap.db");
+        store.snapshot(&snapshot).expect("snapshot");
+        let target = host.path("fresh.db");
+        fs::write(sidecar(&target, "-shm"), b"stale shm").expect("occupy shm");
+        let refused = restore(&snapshot, &target).expect_err("must refuse stray shm");
+        assert_eq!(refused.code(), "backup_target_exists");
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn inspect_refuses_manifest_schema_version_mismatch_and_overlay_drift() {
+        let host = Scratch::new("drift");
+        let store = LocalStore::open(host.path("local.db")).expect("open");
+        store.set(&me(), "notes", "k", b"v").expect("set");
+        let snap_schema = host.path("snap_schema.db");
+        store.snapshot(&snap_schema).expect("snapshot schema");
+        Connection::open(&snap_schema)
+            .expect("open")
+            .execute(
+                "UPDATE kv_backup_manifest SET schema_version = ?1",
+                params![SCHEMA_VERSION - 1],
+            )
+            .expect("tamper schema_version");
+        let err = inspect(&snap_schema).expect_err("must refuse schema mismatch");
+        assert_eq!(err.code(), "snapshot_corrupt");
+
+        let snap_rows = host.path("snap_rows.db");
+        store.snapshot(&snap_rows).expect("snapshot rows");
+        Connection::open(&snap_rows)
+            .expect("open")
+            .execute("UPDATE kv_backup_manifest SET overlay_rows = 999", [])
+            .expect("tamper overlay_rows");
+        let err = inspect(&snap_rows).expect_err("must refuse overlay row count drift");
+        assert_eq!(err.code(), "snapshot_corrupt");
+    }
+
+    #[test]
+    fn inspect_refuses_tampered_pin_hash_or_traversal_content_id() {
+        let host = Scratch::new("pins");
+        let store = LocalStore::open(host.path("local.db")).expect("open");
+        let snap = host.path("snap.db");
+        let manifest = store.snapshot(&snap).expect("snapshot");
+        Connection::open(&snap)
+            .expect("open")
+            .execute(
+                "INSERT INTO kv_backup_pins(manifest_id, content_id, length, hash)                  VALUES (?1, '../escape', 10, 'blake3-256:../escape')",
+                params![signed(manifest.id)],
+            )
+            .expect("insert traversal pin");
+        let err = inspect(&snap).expect_err("must refuse path traversal content_id");
+        assert_eq!(err.code(), "snapshot_corrupt");
+
+        let snap2 = host.path("snap2.db");
+        let manifest2 = store.snapshot(&snap2).expect("snapshot2");
+        Connection::open(&snap2)
+            .expect("open")
+            .execute(
+                "INSERT INTO kv_backup_pins(manifest_id, content_id, length, hash)                  VALUES (?1, 'deadbeef', 10, 'blake3-256:other')",
+                params![signed(manifest2.id)],
+            )
+            .expect("insert mismatched hash pin");
+        let err = inspect(&snap2).expect_err("must refuse mismatched pin hash");
+        assert_eq!(err.code(), "snapshot_corrupt");
     }
 }
