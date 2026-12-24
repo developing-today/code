@@ -7,6 +7,6 @@ app [program] {
 import game.Game
 import midway.Inspect
 
-Model : { state : Game.State, inspect : Bool }
+Model : { state : Game.State, inspect : U64 }
 
-program = Inspect.stdio(Game.program)
+program = Inspect.stdio_full(Game.program, "morris-mill")
