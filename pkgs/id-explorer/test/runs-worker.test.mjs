@@ -2103,6 +2103,10 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   // 4. Iteration 4: Duplicate final /frames on verified bricks keeps syncState:'synced' and run.score === 30
   const verBricks = await makeBricksRun("iter4-dup-verified-bricks-01");
   await ok(post("start", verBricks.header));
+  const vbStartDupUnproved = await (await ok(post("start", verBricks.header))).json();
+  assert.equal(vbStartDupUnproved.ok, true);
+  assert.equal(vbStartDupUnproved.duplicate, true);
+  assert.equal(vbStartDupUnproved.syncState, "pending");
   const vbNonFinal = verBricks.frames.slice(0, -1);
   const vbFinal = verBricks.frames.slice(-1);
   await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbNonFinal }));
@@ -2117,6 +2121,11 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(vbDup.duplicate, true);
   assert.equal(vbDup.syncState, "synced");
   assert.equal(vbDup.run.score, 30);
+  const vbStartDupVerified = await (await ok(post("start", verBricks.header))).json();
+  assert.equal(vbStartDupVerified.ok, true);
+  assert.equal(vbStartDupVerified.duplicate, true);
+  assert.equal(vbStartDupVerified.syncState, "synced");
+  assert.equal(vbStartDupVerified.run.score, 30);
 
   // 5. Iteration 4: Unproved scoreGame (issuer_unavailable AND tampered divergent) returns syncState:'pending'
   issuerEnabled = false;
@@ -2127,6 +2136,10 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(niEnd.verified, false);
   assert.equal(niEnd.verificationStatus, "issuer_unavailable");
   assert.equal(niEnd.syncState, "pending");
+  const niStartDup = await (await ok(post("start", niBricks.header))).json();
+  assert.equal(niStartDup.ok, true);
+  assert.equal(niStartDup.duplicate, true);
+  assert.equal(niStartDup.syncState, "pending");
   issuerEnabled = true;
 
   const divBricks = await makeBricksRun("iter4-divergent-bricks-01");
@@ -2136,7 +2149,13 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(divEnd.ok, true);
   assert.equal(divEnd.verified, false);
   assert.equal(divEnd.verificationStatus, "divergent");
+  assert.equal(divEnd.score, null);
+  assert.equal(divEnd.run.score, null);
   assert.equal(divEnd.syncState, "pending");
+  const divStartDup = await (await ok(post("start", divBricks.header))).json();
+  assert.equal(divStartDup.ok, true);
+  assert.equal(divStartDup.duplicate, true);
+  assert.equal(divStartDup.syncState, "pending");
 
   // 6. Iteration 4: Cross-owner D1 conflict on /frames and /verify reports syncState:'pending', never 'synced'
   const otherOwner = "u-" + "f".repeat(64);
@@ -2151,11 +2170,13 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
     `).run(runId, otherOwner, appId, "1", appId === "rally" ? "rally-1" : buildSha256, "player", "1", settingsHash, startedAt, startedAt);
   };
 
-  // 6a. Cross-owner conflict on rally /frames (non-final, auto-verify final) and /verify
+  // 6a. Cross-owner conflict on rally /start (dup), /frames (non-final, auto-verify final), and /verify
   const conflictRally = makeRallyRun("iter4-conflict-rally-01");
   // /start inserts the rally row into runs_public; reassign its owner to simulate a cross-owner D1 conflict on subsequent syncs.
   await ok(post("start", conflictRally.header));
   d1.prepare("UPDATE runs_public SET owner = ? WHERE run_id = ?").run(otherOwner, "iter4-conflict-rally-01");
+  const crStartDup = await post("start", conflictRally.header);
+  assert.equal(crStartDup.status, 409);
   const crMid = await (await ok(post("iter4-conflict-rally-01/frames", { frames: conflictRally.frames.slice(0, -1) }))).json();
   assert.equal(crMid.ok, true);
   assert.equal(crMid.syncState, "pending");
@@ -2168,7 +2189,7 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(crVer.verified, true);
   assert.equal(crVer.syncState, "pending");
 
-  // 6b. Cross-owner conflict on bricks /verify (both initial proof persistence and idempotent proof_json fast path)
+  // 6b. Cross-owner conflict on bricks /verify and duplicate final /frames (both D1 conflict and D1 outage)
   const conflictBricks = await makeBricksRun("iter4-conflict-bricks-01");
   await ok(post("start", conflictBricks.header));
   seedOtherOwnerRow("iter4-conflict-bricks-01", "bricks", conflictBricks.header.settingsHash, conflictBricks.header.startedAt);
@@ -2176,6 +2197,18 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(cbEnd.ok, true);
   assert.equal(cbEnd.verified, true);
   assert.equal(cbEnd.syncState, "pending");
+  const cbDupConflict = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  assert.equal(cbDupConflict.ok, true);
+  assert.equal(cbDupConflict.duplicate, true);
+  assert.equal(cbDupConflict.syncState, "pending");
+  assert.equal(d1.prepare("SELECT owner FROM runs_public WHERE run_id = ?").get("iter4-conflict-bricks-01").owner, otherOwner);
+  failD1Writes = true;
+  const cbDupOutage = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  failD1Writes = false;
+  assert.equal(cbDupOutage.ok, true);
+  assert.equal(cbDupOutage.duplicate, true);
+  assert.equal(cbDupOutage.syncState, "pending");
+  assert.equal(d1.prepare("SELECT owner FROM runs_public WHERE run_id = ?").get("iter4-conflict-bricks-01").owner, otherOwner);
   const cbVer = await (await ok(post("iter4-conflict-bricks-01/verify", {}))).json();
   assert.equal(cbVer.ok, true);
   assert.equal(cbVer.verified, true);

@@ -754,7 +754,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
       row.updated_at,
     )
     .run();
-  if ((result?.meta?.changes ?? 1) === 0) {
+  if ((result?.meta?.changes ?? result?.changes ?? 1) === 0) {
     const existing = await env.GRAPH.prepare("SELECT owner FROM runs_public WHERE run_id = ?").bind(row.run_id).first();
     if (existing && existing.owner !== owner) return { conflict: true };
   }
@@ -1133,7 +1133,7 @@ export async function serveRuns(state, env, request) {
           .toArray()[0];
         if (existing) {
           if (existing.header_json === headerJson && Boolean(existing.pinned) === Boolean(pinned)) {
-            return { ok: true, duplicate: true, run: summarizeRow(existing), evictedRunIds: [], retiredR2: false };
+            return { ok: true, duplicate: true, run: summarizeRow(existing), row: existing, evictedRunIds: [], retiredR2: false };
           }
           return { conflict: true };
         }
@@ -1823,10 +1823,10 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (data.evictedRunIds?.length) {
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
-      let syncState = data.row?.public_graph && scoreGame(data.row.app_id) ? "pending" : "synced";
-      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
+      let syncState = data.row?.public_graph && scoreGame(data.row.app_id) && !data.row?.proof_json ? "pending" : "synced";
+      if (data.row?.public_graph && !isPoolApp(data.row.app_id) && (!scoreGame(data.row.app_id) || Boolean(data.row?.proof_json))) {
         try {
-          const synced = await syncPublicD1(env, viewer, data.row);
+          const synced = await syncPublicD1(env, viewer, data.row.proof_json ? data.row : { ...data.row, score: null, metric: null });
           if (synced?.conflict) return fail(409, "Run ID is already published by another account.");
         } catch {
           syncState = "pending";
@@ -1865,7 +1865,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (data.justEnded === true && !isPool) {
         if (admit && !admit("runs-verify:" + viewer, 30)) {
           const isScored = scoreGame(data.row?.app_id ?? data.run.appId);
-          let syncState = isScored ? "pending" : "synced";
+          let syncState = data.row?.public_graph && isScored ? "pending" : "synced";
           if (data.row?.public_graph && !isScored) {
             try {
               const synced = await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
@@ -1976,9 +1976,9 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         });
       }
       let syncState = data.row?.public_graph && scoreGame(data.row.app_id) && !data.row?.proof_json ? "pending" : "synced";
-      if (data.row?.public_graph && !scoreGame(data.row.app_id) && !isPool) {
+      if (data.row?.public_graph && !isPool && (!scoreGame(data.row.app_id) || Boolean(data.row?.proof_json))) {
         try {
-          const synced = await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+          const synced = await syncPublicD1(env, viewer, data.row.proof_json ? data.row : { ...data.row, score: null, metric: null }, actionId);
           if (synced?.conflict) syncState = "pending";
         } catch {
           syncState = "pending";
