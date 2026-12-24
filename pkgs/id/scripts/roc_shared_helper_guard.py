@@ -307,6 +307,22 @@ CANON = {
         "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }\n    { rng: drawn.state, index: drawn.index }\n}\n",
         "Rng.park_miller_sample",
     ),
+    "tape_play_fold": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, RocText.text_of([b])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_2": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_3": (
+        "play : Model, Str -> Model\nplay = |start, tape|\n    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))\n",
+        "Tape.play",
+    ),
+    "tape_play_fold_4": (
+        "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))\n",
+        "Tape.play",
+    ),
 }
 
 # File, helper: why the copy stays.
