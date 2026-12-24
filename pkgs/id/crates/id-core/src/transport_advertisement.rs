@@ -692,9 +692,10 @@ impl AdCache {
             return false;
         };
         if let Some(cur) = &self.current
-            && ad.sequence <= cur.advertisement.sequence {
-                return false;
-            }
+            && ad.sequence <= cur.advertisement.sequence
+        {
+            return false;
+        }
         self.current = Some(signed);
         true
     }
@@ -1106,9 +1107,11 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
                     hints.well_known_hosts.push(host.to_owned());
                 }
             } else if let Some(base) = token.strip_prefix("rendezvous=")
-                && !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
-                    hints.rendezvous_bases.push(base.to_owned());
-                }
+                && !base.is_empty()
+                && !hints.rendezvous_bases.iter().any(|b| b == base)
+            {
+                hints.rendezvous_bases.push(base.to_owned());
+            }
         }
     }
     hints

@@ -729,13 +729,14 @@ impl NamespaceDefinition {
                 _ => None,
             });
             if let Some(version) = version
-                && version != RECORD_VERSION {
-                    return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                        namespace: extract_namespace(&value),
-                        reason: UnresolvedReason::RecordVersion { version },
-                        raw: bytes.to_vec(),
-                    }));
-                }
+                && version != RECORD_VERSION
+            {
+                return Ok(RecordRead::Unresolved(UnresolvedRecord {
+                    namespace: extract_namespace(&value),
+                    reason: UnresolvedReason::RecordVersion { version },
+                    raw: bytes.to_vec(),
+                }));
+            }
         }
         let definition = Self::from_value(&value)?;
         if definition.schema_version > schema_ceiling {
@@ -766,9 +767,10 @@ fn extract_namespace(value: &Value) -> Option<NamespaceId> {
     };
     for (key, field) in entries {
         if let (Value::Text(name), Value::Text(namespace)) = (key, field)
-            && name.as_str() == "namespace" {
-                return NamespaceId::new(namespace.clone()).ok();
-            }
+            && name.as_str() == "namespace"
+        {
+            return NamespaceId::new(namespace.clone()).ok();
+        }
     }
     None
 }

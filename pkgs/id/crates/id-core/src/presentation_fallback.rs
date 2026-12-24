@@ -167,11 +167,12 @@ fn validate_candidate(
         return Err(FallbackError::WrongOutputKind(rung));
     }
     if let RenderedArt::Glyph(glyph) = &candidate.art
-        && (glyph.as_str().trim().is_empty() || glyph.as_str() == "?") {
-            return Err(FallbackError::BlankOrUnknownGlyph(
-                glyph.as_str().to_owned(),
-            ));
-        }
+        && (glyph.as_str().trim().is_empty() || glyph.as_str() == "?")
+    {
+        return Err(FallbackError::BlankOrUnknownGlyph(
+            glyph.as_str().to_owned(),
+        ));
+    }
     if let Some(tag) = candidate.retained_tags.difference(source_tags).next() {
         return Err(FallbackError::AddsUnknownTag(tag.clone()));
     }
