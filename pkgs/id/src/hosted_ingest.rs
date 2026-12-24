@@ -516,6 +516,15 @@ async fn place_blob(blobs: &BlobStore, blob: &ExportBlob) -> EntryOutcome {
 
 /// Ingest a verified export into the target node (§6.2 step 4).
 ///
+/// Crate-private (#23011, P-ING-05): the only supported ingress is
+/// [`crate::hosted_export::HostedImportAdmission::admit_import`],
+/// whose commit closure receives the verified token and whose
+/// `AdmissionReceipt` is minted only after that commit succeeds —
+/// so a receipt can never be an input here. Restricting visibility
+/// removes the external direct-caller bypass where a raw
+/// `verify_import` token alone authorized ingestion; in-crate
+/// callers are the admission commit path and this module's tests.
+///
 /// `verified` is the token [`crate::hosted_export::verify_import`]
 /// minted for this export: it must name the export's binding, key,
 /// entry counts, §7 client-side-encryption choice, and its
@@ -533,7 +542,7 @@ async fn place_blob(blobs: &BlobStore, blob: &ExportBlob) -> EntryOutcome {
 /// [`ImportError::Store`] when the event store itself fails. A
 /// refusal of an individual entry is reported in the returned
 /// [`ImportReport`], never as an error.
-pub async fn ingest_import(
+pub(crate) async fn ingest_import(
     store: &mut EventStore,
     blobs: &BlobStore,
     export: &HostedExport,
@@ -551,7 +560,7 @@ pub async fn ingest_import(
 /// # Errors
 ///
 /// As [`ingest_import`]; a sink refusal is a report line, not an error.
-pub async fn ingest_import_with_state(
+pub(crate) async fn ingest_import_with_state(
     store: &mut EventStore,
     blobs: &BlobStore,
     export: &HostedExport,

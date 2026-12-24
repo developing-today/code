@@ -122,7 +122,7 @@ class KeeperTests(unittest.TestCase):
             self.assertIn("collapse-FAILED", k.check_store(db, watermark))
             self.assertEqual(watermark.read_text(), "1000\n")
             self.assertEqual(db.read_bytes(), before)
-            for bad in ("+100\n", "1_000\n", "-5\n", "\n", "10.5\n"):
+            for bad in ("+100\n", "1_000\n", "-5\n", "\n", "10.5\n", "0100\n", "00\n", "9" * 13 + "\n", "9" * 5000 + "\n"):
                 watermark.write_text(bad)
                 with self.assertRaises(ValueError):
                     k.check_store(db, watermark)

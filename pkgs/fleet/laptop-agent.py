@@ -66,7 +66,9 @@ def validate(argv):
             ap.error("no command given (use -- cmd...)")
         if opts.timeout <= 0:
             ap.error("--timeout must be positive")
-        if not rest[i + 1]:
+        if opts.cwd is not None and not opts.cwd.strip():
+            ap.error("--cwd must not be empty")
+        if not rest[i + 1].strip():
             ap.error("command must not be empty")
     elif sub == "fetch":
         ap.add_argument("--chunk", type=int, default=1 << 20)
@@ -75,7 +77,7 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 1 <= opts.chunk <= 1 << 20:
             ap.error("--chunk must be 1..1048576")
-        if not opts.path or not opts.out:
+        if not opts.path.strip() or not opts.out.strip():
             ap.error("fetch path and out must not be empty")
         # Legacy fetch/poll parse manually: normalize --option=value too.
         return [sub, "--chunk", str(opts.chunk), opts.path, opts.out]
@@ -85,7 +87,7 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if opts.wait < 0:
             ap.error("--wait must be nonnegative")
-        if not opts.job:
+        if not opts.job.strip():
             ap.error("job must not be empty")
         return [sub, opts.job, "--wait", str(opts.wait)]
     else:
@@ -95,7 +97,7 @@ def validate(argv):
             ap.add_argument("file")
         opts = ap.parse_args(rest)
         if sub in ("kill", "exec-batch") and not (
-            getattr(opts, "job", None) or getattr(opts, "file", None)
+            (getattr(opts, "job", None) or getattr(opts, "file", None) or "").strip()
         ):
             ap.error(f"{sub} argument must not be empty")
     return list(argv)
