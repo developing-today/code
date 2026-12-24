@@ -140,6 +140,22 @@ class SelectorTests(unittest.TestCase):
                 legacy.return_value.main.assert_called_once_with()
                 self.assertEqual(probe.call_count, int(binary is not None))
 
+    def test_relative_path_fleet_is_never_probed_or_executed(self):
+        # A relative PATH entry resolves against the caller's cwd, so
+        # "./fleet" is whatever the current directory contains, not
+        # the installed fleet. It must not even be probed.
+        for binary in ("./fleet", "bin/fleet"):
+            with (
+                self.subTest(binary=binary),
+                patch.object(sys, "argv", ["client", "health"]),
+                patch.object(selector.shutil, "which", return_value=binary),
+                patch.object(selector, "probe") as probe,
+                patch.object(selector, "_load_legacy") as legacy,
+            ):
+                selector.select_main()
+                probe.assert_not_called()
+                legacy.return_value.main.assert_called_once_with()
+
     def test_exec_failure_never_replays(self):
         with (
             patch.object(sys, "argv", ["client", "jobs"]),

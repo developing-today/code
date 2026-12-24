@@ -487,6 +487,9 @@ export interface BridgeSessionSnapshot {
   v: 1;
   authed: boolean;
   peerReceiptId?: string | null;
+  /** Kept for the version-1 shape and always written empty (#30578):
+   * the server never reads a peer's announced heads, and storing them
+   * rewrote every one on each message. */
   announced: Head[];
   learned: string[];
   /** The frames of a range flight still arriving, hex-encoded. */
@@ -503,7 +506,10 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-export const MAX_ANNOUNCED_HEADS = 256;
+/** Heads a HELLO or RESUME may name. A message is at most 1 MiB, which
+ * holds fewer heads than this, so the message bound is the real one
+ * (#30578): at 256, a device holding more authors could not sync. */
+export const MAX_ANNOUNCED_HEADS = 32_768;
 
 function parseHeads(raw: unknown): Head[] {
   if (!Array.isArray(raw) || raw.length > MAX_ANNOUNCED_HEADS) {
@@ -560,7 +566,6 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
 export class BridgeSessionServer {
   private authed = false;
   private verifiedPeer: VerifiedBridgePeer | null = null;
-  private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
   /** The sync set's range party, built once per session and rebuilt
@@ -615,7 +620,6 @@ export class BridgeSessionServer {
           "ws",
         );
       }
-      this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
       this.spent = resume.spent;
@@ -633,7 +637,7 @@ export class BridgeSessionServer {
       v: 1,
       authed: this.authed,
       peerReceiptId: this.verifiedPeer?.receiptId ?? null,
-      announced: this.announced,
+      announced: [],
       learned: [...this.learned],
       rangeFlight: this.rangeFlight.map((f) => bytesToHex(f)),
       spent: this.spent,
@@ -680,7 +684,8 @@ export class BridgeSessionServer {
       }
       switch (tag) {
         case TAG.hello:
-          this.announced = parseHeads(parseJson(payload));
+          // Checked, and not kept: nothing reads the peer's heads.
+          parseHeads(parseJson(payload));
           this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
@@ -744,7 +749,6 @@ export class BridgeSessionServer {
     if (!checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())) {
       return this.fail("resume_rejected", "the resume token is unknown or expired");
     }
-    this.announced = positions;
     this.send(
       jsonFrame(TAG.resumed, {
         positions: await this.events.heads(positions.map((p) => p.author)),

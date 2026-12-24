@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 import sys
+import textwrap
 from dataclasses import dataclass, field
 
 # Control operator -> base types it may constrain (RFC 8610 §3.8).
@@ -74,7 +75,7 @@ class Schema:
 def parse_rules(text: str) -> Schema:
     """Split CDDL text into named rules (comments stripped)."""
     lines = []
-    for line in text.splitlines():
+    for line in textwrap.dedent(text).splitlines():
         stripped = line.split(";", 1)[0].rstrip()
         if stripped.strip():
             lines.append(stripped)

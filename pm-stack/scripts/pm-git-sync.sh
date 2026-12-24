@@ -178,11 +178,24 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   done < <(git rev-list origin/main..HEAD)
   while IFS= read -r commit; do
     slug="$(git log -1 --format=%s "$commit" | tr -c 'A-Za-z0-9\n' '-' | cut -c1-60)"
-    tag="rebuild-marker/${slug:-marker}"
-    if ! git check-ref-format "refs/tags/$tag" || { git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; }; then
-      tag="rebuild-marker/$(git rev-parse --short=12 "$commit")"
+    # A tag name already keeping another commit is never force-moved:
+    # that commit would lose its only ref. Walk slug -> short sha ->
+    # full sha, and refuse (main unmoved) if every name is taken.
+    tag=""
+    for candidate in "rebuild-marker/${slug:-marker}" "rebuild-marker/$(git rev-parse --short=12 "$commit")" "rebuild-marker/$commit"; do
+      git check-ref-format "refs/tags/$candidate" || continue
+      if git rev-parse -q --verify "refs/tags/$candidate" >/dev/null; then
+        [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$commit" ] && tag="$candidate" && break
+        continue
+      fi
+      tag="$candidate"
+      break
+    done
+    if [ -z "$tag" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit — main not moved"
+      exit 1
     fi
-    if ! git tag -f "$tag" "$commit" >/dev/null || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
+    if { ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null && ! git tag "$tag" "$commit" >/dev/null; } || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
       echo "pm-git-sync: ALERT (#12520) FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
       exit 1
     fi
