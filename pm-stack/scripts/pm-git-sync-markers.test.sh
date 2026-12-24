@@ -294,4 +294,19 @@ git -C "$clone" checkout -q main
 git -C "$clone" branch -q -D parked16
 out="$(bash "$sync" 2>&1)" || fail "run after newline worktree removed exited non-zero: $out"
 
+# 17. A configured path that is a subdirectory of the clone (or a
+# plain directory inside it) must refuse instead of syncing the
+# enclosing clone: fetch/quarantine/main-move all belong to the
+# top level only (#12520).
+mkdir -p "$clone/subdir"
+head_before="$(head_of "$clone")"
+if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then
+  fail "a subdirectory repo path did not refuse: $out"
+fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*is not the top level of a git clone' ||
+  fail "subdirectory repo path not alerted: $out"
+[ "$(head_of "$clone")" = "$head_before" ] || fail "main moved despite subdirectory repo path"
+rmdir "$clone/subdir"
+out="$(bash "$sync" 2>&1)" || fail "run after subdirectory refusal exited non-zero: $out"
+
 echo "pm-git-sync markers suite passed."

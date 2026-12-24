@@ -71,3 +71,72 @@ describe("planServerSwitch (#26243)", () => {
     });
   });
 });
+
+import { executeServerSwitch } from "./server-switch";
+
+describe("executeServerSwitch (#26243)", () => {
+  const plan = {
+    targetOrigin: "https://b.example",
+    steps: ["preserve-drafts", "refresh-identity", "reconnect-world-socket"] as const,
+  };
+
+  it("runs every planned step in order with the target origin", async () => {
+    const seen: string[] = [];
+    const hook = (name: string) => async (origin: string) => {
+      seen.push(`${name}@${origin}`);
+    };
+    const outcome = await executeServerSwitch(
+      { targetOrigin: plan.targetOrigin, steps: [...plan.steps] },
+      {
+        "preserve-drafts": hook("preserve-drafts"),
+        "refresh-identity": hook("refresh-identity"),
+        "reconnect-world-socket": hook("reconnect-world-socket"),
+      },
+    );
+    expect(outcome).toEqual({ ok: true, completed: [...plan.steps] });
+    expect(seen).toEqual(plan.steps.map((s) => `${s}@https://b.example`));
+  });
+
+  it("runs nothing when a planned step has no hook", async () => {
+    let ran = false;
+    const outcome = await executeServerSwitch(
+      { targetOrigin: plan.targetOrigin, steps: [...plan.steps] },
+      {
+        "preserve-drafts": () => {
+          ran = true;
+        },
+      },
+    );
+    expect(ran).toBe(false);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.failedStep).toBe("refresh-identity");
+      expect(outcome.completed).toEqual([]);
+    }
+  });
+
+  it("stops at the failing step and reports the partial state", async () => {
+    const seen: string[] = [];
+    const outcome = await executeServerSwitch(
+      { targetOrigin: plan.targetOrigin, steps: [...plan.steps] },
+      {
+        "preserve-drafts": () => {
+          seen.push("preserve-drafts");
+        },
+        "refresh-identity": () => {
+          throw new Error("identity service down");
+        },
+        "reconnect-world-socket": () => {
+          seen.push("reconnect-world-socket");
+        },
+      },
+    );
+    expect(seen).toEqual(["preserve-drafts"]);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.failedStep).toBe("refresh-identity");
+      expect(outcome.completed).toEqual(["preserve-drafts"]);
+      expect(outcome.error).toBeInstanceOf(Error);
+    }
+  });
+});
