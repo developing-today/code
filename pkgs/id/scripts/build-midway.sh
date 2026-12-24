@@ -41,6 +41,9 @@ id=${BASH_REMATCH[1]}
 target=${BASH_REMATCH[2]}
 cd "$app_dir"
 export ROC="${ROC:-roc}"
+# The pinned nightly can segfault, or build wrong code, when it reuses a
+# cached build: Sonar Hunt's stdio binary builds once and then crashes the
+# compiler on every rebuild (#29667). Every build here starts cold.
 source "$id_root/examples/roc-toolchain.sh"
 case "$target" in
 web)
@@ -55,7 +58,7 @@ stdio)
   if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
     bash "$id_root/examples/roc-stdio/build-host.sh"
   fi
-  exec "$ROC" build main.roc --target=x64musl --output="$id-stdio"
+  exec "$ROC" build --no-cache main.roc --target=x64musl --output="$id-stdio"
   ;;
 esac
 if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
@@ -76,7 +79,7 @@ web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs 
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
 esac
-"$ROC" build main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
+"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"

@@ -860,6 +860,35 @@ export class BridgeStore {
       }));
   }
 
+  /** Applied events after `cursor` in `(author, seq)` order, at most
+   * `limit`, for a paged export (#29830), and how many there are. */
+  appliedEventsAfter(cursor: { author: string; seq: number } | null, limit: number): HeldEvent[] {
+    const rows =
+      cursor === null
+        ? this.sql
+            .exec("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq LIMIT ?", limit)
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT author, seq, id, bytes FROM bridge_events WHERE author > ? OR (author = ? AND seq > ?) ORDER BY author, seq LIMIT ?",
+              cursor.author,
+              cursor.author,
+              cursor.seq,
+              limit,
+            )
+            .toArray();
+    return rows.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobBytes(r.bytes),
+    }));
+  }
+
+  appliedCount(): number {
+    return Number(this.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
+  }
+
   /** Bytes stored by this store, for the storage ceiling. */
   storedBytes(): number {
     const rows = this.sql

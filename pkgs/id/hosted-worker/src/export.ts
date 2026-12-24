@@ -96,6 +96,10 @@ export interface ExportOptions {
    * blob whose BLAKE3 is known and that no object cites is not read
    * at all, and one read for the first time is recorded. */
   contentIndex?: BlobContentIndex;
+  /** False for a page of a paged export (#29830 slice 2): cited blobs
+   * are listed by hash on their objects and fetched apart, so no blob
+   * bytes are read here but to learn an unknown BLAKE3. */
+  withBlobBytes?: boolean;
 }
 
 /** A blob's SHA-256 (the store's address) to its BLAKE3 (what an
@@ -229,9 +233,10 @@ export async function produceExportSets(
   const index = options?.contentIndex;
   const known = index ? await index.known(uniqueHashes) : new Map<string, string>();
   for (const [sha, content] of known) shaByContent.set(content, sha);
+  const withBlobBytes = options?.withBlobBytes !== false;
   const toRead = uniqueHashes.filter((hash) => {
     const content = known.get(hash);
-    return content === undefined || citedContent.has(content);
+    return content === undefined || (withBlobBytes && citedContent.has(content));
   });
   let nextIndex = 0;
   let aborted = false;
@@ -260,7 +265,7 @@ export async function produceExportSets(
           if (recorded === undefined && index) await index.record(hash, content);
           shaByContent.set(content, hash);
           // Only a cited blob travels, so only its bytes are kept.
-          if (citedContent.has(content)) blobsBySha.set(hash, { hash, bytes });
+          if (withBlobBytes && citedContent.has(content)) blobsBySha.set(hash, { hash, bytes });
         }
       } catch (error) {
         aborted = true;
@@ -316,7 +321,7 @@ export async function produceExportSets(
   }
   objects.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0));
 
-  const blobs = [...citedShas].map((sha) => blobsBySha.get(sha) as ExportBlobSet);
+  const blobs = withBlobBytes ? [...citedShas].map((sha) => blobsBySha.get(sha) as ExportBlobSet) : [];
   blobs.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0));
 
   // §6.1 item 4: SHA-256 of the concatenated object hash bytes,
@@ -399,6 +404,23 @@ export async function produceTwoSourceExport(
       state: stateWatermark,
     },
   };
+}
+
+/** Most objects one export page carries (#29830 slice 2). */
+export const EXPORT_PAGE_MAX = 1024;
+/** Default objects a page carries when the caller names no limit. */
+export const EXPORT_PAGE_DEFAULT = 256;
+/** A page stops early once its objects' bytes pass this. */
+export const EXPORT_PAGE_BYTES = 4 * 1024 * 1024;
+
+/** An export page's cursor: the last `(author, seq)` it carried. */
+export function parseExportCursor(raw: string | null): { author: string; seq: number } | null {
+  if (raw === null || raw === "") return null;
+  const m = /^([0-9a-f]{64}):(\d{1,16})$/.exec(raw);
+  if (!m || !Number.isSafeInteger(Number(m[2]))) {
+    throw new ExportProductionError("", "the export cursor must be author:seq as the previous page gave it");
+  }
+  return { author: m[1], seq: Number(m[2]) };
 }
 
 /** The JSON wire form of the sets: byte fields as number arrays,

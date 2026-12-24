@@ -2,12 +2,12 @@
 
 Descend 30 rows of a clock tower before rising water seals the exit on beat 24. Bring at least one gust to cushion the landing.
 
-| Key | Movement on the next beat |
-| --- | --- |
-| A / D | Move one lane left or right and drop one row |
-| W | Drift down one row, also the default |
-| S | Dive straight down two rows |
-| X | Spend a gust to cross three rows, including solid grates |
+| Key   | Movement on the next beat                                |
+| ----- | -------------------------------------------------------- |
+| A / D | Move one lane left or right and drop one row             |
+| W     | Drift down one row, also the default                     |
+| S     | Dive straight down two rows                              |
+| X     | Spend a gust to cross three rows, including solid grates |
 
 Collect updrafts (^) to carry up to three gusts. Empty tanks make **X** a drift. A grate (#) stops an unprotected dive even on the first of two rows. You can steer through the openings instead. Odd seeds mirror the shaft. The diver is **v**, or **V** on a gust.
 

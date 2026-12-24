@@ -21,18 +21,18 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Commands
 
-| Command | Effect |
-| --- | --- |
-| `1`..`5` (or `explore_graph`, `explore`, `center`, `stream`, `discover`, `apps`, `bg`, `qotd`) | Switch active page directly |
-| `page <token>` | Switch active page by index or alias |
-| `bp <xl|lg|md|sm>` / `breakpoint <bp>` | Set responsive layout breakpoint |
-| `resize <width>` | Derive breakpoint from pixel width (`>= 200`) or column width (`< 200`) |
-| `drawer` | Toggle navigation drawer open/closed |
-| `launch [app_id]` | Append a background live session (defaults to `decks`) |
-| `tick` | Increment session counters across all live sessions |
-| `post <text>` | Append a sanitized `[chat] user: ...` entry to the stream |
-| `step` | Advance step counter |
-| `quit` | Emit `BYE` status message |
+| Command                                                                                        | Effect                                                                  |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `1`..`5` (or `explore_graph`, `explore`, `center`, `stream`, `discover`, `apps`, `bg`, `qotd`) | Switch active page directly                                             |
+| `page <token>`                                                                                 | Switch active page by index or alias                                    |
+| `bp <xl                                                                                        | lg                                                                      | md  | sm>`/`breakpoint <bp>` | Set responsive layout breakpoint |
+| `resize <width>`                                                                               | Derive breakpoint from pixel width (`>= 200`) or column width (`< 200`) |
+| `drawer`                                                                                       | Toggle navigation drawer open/closed                                    |
+| `launch [app_id]`                                                                              | Append a background live session (defaults to `decks`)                  |
+| `tick`                                                                                         | Increment session counters across all live sessions                     |
+| `post <text>`                                                                                  | Append a sanitized `[chat] user: ...` entry to the stream               |
+| `step`                                                                                         | Advance step counter                                                    |
+| `quit`                                                                                         | Emit `BYE` status message                                               |
 
 ## Records & Snapshots
 
