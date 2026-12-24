@@ -299,6 +299,18 @@ export async function signOut() {
 }
 
 let accountListeners;
+function watchAccountPanel(syncPrivacy) {
+  const listeners=accountListeners=new AbortController();
+  const {signal}=listeners;
+  document.querySelector("#modal").addEventListener("close",()=>listeners.abort(),{once:true,signal});
+  window.addEventListener("id-streamer-mode",syncPrivacy,{signal});
+  window.addEventListener("id-account-ids",syncPrivacy,{signal});
+  window.addEventListener("pageshow",syncPrivacy,{signal});
+  window.addEventListener("storage",event=>{
+    if(!event.key || event.key===STREAMER_MODE_KEY || event.key==="id.showAccountIds")syncPrivacy();
+  },{signal});
+  syncPrivacy();
+}
 function panel(title) {
   accountListeners?.abort();
   const modal = document.querySelector("#modal"), box = document.querySelector("#form");
@@ -386,16 +398,7 @@ export async function manageIDs(owner,connected=false) {
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method.");
     }
   }
-  const listeners=accountListeners=new AbortController();
-  const {signal}=listeners;
-  document.querySelector("#modal").addEventListener("close",()=>listeners.abort(),{once:true,signal});
-  window.addEventListener("id-streamer-mode",syncPrivacy,{signal});
-  window.addEventListener("id-account-ids",syncPrivacy,{signal});
-  window.addEventListener("pageshow",syncPrivacy,{signal});
-  window.addEventListener("storage",event=>{
-    if(!event.key || event.key===STREAMER_MODE_KEY || event.key==="id.showAccountIds")syncPrivacy();
-  },{signal});
-  syncPrivacy();
+  watchAccountPanel(syncPrivacy);
   streamerLabel.append(streamerToggle," Streamer mode (hide true names and IDs)");
   const identity=add("details","");
   identity.className="account-details";
@@ -743,20 +746,25 @@ export async function approveSameMachineLink(ticket, owner) {
 
   const { add, button, error } = panel("Approve this link?");
   add("p", "Approve only if you just clicked Link on this device. Both accounts will have mutual access.");
-  if (preview.sourceLabel) add("p", "Request from: " + preview.sourceLabel);
+  const sourceNote = preview.sourceLabel ? add("p", "") : null;
   const badgeEl = add("p", preview.matchBadge || "--");
   badgeEl.className = "match-badge";
   badgeEl.setAttribute("aria-label", "Visual match code " + (preview.matchBadge || ""));
 
   add("p", "Account requesting link:");
-  add("div", "").append(personBadge(preview.sourceId, owner));
-  if (preview.sourceAlias) add("p", preview.sourceAlias);
-  add("code", shownId(preview.sourceId));
+  add("div", "").append(personBadge(preview.sourceId, owner, null, preview.sourceAlias));
+  const sourceCode = add("code", "");
 
   add("p", "Your signed-in account:");
-  add("div", "").append(personBadge(preview.targetId || owner, owner));
-  if (preview.targetAlias) add("p", preview.targetAlias);
-  add("code", shownId(preview.targetId || owner));
+  const target = preview.targetId || owner;
+  add("div", "").append(personBadge(target, owner, null, preview.targetAlias));
+  const targetCode = add("code", "");
+  // Keep the matching challenge available while concealing both accounts.
+  watchAccountPanel(()=>{
+    sourceCode.textContent = shownId(preview.sourceId);
+    targetCode.textContent = shownId(target);
+    if (sourceNote) sourceNote.textContent = isStreamerMode() ? "" : "Request from: " + preview.sourceLabel;
+  });
 
   const relLabel = add("label", "Relationship");
   const relSelect = document.createElement("select");

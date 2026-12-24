@@ -146,19 +146,23 @@ function init(){
   window.addEventListener("storage",e=>{
     if(e.key===policyKey)recolor();
     if(e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key){
-      recolor();
-      inspector?.syncPrivacy();
+      refreshPrivacy();
     }
   });
   window.addEventListener("id-color-policy",recolor);
-  window.addEventListener("id-streamer-mode",recolor);
-  window.addEventListener("id-account-ids",recolor);
+  function refreshPrivacy(){
+    recolor();
+    inspector?.syncPrivacy();
+  }
+  window.addEventListener("id-streamer-mode",refreshPrivacy);
+  window.addEventListener("id-account-ids",refreshPrivacy);
   function suspend(){
     epoch++;
     for(const r of registry.values())if(r.current.pet)draw(r,{...r.current,pet:""});
     inspector?.hide();
   }
   function resume(){
+    refreshPrivacy();
     invalidate();
     inspector?.verify();
   }
@@ -176,9 +180,9 @@ function draw(record,row){
   record.current=row;
   const resolved=resolveDisplayIdentity(row,{appId:record.appId??null,streamerMode:isStreamerMode()});
   label.textContent=resolved.name;
-  if(hash)hash.textContent=reduced(row.id);
+  if(hash)hash.textContent=record.inline?accountSuffix(row.id):reduced(row.id);
   if(node)node.title=showAccountIds()?row.id:resolved.name;
-  drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
+  if(dot)drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
 }
 function apply(data){
   if(inspector && inspector.viewer!==data.viewer)inspector.expired();
@@ -227,15 +231,26 @@ export function refreshPeople(){
   for(const r of registry.values())r.loaded=false;
   if(registry.size)schedule();
 }
-export function personBadge(id,viewer,appId=null){
-  if(!personID(id)||!enabled())return el("bdi",personID(id)?defaultAlias(trueColor(id))+accountSuffix(id):id);
+// A name inside a button or message must never introduce a nested control.
+// Use the same batched lookup, private nickname scope and live privacy updates.
+export function personLabel(id,viewer,appId=null){
+  if(!personID(id))return el("bdi",id==="u-"+"0".repeat(64)?"Member":id);
+  if(!enabled())return el("bdi",defaultAlias(trueColor(id)));
+  init();
+  const node=el("span",null,"id-person-label"),label=el("bdi"),hash=el("span");
+  node.append(label,hash);
+  registerBadge({id,viewer,appId,node,label,hash,inline:true});
+  return node;
+}
+export function personBadge(id,viewer,appId=null,initialAlias=""){
+  if(!personID(id)||!enabled())return personLabel(id,viewer,appId);
   init();
   const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
   node.title=showAccountIds()?id:"";node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
   badgeOwners.set(node,id);
   node.append(dot,label,hash);
-  registerBadge({id,viewer,appId,label,dot,hash,node});
+  registerBadge({id,viewer,appId,label,dot,hash,node},{...fresh(id),alias:initialAlias});
   return node;
 }
 function registerBadge(record,initial=fresh(record.id)){
@@ -430,7 +445,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     links.append(listing,copyButton("Copy app profile link",
       formatIdLink({kind:"user",target:id,app:appId,view:"profile"})));
   }
-  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
+  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,personLabel,active,expanded,
     openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show,appId)}) : null;
   content.append(summary);
   if(social){
@@ -480,8 +495,6 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     refreshPrivacy=()=>{
       if(own)input.type=isStreamerMode()?"password":"text";
       else input.placeholder=isStreamerMode()?fallback:row.alias||fallback;
-      manual.hidden=true;
-      manual.value="";
     };
     refreshPrivacy();
     field.append(input);
@@ -818,6 +831,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     renderLinked();
   }
   const syncPrivacy=displaySettings(content,()=>{
+    manual.hidden=true;
+    manual.value="";
     full.hidden=!showAccountIds();
     revealFull=showAccountIds();
     fullCode.textContent=revealFull?id:maskId(id);
