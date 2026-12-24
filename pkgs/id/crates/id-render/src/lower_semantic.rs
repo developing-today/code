@@ -260,9 +260,8 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
             // action button nameless (WCAG 4.1.2, #22028): fall back to
             // the action verb, then the id, then a generic name.
             let visible = |s: &str| {
-                s.chars().any(|c| {
-                    !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c)
-                })
+                s.chars()
+                    .any(|c| !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c))
             };
             let label = [&act.label, &act.action, &act.id]
                 .into_iter()
@@ -355,8 +354,8 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 // #22028: a link with no text and no children has no
                 // accessible name (WCAG 2.4.4/4.1.2); name it from its
                 // title/label attr, else from the destination itself.
-                let named = text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                    || !children.is_empty();
+                let named =
+                    text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !children.is_empty();
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {

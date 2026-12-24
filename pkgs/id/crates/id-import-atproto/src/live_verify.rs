@@ -99,8 +99,11 @@ pub fn verify_firehose_commit(
     // The frame's blocks slice, read again from the body: the parsed
     // event keeps only each op's record bytes.
     let (_, header_len) = Value::decode(frame)?;
-    let body = Value::decode_exact(&frame[header_len..])
-        .map_err(|e| Error::Live(format!("commit frame body has invalid or trailing bytes: {e}")))?;
+    let body = Value::decode_exact(&frame[header_len..]).map_err(|e| {
+        Error::Live(format!(
+            "commit frame body has invalid or trailing bytes: {e}"
+        ))
+    })?;
     let blocks = match body.get("blocks") {
         Some(value) => value
             .as_bytes()
