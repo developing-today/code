@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run openclaw-contract/grant-gate/fallback-gate/world-lifecycle tests (#2171 #2723 #3150 #3899 lane-HN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_job_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_grant_lifecycle_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_uncensored_fallback_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_lifecycle_plan.py' -v
+          python3 scripts/openclaw_job_contract.py
+          python3 scripts/grant_lifecycle_gate.py
+          python3 scripts/uncensored_fallback_gate.py
+          python3 scripts/world_lifecycle_plan.py
       - name: Run yang-json/recvlogical/checksums/pod-replacement tests (#27129 #27125 #27058 #26996 lane-HS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_yang_json_rfc7951.py' -v
