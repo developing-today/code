@@ -318,7 +318,7 @@ handle_resize = |model, cmd| {
 
 handle_ttype : Model, Line.Command -> Model
 handle_ttype = |model, cmd| {
-    name = Line.format_line(tail_after_first_space(cmd.raw))
+    name = Line.format_line(RocText.split_first_word(cmd.raw).rest)
     if name == "" {
         {
             ..model,
@@ -340,7 +340,7 @@ handle_ttype = |model, cmd| {
 
 handle_send : Model, Line.Command -> Model
 handle_send = |model, cmd| {
-    payload = Line.sanitize(tail_after_first_space(cmd.raw))
+    payload = Line.sanitize(RocText.split_first_word(cmd.raw).rest)
     echo_line = "ECHO:${payload}"
     next_echo = append_capped(model.echo_log, echo_line, 32)
     {
@@ -615,27 +615,9 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     }
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
