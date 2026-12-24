@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PU priority/normal tranche 41 guards (#22855 #22866 #22867 #22048)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_attachment_dispatch_seccomp_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blinded_key_namespace_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_federation_peer_trust_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_registry_lifecycle_guard.py' -v
+          python3 scripts/attachment_dispatch_seccomp_guard.py
+          python3 scripts/blinded_key_namespace_guard.py
+          python3 scripts/federation_peer_trust_guard.py
+          python3 scripts/provider_registry_lifecycle_guard.py
+          echo LANE-PU-VERIFY-PASS
       - name: lane-PF Astra tranche 20 guards (#26157 #26099 #26103 #26114)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_card_deck_shuffle_guard.py' -v
