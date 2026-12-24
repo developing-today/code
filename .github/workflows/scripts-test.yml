@@ -58,6 +58,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_pg_createuser_contract.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_dropdb_contract.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_prometheus_exporter_lint.py' -v
+      - name: Run RFC boundary conformance helper tests (#27330 #27318 #27286 #27063)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc5322_message.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3629_utf8.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3987_iri.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9090_cbor_oid.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
