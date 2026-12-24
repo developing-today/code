@@ -74,7 +74,7 @@ proptest! {
         // Mutating the index after planning invalidates the plan's fence.
         let other = [obj_byte.wrapping_add(1); 32];
         index.add_reference(other, reff, 1, mature_tick);
-        prop_assert!(matches!(index.execute(&plan), Err(GcError::StaleFence { .. })));
+        prop_assert!(matches!(index.execute(&plan), Err(GcError::StaleFence { .. })), "assertion failed");
 
         // Re-planning with the fresh fence succeeds and collects `obj` while
         // keeping `other` referenced.

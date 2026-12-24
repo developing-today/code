@@ -336,7 +336,7 @@ proptest! {
         prop_assert!(matches!(
             malformed.as_slice(),
             [HostFrame::Refused { refusal: Refusal::Malformed, .. }]
-        ));
+        ), "assertion failed");
 
         // Bad capability proof produces Refusal::Unavailable.
         let bad_cap = ClientFrame::Register(SubRegister {
@@ -352,7 +352,7 @@ proptest! {
         prop_assert!(matches!(
             denied.as_slice(),
             [HostFrame::Refused { refusal: Refusal::Unavailable, .. }]
-        ));
+        ), "assertion failed");
 
         // Valid registration seeds snapshot and reacts only to readable-graph commits.
         let good_reg = ClientFrame::Register(SubRegister {
@@ -366,7 +366,7 @@ proptest! {
         .unwrap();
         let frames = adapter.handle_client_bytes(sid, &index, &auth, &good_reg).unwrap();
         prop_assert!(frames.len() >= 2);
-        prop_assert!(matches!(frames[0], HostFrame::Registered { .. }));
+        prop_assert!(matches!(frames[0], HostFrame::Registered { .. }), "assertion failed");
 
         let hidden_commit = index
             .commit_batch(

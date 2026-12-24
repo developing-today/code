@@ -213,7 +213,7 @@ proptest! {
 
         // 1. Unregistered envelope fails closed with InvalidSignature.
         let unregistered = consumer.complete(&job_key, &artifact);
-        prop_assert!(matches!(unregistered, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(unregistered, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
         prop_assert_eq!(consumer.queue().vector_count(), 0);
 
         // 2. Register envelope signed for a different content_id -> InvalidSignature.
@@ -230,7 +230,7 @@ proptest! {
         let wrong_subj_art = derived_artifact(&wrong_subj_env, content_id, source_version, pipeline.clone()).unwrap();
         prop_assert!(consumer.register_envelope(wrong_subj_env));
         let bad_subj = consumer.complete(&job_key, &wrong_subj_art);
-        prop_assert!(matches!(bad_subj, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(bad_subj, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
         prop_assert_eq!(consumer.queue().vector_count(), 0);
 
         // 3. Register genuine envelope, then tamper with vector_digest -> InvalidSignature.
@@ -238,7 +238,7 @@ proptest! {
         let mut tampered_digest = artifact.clone();
         tampered_digest.vector_digest[0] ^= 0x01;
         let bad_digest = consumer.complete(&job_key, &tampered_digest);
-        prop_assert!(matches!(bad_digest, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(bad_digest, Err(VectorJobError::InvalidSignature { .. })), "assertion failed");
 
         // 4. Tamper with source_version -> LineageMismatch.
         let mut tampered_ver = artifact;
@@ -358,7 +358,7 @@ proptest! {
 
         // 3. Pushing extra_frame breaches ceiling without mutating buffer or credit.
         let oversize = stream.push_frame(&extra_frame);
-        prop_assert!(matches!(oversize, Err(StreamError::Media(MediaError::Oversize { .. }))));
+        prop_assert!(matches!(oversize, Err(StreamError::Media(MediaError::Oversize { .. }))), "assertion failed");
         prop_assert_eq!(stream.buffered_bytes().len(), first_len);
         prop_assert_eq!(stream.credit(), 1);
 

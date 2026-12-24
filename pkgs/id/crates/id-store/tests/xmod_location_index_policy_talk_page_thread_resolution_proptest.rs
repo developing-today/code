@@ -120,7 +120,7 @@ proptest! {
         prop_assert!(matches!(
             AccessClass::from_token("unknown-class"),
             Err(LocationIndexError::Field { field: "access_class", .. })
-        ));
+        ), "assertion failed");
 
         for state in [
             LocationState::Fresh,
@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             LocationState::from_token("unknown-state"),
             Err(LocationIndexError::Field { field: "state", .. })
-        ));
+        ), "assertion failed");
 
         for kind in [TombstoneKind::Stale, TombstoneKind::Delete] {
             let parsed = TombstoneKind::from_token(kind.token())
@@ -145,16 +145,16 @@ proptest! {
         prop_assert!(matches!(
             TombstoneKind::from_token("unknown-kind"),
             Err(LocationIndexError::Field { field: "kind", .. })
-        ));
+        ), "assertion failed");
 
         prop_assert!(matches!(
             LocationIndex::new("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             LocationIndex::new(&ns, ""),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
+        ), "assertion failed");
 
         let signing_key = SigningKey::from_bytes(&[signer_seed; 32]);
         let content_id = ContentId::new(HashProfile::RawBlake3_256, digest);
@@ -226,7 +226,7 @@ proptest! {
         prop_assert!(matches!(
             LocationIndex::from_entries(&ns, &tenant, bad_cursor, None, Vec::new()),
             Err(LocationIndexError::Field { field: "head_snapshot_id", .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -242,7 +242,7 @@ proptest! {
         prop_assert!(matches!(
             ScopeAuthorization::for_scope("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
+        ), "assertion failed");
 
         let class = access_class_from_idx(class_idx);
         let state = location_state_from_idx(state_idx);
@@ -456,11 +456,11 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&foreign_obj, None, &entries),
             Err(ChainError::ForeignEntry { seq: 0 })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             verify_chain(e1.signed().object_id(), None, &entries[1..]),
             Err(ChainError::Gap { expected: 0, found: 1 })
-        ));
+        ), "assertion failed");
 
         let tombstone = post
             .redacted(&e1)
@@ -527,7 +527,7 @@ proptest! {
         prop_assert!(matches!(
             check_thread_event(CHAT_RESOLUTION_KIND, &prop_event),
             Err(ThreadEventError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let bad_decision = ChatResolution::decision(thread, bad_link);
         prop_assert!(matches!(bad_decision, Err(ThreadEventError::Field(_))));
@@ -584,7 +584,7 @@ proptest! {
         prop_assert!(forward.resolution_of(&thread).is_some());
         let proposals = forward.proposals_for(&object);
         prop_assert_eq!(proposals.len(), 1);
-        prop_assert!(matches!(proposals[0].state, ProposalState::Accepted { .. }));
+        prop_assert!(matches!(proposals[0].state, ProposalState::Accepted { .. }), "assertion failed");
     }
 
     #[test]

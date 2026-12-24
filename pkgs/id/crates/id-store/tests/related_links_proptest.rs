@@ -95,7 +95,7 @@ proptest! {
         };
         let err = PathRef::new(&invalid).unwrap_err();
         prop_assert_eq!(err.class(), "invalid_path_ref");
-        prop_assert!(matches!(err, LinkError::InvalidPathRef { .. }));
+        prop_assert!(matches!(err, LinkError::InvalidPathRef { .. }), "assertion failed");
     }
 
     #[test]

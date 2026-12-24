@@ -14,7 +14,7 @@ fn make_hash(tag: u8, n: u64) -> Hash {
     let mut buf = [0u8; 32];
     buf[0] = tag;
     buf[1..9].copy_from_slice(&n.to_le_bytes());
-    Hash::new(buf)
+    Hash::digest(buf)
 }
 
 proptest! {
@@ -62,7 +62,7 @@ proptest! {
         prop_assert_eq!(be_u64(&be).unwrap(), next_seq_raw);
         prop_assert!(be_u64(&be[..7]).is_err());
         let raw_hash = [head_tag; 32];
-        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::new(raw_hash));
+        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::digest(raw_hash));
         prop_assert!(hash_of(&raw_hash[..31]).is_err());
 
         // Block encode/decode round-trip and exclusive expiry semantics.

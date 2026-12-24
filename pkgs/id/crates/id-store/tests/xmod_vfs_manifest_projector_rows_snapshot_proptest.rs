@@ -198,7 +198,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&tampered, &body),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let snap_rows = read_snapshot(&export1.bytes).unwrap();
         let orphans = orphan_scan(&snap_rows, ns, tenant, &epoch);

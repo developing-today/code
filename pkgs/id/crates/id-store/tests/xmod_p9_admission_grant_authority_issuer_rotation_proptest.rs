@@ -29,11 +29,11 @@ proptest! {
         prop_assert!(matches!(
             HookId::new(""),
             Err(LifecycleRejection::InvalidLabel { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             HookId::new("bad\nid"),
             Err(LifecycleRejection::InvalidLabel { .. })
-        ));
+        ), "assertion failed");
 
         // grant_authority::identity_key is deterministic 64-char lowercase hex.
         let author: AuthorKey = author_bytes;

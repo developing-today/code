@@ -162,7 +162,7 @@ proptest! {
             prop_assert!(matches!(
                 redb.check_write_policy(&other_tok),
                 Err(PortError::UnenforceableWritePolicy { .. })
-            ));
+            ), "assertion failed");
         }
         prop_assert!(redb.declares_scope(scope, cond_met));
         prop_assert!(redb.check_commit(scope, cond_met).is_ok());
@@ -183,7 +183,7 @@ proptest! {
                 prop_assert!(matches!(
                     turso.check_commit(scope, false),
                     Err(PortError::Conditional { .. })
-                ));
+                ), "assertion failed");
             }
             _ => {
                 prop_assert!(turso.declares_scope(scope, cond_met));

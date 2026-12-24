@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&bytes).is_ok());
         prop_assert_eq!(doc.size, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-        prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::new(&bytes));
+        prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::digest(&bytes));
 
         // JSON serde round-trip preserves every field identically.
         let encoded = serde_json::to_string(&doc);
@@ -174,7 +174,7 @@ proptest! {
         prop_assert!(matches!(
             DocumentRef::for_bytes("text/e\u{0301}", b"body"),
             Err(DocumentError::MediaType(_))
-        ));
+        ), "assertion failed");
 
         // TagOp::Set boundaries: name 1..=MAX_NAME_BYTES, value 0..=MAX_VALUE_BYTES, NFC only.
         let ok_set = TagOp::Set {
@@ -216,7 +216,7 @@ proptest! {
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: Vec::new() }),
             Err(TagError::Field(_))
-        ));
+        ), "assertion failed");
         let distinct_claims: Vec<Hash> = (0..clear_count)
             .map(|i| {
                 let mut bytes = [0u8; 32];
@@ -227,7 +227,7 @@ proptest! {
                 Hash::from_bytes(bytes)
             })
             .collect();
-        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: distinct_claims.clone() }).is_ok());
+        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: distinct_claims.clone() }).is_ok(), "assertion failed");
 
         let dup_clear = TagOp::Clear {
             claims: vec![subject, subject],
@@ -245,25 +245,25 @@ proptest! {
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: over_clear }),
             Err(TagError::Field(_))
-        ));
+        ), "assertion failed");
 
         // Kind mismatches between document/removal kinds and tag operations.
         prop_assert!(matches!(
             check_op(DOCUMENT_KIND, &ok_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(REMOVAL_KIND, &TagOp::Clear { claims: distinct_claims.clone() }),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &ok_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             check_op(SET_KIND, &TagOp::Clear { claims: distinct_claims }),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     /// `live_claims` and `compacted_claims` produce identical, ID-sorted results over document

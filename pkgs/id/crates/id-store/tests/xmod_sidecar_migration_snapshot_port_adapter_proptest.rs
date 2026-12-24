@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             LegacySourceView::from_double_read(&bytes_v1, &mutated),
             Err(MigrationError::InconsistentReads { .. })
-        ));
+        ), "assertion failed");
 
         // Attested digest mismatch must be refused with DigestMismatch.
         let mut bad_digest = digest_v1;
@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(matches!(
             LegacySourceView::attested(&bytes_v1, &bad_digest),
             Err(MigrationError::DigestMismatch { .. })
-        ));
+        ), "assertion failed");
 
         let view_v1 = LegacySourceView::from_double_read(&bytes_v1, &bytes_v1).unwrap();
         prop_assert_eq!(view_v1.source_digest(), digest_v1);

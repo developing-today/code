@@ -41,7 +41,7 @@ use id_store::setup_custody::FileKeyCustody;
 const BASE_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
 
 fn hash_from_seed(seed: u64) -> Hash {
-    Hash::new(seed.to_le_bytes())
+    Hash::digest(seed.to_le_bytes())
 }
 
 fn key_from_u64(seed: u64) -> SigningKey {

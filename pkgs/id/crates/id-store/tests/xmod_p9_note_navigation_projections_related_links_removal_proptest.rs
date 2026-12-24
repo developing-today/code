@@ -165,17 +165,17 @@ proptest! {
         prop_assert!(matches!(
             PathRef::new(&leading),
             Err(LinkError::InvalidPathRef { .. })
-        ));
+        ), "assertion failed");
         let dotdot = format!("{seg_a}/../{seg_b}");
         prop_assert!(matches!(
             PathRef::new(&dotdot),
             Err(LinkError::InvalidPathRef { .. })
-        ));
+        ), "assertion failed");
         let oversized = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
         prop_assert!(matches!(
             PathRef::new(&oversized),
             Err(LinkError::ResourceLimit { .. })
-        ));
+        ), "assertion failed");
 
         prop_assert!(is_valid_relation("references"));
         prop_assert!(!is_valid_relation(""));
@@ -192,7 +192,7 @@ proptest! {
         let present = resolve_link(&link_a, |_| true);
         let missing = resolve_link(&link_a, |_| false);
         prop_assert_ne!(present, missing);
-        prop_assert!(matches!(missing, LinkResolution::Dangling { .. }));
+        prop_assert!(matches!(missing, LinkResolution::Dangling { .. }), "assertion failed");
     }
 
     /// `RemovalVisibility` hides content iff `concurrent_with_removal` is true

@@ -10,7 +10,7 @@ fn chain_encode_decode_roundtrip_preserves_fields() {
     assert_eq!(FILE_NAME, "events.redb");
     let chain = Chain {
         next_seq: seq_num(7).unwrap(),
-        head: Some(Hash::new(b"head-7")),
+        head: Some(Hash::digest(b"head-7")),
         frozen: true,
     };
     let encoded = chain.encode();
@@ -43,7 +43,7 @@ fn refusal_ingest_and_primitive_decoders() {
     assert!(Refusal::Malformed("bad".to_owned()).reason().is_some());
     assert!(
         Ingest::Accepted {
-            id: Hash::new(b"ok"),
+            id: Hash::digest(b"ok"),
             released: vec![],
         }
         .reason()

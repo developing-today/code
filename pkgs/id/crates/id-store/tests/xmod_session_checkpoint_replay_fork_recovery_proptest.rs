@@ -24,7 +24,7 @@ fn make_hash(tag: u8, seq: u64) -> Hash {
     let mut buf = [0u8; 32];
     buf[0] = tag;
     buf[1..9].copy_from_slice(&seq.to_le_bytes());
-    Hash::new(buf)
+    Hash::digest(buf)
 }
 
 fn make_signed_replay_envelope(
@@ -161,7 +161,7 @@ proptest! {
             prop_assert!(matches!(
                 check_session_checkpoint("wrong.kind", &cp),
                 Err(CheckpointError::KindMismatch { .. })
-            ));
+            ), "assertion failed");
             events.push(CheckpointEvent {
                 event_id,
                 author: owner,

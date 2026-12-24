@@ -330,7 +330,7 @@ proptest! {
         prop_assert!(matches!(
             mismatch,
             Err(NamespaceStackError::NamespaceMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     /// Cross-module oracle: an official-only `NamespaceStack` under `IgnorePins`

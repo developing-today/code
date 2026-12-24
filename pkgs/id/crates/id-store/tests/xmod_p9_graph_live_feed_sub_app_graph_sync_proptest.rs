@@ -59,20 +59,20 @@ proptest! {
         prop_assert!(matches!(
             parse_app_graph_records(app, &bad_line),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        ), "assertion failed");
 
         // Bad field count is rejected with BadFieldCount.
         prop_assert!(matches!(
             parse_app_graph_records(app, &format!("{subj}\t{pred}")),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ), "assertion failed");
 
         // Overlong line is rejected with LineTooLong.
         let too_long = format!("{subj}\t{pred}\t\"{}\"", "a".repeat(MAX_LINE_BYTES));
         prop_assert!(matches!(
             parse_app_graph_records(app, &too_long),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

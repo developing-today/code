@@ -149,7 +149,7 @@ proptest! {
         // HTTPS URL succeeds; non-loopback HTTP or empty URL fails closed.
         let https_url = format!("https://{host}");
         prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok());
-        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_err());
+        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_err(), "assertion failed");
         prop_assert!(HttpTransport::new("", token).is_err());
 
         // Statement construction preserves SQL and typed arguments.

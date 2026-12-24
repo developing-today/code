@@ -309,7 +309,7 @@ proptest! {
                 name: ok_name.clone(),
                 value: Some(ok_val),
             }
-        ).is_ok());
+        ).is_ok(), "assertion failed");
         prop_assert!(check_op(
             SET_KIND,
             &TagOp::Set {
@@ -317,7 +317,7 @@ proptest! {
                 name: bad_name,
                 value: None,
             }
-        ).is_err());
+        ).is_err(), "assertion failed");
         prop_assert!(check_op(
             SET_KIND,
             &TagOp::Set {
@@ -325,11 +325,11 @@ proptest! {
                 name: ok_name,
                 value: Some(bad_val),
             }
-        ).is_err());
+        ).is_err(), "assertion failed");
 
         let too_many: Vec<Hash> = (0..=(MAX_CLEAR_CLAIMS))
             .map(|i| hash_from(u16::try_from(i).unwrap()))
             .collect();
-        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: too_many }).is_err());
+        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: too_many }).is_err(), "assertion failed");
     }
 }

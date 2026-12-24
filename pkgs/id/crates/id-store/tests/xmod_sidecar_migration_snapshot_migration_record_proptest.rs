@@ -277,7 +277,7 @@ proptest! {
         let invalid_bytes = serde_json::to_vec(&invalid_doc)
             .map_err(|e| TestCaseError::fail(format!("invalid json: {e}")))?;
         let invalid_res = LegacySourceView::from_double_read(&invalid_bytes, &invalid_bytes);
-        prop_assert!(matches!(invalid_res, Err(MigrationError::InconsistentTag { .. })));
+        prop_assert!(matches!(invalid_res, Err(MigrationError::InconsistentTag { .. })), "assertion failed");
     }
 
     #[test]

@@ -13,8 +13,8 @@ fn doc(body: &[u8]) -> DocumentRef {
 #[test]
 fn create_checkpoint_and_read_heads() {
     let owner = [1u8; 32];
-    let note_id = Hash::new(b"note-create");
-    let rev1 = Hash::new(b"rev-1");
+    let note_id = Hash::digest(b"note-create");
+    let rev1 = Hash::digest(b"rev-1");
     let mut store = NoteCheckpoints::new();
 
     let rec = store.create(note_id, owner, doc(b"v0")).unwrap();
@@ -31,7 +31,7 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     let owner = [2u8; 32];
     let writer = [3u8; 32];
     let reader = [4u8; 32];
-    let note_id = Hash::new(b"note-scoped");
+    let note_id = Hash::digest(b"note-scoped");
     let access = NoteAccess::Scoped(vec![
         NoteGrant {
             principal: NotePrincipal::User(writer),
@@ -54,21 +54,21 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     assert!(store.may_append(note_id, writer, &groups));
 
     assert!(matches!(
-        store.checkpoint_checked(Hash::new(b"r-fail"), reader, note_id, doc(b"no"), &groups),
+        store.checkpoint_checked(Hash::digest(b"r-fail"), reader, note_id, doc(b"no"), &groups),
         Err(CheckpointError::NotAuthorized { .. })
     ));
     store
-        .checkpoint_checked(Hash::new(b"w-ok"), writer, note_id, doc(b"yes"), &groups)
+        .checkpoint_checked(Hash::digest(b"w-ok"), writer, note_id, doc(b"yes"), &groups)
         .unwrap();
 }
 
 #[test]
 fn concurrent_heads_require_explicit_merge() {
     let owner = [5u8; 32];
-    let note_id = Hash::new(b"note-fork");
-    let branch_a = Hash::new(b"branch-a");
-    let branch_b = Hash::new(b"branch-b");
-    let merged = Hash::new(b"merged");
+    let note_id = Hash::digest(b"note-fork");
+    let branch_a = Hash::digest(b"branch-a");
+    let branch_b = Hash::digest(b"branch-b");
+    let merged = Hash::digest(b"merged");
 
     let mut store = NoteCheckpoints::new();
     store.create(note_id, owner, doc(b"base")).unwrap();
@@ -81,7 +81,7 @@ fn concurrent_heads_require_explicit_merge() {
 
     assert_eq!(store.heads(note_id).unwrap().len(), 2);
     assert!(matches!(
-        store.checkpoint(Hash::new(b"ambig"), owner, note_id, doc(b"c")),
+        store.checkpoint(Hash::digest(b"ambig"), owner, note_id, doc(b"c")),
         Err(CheckpointError::ExplicitMergeRequired { .. })
     ));
 
