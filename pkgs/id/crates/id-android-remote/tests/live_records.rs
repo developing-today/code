@@ -133,4 +133,12 @@ async fn the_bridge_lists_a_live_worlds_records() {
             .recorded_session_jsonl()
             .contains(capability.expose())
     );
+    // The host's replies are recorded as sent, with no capability added.
+    assert!(
+        session
+            .recorded_frames()
+            .iter()
+            .filter(|entry| entry["frame"]["type"] == "records" && entry["from"] == "server")
+            .all(|entry| entry["frame"].get("capability").is_none())
+    );
 }

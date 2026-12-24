@@ -428,10 +428,12 @@ impl RemoteWorldSession {
     /// artifacts and must not carry a secret.
     fn record(&mut self, from: &str, frame: &Value) {
         let mut frame = frame.clone();
-        if matches!(
-            frame.get("type").and_then(Value::as_str),
-            Some("join" | "info" | "records")
-        ) {
+        if frame.get("capability").is_some()
+            && matches!(
+                frame.get("type").and_then(Value::as_str),
+                Some("join" | "info" | "records")
+            )
+        {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
         }
         self.recorded.push(json!({ "from": from, "frame": frame }));
