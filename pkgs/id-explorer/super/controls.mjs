@@ -106,7 +106,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}
-    canvas.setPointerCapture(e.pointerId)
+    try{canvas.setPointerCapture?.(e.pointerId)}catch{}
   }
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{
     if(point?.id===e.pointerId)clear()
@@ -142,7 +142,7 @@ export function pollGamepad(prefs=defaults,getGamepads=()=>globalThis.navigator?
   if(!pads)return idle
   let pad=null
   for(const candidate of pads){
-    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||Array.isArray(candidate.buttons))){
+    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
       pad=candidate;break
     }
   }
