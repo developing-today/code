@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run typed-handoff/wearable-tile/gui-presenter/notebook-supervisor tests (#22595 #22596 #22770 #22798 lane-HO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_handoff_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wearable_tile_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_gui_presenter_compare.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_notebook_supervisor_policy.py' -v
+          python3 scripts/typed_handoff_policy.py
+          python3 scripts/wearable_tile_policy.py
+          python3 scripts/gui_presenter_compare.py
+          python3 scripts/notebook_supervisor_policy.py
       - name: Run doq-guardrails/quic-invariant/ws-permessage-deflate/tls-sni-ocsp tests (#25330 #25346 #25397 #25570 lane-GY)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_doq_guardrails.py' -v
