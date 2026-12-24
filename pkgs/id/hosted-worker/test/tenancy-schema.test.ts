@@ -372,7 +372,11 @@ test("the central tenant gate publishes and reads back the per-tenant D1 id", as
     createdAt: NOW,
     deletedAt: null,
   });
-  assert.equal((db.prepare("SELECT database_id FROM tenant_db WHERE tenant_id = ?").get(BINDING_A) as { database_id: string }).database_id, databaseId);
+  assert.equal(
+    (db.prepare("SELECT database_id FROM tenant_db WHERE tenant_id = ?").get(BINDING_A) as { database_id: string })
+      .database_id,
+    databaseId,
+  );
   assert.equal((await registry.binding(BINDING_A))?.tenantDatabaseId, databaseId);
   assert.equal((await registry.binding(BINDING_A))?.tenantBackend, "d1");
   const activation = {

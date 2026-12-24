@@ -660,17 +660,21 @@ impl AdmissionGate {
                 problem: "is not in canonical form",
             }));
         }
+        // Payload verification reports through the same stage mapping
+        // as `admit`, so a length or digest failure is a `payload`
+        // rejection on both paths (#22990).
         if body.payload_length != envelope.payload.len() as u64 {
-            return Err(AdmissionRejection::Malformed(
+            return Err(map_verify_error(
                 EnvelopeError::PayloadLength {
                     declared: body.payload_length,
                     actual: envelope.payload.len() as u64,
                 },
+                &body.signer_id,
             ));
         }
         self.dispatch
             .verify_bytes(body.payload_id.content_id(), &envelope.payload)
-            .map_err(|error| AdmissionRejection::Malformed(EnvelopeError::from(error)))?;
+            .map_err(|error| map_verify_error(EnvelopeError::from(error), &body.signer_id))?;
         if context.principal() != body.signer_id {
             return Err(AdmissionRejection::SignerBinding {
                 signer_id: body.signer_id.clone(),

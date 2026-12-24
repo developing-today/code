@@ -1,61 +1,126 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Study Cards</title>
-  <style>
-    :root { color-scheme: light dark; font: 100%/1.5 "Atkinson Hyperlegible Next", system-ui, sans-serif; }
-    body { margin: auto; max-width: 42rem; padding: 1rem; }
-    h1, h2 { line-height: 1.2; }
-    article, details { border: 1px solid GrayText; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
-    summary { cursor: pointer; font-weight: 650; }
-    button, input, textarea { font: inherit; }
-    button { padding: .4rem .75rem; min-height: 2.75rem; cursor: pointer; }
-    button:disabled { cursor: default; }
-    input, textarea { box-sizing: border-box; width: 100%; padding: .45rem; margin: .2rem 0 .7rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: .5rem; }
-    #prompt, #answer { white-space: pre-wrap; overflow-wrap: anywhere; }
-    #feedback { overflow-wrap: anywhere; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Study Cards</h1>
-    <p id="summary">Loading your deck…</p>
-    <article aria-labelledby="prompt">
-      <h2 id="prompt">Review</h2>
-      <p id="answer"></p>
-      <div class="controls">
-        <button data-command="next">Next due card</button>
-        <button data-command="show">Reveal answer</button>
-        <button data-command="remember">Remembered</button>
-        <button data-command="miss">Missed</button>
-      </div>
-    </article>
-    <form id="create">
-      <h2>Add a card</h2>
-      <label>Prompt<input id="front" required maxlength="2048"></label>
-      <label>Answer<input id="back" required maxlength="2048"></label>
-      <button>Add card</button>
-    </form>
-    <details>
-      <summary>Study day and deck exchange</summary>
-      <form id="set-day">
-        <label>Study day<input id="day" type="number" min="0" max="365000" step="1" required></label>
-        <button>Set study day</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Study Cards</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          100%/1.5 "Atkinson Hyperlegible Next",
+          system-ui,
+          sans-serif;
+      }
+      body {
+        margin: auto;
+        max-width: 42rem;
+        padding: 1rem;
+      }
+      h1,
+      h2 {
+        line-height: 1.2;
+      }
+      article,
+      details {
+        border: 1px solid GrayText;
+        border-radius: 0.5rem;
+        padding: 1rem;
+        margin: 1rem 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 650;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+      }
+      button {
+        padding: 0.4rem 0.75rem;
+        min-height: 2.75rem;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+      }
+      input,
+      textarea {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0.45rem;
+        margin: 0.2rem 0 0.7rem;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      #prompt,
+      #answer {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #feedback {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Study Cards</h1>
+      <p id="summary">Loading your deck…</p>
+      <article aria-labelledby="prompt">
+        <h2 id="prompt">Review</h2>
+        <p id="answer"></p>
+        <div class="controls">
+          <button data-command="next">Next due card</button>
+          <button data-command="show">Reveal answer</button>
+          <button data-command="remember">Remembered</button>
+          <button data-command="miss">Missed</button>
+        </div>
+      </article>
+      <form id="create">
+        <h2>Add a card</h2>
+        <label>Prompt<input id="front" required maxlength="2048" /></label>
+        <label>Answer<input id="back" required maxlength="2048" /></label>
+        <button>Add card</button>
       </form>
-      <p>Your deck contains prompts and answers. Personal progress contains your grades and due dates.</p>
-      <label>Exchange document<textarea id="exchange" rows="5" spellcheck="false"></textarea></label>
-      <div class="controls">
-        <button id="export-deck">Export deck</button>
-        <button id="import-deck">Import deck</button>
-        <button id="export-progress">Export personal progress</button>
-        <button id="import-progress">Restore personal progress</button>
-      </div>
-    </details>
-    <p id="feedback" role="status"></p>
-  </main>
-  <script type="module" src="./study.mjs"></script>
-</body>
+      <details>
+        <summary>Study day and deck exchange</summary>
+        <form id="set-day">
+          <label
+            >Study day<input
+              id="day"
+              type="number"
+              min="0"
+              max="365000"
+              step="1"
+              required
+          /></label>
+          <button>Set study day</button>
+        </form>
+        <p>
+          Your deck contains prompts and answers. Personal progress contains
+          your grades and due dates.
+        </p>
+        <label
+          >Exchange document<textarea
+            id="exchange"
+            rows="5"
+            spellcheck="false"
+          ></textarea>
+        </label>
+        <div class="controls">
+          <button id="export-deck">Export deck</button>
+          <button id="import-deck">Import deck</button>
+          <button id="export-progress">Export personal progress</button>
+          <button id="import-progress">Restore personal progress</button>
+        </div>
+      </details>
+      <p id="feedback" role="status"></p>
+    </main>
+    <script type="module" src="./study.mjs"></script>
+  </body>
 </html>
