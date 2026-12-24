@@ -3,6 +3,8 @@ id = "drift-salvage"
 name = "Drift Salvage"
 version = "0.1.0"
 description = "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

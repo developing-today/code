@@ -3,6 +3,8 @@ id = "shoe-size-convert"
 name = "Shoe & Clothing Size Converter"
 version = "0.1.0"
 description = "Apparel size conversion tables (US/UK/EU/JP) for shoes and clothing."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

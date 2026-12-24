@@ -11,11 +11,21 @@ The example that uses the server's capability system. The program:
 
 It demonstrates the host-event contract (participant 0 delivers JSON), the
 request/result loop, subscription refusals, and that grants are journaled.
-The example imports `pf.RocJson` from the pure-Roc `RocJson.roc` platform module:
-host events are decoded to typed values, and capability requests and records
-are encoded from values rather than assembled as JSON text.
+The example imports `pf.RocJson` and `pf.RocCap` from the platform modules:
+host events are decoded to typed values, pending capability requests and
+result routing are tracked through `RocCap` (`issue`, `attach`, `answered`,
+`done`, `requests`, `from_pending`), and capability requests and records are
+encoded from values rather than assembled as JSON text.
 
 ## Build and run
+
+`build.sh` checks the pinned Roc compiler (`../roc-toolchain.sh` /
+`../../nix/roc-version`), builds the shared host via
+`../roc-world/build-host.sh` (requiring Zig 0.16.0), compiles with
+`--target=wasm32 --wasm-memory=8454144`, optimizes with
+`wasm-opt -Os --all-features` (`WASM_OPT`), strips debug/custom sections
+with `wasm-tools strip` (keeping the name section), and validates with
+`wasm-tools validate`.
 
 ```sh
 ROC=/path/to/roc ZIG=zig ./build.sh
@@ -25,3 +35,7 @@ id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN      # arrivals greet (after `--grant chat.say`)
 id world caps HOST_NODE --capability TOKEN      # grants, wants and usage
 ```
+
+To let the five-second `time.tick:5000` subscription fire and trigger
+`time.now` polls (rather than demonstrating a subscription refusal), also
+grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.tick`).

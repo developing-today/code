@@ -9,3 +9,16 @@ WASD moves the cursor (`>`). Q places or removes a gravity well (up to 3) and B 
 V before play picks the level: Easy has a cup 4 squares wide, 4 rocks and needs 20 particles; Normal 3 wide, 8 rocks and 25; Hard 2 wide, 12 rocks and 30. The emitter, the cup and the rocks come from the seed.
 
 Each catch scores 40; filling the cup adds 1000 plus 10 for every particle still in the emitter. Saves hold the seed, the level and every accepted input, beats included, at most 900, and restore replays them.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/particle-playground` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/particle-playground-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

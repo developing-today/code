@@ -115,6 +115,41 @@ impl DrillPlan {
             Some(self.now_secs)
         }
     }
+
+    /// Total due worlds (`run_now + deferred`), saturating on overflow.
+    #[must_use]
+    pub const fn due_count(&self) -> usize {
+        self.run_now.len().saturating_add(self.deferred.len())
+    }
+
+    /// Total non-deleted worlds tracked by this plan (`run_now + deferred + upcoming`).
+    #[must_use]
+    pub const fn total_active_worlds(&self) -> usize {
+        self.due_count().saturating_add(self.upcoming.len())
+    }
+
+    /// Whether no world is due or deferred at `now_secs`.
+    #[must_use]
+    pub const fn is_idle(&self) -> bool {
+        self.run_now.is_empty() && self.deferred.is_empty()
+    }
+
+    /// Number of scheduled worlds whose alarm is currently firing.
+    #[must_use]
+    pub fn alarm_count(&self) -> usize {
+        self.run_now
+            .iter()
+            .chain(&self.deferred)
+            .chain(&self.upcoming)
+            .filter(|drill| drill.alarm)
+            .count()
+    }
+
+    /// Whether at least one tracked world is currently alarming.
+    #[must_use]
+    pub fn has_alarms(&self) -> bool {
+        self.alarm_count() > 0
+    }
 }
 
 /// Schedule `worlds` at `now_secs` from their drill `records`.
@@ -361,13 +396,18 @@ mod tests {
             future_tombstone,
         ];
         let plan = plan_drills(
-            &records, &worlds(&["gone", "present", "retry", "never"]),
-            NOW, &DrillCadence::default(),
+            &records,
+            &worlds(&["gone", "present", "retry", "never"]),
+            NOW,
+            &DrillCadence::default(),
         );
         assert_eq!(names(&plan.run_now), ["retry", "never"]);
-        assert_eq!(plan.run_now[0].reason, DueReason::RetryAfterFailure {
-            failed_at_secs: NOW - 2 * HOUR,
-        });
+        assert_eq!(
+            plan.run_now[0].reason,
+            DueReason::RetryAfterFailure {
+                failed_at_secs: NOW - 2 * HOUR,
+            }
+        );
         assert_eq!(plan.run_now[1].reason, DueReason::NeverDrilled);
         assert_eq!(names(&plan.upcoming), ["present"]);
         assert_eq!(plan.deleted, ["gone"]);
@@ -399,5 +439,49 @@ mod tests {
         let json = serde_json::to_value(&plan).unwrap();
         assert_eq!(json["run_now"][0]["reason"]["reason"], "never_drilled");
         assert_eq!(json["run_now"][0]["alarm"], true);
+    }
+
+    #[test]
+    fn drill_plan_summary_helpers_reflect_due_deferred_and_alarm_state() {
+        let empty = plan_drills(&[], &[], NOW, &DrillCadence::default());
+        assert!(empty.is_idle());
+        assert_eq!(empty.due_count(), 0);
+        assert_eq!(empty.total_active_worlds(), 0);
+        assert_eq!(empty.alarm_count(), 0);
+        assert!(!empty.has_alarms());
+
+        let idle_records = [drill("fresh", DAY, DrillOutcome::Pass), tombstone("gone", DAY)];
+        let idle = plan_drills(
+            &idle_records,
+            &worlds(&["fresh", "gone"]),
+            NOW,
+            &DrillCadence::default(),
+        );
+        assert!(idle.is_idle());
+        assert_eq!(idle.due_count(), 0);
+        assert_eq!(idle.total_active_worlds(), 1);
+        assert_eq!(idle.alarm_count(), 0);
+        assert!(!idle.has_alarms());
+
+        let busy_records = [
+            drill("stale", 9 * DAY, DrillOutcome::Pass),
+            drill("due", 4 * DAY, DrillOutcome::Pass),
+            drill("fresh", DAY, DrillOutcome::Pass),
+        ];
+        let cadence = DrillCadence {
+            max_per_run: Some(1),
+            ..DrillCadence::default()
+        };
+        let busy = plan_drills(
+            &busy_records,
+            &worlds(&["stale", "due", "fresh"]),
+            NOW,
+            &cadence,
+        );
+        assert!(!busy.is_idle());
+        assert_eq!(busy.due_count(), 2);
+        assert_eq!(busy.total_active_worlds(), 3);
+        assert_eq!(busy.alarm_count(), 1);
+        assert!(busy.has_alarms());
     }
 }
