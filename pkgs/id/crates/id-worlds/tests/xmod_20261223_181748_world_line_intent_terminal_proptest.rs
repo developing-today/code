@@ -85,17 +85,17 @@ proptest! {
         prop_assert!(matches!(
             parse_line(&format!("/input {odd_hex}")),
             Some(WorldLine::Message(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             parse_line(&format!("/input {bad_suffix}")),
             Some(WorldLine::Message(_))
-        ));
+        ), "assertion failed");
 
         // Tab is never a verb separator (#4492).
         prop_assert!(matches!(
             parse_line(&format!("{verb}\targ")),
             Some(WorldLine::Message(_))
-        ));
+        ), "assertion failed");
     }
 
     #[test]

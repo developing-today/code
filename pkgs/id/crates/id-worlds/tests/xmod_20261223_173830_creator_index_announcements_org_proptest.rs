@@ -200,7 +200,7 @@ proptest! {
             &outcomes[0],
             EvaluationOutcome::FiredDeliveryPending { id: oid, late_by_ms, .. }
                 if oid == &id && *late_by_ms == delay_ms
-        ));
+        ), "assertion failed");
 
         let expected_late = delay_ms > ON_TIME_GRACE_MS;
         let entry = log
@@ -288,7 +288,7 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("cancel failed: {err}")))?;
             // Double cancel must fail with NotScheduled.
             let second = log.cancel(&id, due_at_ms - 400, None);
-            prop_assert!(matches!(second, Err(AnnouncementError::NotScheduled { .. })));
+            prop_assert!(matches!(second, Err(AnnouncementError::NotScheduled { .. })), "assertion failed");
 
             let outcomes = log
                 .evaluate(due_at_ms + 1_000, &subjects_pub, &mut delivery, None)
@@ -298,7 +298,7 @@ proptest! {
             prop_assert!(matches!(
                 log.get(&id).map(|e| &e.state),
                 Some(AnnouncementState::Cancelled { .. })
-            ));
+            ), "assertion failed");
         } else {
             let outcomes = log
                 .evaluate(due_at_ms + 1_000, &subjects_empty, &mut delivery, None)
@@ -308,7 +308,7 @@ proptest! {
             prop_assert!(matches!(
                 log.get(&id).map(|e| &e.state),
                 Some(AnnouncementState::Skipped { .. })
-            ));
+            ), "assertion failed");
         }
     }
 

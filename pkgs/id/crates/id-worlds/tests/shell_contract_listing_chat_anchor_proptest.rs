@@ -109,7 +109,7 @@ proptest! {
             None => format!("id://{target_id}"),
         };
         prop_assert!(line.contains(&expected_ref));
-        prop_assert!(line.contains(&format!("({relation})")));
+        prop_assert!(line.contains(&format!("({relation})")), "assertion failed");
 
         match state {
             LinkState::Disputed => prop_assert!(line.ends_with(" [disputed]")),
@@ -126,7 +126,7 @@ proptest! {
 
         if state != LinkState::Tombstoned && surface.is_none() {
             // Unresolved target must emit canonical reference without markdown label.
-            prop_assert!(line.starts_with(&format!("anchored: {expected_ref} ({relation})")));
+            prop_assert!(line.starts_with(&format!("anchored: {expected_ref} ({relation})")), "assertion failed");
         }
     }
 

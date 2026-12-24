@@ -173,7 +173,7 @@ proptest! {
         prop_assert!(eq.encode().is_err());
 
         // Unknown fields and unsupported versions are refused.
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};extra=1")).is_err());
+        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};extra=1")).is_err(), "assertion failed");
         prop_assert!(GalleryPkarrPointer::decode(&encoded.replacen("v=1;", "v=2;", 1)).is_err());
     }
 

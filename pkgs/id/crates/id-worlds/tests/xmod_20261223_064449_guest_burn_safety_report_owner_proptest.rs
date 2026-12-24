@@ -145,7 +145,7 @@ proptest! {
         let empty_scope = HostedScope::new();
         let empty_res = intake(&signed, &empty_scope, now_ms);
         if filed_at_ms > now_ms.saturating_add(MAX_FUTURE_SKEW_MS) {
-            prop_assert!(matches!(empty_res, Err(ReportError::FromTheFuture { .. })));
+            prop_assert!(matches!(empty_res, Err(ReportError::FromTheFuture { .. })), "assertion failed");
         } else {
             prop_assert!(matches!(empty_res, Err(ReportError::OutOfScope(_))));
 

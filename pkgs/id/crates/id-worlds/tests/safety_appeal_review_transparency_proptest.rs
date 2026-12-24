@@ -166,7 +166,7 @@ proptest! {
         prop_assert!(matches!(
             log.file(future_appeal, &view, &BoolStanding(true), &closures, now_ms, None),
             Err(AppealError::FromTheFuture { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(log.is_empty());
 
         // Unknown action hash is refused.

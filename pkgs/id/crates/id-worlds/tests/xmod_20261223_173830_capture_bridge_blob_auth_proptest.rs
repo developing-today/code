@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(matches!(
             ring.append(&too_big, 500),
             Err(CaptureError::FrameTooLarge { len }) if len == MAX_FRAME_BYTES + 1
-        ));
+        ), "assertion failed");
         prop_assert_eq!(ring.next_seq(), 1);
 
         for frame in &frames {
@@ -274,7 +274,7 @@ proptest! {
         prop_assert!(matches!(
             cursor.verify_batch(&bad_refs, total_bytes + 16),
             Err(ReplayBatchError::Segment { index: 1, .. })
-        ));
+        ), "assertion failed");
         prop_assert_eq!(cursor, initial);
 
         // Valid batch commits both segments cleanly.

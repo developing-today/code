@@ -142,7 +142,14 @@ proptest! {
             if s.entries < s.base_ordinal {
                 prop_assert!(!del_set.contains(s.name.as_str()));
             }
-            if s.entries >= max_snap {
+            // Production contract (world_export::prune_export_sets doc):
+            // a set is deletable when a retained snapshot covers its whole
+            // range, i.e. entries <= the oldest kept snapshot's entries;
+            // the live chain is entries strictly above the newest snapshot.
+            // An incremental ending exactly at max_snap is fully covered.
+            if s.entries > max_snap
+                || (s.set_kind == ExportSetKind::Snapshot && s.entries == max_snap)
+            {
                 prop_assert!(!del_set.contains(s.name.as_str()));
             }
         }

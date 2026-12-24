@@ -235,7 +235,7 @@ proptest! {
         prop_assert_eq!(full_hotness.band, HotnessBand::Critical);
         prop_assert!(full_hotness.fired.iter().any(|f| {
             f.signal == HotnessSignal::QueueGrowth && f.band == HotnessBand::Critical
-        }));
+        }), "assertion failed");
 
         let mut controller = OverloadController::default();
         let overload = controller.observe(&full_hotness, &HostCapacitySnapshot::default());
@@ -243,7 +243,7 @@ proptest! {
         prop_assert!(overload.signals.contains(&OverloadSignal::WorldHotness {
             signal: HotnessSignal::QueueGrowth,
             band: HotnessBand::Critical,
-        }));
+        }), "assertion failed");
     }
 
     /// Every `OverloadReport` produced from arbitrary hotness/backlog inputs

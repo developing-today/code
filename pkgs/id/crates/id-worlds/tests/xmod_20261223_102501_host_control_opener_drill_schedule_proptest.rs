@@ -168,6 +168,13 @@ proptest! {
             HostLifecycle::open(root.path())
                 .map_err(|err| TestCaseError::fail(format!("HostLifecycle::open failed: {err}")))?,
         );
+        // HostedOpener::exists/list are catalog-scoped (host_opener.rs):
+        // a name counts only when the host catalog holds a matching record
+        // for the storage partition. Register every stub world first.
+        for name in &world_names {
+            host.admit_create(name)
+                .map_err(|err| TestCaseError::fail(format!("admit_create failed: {err}")))?;
+        }
         let storage = StubOpener {
             known: world_names.clone(),
         };

@@ -177,7 +177,7 @@ proptest! {
         prop_assert!(matches!(
             check_activation(&binding, &wrong_fn_artifact),
             Err(ActivationRefusal::WrongFunction { .. })
-        ));
+        ), "assertion failed");
 
         // Activation gate: recorded hash disagrees with descriptor refused.
         let bad_hash = "ff".repeat(32);
@@ -190,7 +190,7 @@ proptest! {
         prop_assert!(matches!(
             check_activation(&binding, &inconsistent_artifact),
             Err(ActivationRefusal::InconsistentInterface { .. })
-        ));
+        ), "assertion failed");
 
         // Activation gate: mismatched binding expectation refused.
         let mismatched_binding = FunctionBinding {
@@ -200,7 +200,7 @@ proptest! {
         prop_assert!(matches!(
             check_activation(&mismatched_binding, &good_artifact),
             Err(ActivationRefusal::InterfaceMismatch { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

@@ -123,7 +123,7 @@ proptest! {
         // For a clean name, mutating version or appending unknown fields fails decode.
         let clean = make_bundle(&author, &format!("{prefix}-{suffix}"), version, &payload);
         let valid_txt = GalleryPkarrPointer::from_manifest(clean.manifest()).encode().unwrap();
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{valid_txt};extra=1")).is_err());
+        prop_assert!(GalleryPkarrPointer::decode(&format!("{valid_txt};extra=1")).is_err(), "assertion failed");
         prop_assert!(GalleryPkarrPointer::decode(&valid_txt.replacen("v=1", "v=2", 1)).is_err());
     }
 
@@ -155,7 +155,7 @@ proptest! {
         // Same (author, name, version) with different content hash is a provenance violation.
         let err = registry.publish(&bundle_b.to_bytes()).unwrap_err();
         prop_assert_eq!(err.code(), "provenance_violation");
-        prop_assert!(matches!(err, RegistryError::ProvenanceViolation { .. }));
+        prop_assert!(matches!(err, RegistryError::ProvenanceViolation { .. }), "assertion failed");
 
         // Provenance conflict scanner flags equivocation once and ignores duplicates.
         prop_assert!(provenance_conflicts(&[rec_a.clone(), rec_a.clone()]).is_empty());

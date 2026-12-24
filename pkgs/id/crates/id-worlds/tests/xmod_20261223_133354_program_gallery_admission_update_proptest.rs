@@ -264,7 +264,7 @@ proptest! {
                 &MigrationProbe::Passed,
             ),
             Err(UpdateRefusal::NotNewer { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             decide_update(
                 &installed_prov,
@@ -276,7 +276,7 @@ proptest! {
                 &MigrationProbe::Passed,
             ),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

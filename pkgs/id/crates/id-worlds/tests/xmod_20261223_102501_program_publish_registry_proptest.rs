@@ -12,7 +12,7 @@ use id_worlds::program_registry::{AdmitAll, AdmitAuthors, ListQuery, Registry, s
 use id_worlds::program_registry_pkarr::{
     GalleryPkarrPointer, PKARR_MAX_PACKET_BYTES, check_fetched, resolve_pointers, sign_pointers,
 };
-use id_worlds::world_records::Records;
+use id_worlds::world::Records;
 use proptest::prelude::*;
 
 proptest! {
@@ -64,20 +64,24 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("publish 2 failed: {err}")))?;
         prop_assert_eq!(&rec1, &rec2);
         prop_assert_eq!(registry.len(), 1);
+        let Ok(rec1_manifest) = rec1.verify() else {
+            return Err(TestCaseError::fail("published record must verify"));
+        };
+        let rec1_hash = rec1_manifest.content_hash.clone();
 
         let fetched = registry
-            .fetch(&rec1.content_hash)
+            .fetch(&rec1_hash)
             .ok_or_else(|| TestCaseError::fail("fetch returned None"))?;
         prop_assert_eq!(fetched, bundle_bytes);
 
         let listed = registry.list(&ListQuery {
-            author: Some(rec1.manifest().author.clone()),
+            author: Some(rec1_manifest.author.clone()),
             name: Some(name),
         });
         prop_assert_eq!(listed.len(), 1);
 
         // ProgramPublishFact round-trip in Records.
-        let identity = rec1.identity();
+        let identity = rec1_manifest.identity();
         let key = record_key(&identity);
         prop_assert!(key.starts_with(RECORD_KEY_PREFIX));
 
@@ -113,11 +117,11 @@ proptest! {
         );
 
         // Unpublish rejects foreign signature and accepts author signature.
-        let bad_sig = sign_unpublish(&rec1.content_hash, &other);
-        prop_assert!(registry.unpublish(&rec1.content_hash, &bad_sig).is_err());
-        let good_sig = sign_unpublish(&rec1.content_hash, &author);
+        let bad_sig = sign_unpublish(&rec1_hash, &other);
+        prop_assert!(registry.unpublish(&rec1_hash, &bad_sig).is_err());
+        let good_sig = sign_unpublish(&rec1_hash, &author);
         registry
-            .unpublish(&rec1.content_hash, &good_sig)
+            .unpublish(&rec1_hash, &good_sig)
             .map_err(|err| TestCaseError::fail(format!("unpublish failed: {err}")))?;
         prop_assert!(registry.is_empty());
     }
@@ -152,7 +156,7 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("export failed: {err}")))?;
 
-        let ptr = GalleryPkarrPointer::from_manifest(&bundle.manifest);
+        let ptr = GalleryPkarrPointer::from_manifest(bundle.manifest());
         let encoded = ptr
             .encode()
             .map_err(|err| TestCaseError::fail(format!("encode failed: {err}")))?;

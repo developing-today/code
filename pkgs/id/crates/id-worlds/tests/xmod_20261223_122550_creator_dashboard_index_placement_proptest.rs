@@ -332,11 +332,11 @@ proptest! {
         prop_assert!(matches!(
             dash.add_world(&world_id, Cursor::new(b""), &records),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             idx.add_world(&world_id, Cursor::new(b""), &records),
             Err(IndexError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
 
         let bad_ver_journal = format!(
             "{}\n",
@@ -345,11 +345,11 @@ proptest! {
         prop_assert!(matches!(
             dash.add_world(&world_id, Cursor::new(bad_ver_journal.as_bytes()), &records),
             Err(DashboardError::UnsupportedJournalVersion { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             idx.add_world(&world_id, Cursor::new(bad_ver_journal.as_bytes()), &records),
             Err(IndexError::UnsupportedJournalVersion { .. })
-        ));
+        ), "assertion failed");
 
         if world_id != other_world_id {
             let wrong_world = format!(
@@ -359,22 +359,22 @@ proptest! {
             prop_assert!(matches!(
                 dash.add_world(&world_id, Cursor::new(wrong_world.as_bytes()), &records),
                 Err(DashboardError::WrongWorld { .. })
-            ));
+            ), "assertion failed");
             prop_assert!(matches!(
                 idx.add_world(&world_id, Cursor::new(wrong_world.as_bytes()), &records),
                 Err(IndexError::WrongWorld { .. })
-            ));
+            ), "assertion failed");
         }
 
         let malformed = "not-json\n";
         prop_assert!(matches!(
             dash.add_world(&world_id, Cursor::new(malformed.as_bytes()), &records),
             Err(DashboardError::Malformed { line: 1, .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             idx.add_world(&world_id, Cursor::new(malformed.as_bytes()), &records),
             Err(IndexError::Malformed { line: 1, .. })
-        ));
+        ), "assertion failed");
 
         prop_assert!(dash.finish(None).worlds.is_empty());
         prop_assert!(idx.finish().worlds.is_empty());

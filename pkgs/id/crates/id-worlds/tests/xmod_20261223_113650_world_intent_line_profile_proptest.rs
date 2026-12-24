@@ -1,9 +1,8 @@
 //! Cross-module property-based tests for `world_intent`, `world_line`, and
 //! `world_profile` (audit run `20261223-113650`, pick #1 `[27018c656f19]`).
 
-use id_core::frames::{
-    AssetDescriptor, InterpolationCadence, PrefetchHint, PrefetchTarget, SyncState,
-};
+use id_sync::profile_negotiation::SyncState;
+use id_sync::rich_profile::{AssetDescriptor, InterpolationCadence, PrefetchHint};
 use id_worlds::world_intent::{
     Blending, Channel, EntityConfig, INTENT_VERSION, IntentDoc, IntentResolver, IntentSource,
     OnMissing,
@@ -153,13 +152,13 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("RichReplicaTracker::new failed: {err:?}")))?;
         prop_assert_eq!(tracker.room_id(), room_id.as_str());
         prop_assert!(!tracker.has_snapshot());
-        prop_assert_eq!(tracker.sync_state(), SyncState::Bootstrap);
+        prop_assert_eq!(tracker.sync_state(), SyncState::Stale);
 
         for (idx, prio) in priorities.iter().enumerate() {
             tracker
                 .enqueue_prefetch(PrefetchHint {
-                    target: PrefetchTarget::Room,
-                    id: format!("target-{idx}"),
+                    room_ids: vec![format!("target-{idx}")],
+                    cabinet_ids: Vec::new(),
                     priority: *prio,
                 })
                 .map_err(|err| TestCaseError::fail(format!("enqueue_prefetch failed: {err:?}")))?;
@@ -173,10 +172,12 @@ proptest! {
 
         tracker
             .register_asset(AssetDescriptor {
-                id: "asset-1".to_owned(),
-                blake3: [3u8; 32],
+                asset_id: "asset-1".to_owned(),
+                blake3_digest: [3u8; 32],
+                url: "https://example.com/asset-1.png".to_owned(),
                 byte_len: 64,
-                mime_type: "image/png".to_owned(),
+                content_type: "image/png".to_owned(),
+                immutable: false,
             })
             .map_err(|err| TestCaseError::fail(format!("register_asset failed: {err:?}")))?;
         prop_assert!(tracker.asset_cache().len() <= MAX_CACHED_ASSETS);

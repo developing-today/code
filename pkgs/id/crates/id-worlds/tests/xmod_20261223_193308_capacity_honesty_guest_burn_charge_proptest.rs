@@ -75,7 +75,7 @@ proptest! {
                 reason: UnavailableReason::NoCap,
                 ..
             }
-        ));
+        ), "assertion failed");
     }
 
     /// `capacity_report` stamps `CAPACITY_REPORT_SCHEMA`, and `most_urgent()`

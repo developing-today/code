@@ -142,9 +142,9 @@ proptest! {
                 .release_manifest
                 .as_deref()
                 .ok_or_else(|| TestCaseError::fail("missing release_manifest"))?;
-            prop_assert_eq!(verified.module_hash, active_hash);
+            prop_assert_eq!(&verified.module_hash, &active_hash);
             prop_assert_eq!(verified.release_identity, release_manifest_identity(manifest));
-            prop_assert_eq!(verified.publisher, provenance.program.author);
+            prop_assert_eq!(&verified.publisher, &provenance.program.author);
 
             // Mismatched active module hash must fail closed.
             let wrong_hash = format!("ff{}", &verified.module_hash[2..]);

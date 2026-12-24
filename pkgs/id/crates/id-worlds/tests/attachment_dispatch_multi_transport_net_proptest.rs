@@ -146,7 +146,7 @@ proptest! {
         } else if allow_ro {
             prop_assert_eq!(join_res, Ok(JoinAccess::ReadOnly));
         } else {
-            prop_assert!(matches!(join_res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(join_res, Err(TransportError::CarrierDowngrade { .. })), "assertion failed");
         }
 
         let envelope = StoreAndForwardEnvelope {
@@ -166,7 +166,7 @@ proptest! {
         } else if is_write {
             prop_assert_eq!(receipt_res, policy.authorize_write(env_carrier));
         } else if env_carrier.security_tier() < min_tier {
-            prop_assert!(matches!(receipt_res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(receipt_res, Err(TransportError::CarrierDowngrade { .. })), "assertion failed");
         } else {
             prop_assert_eq!(receipt_res, Ok(()));
         }

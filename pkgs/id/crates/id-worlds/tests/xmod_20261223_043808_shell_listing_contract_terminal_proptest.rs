@@ -224,8 +224,8 @@ proptest! {
 
         if report_passed {
             prop_assert_eq!(
-                inspection.evidence,
-                EvidenceStanding::Passed(EvidenceBasis::SelfReported)
+                &inspection.evidence,
+                &EvidenceStanding::Passed(EvidenceBasis::SelfReported)
             );
         } else {
             prop_assert!(matches!(inspection.evidence, EvidenceStanding::Mismatch(_)));

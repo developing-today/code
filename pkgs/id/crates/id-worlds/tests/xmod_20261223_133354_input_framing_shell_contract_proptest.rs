@@ -110,7 +110,7 @@ proptest! {
         prop_assert!(matches!(
             over.push(&long_csi, now),
             Err(AssemblyError::TokenTooLong { limit }) if limit == max_len
-        ));
+        ), "assertion failed");
 
         // IncompleteToken at EOF
         let mut eof_asm = InputAssembler::new(limits);
@@ -125,7 +125,7 @@ proptest! {
                 reason: IncompleteReason::Eof,
                 ..
             })
-        ));
+        ), "assertion failed");
 
         // IncompleteToken at Deadline
         let mut dl_asm = InputAssembler::new(limits);
@@ -138,21 +138,21 @@ proptest! {
                 reason: IncompleteReason::Deadline,
                 ..
             })
-        ));
+        ), "assertion failed");
 
         // MalformedEscape on ESC ESC
         let mut esc_asm = InputAssembler::default();
         prop_assert!(matches!(
             esc_asm.push(&[0x1b, 0x1b], now),
             Err(AssemblyError::MalformedEscape { .. })
-        ));
+        ), "assertion failed");
 
         // InvalidUtf8 on bad continuation byte
         let mut utf8_asm = InputAssembler::default();
         prop_assert!(matches!(
             utf8_asm.push(&[0xc2, 0x20], now),
             Err(AssemblyError::InvalidUtf8 { .. })
-        ));
+        ), "assertion failed");
 
         // QueueLoss clears pending buffer
         let mut loss_asm = InputAssembler::default();

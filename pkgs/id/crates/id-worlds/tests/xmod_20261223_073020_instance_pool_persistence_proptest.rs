@@ -117,7 +117,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_graduation_invariants(&before, &mutated),
                 Err(GraduationError::WorldIdChanged { .. })
-            ));
+            ), "assertion failed");
         }
 
         // Pool orchestrator enforces max_local_instances_per_app and protects PinnedPermanent from idle drain.
@@ -141,7 +141,7 @@ proptest! {
             prop_assert!(spawned.is_ok());
         }
         let overflow = pool.spawn_local_instance("chess", None, shape_before, None, 2_000);
-        prop_assert!(matches!(overflow, Err(PoolError::PoolSaturated { .. })));
+        prop_assert!(matches!(overflow, Err(PoolError::PoolSaturated { .. })), "assertion failed");
 
         // PinnedPermanent instances must never be evicted by idle drain.
         let drained = pool.drain_idle(u64::MAX / 2);

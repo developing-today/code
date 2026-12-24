@@ -187,11 +187,11 @@ proptest! {
         prop_assert!(matches!(
             db.add_world("world-a", Cursor::new(b"".as_slice()), &empty),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             ib.add_world("world-a", Cursor::new(b"".as_slice()), &empty),
             Err(IndexError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
 
         // Wrong world header fails with WrongWorld
         let Some(other_bytes) = minimal_journal_bytes("world-b", version, false) else {
@@ -200,11 +200,11 @@ proptest! {
         prop_assert!(matches!(
             db.add_world("world-a", Cursor::new(other_bytes.as_slice()), &empty),
             Err(DashboardError::WrongWorld { ref found, .. }) if found == "world-b"
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             ib.add_world("world-a", Cursor::new(other_bytes.as_slice()), &empty),
             Err(IndexError::WrongWorld { ref found, .. }) if found == "world-b"
-        ));
+        ), "assertion failed");
     }
 
     /// `creator_placement::compute_signals` is invariant to `under_review`,

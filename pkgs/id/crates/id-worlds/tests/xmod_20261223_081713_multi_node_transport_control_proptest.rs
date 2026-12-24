@@ -100,7 +100,7 @@ proptest! {
             prop_assert!(matches!(
                 write_result,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "assertion failed");
         } else {
             prop_assert_eq!(write_result, Ok(()));
         }
@@ -129,7 +129,7 @@ proptest! {
             prop_assert!(matches!(
                 join_res,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "assertion failed");
         }
 
         let route_policy = AsymmetricRoutePolicy {
@@ -216,7 +216,7 @@ proptest! {
         prop_assert!(matches!(
             cross_attach,
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "assertion failed");
 
         // Attach alice independently to both worlds.
         router
@@ -242,7 +242,7 @@ proptest! {
         prop_assert!(matches!(
             cross_resume,
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "assertion failed");
 
         // Resuming world-a with its own token increments only world-a's resume_count.
         let resumed = router

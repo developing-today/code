@@ -171,13 +171,13 @@ proptest! {
             None => format!("id://{target_id}"),
         };
         prop_assert!(line.contains(&expected_ref));
-        prop_assert!(line.contains(&format!("({relation})")));
+        prop_assert!(line.contains(&format!("({relation})")), "assertion failed");
 
         match state {
             LinkState::Disputed => prop_assert!(line.ends_with(" [disputed]")),
             LinkState::Tombstoned => {
                 prop_assert!(line.ends_with(" [tombstoned]"));
-                prop_assert!(line.contains(&format!("[deleted]({expected_ref})")));
+                prop_assert!(line.contains(&format!("[deleted]({expected_ref})")), "assertion failed");
             }
             LinkState::Current | LinkState::Relocated => {
                 prop_assert!(!line.contains(" [disputed]"));

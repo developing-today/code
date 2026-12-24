@@ -125,16 +125,16 @@ proptest! {
         prop_assert_eq!(outcomes.len(), 1);
 
         if !stays_published {
-            prop_assert!(matches!(outcomes[0], EvaluationOutcome::Skipped { .. }));
+            prop_assert!(matches!(outcomes[0], EvaluationOutcome::Skipped { .. }), "assertion failed");
             let entry = log
                 .get(&id)
                 .ok_or_else(|| TestCaseError::fail("missing entry after skip"))?;
-            prop_assert!(matches!(entry.state, AnnouncementState::Skipped { .. }));
+            prop_assert!(matches!(entry.state, AnnouncementState::Skipped { .. }), "assertion failed");
         } else {
             prop_assert!(matches!(
                 outcomes[0],
                 EvaluationOutcome::FiredDeliveryPending { .. }
-            ));
+            ), "assertion failed");
             let entry = log
                 .get(&id)
                 .ok_or_else(|| TestCaseError::fail("missing entry after pending"))?;
@@ -148,7 +148,7 @@ proptest! {
                 .evaluate(eval_time.saturating_add(1_000), &published, &mut sink, None)
                 .map_err(|err| TestCaseError::fail(format!("second evaluate failed: {err}")))?;
             prop_assert_eq!(outcomes2.len(), 1);
-            prop_assert!(matches!(outcomes2[0], EvaluationOutcome::Delivered { .. }));
+            prop_assert!(matches!(outcomes2[0], EvaluationOutcome::Delivered { .. }), "assertion failed");
             prop_assert_eq!(sink.delivered, vec![id]);
         }
     }

@@ -194,7 +194,7 @@ proptest! {
                 min_expected,
                 ..
             }) if observed == epoch_low && min_expected == epoch_high
-        ));
+        ), "assertion failed");
         prop_assert_eq!(store.highest_epoch(&host_key, &world_id), Some(epoch_high));
 
         // Evaluating at or after expires_at_ms must fail with Expired.

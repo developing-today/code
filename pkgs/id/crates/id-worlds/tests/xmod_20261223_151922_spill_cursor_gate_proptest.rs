@@ -90,7 +90,7 @@ fn attested_eu_hops(proc_expires_at: u64) -> Vec<(Evidence, Plane, &'static str)
     ]
 }
 
-fn as_hops(items: &[(Evidence, Plane, &'static str)]) -> Vec<Hop<'_>> {
+fn as_hops<'a>(items: &'a [(Evidence, Plane, &'static str)]) -> Vec<Hop<'a>> {
     items
         .iter()
         .map(|(ev, plane, resource)| Hop {

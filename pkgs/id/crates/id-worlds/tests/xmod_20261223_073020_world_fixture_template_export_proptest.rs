@@ -127,11 +127,11 @@ proptest! {
             Ok(b) => b,
             Err(err) => return Err(TestCaseError::fail(format!("export_template failed: {err}"))),
         };
-        prop_assert_eq!(bundle.manifest.format_version, TEMPLATE_FORMAT_VERSION);
+        prop_assert_eq!(bundle.manifest.format, TEMPLATE_FORMAT_VERSION);
         prop_assert_eq!(bundle.manifest.stripped, stripped_entries(&source));
         prop_assert_eq!(bundle.manifest.retained, retained_entries(&source));
-        prop_assert_eq!(bundle.state, state);
-        prop_assert_eq!(bundle.roles.len(), role_names.len());
+        prop_assert_eq!(bundle.manifest.state, state);
+        prop_assert_eq!(bundle.manifest.roles.len(), role_names.len());
     }
 
     #[test]

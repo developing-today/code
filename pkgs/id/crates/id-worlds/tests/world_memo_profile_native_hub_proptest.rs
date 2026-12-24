@@ -96,7 +96,7 @@ proptest! {
                 Some(MemoStoreOutcome::Stored)
             );
             let hit = memo.lookup(&key_in, "alice", &elig).ok();
-            prop_assert!(matches!(hit, Some(MemoLookup::Hit { ref value, .. }) if value == &val));
+            prop_assert!(matches!(hit, Some(MemoLookup::Hit { ref value, .. }) if value == &val), "assertion failed");
             prop_assert_eq!(
                 memo.lookup(&key_in, "bob", &elig).ok(),
                 Some(MemoLookup::Miss)
@@ -108,7 +108,7 @@ proptest! {
                 Some(MemoStoreOutcome::Stored)
             );
             let server_hit = memo.lookup(&key_in, "bob", &elig).ok();
-            prop_assert!(matches!(server_hit, Some(MemoLookup::Hit { ref value, .. }) if value == &val));
+            prop_assert!(matches!(server_hit, Some(MemoLookup::Hit { ref value, .. }) if value == &val), "assertion failed");
         }
     }
 
@@ -167,7 +167,7 @@ proptest! {
         prop_assert!(validate_world_name(".").is_err());
         prop_assert!(validate_world_name("..").is_err());
         prop_assert!(validate_world_name(&"a".repeat(MAX_WORLD_NAME_BYTES + 1)).is_err());
-        prop_assert!(validate_world_name(&format!("w{bad_suffix}")).is_err());
+        prop_assert!(validate_world_name(&format!("w{bad_suffix}")).is_err(), "assertion failed");
 
         let reader = if reader_uniso {
             Isolation::Unisolated

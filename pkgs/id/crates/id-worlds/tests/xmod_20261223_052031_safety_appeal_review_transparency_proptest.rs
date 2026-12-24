@@ -160,7 +160,7 @@ proptest! {
         prop_assert!(matches!(
             appeals.file(future_appeal, &view, &standing, &closures, now_ms, None),
             Err(AppealError::FromTheFuture { .. })
-        ));
+        ), "assertion failed");
 
         // Valid filing succeeds and enters open_appeals.
         let fact = appeals
@@ -230,7 +230,7 @@ proptest! {
                 decision: d,
                 ..
             } if appeal_id == &fact.id && contested == &action_hash && *d == decision
-        ));
+        ), "assertion failed");
 
         // Private appeal detail and moderator note must never leak into TransparencyView JSON.
         let view_json = serde_json::to_string(&final_view)
@@ -274,6 +274,6 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(&oversized), &closures, &req, &auth),
             Err(TransparencyError::OversizedLine { line: 2 })
-        ));
+        ), "assertion failed");
     }
 }

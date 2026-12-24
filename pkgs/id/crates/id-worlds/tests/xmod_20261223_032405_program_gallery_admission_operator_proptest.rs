@@ -88,7 +88,10 @@ proptest! {
         let Ok(record) = pub_res else {
             return Ok(());
         };
-        let hash = record.content_hash.clone();
+        let Ok(record_manifest) = record.verify() else {
+            return Err(TestCaseError::fail("published record must verify"));
+        };
+        let hash = record_manifest.content_hash.clone();
 
         match posture {
             AdmissionPosture::Open => {
@@ -131,13 +134,13 @@ proptest! {
             text: Some("a".repeat(MAX_QUERY_BYTES + 1)),
             ..SearchQuery::default()
         };
-        prop_assert!(matches!(gallery.search(&oversized), Err(SearchError::QueryTooLong)));
+        prop_assert!(matches!(gallery.search(&oversized), Err(SearchError::QueryTooLong(..))));
 
         // Note over MAX_NOTE_BYTES is refused on remove
         let long_note = "x".repeat(MAX_NOTE_BYTES + 1);
         prop_assert!(matches!(
             gallery.remove(&hash, reason, at_ts.saturating_add(2), Some(long_note)),
-            Err(AdmissionError::NoteTooLong)
+            Err(AdmissionError::Note)
         ));
     }
 
@@ -175,7 +178,10 @@ proptest! {
         let Ok(record) = gallery.publish(&bundle.to_bytes()) else {
             return Err(TestCaseError::fail("publish must succeed"));
         };
-        let identity = record.identity();
+        let Ok(record_manifest) = record.verify() else {
+            return Err(TestCaseError::fail("published record must verify"));
+        };
+        let identity = record_manifest.identity();
         let author_hex = identity.author.clone();
         prop_assert!(check_author_key(&author_hex).is_ok());
 
@@ -216,7 +222,7 @@ proptest! {
 
         // Valid OperatorOverlay applies cleanly; > MAX_OPERATOR_TAGS fails check
         let mut programs_map = BTreeMap::new();
-        programs_map.insert(record.content_hash.clone(), tags);
+        programs_map.insert(record_manifest.content_hash.clone(), tags);
         let overlay = OperatorOverlay {
             programs: programs_map,
             authors: BTreeMap::new(),
@@ -226,7 +232,7 @@ proptest! {
 
         let mut bad_map = BTreeMap::new();
         bad_map.insert(
-            record.content_hash,
+            record_manifest.content_hash,
             (0..=MAX_OPERATOR_TAGS).map(|i| format!("tag-{i}")).collect(),
         );
         let bad_overlay = OperatorOverlay {

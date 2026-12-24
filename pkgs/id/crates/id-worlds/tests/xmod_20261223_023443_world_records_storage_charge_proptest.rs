@@ -237,7 +237,7 @@ proptest! {
                 None => prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { ref world }) if world == &world_id
-                )),
+                ), "assertion failed"),
             }
         } else {
             let expected = caller_acct.as_deref().unwrap_or(world_id.as_str());

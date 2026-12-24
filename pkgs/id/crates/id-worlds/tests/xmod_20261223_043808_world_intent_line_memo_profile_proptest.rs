@@ -182,7 +182,7 @@ proptest! {
         prop_assert!(matches!(
             parse_line(&format!("/logs\t{log_secs}")),
             Some(WorldLine::Message(_))
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -274,13 +274,13 @@ proptest! {
         let hit_a = memo
             .lookup(&key_a, &author_a, &eligible)
             .map_err(|err| TestCaseError::fail(format!("lookup a: {err}")))?;
-        prop_assert!(matches!(hit_a, MemoLookup::Hit { ref value, .. } if value == &val_a));
+        prop_assert!(matches!(hit_a, MemoLookup::Hit { ref value, .. } if value == &val_a), "assertion failed");
 
         let lookup_b = memo
             .lookup(&key_a, &author_b, &eligible)
             .map_err(|err| TestCaseError::fail(format!("lookup b: {err}")))?;
         if use_server_scope {
-            prop_assert!(matches!(lookup_b, MemoLookup::Hit { ref value, .. } if value == &val_a));
+            prop_assert!(matches!(lookup_b, MemoLookup::Hit { ref value, .. } if value == &val_a), "assertion failed");
         } else {
             prop_assert_eq!(lookup_b, MemoLookup::Miss);
         }
@@ -364,7 +364,7 @@ proptest! {
         prop_assert!(matches!(
             tracker_a.apply_replica(wrong_room_snap),
             Err(WorldProfileError::RoomMismatch { .. })
-        ));
+        ), "assertion failed");
 
         // Identical snapshot + contiguous delta converge to identical state_blake3.
         let snap = RichReplicaEnvelope::new(

@@ -175,7 +175,7 @@ proptest! {
             |_| Vec::new(),
         );
 
-        let refreshing = RefreshingWorlds::new(FoldedWorlds::new(Worlds::default(), initial_refs.clone()));
+        let refreshing = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), initial_refs.clone()));
         let probe = hash_from_tag(query_tag);
 
         let expected_initial: Vec<String> = initial_refs
@@ -191,7 +191,7 @@ proptest! {
 
         // Successful rebuild atomically updates the exposed WorldAccess view.
         let ok_res: Result<(), &str> =
-            refreshing.try_refresh(Ok(FoldedWorlds::new(Worlds::default(), next_refs.clone())));
+            refreshing.try_refresh(Ok(FoldedWorlds::new(Worlds::empty(), next_refs.clone())));
         prop_assert!(ok_res.is_ok());
         let expected_next: Vec<String> = next_refs
             .get(&probe)

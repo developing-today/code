@@ -68,7 +68,7 @@ proptest! {
                     prop_assert!(matches!(
                         last_rej.map(|r| &r.reason),
                         Some(RejectionReason::StaleExpectation { .. })
-                    ));
+                    ), "assertion failed");
                 }
             }
         }
@@ -109,7 +109,7 @@ proptest! {
                             last_rej,
                             Some(r) if r.version == Some(old_v)
                                 && matches!(r.reason, RejectionReason::Superseded { by } if by == expected_published)
-                        ));
+                        ), "assertion failed");
                     }
                     expected_pending = Some(expected_published);
                 }
@@ -123,7 +123,7 @@ proptest! {
                             message: "trap".to_owned(),
                         },
                     );
-                    prop_assert!(matches!(res, Err(RejectionReason::InitTrap { .. })));
+                    prop_assert!(matches!(res, Err(RejectionReason::InitTrap { .. })), "assertion failed");
                     let last_rej = registry.rejections(user, name).last();
                     prop_assert!(matches!(last_rej, Some(r) if r.version.is_none()));
                 }
@@ -133,7 +133,7 @@ proptest! {
                     prop_assert!(matches!(
                         res,
                         Err(RejectionReason::Refused(ActivationRefusal::InterfaceMismatch { .. }))
-                    ));
+                    ), "assertion failed");
                 }
                 _ => {
                     let art = make_artifact(wrong_fn_iface.clone(), tag);
@@ -141,7 +141,7 @@ proptest! {
                     prop_assert!(matches!(
                         res,
                         Err(RejectionReason::Refused(ActivationRefusal::WrongFunction { .. }))
-                    ));
+                    ), "assertion failed");
                 }
             }
             prop_assert_eq!(
@@ -196,7 +196,7 @@ proptest! {
                         version,
                         reason: RejectionReason::RestoreFailed { .. }
                     } if version == accepted.version
-                ));
+                ), "assertion failed");
             }
             prop_assert_eq!(registry.resolve(user, name).map(|v| v.version), active_ver);
             prop_assert!(registry.pending(user, name).is_none());

@@ -82,7 +82,7 @@ proptest! {
                     prop_assert!(matches!(
                         resolved,
                         Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
-                    ));
+                    ), "assertion failed");
                 }
             }
         } else {
@@ -268,7 +268,7 @@ proptest! {
                     reason: UnavailableReason::NoCap,
                     measured_at_unix: None
                 }
-            ));
+            ), "assertion failed");
         } else if let Some(latest) = in_window.last().copied() {
             if now - latest.at_unix > stale_after_secs {
                 prop_assert!(matches!(
@@ -277,7 +277,7 @@ proptest! {
                         reason: UnavailableReason::Stale,
                         measured_at_unix: Some(ts)
                     } if ts == latest.at_unix
-                ));
+                ), "assertion failed");
             } else {
                 let ForecastStatus::Measured(m) = &result.status else {
                     return Err(TestCaseError::fail("expected Measured forecast"));
@@ -306,7 +306,7 @@ proptest! {
                     reason: UnavailableReason::NoSamples,
                     measured_at_unix: None
                 }
-            ));
+            ), "assertion failed");
         }
 
         let report = capacity_report(&[storage_curve, member_curve], now, &thresholds);

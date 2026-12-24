@@ -259,7 +259,7 @@ proptest! {
                 world: ref back_world,
                 pinned: back_pinned,
             } if back_world == &world && back_pinned == pinned
-        ));
+        ), "assertion failed");
 
         let resp = ControlResponse {
             ok,

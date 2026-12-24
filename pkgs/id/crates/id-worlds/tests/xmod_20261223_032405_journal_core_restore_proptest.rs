@@ -11,10 +11,9 @@ use std::collections::BTreeSet;
 
 use id_worlds::world::{
     JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS, JournalAdminHistory, JournalEntry,
-    MAX_JOURNAL_VERSION, WorldCore, journal_version_required_by, parse_replica_journal,
-    restore_replica_entries, restore_replica_journal,
+    MAX_JOURNAL_VERSION, WorldCore, WorldLimits, journal_version_required_by,
+    parse_replica_journal, restore_replica_entries, restore_replica_journal,
 };
-use id_worlds::world_limits::WorldLimits;
 use proptest::prelude::*;
 
 fn encode_entries(entries: &[JournalEntry]) -> Option<Vec<u8>> {

@@ -55,11 +55,14 @@ proptest! {
         prop_assert!(disabled.query(class).is_none());
         prop_assert!(!disabled.accepts(class));
 
-        // Enabled gate emits query once, accepts only after OK reply.
+        // Enabled gate emits a query; re-querying re-emits and closes the
+        // class again until a matching answer is recorded (kitty_graphics
+        // `GraphicsGate::query` contract). Accepts only after an OK reply.
         let mut enabled = GraphicsGate::new(true);
         prop_assert!(!enabled.accepts(class));
         prop_assert!(enabled.query(class).is_some());
-        prop_assert!(enabled.query(class).is_none());
+        prop_assert!(enabled.query(class).is_some());
+        prop_assert!(!enabled.accepts(class));
         let ok_reply = format!("Gi={qid};OK");
         prop_assert!(enabled.observe_reply(ok_reply.as_bytes()));
         prop_assert!(enabled.accepts(class));
@@ -174,7 +177,7 @@ proptest! {
 
         let q = encode_placeholder_query(image_id);
         prop_assert!(q.starts_with("\x1b_G") && q.ends_with("\x1b\\"));
-        let reply = format!("\x1b_Gi={raw_id};OK\x1b\\");
+        let reply = format!("\x1b_Gi={raw_id},e=T,U=1,C=1;OK\x1b\\");
         let parsed = parse_placeholder_reply(reply.as_bytes(), image_id)
             .ok_or_else(|| TestCaseError::fail("parse_placeholder_reply returned None"))?;
         prop_assert!(parsed.unicode_placeholders);
