@@ -366,7 +366,9 @@ pub struct PullResult {
     pub events: Vec<Vec<u8>>,
     /// More of the sync set remains beyond this batch.
     pub more: bool,
-    /// The hosted store's chain heads.
+    /// The hosted store's chain heads. Empty on a page with `more`
+    /// from a store that leaves its heads out of the header (#29872);
+    /// the last page always carries them.
     pub heads: Vec<Head>,
 }
 
@@ -814,14 +816,25 @@ impl BridgeHttpClient {
             .signed_leg(http, "POST", "/v1/bridge/pull", "pull", body)
             .await?;
         ensure_success(&response)?;
+        let more = response.header("x-bridge-more") == Some("1");
+        let events = decode_batch(&response.body, &self.limits)?;
         let heads: Vec<Head> = match response.header("x-bridge-heads") {
             Some(raw) => {
                 serde_json::from_str(raw).context("the bridge pull heads header is not its JSON")?
             }
+            // A store with many authors leaves its heads out of the header
+            // (#29872); the last page reads them from the heads leg.
+            None if response.header("x-bridge-heads-omitted") == Some("1") => {
+                if more {
+                    Vec::new()
+                } else {
+                    self.heads(http)
+                        .await
+                        .context("read the heads the pull answer left out")?
+                }
+            }
             None => bail!("the bridge pull answer carries no heads header"),
         };
-        let more = response.header("x-bridge-more") == Some("1");
-        let events = decode_batch(&response.body, &self.limits)?;
         Ok(PullResult {
             events,
             more,
@@ -1875,6 +1888,9 @@ mod tests {
         groups: BTreeMap<String, MirrorGroup>,
         lease_counter: u64,
         lose_next_commit: bool,
+        // Leave the heads out of pull answers, as a store with many
+        // authors does (#29872).
+        omit_heads: bool,
         // Hand on the next leg's nonce when asked (#29731); off, the
         // mirror is a server from before nonce chaining.
         hands_nonces: bool,
@@ -1906,6 +1922,7 @@ mod tests {
                 groups: BTreeMap::new(),
                 lease_counter: 0,
                 lose_next_commit: false,
+                omit_heads: false,
                 hands_nonces: false,
                 _dir: dir,
             }
@@ -2364,6 +2381,14 @@ mod tests {
                         batch_bytes += 4 + bytes.len();
                         batch.push(bytes);
                     }
+                    let heads = if self.omit_heads {
+                        ("x-bridge-heads-omitted".to_owned(), "1".to_owned())
+                    } else {
+                        (
+                            "x-bridge-heads".to_owned(),
+                            serde_json::to_string(&self.store.bridge_heads().unwrap()).unwrap(),
+                        )
+                    };
                     Ok(HttpResponse {
                         status: 200,
                         headers: vec![
@@ -2371,10 +2396,7 @@ mod tests {
                                 "x-bridge-more".to_owned(),
                                 if more { "1" } else { "0" }.to_owned(),
                             ),
-                            (
-                                "x-bridge-heads".to_owned(),
-                                serde_json::to_string(&self.store.bridge_heads().unwrap()).unwrap(),
-                            ),
+                            heads,
                         ],
                         body: encode_batch(&batch),
                     })
@@ -2945,6 +2967,37 @@ mod tests {
                 "GET /v1/bridge/heads"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_pull_from_a_store_that_leaves_heads_out_reads_them_at_the_end() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.limits.max_batch_events = 2;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        push_all(&client, &mut mirror, &local).await.unwrap();
+        let expected = client.heads(&mut mirror).await.unwrap();
+        mirror.omit_heads = true;
+        let first = client.pull(&mut mirror, &[], None).await.unwrap();
+        assert!(first.more);
+        assert!(first.heads.is_empty(), "a page with more carries no heads");
+        mirror.seen.clear();
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(pulled.heads, expected, "the last page read the heads leg");
+        let heads_reads = mirror
+            .seen
+            .iter()
+            .filter(|call| call.as_str() == "GET /v1/bridge/heads")
+            .count();
+        assert_eq!(heads_reads, 1, "once, at the end: {:?}", mirror.seen);
     }
 
     #[tokio::test]
