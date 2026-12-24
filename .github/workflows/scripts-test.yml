@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run typed-handoff/wearable-snapshot/presenter-parity/host-switch tests (#22595 #22596 #22770 #22829 lane-HL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_handoff.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wearable_snapshot.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_presenter_parity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_host_switch_pause.py' -v
+          python3 scripts/typed_handoff.py
+          python3 scripts/wearable_snapshot.py
+          python3 scripts/presenter_parity.py
+          python3 scripts/host_switch_pause.py
       - name: Run openclaw-contract/grant-gate/fallback-gate/world-lifecycle tests (#2171 #2723 #3150 #3899 lane-HN)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_openclaw_job_contract.py' -v
