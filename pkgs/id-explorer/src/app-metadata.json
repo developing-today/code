@@ -2022,6 +2022,25 @@
     "tags": ["cli", "game", "indie", "progression", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Delta Works"
   },
+  "dice-notation-lab": {
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": ["calculator", "dice"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "dice-notation-lab",
+    "mechanics": ["exact-math", "probability", "seeded-dice"],
+    "playStyle": "tool",
+    "players": "1",
+    "primaryGenre": "calculator",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/dice-notation-lab.png",
+    "tags": ["calculator", "cli", "dice", "everyday-tool", "seeded", "semantic-ui", "tool", "utility", "wasm", "world"],
+    "title": "Dice Notation & Probability Lab"
+  },
   "diff-patch-view": {
     "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
     "category": "simulation",
