@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-KW priority/high tranche 16 checks (#14166 #15008 #8583 #8625)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_open_pr_clearance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_store_cutover_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_local_coordination_replica_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_mcp_query_surface_guard.py' -v
+          python3 scripts/open_pr_clearance_guard.py
+          python3 scripts/canonical_store_cutover_guard.py
+          python3 scripts/local_coordination_replica_guard.py
+          python3 scripts/atlas_mcp_query_surface_guard.py
       - name: Run bmc-bios/cluster-program/orchestration-retirement/egress-budget tests (#1811 #1817 #2155 #5203 lane-KQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bmc_bios_audit_guard.py' -v
