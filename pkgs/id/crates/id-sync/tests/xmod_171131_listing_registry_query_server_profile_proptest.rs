@@ -151,13 +151,13 @@ proptest! {
 
         // Missing bound facts refuses fail-closed.
         let missing = verify_listing(&listed, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(missing.clone(), ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // Tampered facts digest refuses with FactsMismatch.
         let other_facts = make_facts(operator_seed, &name, epoch + 1);
         let mismatch = verify_listing(&listed, Some(&other_facts), ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(mismatch.clone(), ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         // Unlisted world is refused in Registry source, accepted in Direct source.
@@ -173,10 +173,10 @@ proptest! {
             None,
         );
         let unlisted_err = verify_listing(&unlisted, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(unlisted_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(unlisted_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(unlisted_err.code(), "listing.unlisted_in_registry");
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
 
         // App announcement cannot bind world facts.
@@ -192,7 +192,7 @@ proptest! {
             Some(facts_digest),
         );
         let app_err = verify_listing(&app_with_facts, Some(&facts), ListingSource::Direct, BASE_NOW).unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(app_err.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
     }
 
@@ -246,7 +246,7 @@ proptest! {
         prop_assert_eq!(rows[0].shown.announcement.announcement.seq, seq_a.max(seq_b));
         prop_assert_eq!(rows[0].listed_by().len(), 2);
         prop_assert_eq!(rows[0].freshness(BASE_NOW).age, 60);
-        prop_assert!(rows[0].attribution.iter().all(|(_, s)| matches!(s, Standing::Listed { .. })));
+        prop_assert!(rows[0].attribution.iter().all(|(_, s)| matches!(s, Standing::Listed { .. })), "expected Listed");
 
         // Staleness bound equals the longest announcement lifetime in the list.
         let bound = staleness_bound(&list_a.list);
@@ -300,7 +300,7 @@ proptest! {
         }
         let done = completed.unwrap();
         prop_assert_eq!(done.stream_id, stream_id);
-        prop_assert_eq!(done.data, payload);
+        prop_assert_eq!(done.data.clone(), payload);
         prop_assert_eq!(done.blake3_digest, *blake3::hash(&done.data).as_bytes());
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
         prop_assert_eq!(reassembler.active_streams(), 0);
@@ -318,7 +318,7 @@ proptest! {
         })
         .unwrap();
         prop_assert!(fc.is_paused());
-        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })));
+        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })), "expected Paused");
         fc.apply_credit(&BackpressureCredit {
             stream_id,
             grant_bytes: 0,

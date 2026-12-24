@@ -80,7 +80,7 @@ proptest! {
         }
         let done = completed.expect("all chunks ingested must complete stream");
         prop_assert_eq!(done.stream_id, stream_id);
-        prop_assert_eq!(done.payload, payload);
+        prop_assert_eq!(done.data.clone(), payload);
         prop_assert_eq!(reassembler.active_streams(), 0);
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
 
@@ -92,7 +92,7 @@ proptest! {
             stream_id,
             0,
             1_000,
-            &done.payload,
+            &done.data,
             max_chunk,
         )
         .unwrap_err();
@@ -174,7 +174,7 @@ proptest! {
             stream_id,
             seq,
             12_345,
-            QosTier::Interactive,
+            QosTier::StateReliable,
             SyncState::Live,
             &msg,
         )
@@ -217,7 +217,7 @@ proptest! {
     ) {
         prop_assert!(FileOps::validate_name(&clean_name).is_ok());
         prop_assert!(FileOps::validate_name("").is_err());
-        prop_assert!(FileOps::validate_name(&format!("{clean_name}\0bad")).is_err());
+        prop_assert!(FileOps::validate_name(&format!("{clean_name}\0bad")).is_err(), "condition must hold");
 
         let sk = SigningKey::from_bytes(&seed);
         let c1 = sign_gpu_commit(&sk, work_id, job_digest, output_digest, base_epoch, seq1, 100)

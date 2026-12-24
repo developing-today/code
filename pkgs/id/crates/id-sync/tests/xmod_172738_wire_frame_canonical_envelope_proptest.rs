@@ -286,7 +286,7 @@ proptest! {
                         required,
                         ..
                     }) if actual == tier && required == floor
-                ));
+                ), "expected CarrierDowngrade");
             }
         }
 

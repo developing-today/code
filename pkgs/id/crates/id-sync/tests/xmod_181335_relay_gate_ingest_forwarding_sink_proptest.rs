@@ -71,7 +71,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_gate.decide(&inbound, 2_000),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized");
         prop_assert_eq!(unauth_gate.forwarded(), 0);
 
         // 2. Authorized origin forwards with hop appended and unchanged envelope/message_id.
@@ -86,7 +86,7 @@ proptest! {
             }
         };
         prop_assert_eq!(forwarded1.message_id().unwrap(), orig_msg_id);
-        prop_assert_eq!(forwarded1.envelope, inbound.envelope);
+        prop_assert_eq!(forwarded1.envelope.clone(), inbound.envelope);
         prop_assert_eq!(forwarded1.hops.len(), 1);
         prop_assert_eq!(forwarded1.hops[0].relay.as_str(), gate1.relay_id().as_str());
         prop_assert_eq!(gate1.forwarded(), 1);

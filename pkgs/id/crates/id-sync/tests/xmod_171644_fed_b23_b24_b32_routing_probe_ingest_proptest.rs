@@ -142,7 +142,7 @@ proptest! {
         let mut state = RoutingState::new(scope, gate, policy);
         let before = state.topology(obs.observed_at);
         state
-            .ingest(IngressPath::Direct, &env, obs.observed_at)
+            .ingest(IngressPath::Remote, &env, obs.observed_at)
             .expect("routing state ingests signed probe observation");
         let after = state.topology(obs.observed_at);
         prop_assert!(after.reachable().contains("peer-b"));
@@ -185,7 +185,7 @@ proptest! {
         // Unauthorized scope is rejected without admitting.
         let bad_scope_env = sign_envelope(&key, "node-1", &other_scope, &payload, event_id, now);
         prop_assert_eq!(
-            gate.admit(IngressPath::Direct, &bad_scope_env, now),
+            gate.admit(IngressPath::Remote, &bad_scope_env, now),
             Err(RejectReason::NotAuthorized { scope: other_scope })
         );
         prop_assert_eq!(gate.admitted_count(), 0);
@@ -193,13 +193,13 @@ proptest! {
         // Tampered payload digest is rejected.
         let mut tampered = sign_envelope(&key, "node-1", &scope, &payload, event_id, now);
         tampered.payload.push(0xFF);
-        prop_assert!(gate.admit(IngressPath::Relay, &tampered, now).is_err());
+        prop_assert!(gate.admit(IngressPath::Remote, &tampered, now).is_err());
         prop_assert_eq!(gate.admitted_count(), 0);
 
         // Valid envelope is admitted once; payload_digest matches deterministically.
         let good = sign_envelope(&key, "node-1", &scope, &payload, event_id, now);
         prop_assert_eq!(payload_digest(&payload), good.payload_digest);
-        prop_assert!(gate.admit(IngressPath::Direct, &good, now).is_ok());
+        prop_assert!(gate.admit(IngressPath::Remote, &good, now).is_ok());
         prop_assert!(gate.is_admitted(&event_id));
         prop_assert_eq!(gate.admitted_count(), 1);
     }
@@ -245,7 +245,7 @@ proptest! {
         };
         let bad_env = sign_envelope(&key, "obs-1", "s1", &bad_obs.encode(), event_id_bad, now);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &bad_env, now),
+            state.ingest(IngressPath::Remote, &bad_env, now),
             Err(Refusal::BadExpiry)
         );
 
@@ -258,7 +258,7 @@ proptest! {
             links: BTreeMap::new(),
         };
         let good_env = sign_envelope(&key, "obs-1", "s1", &good_obs.encode(), event_id_good, now);
-        prop_assert!(state.ingest(IngressPath::Direct, &good_env, now).is_ok());
+        prop_assert!(state.ingest(IngressPath::Remote, &good_env, now).is_ok());
         prop_assert!(state.observation("obs-1").is_some());
         prop_assert_eq!(state.prune(now + 31), 1);
         prop_assert!(state.observation("obs-1").is_none());

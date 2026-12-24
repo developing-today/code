@@ -128,7 +128,7 @@ proptest! {
         prop_assert_eq!(row.listed_by(), vec![list1_v2.list.registry_key]);
         prop_assert!(row.attribution.iter().any(|(k, s)| {
             *k == list2.list.registry_key && matches!(s, Standing::Delisted { .. })
-        }));
+        }), "expected Delisted");
 
         // Fresh search agrees when lists are fresh and refuses when far in the future.
         let fresh = fresh_search(&lists, &name, None, now);

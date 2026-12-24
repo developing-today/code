@@ -41,7 +41,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, enroll_at, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected NonMonotonicRotation");
         // Duplicate key rotation is rejected.
         prop_assert_eq!(lineage.rotate(vk1, rotate_at, overlap), Err(LifecycleError::DuplicateKey));
 
@@ -67,7 +67,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg1, &sig1, after_overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected KeyNotValidAtTime");
     }
 
     #[test]
@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_ev, issued_at),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
 
         // Too-old event is Expired.
         let ev = PresentedEvent {
@@ -155,7 +155,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, expired_now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         // Too-far-in-future event is NotYetValid.
         if issued_at > max_future_skew + 1 {
@@ -163,7 +163,7 @@ proptest! {
             prop_assert!(matches!(
                 guard.admit(ev, early_now),
                 Err(ReplayError::NotYetValid { .. })
-            ));
+            ), "expected NotYetValid");
         }
 
         // Fresh presentation is admitted once.
@@ -174,7 +174,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, issued_at),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
 
         // Reused event_id with different payload_digest is rejected as ConflictingBinding (or non-Ok).
         let conflict = PresentedEvent {

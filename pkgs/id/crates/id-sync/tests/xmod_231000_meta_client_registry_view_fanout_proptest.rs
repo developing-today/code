@@ -74,10 +74,10 @@ proptest! {
             message: err_msg.clone(),
         });
         prop_assert!(err.is_err());
-        prop_assert!(format!("{}", err.unwrap_err()).contains(&err_msg));
+        prop_assert!(format!("{}", err.unwrap_err()).contains(&err_msg), "condition must hold");
 
         let put_ok = expect_ok(MetaResponse::Put { success: ok_flag }).unwrap();
-        prop_assert!(matches!(put_ok, MetaResponse::Put { success } if success == ok_flag));
+        prop_assert!(matches!(put_ok, MetaResponse::Put { success } if success == ok_flag), "expected Put");
 
         let del_ok = expect_ok(MetaResponse::DelTag {
             success: ok_flag,
@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(matches!(
             del_ok,
             MetaResponse::DelTag { success, deleted: d } if success == ok_flag && d == deleted
-        ));
+        ), "expected DelTag");
     }
 
     /// `registry_view::normalized_name` is idempotent and whitespace/case folded, and

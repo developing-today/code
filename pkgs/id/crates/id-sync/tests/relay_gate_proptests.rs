@@ -8,7 +8,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use proptest::prelude::*;
 
@@ -67,7 +67,7 @@ proptest! {
         let GateDecision::Forward(out) = first else {
             return Err(TestCaseError::fail("expected Forward for authorized valid message"));
         };
-        prop_assert_eq!(out.envelope, inbound.envelope);
+        prop_assert_eq!(out.envelope, inbound.envelope.clone());
         prop_assert_eq!(out.message_id().ok(), Some(expected_id));
         prop_assert_eq!(out.hops.len(), 1);
         prop_assert_eq!(&out.hops[0].relay, &gate.relay_id());

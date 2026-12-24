@@ -133,7 +133,7 @@ proptest! {
         );
 
         let reg_err = verify_listing(&announcement, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(reg_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         let direct_ok = verify_listing(&announcement, None, ListingSource::Direct, now).unwrap();
@@ -169,7 +169,7 @@ proptest! {
             now + 3_600,
         );
         let missing = verify_listing(&bound_ann, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(missing.clone(), ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // Unbound announcement with unsolicited facts -> FactsMismatch.
@@ -187,7 +187,7 @@ proptest! {
         );
         let mismatch = verify_listing(&unbound_ann, Some(&record), ListingSource::Registry, now)
             .unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(mismatch.clone(), ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         // Wrong operator signature on matching digest -> FactsSignature.
@@ -199,7 +199,7 @@ proptest! {
         .signature;
         let sig_err = verify_listing(&bound_ann, Some(&bad_sig), ListingSource::Registry, now)
             .unwrap_err();
-        prop_assert_eq!(sig_err, ListingRefusal::FactsSignature);
+        prop_assert_eq!(sig_err.clone(), ListingRefusal::FactsSignature);
         prop_assert_eq!(sig_err.code(), "listing.facts_signature");
 
         // App binding facts -> FactsOnApp; app without facts -> Ok(Unbound).
@@ -217,7 +217,7 @@ proptest! {
         let app_err =
             verify_listing(&app_with_facts, Some(&record), ListingSource::Registry, now)
                 .unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(app_err.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
 
         let app_unbound = make_announcement(
@@ -233,7 +233,7 @@ proptest! {
         );
         let app_ok = verify_listing(&app_unbound, None, ListingSource::Registry, now).unwrap();
         prop_assert_eq!(app_ok.subject, ListingSubject::App { content_hash: app_hash });
-        prop_assert_eq!(app_ok.facts, ListingFacts::Unbound);
+        prop_assert_eq!(app_ok.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(app_ok.operator(), None);
     }
 
@@ -280,13 +280,13 @@ proptest! {
         prop_assert!(err.to_string().contains(&msg));
 
         let ok_put = expect_ok(MetaResponse::Put { success: flag }).unwrap();
-        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag));
+        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag), "expected Put");
 
         let ok_del = expect_ok(MetaResponse::Delete { success: flag }).unwrap();
-        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag));
+        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
         let ok_list = expect_ok(MetaResponse::List { items: Vec::new() }).unwrap();
-        prop_assert!(matches!(ok_list, MetaResponse::List { items } if items.is_empty()));
+        prop_assert!(matches!(ok_list, MetaResponse::List { items } if items.is_empty()), "expected List");
 
         let too_long = capped_response_error(ReadToEndError::TooLong);
         let rendered = too_long.to_string();

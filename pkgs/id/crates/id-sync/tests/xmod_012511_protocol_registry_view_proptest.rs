@@ -38,6 +38,7 @@ fn make_listed_announcement(
         issued_at,
         expires_at: issued_at.saturating_add(lifetime),
         seq,
+        facts_hash: None,
     };
     SignedAnnouncement::sign(&key, ann).expect("valid listed announcement")
 }
@@ -118,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             row_a.attribution.first().map(|a| &a.standing),
             Some(StandingView::Listed { seq: s, .. }) if *s == seq
-        ));
+        ), "expected Listed");
 
         // Delisting world_a records a tombstone and removes it from live view rows.
         reg.delist(world_a, "moderation test", now + 1).unwrap();
@@ -205,10 +206,11 @@ proptest! {
         let mut count_win = RankedFind::new("a", prefer_name, Some(FindWindow::Count), &[]).unwrap();
 
         for item in &tags {
-            unbounded.push(item.clone()).unwrap();
-            first_win.push(item.clone()).unwrap();
-            last_win.push(item.clone()).unwrap();
-            count_win.push(item.clone()).unwrap();
+            let fresh = || TagInfo { name: item.name.clone(), format: item.format, hash: item.hash };
+            unbounded.push(fresh()).unwrap();
+            first_win.push(fresh()).unwrap();
+            last_win.push(fresh()).unwrap();
+            count_win.push(fresh()).unwrap();
         }
 
         let (total_all, rows_all) = unbounded.finish();

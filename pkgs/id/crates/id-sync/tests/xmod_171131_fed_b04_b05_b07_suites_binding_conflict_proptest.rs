@@ -175,7 +175,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "alice", &vk_a, &message, &sig_a),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected UnboundKey");
 
         // Bind alice -> vk_a (idempotent on repeat; conflicting identity refused).
         reg.bind("alice", vk_a).unwrap();
@@ -183,7 +183,7 @@ proptest! {
         prop_assert!(matches!(
             reg.bind("bob", vk_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected IdentityMismatch");
         prop_assert!(reg.is_bound("alice", &vk_a));
 
         // Valid bound signature resolves VerifiedIdentity.
@@ -194,7 +194,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &vk_a, &message, &sig_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected IdentityMismatch");
 
         // Tampered signature fails with BadSignature.
         let mut bad_sig = sig_a;
@@ -348,7 +348,7 @@ proptest! {
         prop_assert!(matches!(
             store.report(&report_id).unwrap().status,
             ReportStatus::Resolved { .. }
-        ));
+        ), "expected Resolved");
 
         // Expire after retention window.
         let expired = store.expire(now + 2 + retain_for + 1);

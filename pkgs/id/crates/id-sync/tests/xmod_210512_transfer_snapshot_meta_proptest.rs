@@ -167,7 +167,7 @@ proptest! {
         prop_assert!(matches!(
             rate_err,
             ServingRefusal::RateLimited { retry_after_ms } if retry_after_ms > 0
-        ));
+        ), "expected RateLimited");
 
         let later_ms = ctx.now_ms.saturating_add(RATE_WINDOW_MS).saturating_add(1);
         serving.prune(later_ms);

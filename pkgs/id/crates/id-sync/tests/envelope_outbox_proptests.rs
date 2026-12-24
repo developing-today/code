@@ -31,13 +31,14 @@ proptest! {
     #[test]
     fn prop_outbox_enqueue_dedup_and_terminal_outcomes(
         seed in 1u8..=250,
-        target in "[a-f0-9]{16}",
+        target_seed in any::<[u8; 32]>(),
         text in "[a-zA-Z0-9 _-]{1,24}",
         deliver in any::<bool>(),
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("outbox.jsonl");
         let mut outbox = Outbox::open(&path).unwrap();
+        let target: String = SigningKey::from_bytes(&target_seed).verifying_key().to_bytes().iter().map(|b| format!("{b:02x}")).collect();
 
         let art = make_artifact(seed, 1, &text);
         let id = Payload::Artifact(art.clone()).key(&target);
@@ -73,12 +74,13 @@ proptest! {
     #[test]
     fn prop_outbox_retries_exhaust_at_max_attempts_and_withdraw_removes(
         seed in 1u8..=250,
-        target in "[a-f0-9]{16}",
+        target_seed in any::<[u8; 32]>(),
         text in "[a-zA-Z0-9]{1,16}",
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("outbox.jsonl");
         let mut outbox = Outbox::open(&path).unwrap();
+        let target: String = SigningKey::from_bytes(&target_seed).verifying_key().to_bytes().iter().map(|b| format!("{b:02x}")).collect();
 
         let art = make_artifact(seed, 1, &text);
         let id = Payload::Artifact(art.clone()).key(&target);

@@ -160,7 +160,7 @@ proptest! {
             }
         }
         let done = finished.expect("all chunks ingested");
-        prop_assert_eq!(done.payload, data);
+        prop_assert_eq!(done.data, data);
 
         // FlowController credit conservation & pause enforcement.
         let mut fc = FlowController::new(stream_id, max_window, max_window).unwrap();
@@ -173,7 +173,7 @@ proptest! {
         })
         .unwrap();
         prop_assert!(fc.is_paused());
-        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })));
+        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })), "expected Paused");
 
         // GPU commit signing, verification, and strictly monotonic ledger.
         let key = SigningKey::from_bytes(&[worker_seed; 32]);

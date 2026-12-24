@@ -76,7 +76,7 @@ proptest! {
         if let ChainedContent::Inline { bytes } = &envelope.content {
             let decoded: SignedArtifact = serde_json::from_slice(bytes)
                 .map_err(|e| TestCaseError::fail(format!("json decode failed: {e}")))?;
-            prop_assert_eq!(decoded.hash, artifact.hash);
+            prop_assert_eq!(decoded.hash.clone(), artifact.hash);
             prop_assert!(decoded.verify().is_ok());
         } else {
             return Err(TestCaseError::fail("expected Inline content"));

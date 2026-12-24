@@ -147,7 +147,7 @@ proptest! {
             prop_assert_eq!(stored.admission_evidence.revocations_seen, 1);
             prop_assert_eq!(stored.admission_evidence.policy_version, policy_version);
             prop_assert_eq!(&stored.signed_bytes, &payload);
-            prop_assert_eq!(stored.status, RecordStatus::Accepted);
+            prop_assert_eq!(stored.status.clone(), RecordStatus::Accepted);
         }
     }
 
@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             early.status,
             RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(early.status.is_releasable());
         prop_assert_eq!(early.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(&early.signed_bytes, &payload);
@@ -200,11 +200,11 @@ proptest! {
         prop_assert!(matches!(
             late.status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!late.status.is_releasable());
         prop_assert_eq!(late.status.historical_validity(), HistoricalValidity::Indeterminate);
 
-        prop_assert_eq!(reg.find_record("r-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(reg.find_record("r-other").unwrap().status.clone(), RecordStatus::Accepted);
 
         // Second revocation starting at t_early escalates r-early from Flagged -> Quarantined.
         let affected2 = reg

@@ -191,7 +191,7 @@ proptest! {
             prop_assert!(serving.serve_page(&ctx, &snap, 0).is_ok());
         }
         let refused = serving.serve_page(&ctx, &snap, 0);
-        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited");
 
         // Advancing past both the 1-minute rate window and aggregate window restores access.
         let later = now_ms.saturating_add(window_ms.max(60_000)).saturating_add(1);

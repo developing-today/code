@@ -6,7 +6,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
 use id_sync::forwarding_sink::{DropLocal, LocalSink, NextPeers};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, RelayIngestMetrics};
 use iroh::EndpointAddr;
@@ -66,9 +66,9 @@ proptest! {
         };
 
         prop_assert_eq!(forwarded.message_id().expect("forwarded id"), orig_id);
-        prop_assert_eq!(forwarded.envelope, msg.envelope);
+        prop_assert_eq!(forwarded.envelope, msg.envelope.clone());
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay_id.as_str(), gate.relay_id());
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id());
         prop_assert!(forwarded.check_hops().is_ok());
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);

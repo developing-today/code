@@ -70,9 +70,9 @@ proptest! {
             issued_at: now,
         };
         prop_assert!(matches!(
-            guard.admit(&zero_ev, now),
+            guard.admit(zero_ev.clone(), now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
 
         // Fresh non-zero event is admitted once.
         let mut event_id = [0u8; 32];
@@ -82,16 +82,16 @@ proptest! {
             payload_digest: payload_a,
             issued_at: now,
         };
-        let accepted = guard.admit(&ev, now).unwrap();
+        let accepted = guard.admit(ev.clone(), now).unwrap();
         prop_assert_eq!(accepted.event_id, event_id);
         prop_assert_eq!(accepted.fresh_until, window.fresh_until(now));
         prop_assert_eq!(guard.ledger_len(), 1);
 
         // Re-presenting identical event fails with Replay.
         prop_assert!(matches!(
-            guard.admit(&ev, now),
+            guard.admit(ev.clone(), now),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
 
         // Same event_id with different payload fails with BindingConflict.
         let conflict = PresentedEvent {
@@ -100,15 +100,15 @@ proptest! {
             issued_at: now,
         };
         prop_assert!(matches!(
-            guard.admit(&conflict, now),
+            guard.admit(conflict.clone(), now),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected BindingConflict");
 
         // Regressing logical clock fails closed with ClockRegressed.
         prop_assert!(matches!(
             guard.admit(&ev, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
 
         // Event older than max_age fails with Expired.
         let mut old_id = [1u8; 32];
@@ -119,9 +119,9 @@ proptest! {
             issued_at: now - max_age - 1,
         };
         prop_assert!(matches!(
-            guard.admit(&expired, now),
+            guard.admit(expired.clone(), now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
     }
 
     #[test]
@@ -171,7 +171,7 @@ proptest! {
         prop_assert!(matches!(
             query.verify(now + ttl),
             Err(QueryError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         // Tampering any signature byte fails closed.
         let mut tampered = query.clone();

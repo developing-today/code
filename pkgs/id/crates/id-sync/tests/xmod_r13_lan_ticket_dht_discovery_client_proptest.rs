@@ -99,7 +99,7 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::from_uri(&uri, Some(expires_at_ms)),
             Err(LanTicketError::Expired { .. })
-        ));
+        ), "expected Expired");
         prop_assert_eq!(
             Shape2Ticket::from_uri("https://not-a-ticket", Some(now_ms)),
             Err(LanTicketError::InvalidUriPrefix)
@@ -120,7 +120,7 @@ proptest! {
             prop_assert!(matches!(
                 dir.upsert_ticket(&hijack_ticket, now_ms),
                 Err(LanTicketError::SignerMismatch { .. })
-            ));
+            ), "expected SignerMismatch");
         }
 
         // Older issued_at_ms from the same signer is rejected as stale.
@@ -130,7 +130,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(&older_ticket, now_ms),
             Err(LanTicketError::StaleTicket { .. })
-        ));
+        ), "expected StaleTicket");
 
         // Evicting at expiry removes the entry.
         let evicted = dir.evict_expired(expires_at_ms);

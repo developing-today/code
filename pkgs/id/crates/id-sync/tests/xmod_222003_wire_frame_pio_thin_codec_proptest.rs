@@ -85,7 +85,7 @@ proptest! {
             prop_assert_eq!(meta.profile, WireProfile::Thin);
             prop_assert_eq!(meta.qos, qos);
             prop_assert_eq!(meta.sync_state, sync_state);
-            prop_assert_eq!(decoded, msg);
+            prop_assert_eq!(decoded, msg.clone());
         }
     }
 
@@ -108,7 +108,7 @@ proptest! {
         prop_assert_eq!(bh, bind_hash(&interest, &cap_hash));
 
         let ann = [PioAnnouncement {
-            bind_hash: bh,
+            bind: bh,
             epoch,
         }];
         let matched = overlap(&[(interest, cap_hash)], &ann, epoch);

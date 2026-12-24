@@ -124,8 +124,8 @@ proptest! {
 
         let rec_before = reg.find_record("rec-before").expect("rec-before present");
         let rec_during = reg.find_record("rec-during").expect("rec-during present");
-        prop_assert!(matches!(rec_before.status, RecordStatus::Flagged { .. }));
-        prop_assert!(matches!(rec_during.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(rec_before.status, RecordStatus::Flagged { .. }), "expected Flagged");
+        prop_assert!(matches!(rec_during.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
 
         // Blocked inside [eff_from, eff_until), allowed at eff_until (exclusive).
         prop_assert_eq!(reg.admission_decision(&key, "peer-1", eff_from), Decision::Deny(DenyReason::RevokedKey));
@@ -190,13 +190,13 @@ proptest! {
             payload_digest: [payload_byte; 32],
             issued_at: now + max_skew + 1,
         };
-        prop_assert!(matches!(guard.admit(too_new, now), Err(ReplayError::NotYetValid { .. })));
+        prop_assert!(matches!(guard.admit(too_new, now), Err(ReplayError::NotYetValid { .. })), "expected NotYetValid");
 
         let too_old = PresentedEvent {
             event_id: [ev_byte.wrapping_add(2).max(1); 32],
             payload_digest: [payload_byte; 32],
             issued_at: now - max_age - 1,
         };
-        prop_assert!(matches!(guard.admit(too_old, now), Err(ReplayError::Expired { .. })));
+        prop_assert!(matches!(guard.admit(too_old, now), Err(ReplayError::Expired { .. })), "expected Expired");
     }
 }

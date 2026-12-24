@@ -74,7 +74,7 @@ proptest! {
         let dir_listing =
             verify_listing(&world_listed, None, ListingSource::Direct, now).expect("valid");
         prop_assert_eq!(reg_listing.content_address, expected_addr);
-        prop_assert_eq!(reg_listing, dir_listing);
+        prop_assert_eq!(reg_listing.clone(), dir_listing);
         prop_assert_eq!(reg_listing.world_id(), world_listed.announcement.world_id);
         prop_assert_eq!(reg_listing.subject, ListingSubject::World { node_id });
         prop_assert_eq!(reg_listing.facts, ListingFacts::Unbound);
@@ -216,7 +216,7 @@ proptest! {
         };
         let copy = tally;
         prop_assert_eq!(tally, copy);
-        prop_assert!(!format!("{tally:?}").is_empty());
+        prop_assert!(!format!("{tally:?}").is_empty(), "condition must hold");
     }
 
     /// Every `ListingRefusal` variant has a unique `"listing.*"` machine code

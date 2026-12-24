@@ -179,7 +179,7 @@ proptest! {
             &share_limits,
             t0 + 1,
         );
-        prop_assert!(matches!(blocked, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(blocked, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited");
 
         // After the rate window passes and pruning runs, requests succeed again.
         let t_next = t0 + RATE_WINDOW_MS + 1;

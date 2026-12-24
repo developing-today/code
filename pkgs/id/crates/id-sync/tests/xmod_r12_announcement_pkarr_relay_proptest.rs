@@ -131,7 +131,7 @@ proptest! {
         let resolved = resolve(&world_key, &payload1, now_secs).unwrap();
         prop_assert_eq!(resolved.announcement.world_id, world_key);
         prop_assert_eq!(resolved.announcement.seq, item1.timestamp_us);
-        prop_assert_eq!(resolved.announcement.name, template.name);
+        prop_assert_eq!(resolved.announcement.name, template.name.clone());
 
         // Expired at expires_at must fail closed.
         prop_assert!(resolve(&world_key, &payload1, resolved.announcement.expires_at).is_err());
@@ -247,7 +247,7 @@ proptest! {
         let expect_contested = status_a == Some(409) || status_b == Some(409);
         prop_assert_eq!(report.succeeded(), expect_succeeded);
         prop_assert_eq!(report.contested(), expect_contested);
-        prop_assert!(matches!(report.outcomes[2].1, SinkOutcome::Unreachable { .. }));
+        prop_assert!(matches!(report.outcomes[2].1, SinkOutcome::Unreachable { .. }), "expected Unreachable");
 
         // Fetch skips the corrupted relay and returns the higher-seq valid announcement.
         let fetched = rt

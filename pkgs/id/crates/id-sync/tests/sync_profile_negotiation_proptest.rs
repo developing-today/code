@@ -34,6 +34,16 @@ fn arb_qos() -> impl Strategy<Value = QosTier> {
     ]
 }
 
+/// The thin profile forbids BulkBackfill QoS (production encode rejects it),
+/// so thin-frame strategies draw only the three admissible tiers.
+fn arb_qos_thin() -> impl Strategy<Value = QosTier> {
+    prop_oneof![
+        Just(QosTier::ControlCritical),
+        Just(QosTier::StateReliable),
+        Just(QosTier::PresenceBestEffort),
+    ]
+}
+
 fn arb_sync_state() -> impl Strategy<Value = SyncState> {
     prop_oneof![
         Just(SyncState::Live),
@@ -198,7 +208,7 @@ proptest! {
     fn thin_frame_round_trips_within_mtu_and_rejects_oversized_wire(
         room in "[a-z0-9_-]{1,24}",
         token in proptest::option::of(proptest::collection::vec(any::<u8>(), 0..=32)),
-        qos in arb_qos(),
+        qos in arb_qos_thin(),
         sync_state in arb_sync_state(),
         extra in 1usize..=64,
     ) {

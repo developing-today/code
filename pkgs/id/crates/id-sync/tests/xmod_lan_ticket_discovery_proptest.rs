@@ -265,7 +265,7 @@ proptest! {
                 4,
                 latest.ticket.issued_at_ms.saturating_add(1),
             );
-            prop_assert!(matches!(res, Err(LanTicketError::SignerMismatch { .. })));
+            prop_assert!(matches!(res, Err(LanTicketError::SignerMismatch { .. })), "expected SignerMismatch");
 
             // Once expired, evict_expired removes it and allows re-registration.
             let after_expiry = latest.ticket.expires_at_ms();

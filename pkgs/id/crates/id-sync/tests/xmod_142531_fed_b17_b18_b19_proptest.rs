@@ -115,7 +115,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(bad_map),
             Err(PolicyError::RelayNeedsOrigin { .. })
-        ));
+        ), "expected RelayNeedsOrigin");
 
         // Valid mitigated policy disclosing only Terms + Scope (no relay, no origin).
         let mut good_map = BTreeMap::new();

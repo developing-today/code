@@ -43,7 +43,7 @@ proptest! {
         };
         let route_bytes = route.encode().unwrap();
         let decoded_route = ReplyRouteV1::decode(&route_bytes).unwrap();
-        prop_assert_eq!(decoded_route, route);
+        prop_assert_eq!(decoded_route, route.clone());
         let route_hash = route.hash().unwrap();
 
         // 2. CapabilityChainV1 root -> delegate verification.
@@ -100,7 +100,7 @@ proptest! {
         ));
         prop_assert_eq!(
             admission.admit(&decoded, 2_000, |_| false).unwrap(),
-            Admitted::New
+            Admitted::Fresh
         );
         prop_assert_eq!(
             admission.admit(&decoded, 2_001, |_| false).unwrap(),
@@ -196,7 +196,7 @@ proptest! {
         .unwrap();
         let (_f2, meta2, decoded_head) = decode_thin_frame(&head_bytes).unwrap();
         prop_assert_eq!(meta2.sync_state, SyncState::Stale);
-        prop_assert_eq!(decoded_head, head);
+        prop_assert_eq!(decoded_head.clone(), head);
 
         // BulkBackfill QoS is rejected by thin profile.
         prop_assert!(matches!(

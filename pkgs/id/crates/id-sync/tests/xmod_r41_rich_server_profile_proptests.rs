@@ -273,7 +273,7 @@ proptest! {
                 if fc.is_paused() {
                     prop_assert_eq!(res, Err(ServerProfileError::Paused { stream_id }));
                 } else if amount > fc.available_credit() {
-                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected WindowExhausted");
                 } else {
                     prop_assert!(res.is_ok());
                 }

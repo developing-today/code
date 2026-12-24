@@ -40,7 +40,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, t0, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected NonMonotonicRotation");
         // Duplicate key rotation is rejected.
         prop_assert_eq!(lineage.rotate(vk1, t1, overlap), Err(LifecycleError::DuplicateKey));
 
@@ -115,12 +115,12 @@ proptest! {
         prop_assert!(matches!(
             r_early.status,
             RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         let r_late = reg.find_record("rec-late").unwrap();
         prop_assert!(matches!(
             r_late.status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!r_late.status.is_releasable());
 
         // New admission under revoked vk1 fails closed.
@@ -169,7 +169,7 @@ proptest! {
 
         // Zero event ID is malformed.
         let zero_ev = PresentedEvent { event_id: [0u8; 32], payload_digest: digest_a, issued_at: now };
-        prop_assert!(matches!(guard.admit(zero_ev, now), Err(ReplayError::MalformedEnvelope { .. })));
+        prop_assert!(matches!(guard.admit(zero_ev, now), Err(ReplayError::MalformedEnvelope { .. })), "expected MalformedEnvelope");
 
         // Future-skewed event is NotYetValid.
         let future_ev = PresentedEvent {
@@ -177,7 +177,7 @@ proptest! {
             payload_digest: digest_a,
             issued_at: now + max_future_skew + 1,
         };
-        prop_assert!(matches!(guard.admit(future_ev, now), Err(ReplayError::NotYetValid { .. })));
+        prop_assert!(matches!(guard.admit(future_ev, now), Err(ReplayError::NotYetValid { .. })), "expected NotYetValid");
 
         // Expired event is rejected.
         let old_ev = PresentedEvent {
@@ -185,7 +185,7 @@ proptest! {
             payload_digest: digest_a,
             issued_at: now - max_age - 1,
         };
-        prop_assert!(matches!(guard.admit(old_ev, now), Err(ReplayError::Expired { .. })));
+        prop_assert!(matches!(guard.admit(old_ev, now), Err(ReplayError::Expired { .. })), "expected Expired");
 
         // Valid fresh event is admitted once.
         let valid_ev = PresentedEvent { event_id: ev_id, payload_digest: digest_a, issued_at: now };
@@ -194,17 +194,17 @@ proptest! {
         prop_assert!(guard.ledger_len() <= capacity);
 
         // Exact replay fails with Replay.
-        prop_assert!(matches!(guard.admit(valid_ev, now), Err(ReplayError::Replay { .. })));
+        prop_assert!(matches!(guard.admit(valid_ev, now), Err(ReplayError::Replay { .. })), "expected Replay");
 
         // Same ID with different binding fails with BindingConflict.
         let conflict_ev = PresentedEvent { event_id: ev_id, payload_digest: digest_b, issued_at: now };
-        prop_assert!(matches!(guard.admit(conflict_ev, now), Err(ReplayError::BindingConflict { .. })));
+        prop_assert!(matches!(guard.admit(conflict_ev, now), Err(ReplayError::BindingConflict { .. })), "expected BindingConflict");
 
         // Regressed clock fails closed.
         prop_assert!(matches!(
             guard.admit(valid_ev, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
     }
 
     #[test]
@@ -231,7 +231,7 @@ proptest! {
         prop_assert_eq!(rev_reg.admission_decision(&vk, "peer-a", now), Decision::Allow);
         let ev1 = PresentedEvent { event_id: ev_id1, payload_digest: digest, issued_at: now };
         guard.admit(ev1, now).unwrap();
-        prop_assert!(matches!(guard.admit(ev1, now), Err(ReplayError::Replay { .. })));
+        prop_assert!(matches!(guard.admit(ev1, now), Err(ReplayError::Replay { .. })), "expected Replay");
 
         // Step 2: revoke key; next distinct event from same signer is blocked at revocation gate.
         rev_reg

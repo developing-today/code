@@ -202,7 +202,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&query, &[g1, bad_g2], now),
             Err(ChainError::BadSignature { index: 1 })
-        ));
+        ), "expected BadSignature");
     }
 
     #[test]

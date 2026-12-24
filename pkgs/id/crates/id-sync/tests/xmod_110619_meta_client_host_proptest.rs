@@ -11,7 +11,7 @@ use anyhow::Error;
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::{SignedArtifact, Stored};
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::host::{Availability, EnvelopeReceived, SessionHost};
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,
@@ -101,31 +101,31 @@ proptest! {
         prop_assert_eq!(err.to_string(), msg);
 
         let put = expect_ok(MetaResponse::Put { success: flag })?;
-        prop_assert!(matches!(put, MetaResponse::Put { success } if success == flag));
+        prop_assert!(matches!(put, MetaResponse::Put { success } if success == flag), "expected Put");
 
         let del = expect_ok(MetaResponse::Delete { success: flag })?;
-        prop_assert!(matches!(del, MetaResponse::Delete { success } if success == flag));
+        prop_assert!(matches!(del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
         let ren = expect_ok(MetaResponse::Rename { success: flag })?;
-        prop_assert!(matches!(ren, MetaResponse::Rename { success } if success == flag));
+        prop_assert!(matches!(ren, MetaResponse::Rename { success } if success == flag), "expected Rename");
 
         let cpy = expect_ok(MetaResponse::Copy { success: flag })?;
-        prop_assert!(matches!(cpy, MetaResponse::Copy { success } if success == flag));
+        prop_assert!(matches!(cpy, MetaResponse::Copy { success } if success == flag), "expected Copy");
 
         let set_tag = expect_ok(MetaResponse::SetTag { success: flag })?;
-        prop_assert!(matches!(set_tag, MetaResponse::SetTag { success } if success == flag));
+        prop_assert!(matches!(set_tag, MetaResponse::SetTag { success } if success == flag), "expected SetTag");
 
         let del_tag = expect_ok(MetaResponse::DelTag { success: flag, deleted })?;
         prop_assert!(matches!(
             del_tag,
             MetaResponse::DelTag { success, deleted: d } if success == flag && d == deleted
-        ));
+        ), "expected DelTag");
 
         let get_none = expect_ok(MetaResponse::Get { hash: None })?;
-        prop_assert!(matches!(get_none, MetaResponse::Get { hash: None }));
+        prop_assert!(matches!(get_none, MetaResponse::Get { hash: None }), "expected Get");
 
         let list_empty = expect_ok(MetaResponse::List { items: Vec::new() })?;
-        prop_assert!(matches!(list_empty, MetaResponse::List { items } if items.is_empty()));
+        prop_assert!(matches!(list_empty, MetaResponse::List { items } if items.is_empty()), "expected List");
     }
 
     #[test]
@@ -142,7 +142,7 @@ proptest! {
         let to = hex_encode(&[0x44; 32]);
         let env = Envelope::signed(
             &signer,
-            EnvelopeKind::Request,
+            EnvelopeKind::FriendRequest,
             &from,
             &to,
             "world-host",

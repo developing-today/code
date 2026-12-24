@@ -198,7 +198,7 @@ proptest! {
             dedup.observe(&identity, now + 1),
             Classification::DuplicateInFlight
         );
-        prop_assert_eq!(dedup.complete(&identity.id, report_id), Ok(()));
+        prop_assert_eq!(dedup.complete(&identity, report_id), Ok(()));
         prop_assert_eq!(dedup.cached_outcome(&identity.id), Some(report_id));
         prop_assert_eq!(
             dedup.observe(&identity, now + 2),
@@ -260,7 +260,7 @@ proptest! {
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&encoded), "fed/docs", over_cap, ctx),
             Err(ReceiptError::UnboundedRetention { .. })
-        ));
+        ), "expected UnboundedRetention");
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&encoded), "fed/docs", issued_at, ctx),
             Err(ReceiptError::InvalidInterval)

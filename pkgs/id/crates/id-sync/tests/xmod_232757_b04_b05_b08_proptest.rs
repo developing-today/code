@@ -37,16 +37,16 @@ fn build_signed_cbor_envelope(
 ) -> Result<Vec<u8>, id_core::canonical_cbor::CborError> {
     let mut entries = vec![
         (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("issued_at".to_owned()), Value::Uint(issued_at)),
+        (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
         (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
         (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::Uint(payload_len)),
+        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
         (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
-        (Value::Text("suite".to_owned()), Value::Uint(suite_id)),
+        (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
     ];
     let body_bytes = encode_canonical(&Value::Map(entries.clone()))?;
     let preimage = signing_preimage(&body_bytes);
@@ -186,14 +186,14 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_a, &preimage, &sig_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected IdentityMismatch");
 
         // Unbound key B passes signature presence, but fails bound verification.
         prop_assert!(verify_signature_presence(&pk_b, &preimage, &sig_b));
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_b, &preimage, &sig_b),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected UnboundKey");
 
         // Retiring "alice" removes the binding and causes subsequent checks to fail.
         prop_assert_eq!(reg.retire_identity("alice"), 1);
@@ -201,7 +201,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "alice", &pk_a, &preimage, &sig_a),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected UnboundKey");
     }
 
     /// B08: `exclusion` enforces scope, trust_domain, authorization, retention,

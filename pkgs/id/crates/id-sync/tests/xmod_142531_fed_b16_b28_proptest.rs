@@ -165,7 +165,7 @@ proptest! {
     }
 
     /// Declaring `ServerTakeover` disables the server, quarantines records admitted at or
-    /// after `suspected_from` (`Window::During`), flags earlier records (`Window::Before`),
+    /// after `suspected_from` (`Window::Suspect`), flags earlier records (`Window::Prior`),
     /// blocks newly rotated keys as `Refusal::HostileLineage`, and rejects re-attestation
     /// under any key in that hostile server's lineage.
     #[test]
@@ -224,8 +224,8 @@ proptest! {
         let blast = resp.declare(decl, detected_at).expect("declare takeover");
         prop_assert_eq!(blast.cause, Cause::ServerTakeover);
         prop_assert!(blast.cause.server_hostile());
-        prop_assert_eq!(blast.in_window(Window::Before), BTreeSet::from(["rec-before".to_string()]));
-        prop_assert_eq!(blast.in_window(Window::During), BTreeSet::from(["rec-during".to_string()]));
+        prop_assert_eq!(blast.in_window(Window::Prior), BTreeSet::from(["rec-before".to_string()]));
+        prop_assert_eq!(blast.in_window(Window::Suspect), BTreeSet::from(["rec-during".to_string()]));
         prop_assert!(blast.objects.contains(&obj_before));
         prop_assert!(blast.objects.contains(&obj_during));
 

@@ -49,7 +49,7 @@ proptest! {
             .expect("sign presence receipt");
         let wire = signed.encode();
         let decoded = SignedReceipt::decode(&wire).expect("decode signed receipt");
-        prop_assert_eq!(decoded, signed);
+        prop_assert_eq!(decoded.clone(), signed);
 
         prop_assert!(check_presence(&decoded.body, &content).is_ok());
         let mut wrong_content = content.clone();
@@ -72,7 +72,7 @@ proptest! {
             now + 601,
             ctx,
         );
-        prop_assert!(matches!(over_cap, Err(ReceiptError::UnboundedRetention { .. })));
+        prop_assert!(matches!(over_cap, Err(ReceiptError::UnboundedRetention { .. })), "expected UnboundedRetention");
     }
 
     #[test]

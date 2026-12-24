@@ -185,7 +185,7 @@ proptest! {
 
         // Missing facts on a bound announcement -> Absent in facts_state, FactsMissing in listing.
         let state_absent = facts_state(&bound_ann, None);
-        prop_assert_eq!(state_absent, FactsState::Absent);
+        prop_assert_eq!(state_absent.clone(), FactsState::Absent);
         prop_assert_eq!(state_absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
         prop_assert_eq!(
             verify_listing(&signed_bound, None, ListingSource::Direct, now),
@@ -221,7 +221,7 @@ proptest! {
         );
         let direct_listing =
             verify_listing(&signed_unlisted, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct_listing.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct_listing.operator().is_none());
 
         // App announcement binding world facts is refused with FactsOnApp.

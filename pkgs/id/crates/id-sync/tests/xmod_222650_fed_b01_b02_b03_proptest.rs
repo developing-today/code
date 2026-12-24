@@ -127,12 +127,12 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("rec-prior").unwrap().status,
             RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(matches!(
             reg.find_record("rec-under").unwrap().status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-        ));
-        prop_assert_eq!(reg.find_record("rec-other").unwrap().status, RecordStatus::Accepted);
+        ), "expected AdmittedUnderRevocation");
+        prop_assert_eq!(reg.find_record("rec-other").unwrap().status.clone(), RecordStatus::Accepted);
 
         prop_assert_eq!(
             reg.admission_decision(&revoked_key, "peer-a", effective_from),
@@ -181,7 +181,7 @@ proptest! {
             },
             now,
         );
-        prop_assert!(matches!(malformed, Err(ReplayError::MalformedEnvelope { .. })));
+        prop_assert!(matches!(malformed, Err(ReplayError::MalformedEnvelope { .. })), "expected MalformedEnvelope");
 
         let ev = PresentedEvent {
             event_id,
@@ -193,7 +193,7 @@ proptest! {
         prop_assert_eq!(guard.ledger_len(), 1);
 
         // Identical re-presentation is Duplicate.
-        prop_assert!(matches!(guard.admit(ev, now), Err(ReplayError::Duplicate { .. })));
+        prop_assert!(matches!(guard.admit(ev, now), Err(ReplayError::Duplicate { .. })), "expected Duplicate");
 
         // Same event_id with different payload_digest is ConflictingBinding.
         let conflict = guard.admit(
@@ -204,7 +204,7 @@ proptest! {
             },
             now,
         );
-        prop_assert!(matches!(conflict, Err(ReplayError::ConflictingBinding { .. })));
+        prop_assert!(matches!(conflict, Err(ReplayError::ConflictingBinding { .. })), "expected ConflictingBinding");
 
         // Backwards clock must fail closed.
         let regressed = guard.admit(
@@ -215,7 +215,7 @@ proptest! {
             },
             now - 1,
         );
-        prop_assert!(matches!(regressed, Err(ReplayError::ClockRegressed { .. })));
+        prop_assert!(matches!(regressed, Err(ReplayError::ClockRegressed { .. })), "expected ClockRegressed");
     }
 
     /// End-to-end federation pipeline across `b01`, `b02`, and `b03`: rotate from `k1` to `k2`,
@@ -322,6 +322,6 @@ proptest! {
                 payload,
             )
             .unwrap();
-        prop_assert_eq!(rev_reg.find_record("ev-2").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(rev_reg.find_record("ev-2").unwrap().status.clone(), RecordStatus::Accepted);
     }
 }

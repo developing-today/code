@@ -141,12 +141,12 @@ proptest! {
         let expected_seq = if delist_on_b { seq_a } else { seq_a.max(seq_b) };
         prop_assert_eq!(row.shown.announcement.announcement.seq, expected_seq);
         prop_assert_eq!(row.attribution.len(), 2);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Listed");
         if delist_on_b {
-            prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }));
+            prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }), "expected Delisted");
             prop_assert_eq!(row.listed_by(), vec![list_a.list.registry_key]);
         } else {
-            prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+            prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Listed");
             prop_assert_eq!(row.listed_by().len(), 2);
         }
 
@@ -215,9 +215,9 @@ proptest! {
         let hist_a = sig.history.iter().find(|h| h.registry_key == snapshots[0].list.registry_key).unwrap();
         prop_assert_eq!(hist_a.relisted(), relist_a);
         if relist_a {
-            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })));
+            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })), "expected Listed");
         } else {
-            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })), "expected Delisted");
         }
 
         let any_curating = !sig.curators.is_empty();

@@ -137,11 +137,11 @@ proptest! {
         let res_id = [res_seed; 32];
 
         prop_assert_eq!(
-            coord.observe(req_id, res_id, 1_000, 100),
+            coord.observe(req_id.0, res_id, 1_000, 100),
             ShortCircuit::NewWork { reservation: res_id }
         );
         prop_assert_eq!(
-            coord.observe(req_id, res_id, 1_000, 110),
+            coord.observe(req_id.0, res_id, 1_000, 110),
             ShortCircuit::Attached {
                 reservation: res_id,
                 attachments: 1,
@@ -151,17 +151,17 @@ proptest! {
         // Wrong reservation cannot complete the work item.
         let wrong_res = [res_seed.wrapping_add(1); 32];
         prop_assert_eq!(
-            coord.complete(req_id, wrong_res, set.clone()),
+            coord.complete(req_id.0, wrong_res, set.clone()),
             Err(DedupError::ReservationMismatch)
         );
-        prop_assert_eq!(coord.complete(req_id, res_id, set.clone()), Ok(()));
+        prop_assert_eq!(coord.complete(req_id.0, res_id, set.clone()), Ok(()));
 
         // Reauthorization succeeds when both responders are allowed, denies if p2 is revoked.
-        let cached = coord.observe(req_id, res_id, 1_000, 120);
+        let cached = coord.observe(req_id.0, res_id, 1_000, 120);
         prop_assert!(matches!(
             cached.clone().reauthorized(|peer| *peer == p1 || *peer == p2),
             ShortCircuit::Cached { .. }
-        ));
+        ), "expected Cached");
         prop_assert_eq!(
             cached.reauthorized(|peer| *peer == p1),
             ShortCircuit::ReauthorizationDenied
@@ -170,7 +170,7 @@ proptest! {
         // Evicting results never causes a rerun: reports ResultEvicted instead.
         prop_assert!(coord.evict_results(&req_id, 130));
         prop_assert_eq!(
-            coord.observe(req_id, res_id, 1_000, 140),
+            coord.observe(req_id.0, res_id, 1_000, 140),
             ShortCircuit::ResultEvicted { reservation: res_id }
         );
     }

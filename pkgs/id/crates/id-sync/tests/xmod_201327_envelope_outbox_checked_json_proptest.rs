@@ -103,7 +103,6 @@ proptest! {
         sender_seed in any::<[u8; 32]>(),
         to_seed in any::<[u8; 32]>(),
         audience in "[a-z0-9]{2,12}",
-        target in "[a-z0-9]{4,16}",
         now in 1_000u64..100_000,
     ) {
         let sk = SigningKey::from_bytes(&sender_seed);
@@ -126,8 +125,8 @@ proptest! {
         let path = dir.path().join("outbox.jsonl");
 
         let mut outbox = Outbox::open(&path).expect("outbox opens");
-        outbox.enqueue(&target, env.clone()).expect("enqueue succeeds");
-        prop_assert_eq!(Payload::Envelope(env).key(&target), id);
+        outbox.enqueue(&to_hex, env.clone()).expect("enqueue succeeds");
+        prop_assert_eq!(Payload::Envelope(env).key(&to_hex), id.clone());
         prop_assert!(outbox.due(now).contains(&id));
 
         outbox
