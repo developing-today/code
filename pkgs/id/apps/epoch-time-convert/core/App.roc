@@ -51,14 +51,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Epochs count seconds from 1970-01-01T00:00:00Z. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Epochs count seconds from 1970-01-01T00:00:00Z. ${help}", { reset: init, example, apply })
 
 ## `mode` is 0 before any conversion, 1 for an instant and 2 for a duration.
 ## An instant's `value` is epoch milliseconds; a duration's is seconds.

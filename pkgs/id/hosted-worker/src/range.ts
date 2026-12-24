@@ -46,7 +46,9 @@ export function checkParams(params: RangeParams): RangeParams {
     throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
   }
   if (!Number.isSafeInteger(params.t) || params.t < 1) {
-    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+    throw new Error(
+      `T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`,
+    );
   }
   if (
     !Number.isSafeInteger(params.frameBudget) ||
@@ -185,6 +187,13 @@ export function checkBounds(entries: RangeEntry[]): void {
 }
 
 // ----- the party -----------------------------------------------------
+
+/** What answers range flights: a `RangeParty`, or the store-backed
+ * `IndexedRangeParty` (range-index.ts, #29782). */
+export interface RangeResponder {
+  fullRange(): RangeEntry;
+  respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[];
+}
 
 export class RangeParty {
   private keys: SyncKey[] = [];
@@ -569,9 +578,9 @@ export interface SimResult {
  * sets, through the same frames as the wire, each side with its own
  * params. `a` opens. */
 export function simulateExchange(
-  a: RangeParty,
+  a: RangeResponder,
   pa: RangeParams,
-  b: RangeParty,
+  b: RangeResponder,
   pb: RangeParams,
   maxFlights = 64,
 ): SimResult {

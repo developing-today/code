@@ -23,7 +23,7 @@ with an independent breadth-first solver.
 
 | Surface     | Action                                                                                            |
 | ----------- | ------------------------------------------------------------------------------------------------- |
-| stdio, text | `<car><u|d|l|r>[cells]`, such as `Bl2` or `xr4`; also `b left 2` or `c up` (one cell)          |
+| stdio, text | `<car><u                                                                                          | d   | l   | r>[cells]`, such as `Bl2`or`xr4`; also `b left 2`or`c up` (one cell) |
 | stdio, text | `select <car>` marks a vehicle; `undo` takes back the last move; `restart` lays the lot out again |
 | stdio, text | `episode <1-8>` switches lot; `new <seed>` starts over                                            |
 | web, world  | Click a vehicle to select it, then click an empty cell in line with it to slide it there.         |

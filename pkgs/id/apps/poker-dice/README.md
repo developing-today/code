@@ -29,18 +29,18 @@ The same lowercase keys work across all 8 platforms declared in `app.toml`
 one command per line and also accepts `records` to print the JSON records
 projection.
 
-| Key     | Action                                                                   |
-| ------- | ------------------------------------------------------------------------ |
-| `x`     | Roll all five dice, then re-roll unheld dice (disabled if all 5 held)    |
-| `a`     | Move to the previous die                                                 |
-| `d`     | Move to the next die                                                     |
-| `z`     | Hold or release the selected die (before the third roll)                 |
-| `f`     | Stand and score the hand                                                 |
-| `b`     | Play one decision for the current human                                  |
-| `c`     | Advance a computer seat                                                  |
-| `u`     | Before the first roll, cycle 1 -> 2 -> 3 -> 4 -> 1 human seats (default 1) |
+| Key     | Action                                                                         |
+| ------- | ------------------------------------------------------------------------------ |
+| `x`     | Roll all five dice, then re-roll unheld dice (disabled if all 5 held)          |
+| `a`     | Move to the previous die                                                       |
+| `d`     | Move to the next die                                                           |
+| `z`     | Hold or release the selected die (before the third roll)                       |
+| `f`     | Stand and score the hand                                                       |
+| `b`     | Play one decision for the current human                                        |
+| `c`     | Advance a computer seat                                                        |
+| `u`     | Before the first roll, cycle 1 -> 2 -> 3 -> 4 -> 1 human seats (default 1)     |
 | `v`     | Before the first roll, cycle Normal -> Hard -> Easy -> Normal (default Normal) |
-| `reset` | Restart with the same seed (1 human, Normal)                             |
+| `reset` | Restart with the same seed (1 human, Normal)                                   |
 
 Seats after the humans are the computer table. Easy computers stand on
 their first roll. Normal computers keep every repeated face, or the

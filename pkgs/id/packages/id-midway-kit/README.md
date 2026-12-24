@@ -19,8 +19,11 @@ A save is a tag, the seed plus 10 as two digits, the level as one digit, then
 every key the game accepted. Seeds therefore run from 0 to 89 and levels from 1
 to 9.
 
+- `Tape.Header` (`{ seed : U64, difficulty : U64, keys : Str }`) and
+  `Tape.Limits` (`{ seeds : U64, levels : U64, budget : U64 }`) define the
+  decoded header and validation bounds.
 - `Tape.write(tag, seed, difficulty, keys)` builds that text.
-- `Tape.read(text, tag, limits)` reads it back. It returns `Err(BadLength)` for
+- `Tape.read(text, tag, limits)` reads it back as a `Tape.Header`. It returns `Err(BadLength)` for
   a text shorter than the header or longer than the header plus
   `limits.budget` keys, `Err(WrongTag)` for another tag, `Err(BadSeed)` for a
   seed at or past `limits.seeds`, and `Err(BadLevel)` for a level outside 1 to
@@ -35,8 +38,9 @@ to 9.
 
 ## Record
 
-`Record.completion(c)` renders the JSON object a one-seat Midway playthrough
-reads:
+`Record.completion(c)` accepts a `Record.Completion`
+(`{ app_id : Str, title : Str, phase : Str, level : Str, difficulty : U64, score : U64, fields : List(Field) }`)
+and renders the JSON object a one-seat Midway playthrough reads:
 
 ```json
 {
@@ -65,16 +69,21 @@ string via `id-json`.
 
 ## Consumers
 
-24 Midway games under `pkgs/id/apps/` import `id-midway-kit` (#29525, #29552):
+100 Midway games under `pkgs/id/apps/` import `id-midway-kit` (all 100 use
+`Inspect.stdio` in `stdio/main.roc`):
 
-- **`Tape` and `Record` (15):** `binairo`, `bomber-arena`, `bridge-builder`,
-  `elevator-dispatch`, `fish-tank-sim`, `lantern-logic`, `marble-roll`,
-  `maze-race`, `mirror-market`, `particle-playground`, `shikaku`,
+- **`Tape` and `Record` (20):** `artillery-wind`, `berzerk-rooms`, `binairo`,
+  `bomber-arena`, `bridge-builder`, `centipede-trail`, `elevator-dispatch`,
+  `fish-tank-sim`, `lantern-logic`, `marble-roll`, `maze-race`, `mirror-market`,
+  `orbit-arcade`, `particle-playground`, `river-crossing`, `shikaku`,
   `tents-and-trees`, `tower-defense-grid`, `wildfire-spread`, and `window-tax`.
-- **`Tape` only (9, keeping custom record renderers such as `minesweeper`'s
-  signed count):** `artillery-wind`, `berzerk-rooms`, `cave-copter`,
-  `centipede-trail`, `domino-topple`, `lemming-rescue`, `minesweeper`,
-  `orbit-arcade`, and `river-crossing`.
+- **`Tape` without `Record` (4, keeping custom record renderers such as
+  `minesweeper`'s signed count):** `cave-copter`, `domino-topple`,
+  `lemming-rescue`, and `minesweeper`.
+- **`Record` without `Tape` (6):** `burrow-bell`, `orbit-sweep`, `pipe-puzzle`,
+  `reef-rush`, `ribbon-rush`, and `volt-vault`.
+- **`Inspect` only (70):** 70 additional Midway games importing `id-midway-kit`
+  solely for `Inspect.stdio` in `stdio/main.roc`.
 
 The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
 with `roc test packages/id-midway-kit/tests/package.roc`.
@@ -104,6 +113,11 @@ program = Inspect.stdio(Game.program)
 `Inspect.stdio_resettable(game)` does the same, and also shows the records on
 `state` and starts over from seed 0 on `reset`.
 
+`Inspect.stdio_full(game, app_id)` is for games with a save: `state` and
+`records` show the records, `snapshot` shows the save text,
+`restore <text>` loads one, `view` returns to the board, and `quit` or `exit`
+prints `BYE <app_id>`. Its model is `{ state, inspect : U64 }`.
+
 ## Small rules
 
 - `Record.level_name(difficulty)` is the word a game shows for its level:
@@ -119,3 +133,13 @@ Some games save every command they accepted rather than every key:
 from the seed. A seed of 1,000,000 or more, a count over `max_count` or not
 matching the commands, an empty command, or a replay that saves back
 differently all give `start(0)`.
+
+## HistorySave
+
+Puzzles that save their seed, every command and a hash use
+`HistorySave.write(seed, history, hash)`, which gives
+`{"version":1,"seed":7,"history":["bulb A2"],"hash":"219"}`, and
+`HistorySave.restore(text, start, step, history_of, hash_of)`. Restoring
+replays the history from the seed and keeps the result only when every
+command changed the game, the replayed history matches and the hash agrees;
+anything else gives `start(0)`.

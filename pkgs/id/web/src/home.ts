@@ -1,3 +1,5 @@
+import { fetchWorldRequest, WorldRequestTimeoutError } from "./world-http";
+
 type FeedDocument = {
   name: string;
   hash: string;
@@ -179,7 +181,7 @@ function readRecentlyOpened(): RecentlyOpenedEntry[] {
 
 async function fileExistsForHome(name: string): Promise<boolean> {
   try {
-    const response = await fetch(`/api/files?search=${encodeURIComponent(name)}`);
+    const response = await fetchWorldRequest(fetch, `/api/files?search=${encodeURIComponent(name)}`);
     if (!response.ok) return false;
     const html = await response.text();
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -247,7 +249,9 @@ export function initHome(): void {
     if (pending || document.visibilityState === "hidden") return;
     pending = true;
     try {
-      const response = await fetch("/api/home/feed", { headers: { accept: "application/json" } });
+      const response = await fetchWorldRequest(fetch, "/api/home/feed", {
+        headers: { accept: "application/json" },
+      });
       if (!response.ok) throw new Error(`feed request failed (${response.status})`);
       const feed = parseHomeFeed(await response.json());
       if (!root.isConnected) return;
@@ -263,9 +267,11 @@ export function initHome(): void {
     } catch (error) {
       if (root.isConnected) {
         updated.textContent =
-          error instanceof Error && error.message.startsWith("feed request failed (")
-            ? error.message
-            : FEED_UNAVAILABLE;
+          error instanceof WorldRequestTimeoutError
+            ? "Feed request timed out."
+            : error instanceof Error && error.message.startsWith("feed request failed (")
+              ? error.message
+              : FEED_UNAVAILABLE;
       }
     } finally {
       pending = false;

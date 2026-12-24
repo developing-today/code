@@ -16,6 +16,7 @@ Generators (`G`) breed ghosts (`g`) and grunts (`r`) next to themselves, every 9
 Food (`%`) restores 100 health, treasure (`$`) scores 100, keys (`k`) open doors (`D`) and are shared by the party, and potions (`!`) clear every monster on the floor and wound every generator by the drinker's magic. Ghosts score 10, grunts 20, generators 100 and each exit 500. Stepping onto the exit (`>`) takes the party down a floor; leaving the third floor wins, and the party falls when every hero has.
 
 Which side a generator breeds on and what it breeds come from one stream seeded by the run, so the same seed and keys always replay the same run. The first key starts the beat, one every 200 ms; in the terminal, enter `tick` for one beat. Saves replay at most 4,000 inputs, beats included.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `gauntlet-crawl` (web adapter route `/gauntlet-crawl`):
