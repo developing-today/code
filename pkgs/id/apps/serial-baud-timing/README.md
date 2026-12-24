@@ -1,0 +1,29 @@
+# Serial Baud Timing
+
+Frame time, throughput, transfer time and baud error for a UART setting.
+
+Enter `uart 9600 8 n 1 16000000` in a line-based host: 9600 baud, eight data bits, no parity, one stop bit, and a 16 MHz clock.
+
+One 8N1 frame is ten bit times: one start bit, eight data bits and one stop bit. At 9600 baud that frame takes 10 / 9600 s = 1041.67 µs, and 9600 / 10 = 960 whole bytes go out each second. One MiB is 1,048,576 bytes, so 10,485,760 bits at 9600 bits/s take 1092.27 s. A 16 MHz clock oversamples sixteen times, so the nearest divider is round(16,000,000 / 153,600) = 104. At divider 104 the line runs at 16,000,000 / 1664 = 9615.38 bits/s, which is 0.16% fast.
+
+Drop the clock (`uart 115200 8 e 2`) and the app reports the frame length, frame time, throughput and one-MiB transfer time only. Parity is `n`, `e` or `o`; stop bits are 1 or 2; data bits are 5 to 9; the baud rate is 1 to 1,000,000,000 and the clock, when given, is 100,000 to 1,000,000,000 Hz.
+
+Every figure is exact integer arithmetic over the frame length: hundredths of a microsecond for frame time, whole bytes for throughput, hundredths of a second for the transfer, the nearest whole oversampling divider, and the baud error in hundredths of a percent rounded half up away from zero. Nothing passes through floating point, and a rejected command leaves the previous plan in place.
+
+`example` shows the figures above and `reset` clears the plan. The WebAssembly, world, stdio and line hosts run the same Roc logic, and the app uses no network services.
+
+## Oracle
+
+`apps/serial-baud-timing/core/App.roc` carries the hand-computed expectations for 9600 8N1 with a 16 MHz clock, 115200 8E2, an exact divider (1,536,000 Hz at 9600 gives divider 10 and no error), a divider that falls short (1 MHz at 9600 gives divider 7 and -6.99%), 1 baud, and the refusal set. `test-web.mjs` recomputes every figure with its own reference implementation over the built WASM.
+
+The issue that requested this app stated one megabyte at 115200 8N1 takes about 90.7 s. The exact figure is 91.02 s for 1,000,000 bytes and 109.23 s for one MiB of 12-bit 8E2 frames, so the app reports the computed value and the README states the basis rather than repeating the issue's approximate number.
+
+## Interactive Commands & Input Limits
+
+Alongside `uart`, `example`, and `reset`, `help` prints the 8N1 summary and usage string. Commands must be single-line and at most 160 UTF-8 bytes (`Commands.read(raw, 160)` in `core/App.roc`); parity accepts case-insensitive `n`/`N`, `e`/`E`, or `o`/`O`.
+
+## Manifest & Adapters
+
+`app.toml` declares app ID `serial-baud-timing` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/serial-baud-timing` (`mode = "adapter"`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+
+Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.

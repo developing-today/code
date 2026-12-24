@@ -24,6 +24,7 @@ license = "MIT OR Apache-2.0"
 # lockfile through bevy_text. It is read only on the paste chord.
 
 [dependencies]
+accesskit = "0.24"
 anyhow = "1"
 bevy = { version = "0.19", default-features = false, features = [
   "std",
@@ -42,6 +43,7 @@ id = { path = "../..", default-features = false, features = ["world"] }
 # its bounded view model directly.
 id-core = { path = "../id-core", default-features = false }
 iroh = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
@@ -86,10 +88,13 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # (mirrors pkgs/id/Cargo.toml so the clippy-native-shell gate, #5582,

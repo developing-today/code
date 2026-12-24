@@ -17,6 +17,7 @@ export {
   navLinks,
   pageDropdown,
   themeToggle,
+  layout,
   renderSearch,
   sessionObjectRef,
   ghObjectRef,

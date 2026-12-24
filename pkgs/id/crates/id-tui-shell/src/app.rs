@@ -19,6 +19,7 @@
 //! contiguously sends a fresh snapshot, and the fold resets.
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use serde_json::Value;
 
 use crate::form;
@@ -26,7 +27,7 @@ use crate::frames::{self, FrameError};
 use crate::keys::{Action, Key, Keys, ROOM_PREFIX};
 use crate::present::{self, Panels};
 use crate::render::{self, Focus};
-use crate::session::{Session, SessionError};
+use crate::session::{Session, SessionError, Update};
 
 /// Shown in the input line's title while the shell redials.
 pub const RECONNECTING: &str = "reconnecting";
@@ -63,6 +64,9 @@ pub struct App {
     capability: String,
     module: Option<frames::ModuleIdentity>,
     joined: bool,
+    room_offset: usize,
+    chat_offset: usize,
+    viewport: Rect,
 }
 
 impl App {
@@ -75,6 +79,9 @@ impl App {
             capability: capability.to_owned(),
             module: None,
             joined: false,
+            room_offset: 0,
+            chat_offset: 0,
+            viewport: Rect::new(0, 0, 80, 24),
         }
     }
 
@@ -127,7 +134,7 @@ impl App {
     ///
     /// The [`FrameError`] of a capability or token the contract refuses.
     pub fn join_frame(&self) -> Result<Value, FrameError> {
-        let (after, resume_token) = if self.joined {
+        let (after, resume_token) = if self.joined && !self.session.diverged() {
             (
                 Some(self.session.last_sequence()),
                 self.session.resume_token(),
@@ -156,14 +163,42 @@ impl App {
             frames::records(&self.capability, Some(ROOM_PREFIX), None)?,
         ];
         self.joined = true;
+        self.set_viewport(width, height);
         Ok(frames)
     }
 
     /// React to one input.
     pub fn handle(&mut self, input: Input) -> Option<Step> {
+        self.sync_form_field_count();
         match input {
             Input::Host(frame) => match self.session.apply(&frame) {
-                Ok(_) => {
+                Ok(update) => {
+                    self.sync_form_field_count();
+                    if matches!(update, Update::Records | Update::Snapshot) {
+                        self.room_offset = 0;
+                    }
+                    if update == Update::Snapshot {
+                        self.chat_offset = 0;
+                    }
+                    if self.session.diverged() {
+                        self.keys.prompt.status = Some(RECONNECTING.to_owned());
+                        return Some(Step::Reconnect);
+                    }
+                    if update == Update::Event {
+                        self.session.trim_history();
+                        if self.chat_offset > 0 {
+                            let (width, _) = render::chat_dimensions(self.viewport);
+                            let added = self.session.events().last().map_or(0, |event| {
+                                render::wrap_chat_line(
+                                    &present::event_line(&self.session, event),
+                                    width,
+                                )
+                                .len()
+                            });
+                            self.chat_offset = self.chat_offset.saturating_add(added);
+                            self.clamp_chat_offset();
+                        }
+                    }
                     if self.keys.prompt.status.as_deref() == Some(RECONNECTING) {
                         self.keys.prompt.status = None;
                     }
@@ -179,6 +214,20 @@ impl App {
                 self.session.begin_reconnect();
                 self.keys.prompt.status = Some(RECONNECTING.to_owned());
                 Some(Step::Reconnect)
+            }
+            Input::Key(key @ (Key::Up | Key::Down | Key::Enter | Key::Right))
+                if self.keys.prompt.focus == Focus::Selector =>
+            {
+                self.browse_rooms(&key)
+            }
+            Input::Key(key @ (Key::Up | Key::Down)) if self.keys.prompt.focus == Focus::Chat => {
+                self.chat_offset = if key == Key::Up {
+                    self.chat_offset.saturating_add(1)
+                } else {
+                    self.chat_offset.saturating_sub(1)
+                };
+                self.clamp_chat_offset();
+                None
             }
             Input::Key(Key::Enter) if self.answering() => {
                 let line = self.keys.prompt.text.clone();
@@ -197,16 +246,96 @@ impl App {
                     }
                 }
             }
-            Input::Key(key) => match self.keys.handle(key) {
-                Ok(Action::Redraw) => None,
-                Ok(Action::Send(frame)) => Some(Step::Send(frame)),
-                Ok(Action::Quit) => Some(Step::Quit),
-                Err(error) => {
-                    self.keys.prompt.status = Some(error.to_string());
+            Input::Key(key) => {
+                let size = if let Key::Resize(width, height) = &key {
+                    Some((*width, *height))
+                } else {
                     None
+                };
+                match self.keys.handle(key) {
+                    Ok(Action::Redraw) => {
+                        self.clamp_chat_offset();
+                        None
+                    }
+                    Ok(Action::Send(frame)) => {
+                        if let Some((width, height)) = size {
+                            self.set_viewport(width, height);
+                        }
+                        Some(Step::Send(frame))
+                    }
+                    Ok(Action::Quit) => Some(Step::Quit),
+                    Err(error) => {
+                        self.keys.prompt.status = Some(error.to_string());
+                        None
+                    }
                 }
-            },
+            }
         }
+    }
+
+    fn set_viewport(&mut self, width: u16, height: u16) {
+        let viewport = Rect::new(0, 0, width, height);
+        let (old_width, _) = render::chat_dimensions(self.viewport);
+        let (new_width, _) = render::chat_dimensions(viewport);
+        if self.chat_offset > 0 && old_width > 0 && new_width > 0 && old_width != new_width {
+            let mut old_rows_after = self.chat_offset;
+            let mut new_rows_after: usize = 0;
+            for line in present::chat_lines(&self.session).iter().rev() {
+                let old_rows = render::wrap_chat_line(line, old_width).len();
+                let new_rows = render::wrap_chat_line(line, new_width).len();
+                if old_rows_after < old_rows {
+                    // The bottom row stays in the same message. If that
+                    // message has fewer rows now, use its first available row.
+                    self.chat_offset = new_rows_after
+                        .saturating_add(old_rows_after.min(new_rows.saturating_sub(1)));
+                    break;
+                }
+                old_rows_after -= old_rows;
+                new_rows_after = new_rows_after.saturating_add(new_rows);
+            }
+        }
+        self.viewport = viewport;
+        self.clamp_chat_offset();
+    }
+
+    fn clamp_chat_offset(&mut self) {
+        if self.chat_offset > 0 {
+            let (width, rows) = render::chat_dimensions(self.viewport);
+            if width > 0 && rows > 0 {
+                let visible = present::chat_lines(&self.session)
+                    .iter()
+                    .map(|line| render::wrap_chat_line(line, width).len())
+                    .sum::<usize>();
+                self.chat_offset = self.chat_offset.min(visible.saturating_sub(rows));
+            }
+        }
+    }
+
+    fn browse_rooms(&mut self, key: &Key) -> Option<Step> {
+        match key {
+            Key::Up => self.room_offset = self.room_offset.saturating_sub(1),
+            Key::Down => {
+                let last = present::selector_lines(&self.session)
+                    .len()
+                    .saturating_sub(1);
+                self.room_offset = self.room_offset.saturating_add(1).min(last);
+            }
+            Key::Enter | Key::Right => {
+                let after = self.session.records()?["next_after"].as_str()?;
+                match frames::records(&self.capability, Some(ROOM_PREFIX), Some(after)) {
+                    Ok(frame) => return Some(Step::Send(frame)),
+                    Err(error) => self.keys.prompt.status = Some(error.to_string()),
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Keep keyboard field traversal aligned with the currently accepted form.
+    fn sync_form_field_count(&mut self) {
+        let count = form::active(&self.session).map_or(0, |active| active.fields.len());
+        self.keys.set_form_field_count(count);
     }
 
     /// Whether Enter answers the form in force: the chat line has
@@ -231,6 +360,9 @@ impl App {
 
     /// Draw the panels and the input line.
     pub fn draw(&self, frame: &mut Frame<'_>) {
-        render::draw(frame, &self.panels(), &self.keys.prompt);
+        let mut panels = self.panels();
+        let last = panels.selector.len().saturating_sub(1);
+        panels.selector.drain(..self.room_offset.min(last));
+        render::draw_with_chat_offset(frame, &panels, &self.keys.prompt, self.chat_offset);
     }
 }

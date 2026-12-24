@@ -42,17 +42,10 @@ pub(super) fn draw_explore_mux_region(
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let workspace_rect = if mux.is_explorer_open() && inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
-        let [sidebar, ws] = Layout::horizontal([
-            Constraint::Length(EXPLORER_SIDEBAR_COLS),
-            Constraint::Fill(1),
-        ])
-        .areas(inner);
+    let (sidebar, workspace_rect) = explorer_regions(inner, mux.is_explorer_open());
+    if let Some(sidebar) = sidebar {
         draw_explorer_sidebar(frame, sidebar, mux);
-        ws
-    } else {
-        inner
-    };
+    }
     if workspace_rect.width == 0 || workspace_rect.height == 0 {
         return;
     }

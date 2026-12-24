@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Sprite Studio · ID</title>
+    <link rel="stylesheet" href="studio.css" />
+  </head>
+  <body>
+    <header>
+      <canvas class="brand" id="mark" width="24" height="24"></canvas>
+      <h1>Sprite Studio</h1>
+      <a href="/try/store/" id="home" hidden>Launchpad</a>
+      <div class="grow"></div>
+      <button id="galleryBtn" hidden>Public gallery</button
+      ><button id="new">New</button><button id="import">Import</button
+      ><button id="save">Save</button><button id="export">Export</button
+      ><button class="primary" id="share" hidden>Share ↗</button>
+    </header>
+    <main>
+      <section class="panel stack" id="bank">
+        <div class="row">
+          <h2 id="bankname">Library</h2>
+          <small id="count" aria-live="polite"></small
+          ><button id="closeBank">Back to editor</button>
+        </div>
+        <div class="row filters">
+          <input
+            type="search"
+            placeholder="Search sprites &amp; packs"
+            id="search"
+            aria-label="Search sprites, packs, tags or hashes"
+            enterkeyhint="search"
+            autocomplete="off"
+            spellcheck="false"
+          /><button id="resetSearch" hidden>Reset</button>
+        </div>
+        <div class="row filters">
+          <select id="group" aria-label="Collection">
+            <option value="all">Originals</option>
+            <option value="saved">My sprites</option>
+            <option value="packs">Kenney packs</option></select
+          ><button id="packMode">Browse packs</button>
+        </div>
+        <div id="results">
+          <select id="packFilter" aria-label="Filter by pack" hidden>
+            <option value="">All packs</option>
+          </select>
+          <div class="row" id="packTools" hidden>
+            <button id="pinPack" aria-pressed="false">+ My packs</button
+            ><button id="clearPack">Clear pack</button>
+          </div>
+          <button id="playPack" hidden>Use pack in Pacifism →</button>
+          <div class="row" id="bulkTools" hidden>
+            <button id="selectMany" aria-pressed="false">Select</button
+            ><select id="ranges" aria-label="Images to copy" hidden></select
+            ><button id="addPack" class="primary" hidden>Add pack</button>
+          </div>
+          <div class="row" id="choices" hidden>
+            <button id="pickPage">Select page</button
+            ><button id="copyPicks" class="primary">Add selected</button>
+          </div>
+          <small id="caption">Choose a sprite to start a new edit.</small>
+          <button id="retry" hidden>Retry previews</button>
+          <div id="grid"></div>
+          <div id="pages" class="row" hidden>
+            <button id="catalogPrev" aria-label="Previous page">←</button
+            ><small class="grow" id="pageNumber"></small
+            ><button id="catalogNext" aria-label="Next page">→</button>
+          </div>
+          <button id="removeLocal" hidden>Delete device copy</button>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="stack">
+          <div class="row">
+            <div class="grow">
+              <h2 id="title">Scout</h2>
+              <small id="dim"></small>
+            </div>
+            <a id="bankjump" class="button" href="#bank" hidden>Browse</a
+            ><button id="undo" title="Undo (Ctrl Z)" aria-label="Undo">
+              <svg
+                aria-hidden="true"
+                focusable="false"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                style="vertical-align: -0.2em"
+              >
+                <path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5" />
+              </svg></button
+            ><button id="redo" title="Redo (Ctrl Y)" aria-label="Redo">
+              <svg
+                aria-hidden="true"
+                focusable="false"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                style="vertical-align: -0.2em"
+              >
+                <path d="m15 7 5 5-5 5m5-5H10a5 5 0 0 0-5 5" />
+              </svg>
+            </button>
+          </div>
+          <button class="primary" id="playLocal" hidden>
+            Play saved sprite in Pacifism →
+          </button>
+          <div class="toolset" id="tools">
+            <button data-tool="Pen" aria-pressed="true">Pen</button
+            ><button data-tool="Erase">Erase</button
+            ><button data-tool="Fill">Fill</button
+            ><button data-tool="Pick">Pick</button>
+            <div class="grow"></div>
+            <button id="onion" aria-pressed="false">Onion</button
+            ><button id="linesBtn" aria-pressed="true">Grid</button>
+          </div>
+          <div id="stage">
+            <canvas id="ghost"></canvas
+            ><canvas id="draw" aria-label="Draw on the selected frame"></canvas>
+            <div id="lines"></div>
+          </div>
+          <div class="row">
+            <output id="status" aria-live="polite">Ready</output>
+            <div class="grow"></div>
+            <output id="xy"></output>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="row controls">
+            <button id="play" class="primary">▶ Play</button
+            ><small id="pos"></small>
+            <div class="grow"></div>
+            <input
+              type="number"
+              min="20"
+              max="10000"
+              step="10"
+              id="ms"
+              aria-label="Frame duration in milliseconds"
+            />ms
+          </div>
+          <div id="film"></div>
+          <div class="controls">
+            <button id="copy">Duplicate</button
+            ><button id="blank">+ Blank</button><button id="del">Delete</button>
+            <div class="grow"></div>
+            <button id="left" aria-label="Move frame earlier">←</button
+            ><button id="right" aria-label="Move frame later">→</button>
+          </div>
+        </div>
+      </section>
+      <aside class="panel">
+        <div class="stack">
+          <div class="row">
+            <h3 class="grow">Live preview</h3>
+            <small id="length"></small>
+          </div>
+          <canvas
+            id="preview"
+            width="128"
+            height="66"
+            aria-label="Animated preview in a sample scene"
+          ></canvas>
+          <label>Preview a compatible swap<select id="swap"></select></label
+          ><button id="applySwap">Copy swap into edit</button>
+          <div class="row">
+            <label class="grow">Theme<select id="theme"></select></label
+            ><label class="grow">Shader<select id="effect"></select></label>
+          </div>
+          <div class="row">
+            <label for="shift">Hue</label
+            ><input
+              id="shift"
+              type="range"
+              min="-180"
+              max="180"
+              step="5"
+              value="0"
+            /><output id="degrees">0°</output>
+          </div>
+          <button id="bake">Apply look to frames</button>
+        </div>
+        <div class="stack">
+          <div class="row">
+            <h3 class="grow">Drawing inks</h3>
+            <input
+              type="color"
+              value="#ffc94c"
+              id="color"
+              aria-label="Choose custom ink"
+            /><small id="hex">#ffc94c</small>
+          </div>
+          <div id="palette"></div>
+          <div class="row controls">
+            <button id="mirror">Flip ↔</button
+            ><button id="clear">Clear frame</button>
+          </div>
+          <div id="assetRef" hidden>
+            <label>Graph ID<input id="assetID" type="text" readonly /></label>
+            <button id="copyID">Copy ID</button>
+          </div>
+          <a
+            class="button"
+            id="discuss"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+            >Discuss this sprite ↗</a
+          >
+          <a class="button" id="pilot" hidden>Play in Pacifism ↗</a
+          ><small id="hint"
+            >Draw on the grid. Preview effects leave the base untouched until
+            applied.</small
+          >
+        </div>
+      </aside>
+    </main>
+    <dialog id="sharing" aria-labelledby="sharingTitle">
+      <div class="section">
+        <h2 class="grow" id="sharingTitle">Share artwork</h2>
+        <button data-close>Close</button>
+      </div>
+      <div class="stack">
+        <div class="row">
+          <canvas id="sharePreview" width="24" height="24"></canvas
+          ><label class="grow"
+            >Public name<input
+              type="text"
+              id="publicName"
+              maxlength="160"
+              spellcheck="false"
+          /></label>
+        </div>
+        <p>
+          Publish the frames shown above and your publisher ID to the public ID
+          graph. Anyone can open, copy and remix this version. Published copies
+          can persist indefinitely. Apply preview effects before sharing to
+          include them.
+        </p>
+        <small id="lineage"></small>
+        <button id="publish" class="primary">Publish to public gallery</button>
+        <button id="signIn" hidden>Sign in to Launchpad</button>
+        <output id="sharingMsg" aria-live="polite"></output>
+        <div id="receipt" hidden>
+          <label>Public link<input id="shareUrl" type="text" readonly /></label>
+          <div class="row">
+            <button id="copyLink">Copy link</button
+            ><button id="systemShare" hidden>Share…</button
+            ><a id="tryPilot" class="button" hidden>Play in Pacifism ↗</a>
+          </div>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="gallery" aria-labelledby="galleryTitle">
+      <div class="section">
+        <h2 id="galleryTitle" class="grow">Public gallery</h2>
+        <button data-close>Close</button>
+      </div>
+      <div class="stack">
+        <p class="quiet">
+          Open a drawing to make your own version. Publishing your remix will
+          link it to its source.
+        </p>
+        <form class="row" id="findPublic">
+          <select id="filterBy" aria-label="Look up by">
+            <option value="q">Search</option>
+            <option value="name">Exact name</option>
+            <option value="slot">Slot</option>
+            <option value="sha256">SHA-256</option>
+            <option value="sprite">Graph ID</option>
+          </select>
+          <input
+            id="filterText"
+            class="grow"
+            placeholder="user/sunrise"
+            aria-label="Search public artwork"
+            type="search"
+          />
+          <button type="submit">Find</button
+          ><button type="button" id="allPublic">All</button>
+        </form>
+        <div id="community"></div>
+        <output id="galleryMsg" aria-live="polite"></output>
+        <div class="row">
+          <button id="backPage">Newer</button><button id="more">Older</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="modal">
+      <div class="section"><button data-close>Close</button></div>
+      <div class="stack" id="form"></div>
+    </dialog>
+    <dialog id="load">
+      <div class="section">
+        <h2 class="grow">Import artwork</h2>
+        <button data-close>Close</button>
+      </div>
+      <div class="stack">
+        <div class="row">
+          <button class="primary" id="onlinePacks">Browse packs</button
+          ><button id="zipButton">Open ZIP</button
+          ><button id="folderButton">Open folder</button>
+        </div>
+        <input id="zip" type="file" accept=".zip,application/zip" hidden />
+        <input id="folder" type="file" webkitdirectory multiple hidden />
+        <label id="fileLabel" for="file"
+          >Choose images, ZIPs or sprite files</label
+        >
+        <input
+          id="file"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,.json,.zip,application/zip"
+          multiple
+        />
+        <small id="fileHint"
+          >Open one file to edit. Choose several to save them in My sprites on
+          this device.</small
+        >
+        <output id="loadmsg" aria-live="polite"></output>
+        <div id="zipDetails" hidden>
+          <h3 id="packName">Pack images</h3>
+          <input
+            id="packSearch"
+            type="search"
+            placeholder="Find images in this pack"
+            aria-label="Find images in this pack"
+          />
+          <select
+            id="zipRanges"
+            aria-label="Pack images to copy"
+            hidden
+          ></select>
+          <button class="primary" id="addZip">Add pack</button>
+          <select id="entries" aria-label="Image"></select
+          ><select id="regions" aria-label="Region"></select
+          ><button id="use">Open region</button>
+        </div>
+        <p class="quiet">
+          Supports raster images, sprite JSON, IDSP1 patches and ID graph
+          proposals. Animated images import their first frame. Slice a sheet
+          below.
+        </p>
+        <div class="row">
+          <input
+            id="tw"
+            type="number"
+            placeholder="Width"
+            min="1"
+            max="512"
+            aria-label="Tile width"
+          />
+          ×
+          <input
+            id="th"
+            type="number"
+            placeholder="Height"
+            min="1"
+            max="512"
+            aria-label="Tile height"
+          /><button id="slice">Slice current</button>
+        </div>
+        <label>Use image in a slot<select id="slot"></select></label>
+        <input
+          type="text"
+          id="pin"
+          placeholder="Optional SHA-256 of source bytes"
+        />
+        <div class="row">
+          <input
+            class="grow"
+            type="url"
+            id="url"
+            aria-label="HTTPS image or sprite URL"
+            autocomplete="off"
+            placeholder="https://…"
+          /><button id="fetch">Load URL</button>
+        </div>
+        <small
+          >Use a direct HTTPS link up to 8 MiB. The source must allow CORS.
+          Downloads stay private until you publish.</small
+        >
+        <details>
+          <summary>Read a public ID graph asset on this host</summary>
+          <input type="text" id="owner" placeholder="Graph owner" /><input
+            type="text"
+            id="key"
+            placeholder="Name or sha256:…"
+          /><button id="read">Read graph</button>
+        </details>
+      </div>
+    </dialog>
+    <dialog id="batch" aria-labelledby="batchTitle">
+      <div class="stack">
+        <h2 id="batchTitle">Adding to My sprites</h2>
+        <progress id="progress" aria-label="Import progress"></progress>
+        <output id="batchStatus" aria-live="polite"></output>
+        <small id="batchErrors"></small>
+        <div class="row">
+          <button id="cancelBatch">Cancel import</button
+          ><button id="doneBatch" hidden>Done</button
+          ><button id="viewSaved" class="primary" hidden>
+            View My sprites
+          </button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="send">
+      <div class="section">
+        <h2 class="grow">Export artwork</h2>
+        <button data-close>Close</button>
+      </div>
+      <div class="stack">
+        <label>Asset name<input id="name" type="text" /></label>
+        <div class="row">
+          <button id="sheet" class="primary">PNG sheet</button
+          ><button id="still">Frame PNG</button
+          ><button id="full">Sprite JSON</button>
+        </div>
+        <div class="row">
+          <button id="patch">Base diff</button
+          ><button id="basefile">Original base</button
+          ><button id="plan">Graph proposal</button
+          ><button id="pack">All originals JSON</button>
+        </div>
+        <p class="quiet">
+          PNG includes the selected look. Data files contain the editable
+          frames. Apply the look first to include it in the data. A diff needs
+          its original base.
+        </p>
+        <details>
+          <summary>Texture atlas for a game</summary>
+          <p>
+            Download the PNG and its matching region map. Both use your current
+            theme. Select a terrain or path tile to export just that set.
+          </p>
+          <select id="atlasGroup" aria-label="Atlas contents"></select>
+          <div class="row">
+            <button id="atlasPng">Atlas PNG</button
+            ><button id="atlasMap">Region map JSON</button>
+          </div>
+        </details>
+        <small id="hash"></small>
+        <output id="sendmsg"></output>
+      </div>
+    </dialog>
+    <script type="module" src="studio.mjs"></script>
+  </body>
+</html>

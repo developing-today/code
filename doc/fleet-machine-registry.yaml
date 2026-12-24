@@ -98,52 +98,34 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: "2026-12-07T15:24:04Z"
-      status: unknown
+      last_seen: "2026-12-24T08:54:03Z"
+      status: degraded
       checks:
-        reported_at: "2026-12-07T15:54:09Z"
+        reported_at: "2026-12-24T08:54:03Z"
         reachable:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          ssh: true
+          opencode_server_http: 200
         load_headroom:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          load15: 5.07
+          cpu_cores: 16
+          load15_per_core: 0.317
         disk_headroom:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: failed
+          volume: worktree (home)
+          total_gb: 3371
+          free_gb: 45
+          free_pct: 1.3
         sessions:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          listed: 50
+          active_within_cadence: 0
+          max_sessions: 12
+          source: openchamber attach api
         last_queue_job:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          task_id: "29352"
+          queue: repo-health-code-pilot
+          worker: agent-next-27-local
+          completed_at: "2026-12-24T08:53:42Z"

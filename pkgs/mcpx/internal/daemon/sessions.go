@@ -24,6 +24,10 @@ type sessionsFile struct {
 type leaseRecord struct {
 	LastSeen time.Time         `json:"lastSeen"`
 	Owned    map[string]string `json:"owned,omitempty"`
+	// Owner is the per-user key that created the lease (#21056), omitted
+	// for the daemon owner, so a table written before it existed reads the
+	// same and a restarted daemon still refuses another key's control.
+	Owner string `json:"owner,omitempty"`
 }
 
 func (r *Registry) sessionsPath() string {
@@ -42,7 +46,7 @@ func (r *Registry) snapshotLeases() map[string]leaseRecord {
 		for server, key := range st.owned {
 			owned[server] = key
 		}
-		out[id] = leaseRecord{LastSeen: st.lastSeen, Owned: owned}
+		out[id] = leaseRecord{LastSeen: st.lastSeen, Owned: owned, Owner: st.owner}
 	}
 	return out
 }
@@ -53,7 +57,11 @@ func (r *Registry) snapshotLeases() map[string]leaseRecord {
 // same SessionID acquire and release their own holders normally.
 // No historical lease is required: release can forget it while a busy instance
 // survives. Conversely, a lease alone cannot resurrect a dead process.
-func (r *Registry) ResumeSession(session string) int {
+func (r *Registry) ResumeSession(session string) int { return r.ResumeSessionFor(session, "") }
+
+// ResumeSessionFor is ResumeSession limited to the instances a per-user
+// daemon key created (#21056); an empty owner is the daemon owner.
+func (r *Registry) ResumeSessionFor(session, owner string) int {
 	if session == "" {
 		return 0
 	}
@@ -64,7 +72,7 @@ func (r *Registry) ResumeSession(session string) int {
 	for _, p := range r.pools {
 		if !seen[p] {
 			seen[p] = true
-			n += p.ResumeKey(key)
+			n += p.ResumeKeyFor(key, owner)
 		}
 	}
 	r.mu.RUnlock()
@@ -118,6 +126,6 @@ func (r *Registry) adoptLeases(recs map[string]leaseRecord) {
 		for server, key := range rec.Owned {
 			owned[server] = key
 		}
-		r.leases[id] = &leaseState{lastSeen: rec.LastSeen, owned: owned}
+		r.leases[id] = &leaseState{lastSeen: rec.LastSeen, owned: owned, owner: rec.Owner}
 	}
 }

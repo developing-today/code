@@ -135,20 +135,20 @@ func newEnv(t *testing.T, cfgBody string) *env {
 			// fails is how the leak went unnoticed for so long.
 			t.Logf("cleanup: mcpx stop --all failed: %v\n%s", stopErr, stopOut)
 		}
-		if err := testsupport.StopSupervisors(filepath.Join(e.dir, "state")); err != nil {
-			t.Errorf("cleanup: stop supervised servers: %v", err)
-		}
 		// `stop` returns once a daemon stops answering, but the process
 		// exits later — it saves its cache and drains its pools first —
 		// and under full-suite load that tail runs past any fixed grace a
 		// caller might allow, so daemons outlived their tests and were
-		// found still running hours later (#13481). Cleanup is not done
-		// until the daemons this env started are actually gone; a daemon
-		// still alive at the bound is a leak, reported with its pid while
-		// the owning test can still be named.
+		// found still running hours later (#13481). Wait for the daemon
+		// process to exit before reaping its supervised children: a live
+		// daemon still owns the supervisor attachment, so an early
+		// terminate is correctly refused as "supervisor in use".
 		if survivors := waitForDaemonsToExit(started, cleanupWaitBound); len(survivors) > 0 {
 			t.Errorf("cleanup: %d daemon(s) still alive %s after stop: %s\nstop --all output:\n%s",
 				len(survivors), cleanupWaitBound, describeDaemons(survivors), stopOut)
+		}
+		if err := testsupport.StopSupervisors(filepath.Join(e.dir, "state")); err != nil {
+			t.Errorf("cleanup: stop supervised servers: %v", err)
 		}
 	})
 	return e

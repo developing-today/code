@@ -396,7 +396,8 @@ fn row_holder(row: &Value) -> Option<(String, String)> {
 /// Reconcile every local claim in `replica` against the broker:
 /// already honored by the same (worker, lane) is synced; held
 /// by a different identity is a double-claim, reported and never
-/// replayed over; unheld is replayed through claim-by-id, and a
+/// replayed over; terminal is reported lost without replay;
+/// otherwise unheld is replayed through claim-by-id, and a
 /// refusal is resolved by one re-read — a different holder raced
 /// in (double-claim), we hold it after all (synced), or the
 /// claim did not survive (lost).
@@ -406,9 +407,20 @@ pub(super) fn sync_up_via_broker(
 ) -> Result<ReconcileReport, ReplicaError> {
     let mut report = ReconcileReport::default();
     for claim in replica.local_claims()? {
-        let holder = broker
-            .broker_row(claim.task_id)
-            .and_then(|row| row_holder(&row));
+        let row = broker.broker_row(claim.task_id);
+        // A terminal broker result is authoritative (#22556, task 26857).
+        // Preserve the discrepancy for reconciliation, but never issue
+        // another /claim for work we already know has ended.
+        if matches!(
+            row.as_ref()
+                .and_then(|r| r.get("status"))
+                .and_then(Value::as_str),
+            Some("done" | "cancelled" | "failed")
+        ) {
+            report.lost_claims.push(claim.task_id);
+            continue;
+        }
+        let holder = row.as_ref().and_then(row_holder);
         match holder {
             Some((w, l)) if w == claim.worker && l == claim.lane => {
                 report.synced_claims.push(claim.task_id);
@@ -455,6 +467,24 @@ pub(super) fn sync_up_via_broker(
 /// is the scoped rich `/list` read `show` uses.
 struct TransportBroker;
 
+// A successful envelope alone is not proof of ownership. Unconfirmed
+// receipts take the existing broker readback path, so a competing claim
+// is reported as a conflict rather than silently counted as synced.
+fn replay_confirmed(resp: &Value, claim: &ReplicaClaim) -> bool {
+    let Some(row) = resp.get("row") else {
+        return false;
+    };
+    resp.get("ok").and_then(Value::as_bool) == Some(true)
+        && row.get("id").and_then(Value::as_i64) == Some(claim.task_id)
+        && row.get("status").and_then(Value::as_str) == Some("claimed")
+        && row.get("worker_id").and_then(Value::as_str) == Some(claim.worker.as_str())
+        && match row.get("lane_id") {
+            Some(Value::String(lane)) => lane == &claim.lane,
+            Some(Value::Null) => claim.lane.is_empty(),
+            _ => false,
+        }
+}
+
 impl BrokerClaims for TransportBroker {
     fn broker_row(&self, task_id: i64) -> Option<Value> {
         let resp =
@@ -485,11 +515,11 @@ impl BrokerClaims for TransportBroker {
                 .unwrap_or("claim-by-id refused")
                 .to_string());
         }
-        if resp.get("row").is_some_and(|r| !r.is_null()) {
+        if replay_confirmed(&resp, claim) {
             Ok(())
         } else {
             Err(format!(
-                "claim-by-id refused for task {}: no row",
+                "claim-by-id did not confirm ownership for task {}",
                 claim.task_id
             ))
         }
@@ -907,6 +937,42 @@ mod tests {
     }
 
     #[test]
+    fn replay_receipt_must_prove_the_exact_claim() {
+        // #8583: a different holder must never count toward zero lost claims.
+        let mut claim = ReplicaClaim {
+            task_id: 11,
+            worker: "worker-a".to_string(),
+            lane: "lane-x".to_string(),
+            lease_seconds: 300,
+        };
+        let receipt = json!({"ok": true, "row": {
+            "id": 11, "status": "claimed", "worker_id": "worker-a", "lane_id": "lane-x"
+        }});
+        assert!(replay_confirmed(&receipt, &claim));
+        for (key, wrong) in [
+            ("id", json!(12)),
+            ("status", json!("done")),
+            ("worker_id", json!("worker-b")),
+            ("lane_id", json!("lane-y")),
+            ("lane_id", Value::Null),
+        ] {
+            let mut changed = receipt.clone();
+            changed["row"][key] = wrong;
+            assert!(!replay_confirmed(&changed, &claim), "{key}");
+        }
+        for wrong in [json!({}), json!({"ok": true, "row": null}), json!(false)] {
+            assert!(!replay_confirmed(&wrong, &claim));
+        }
+        let mut failed = receipt.clone();
+        failed["ok"] = json!(false);
+        assert!(!replay_confirmed(&failed, &claim));
+        claim.lane.clear();
+        let mut unscoped = receipt;
+        unscoped["row"]["lane_id"] = Value::Null;
+        assert!(replay_confirmed(&unscoped, &claim));
+    }
+
+    #[test]
     fn sync_replays_unheld_claims_and_loses_none() {
         // Oracle (#8583 bar, #16874 item 3): local claims the
         // broker does not hold are replayed through claim-by-id
@@ -962,6 +1028,28 @@ mod tests {
         assert_eq!(report.synced_claims, vec![31]);
         assert!(report.zero_lost(), "{report:?}");
         assert!(broker.claim_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn sync_reports_terminal_claims_without_attempting_replay() {
+        // Oracle: the broker's terminal states (turso_queue::lane_share)
+        // cannot be claimed again. Repeated sync must retain the warning.
+        for status in ["done", "cancelled", "failed"] {
+            let (_tmp, mut replica) = seeded_replica("sync-terminal", &[]);
+            replica.claim(26857, "worker-a", "lane-x", 300).unwrap();
+            let broker = FakeBroker::new();
+            broker
+                .rows
+                .borrow_mut()
+                .insert(26857, json!({"id":26857, "status":status}));
+            for _ in 0..2 {
+                let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+                assert_eq!(report.lost_claims, vec![26857], "{status}");
+                assert!(report.synced_claims.is_empty());
+                assert!(report.double_claims.is_empty());
+                assert!(broker.claim_calls.borrow().is_empty());
+            }
+        }
     }
 
     #[test]

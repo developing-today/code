@@ -19,15 +19,16 @@
     "typecheck": "bunx tsc --noEmit",
     "build:css": "tailwindcss -i src/ui.css -o src/assets/app.css",
     "proposals:quota-reweight": "bun run scripts/quota-reweight-proposals.ts",
+    "verify:actions-exec-apply": "bun run scripts/verify-actions-exec-apply.mjs",
     "review:quota-weekly": "bun run scripts/quota-weekly-review.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/cli": "^4.3.5",
     "@types/bun": "latest",
     "daisyui": "^5.8.3",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "@libsql/client": "0.18.0",

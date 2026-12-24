@@ -56,7 +56,16 @@ const QUEUE_VERBS: &[&str] = &[
 
 /// Root built-ins the multicall dispatch answers directly
 /// (`crates/fleet/src/main.rs`).
-const BUILTINS: &[&str] = &["init", "session", "version", "capabilities", "help"];
+const BUILTINS: &[&str] = &[
+    "init",
+    "session",
+    "version",
+    "pre-release",
+    "release",
+    "build",
+    "capabilities",
+    "help",
+];
 
 fn readme() -> String {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "README.md"]

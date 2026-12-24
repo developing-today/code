@@ -103,7 +103,16 @@ fn forged_carrier_signature_blocks_backup_upload_and_delete() {
     env_up.signature[0] ^= 0xff;
 
     let e1 = admission
-        .admit_upload(&mut store, op("op-bk-fs-up"), &env_up, &alice_pub, 1, &up_sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("op-bk-fs-up"),
+            &env_up,
+            &alice_pub,
+            1,
+            &up_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap_err();
     assert_eq!(e1.stage(), "gate");
     assert_eq!(e1.class(), "bad_signature");
@@ -115,7 +124,15 @@ fn forged_carrier_signature_blocks_backup_upload_and_delete() {
     env_del.signature[63] ^= 0xff;
 
     let e2 = admission
-        .admit_delete(&mut store, op("op-bk-fs-del"), &env_del, &alice_pub, 1, &del_sig, &ctx("alice", TENANT_A))
+        .admit_delete(
+            &mut store,
+            op("op-bk-fs-del"),
+            &env_del,
+            &alice_pub,
+            1,
+            &del_sig,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap_err();
     assert_eq!(e2.stage(), "gate");
     assert_eq!(e2.class(), "bad_signature");

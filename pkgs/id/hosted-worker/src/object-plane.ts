@@ -281,7 +281,26 @@ export async function verifyReadCapability(
   if (nowMs >= expiresMs) {
     throw new FailClosed(401, "capability_expired", "capability has expired");
   }
+  if (capability.rangeStart !== undefined || capability.rangeEnd !== undefined) {
+    if (
+      typeof capability.rangeStart !== "number" ||
+      typeof capability.rangeEnd !== "number" ||
+      !Number.isSafeInteger(capability.rangeStart) ||
+      !Number.isSafeInteger(capability.rangeEnd) ||
+      capability.rangeStart < 0 ||
+      capability.rangeEnd <= capability.rangeStart
+    ) {
+      throw new FailClosed(
+        400,
+        "invalid_capability_range",
+        "capability range bounds must be non-negative integers with rangeEnd > rangeStart",
+      );
+    }
+  }
   const { mac, ...unsigned } = capability;
+  if (typeof mac !== "string" || !/^[0-9a-f]{64}$/.test(mac)) {
+    throw new FailClosed(401, "capability_bad_mac", "capability MAC is missing or malformed");
+  }
   const recomputed = await hmacHex(key, capabilityBindingString(unsigned));
   if (mac.length !== recomputed.length || !timingSafeEqualHex(mac, recomputed)) {
     throw new FailClosed(401, "capability_bad_mac", "capability MAC does not verify");

@@ -192,6 +192,44 @@ class TestHardwareDocInit(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.path.realpath(link), os.path.realpath(self.target))
 
+    def run_script_env(self, extra):
+        env = os.environ.copy()
+        env.update(ENV_EXTRA)
+        env["HARDWARE_DOC_URL"] = str(self.origin)
+        env.update(extra)
+        return subprocess.run(
+            ["bash", str(SCRIPT)],
+            cwd=self.main_repo,
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+
+    def test_empty_env_is_usage_error_without_side_effects(self):
+        # #23822: explicitly-empty env must not default to a real clone.
+        for extra in (
+            {"HARDWARE_DOC_URL": ""},
+            {"HARDWARE_DOC_DIR_NAME": ""},
+            {"REPO_ARCHIVE_ROOT": ""},
+        ):
+            result = self.run_script_env(extra)
+            self.assertEqual(result.returncode, 2, (extra, result))
+            self.assertFalse((self.target / ".git").is_dir())
+
+    def test_dir_name_traversal_is_usage_error(self):
+        for name in ("../escape", "a/b", "..", ".", "-x", " padded"):
+            result = self.run_script_env({"HARDWARE_DOC_DIR_NAME": name})
+            self.assertEqual(result.returncode, 2, (name, result))
+        self.assertFalse((self.target.parent / "escape").exists())
+
+    def test_option_like_url_is_usage_error(self):
+        result = self.run_script_env(
+            {"HARDWARE_DOC_URL": "--upload-pack=touch /tmp/pwned"}
+        )
+        self.assertEqual(result.returncode, 2, result)
+        self.assertFalse((self.target / ".git").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

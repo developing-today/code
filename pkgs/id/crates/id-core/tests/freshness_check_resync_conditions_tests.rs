@@ -42,7 +42,13 @@ fn resync_on_retention_floor_rewrite_divergence_and_schema_change() {
     // Diverged diagonally.
     let diverged = FreshnessToken::issue(view, make_frontier((15, 3), 6), 100, &sk).unwrap();
     assert_eq!(
-        check_freshness(Some(&diverged), &view, &sk.verifying_key(), &current, &floor),
+        check_freshness(
+            Some(&diverged),
+            &view,
+            &sk.verifying_key(),
+            &current,
+            &floor
+        ),
         FreshnessVerdict::Resync
     );
 

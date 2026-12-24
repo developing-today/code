@@ -6,7 +6,7 @@ use id_caps::governance::GovernanceScopes;
 
 /// The key an authority records in a membership entry: `None` for the
 /// process admin, the signing key otherwise.
-fn recorded_by(authority: &Authority) -> Option<String> {
+pub(super) fn recorded_by(authority: &Authority) -> Option<String> {
     match authority {
         Authority::Admin => None,
         Authority::Signed(key) => Some(key.clone()),

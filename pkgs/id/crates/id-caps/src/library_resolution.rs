@@ -58,12 +58,6 @@ pub struct ImportRequest {
     pub manifest_hash: String,
     /// How the library was named.
     pub source: ImportSource,
-    /// For URL imports: whether the fetched bytes have been verified
-    /// against the pinned hash. Until they are, the library's declared
-    /// requirements participate as *declared-not-checked* (§4) and the
-    /// record says so. Registry and upload imports are records already
-    /// and ignore this flag.
-    pub url_bytes_verified: bool,
 }
 
 /// The surface a resolution was checked against (§3): the platform
@@ -195,6 +189,64 @@ pub fn resolve_import(
     request: &ImportRequest,
     checked_surface: Option<CheckedSurface>,
 ) -> ResolutionRecord {
+    resolve_import_inner(
+        registry,
+        request,
+        checked_surface,
+        matches!(request.source, ImportSource::Url { .. }),
+    )
+}
+
+/// A supplied artifact could not establish the pinned URL library identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlPinError {
+    NotUrlImport,
+    InvalidPin,
+    DigestMismatch,
+}
+
+/// Resolve the requirements of already acquired bytes only if they match the
+/// exact pinned BLAKE3 digest. This does not fetch, store, execute or certify
+/// the artifact; the caller must use the same verified bytes at the next gate.
+///
+/// # Errors
+/// Returns a typed error for a non-URL import, malformed BLAKE3 pin, or mismatch.
+pub fn resolve_import_with_url_bytes(
+    registry: &dyn ManifestRegistry,
+    request: &ImportRequest,
+    checked_surface: Option<CheckedSurface>,
+    bytes: &[u8],
+) -> Result<ResolutionRecord, UrlPinError> {
+    if !matches!(request.source, ImportSource::Url { .. }) {
+        return Err(UrlPinError::NotUrlImport);
+    }
+    let pin = request
+        .manifest_hash
+        .strip_prefix("blake3:")
+        .filter(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .ok_or(UrlPinError::InvalidPin)?;
+    if blake3::hash(bytes).to_hex().as_str() != pin {
+        return Err(UrlPinError::DigestMismatch);
+    }
+    Ok(resolve_import_inner(
+        registry,
+        request,
+        checked_surface,
+        false,
+    ))
+}
+
+fn resolve_import_inner(
+    registry: &dyn ManifestRegistry,
+    request: &ImportRequest,
+    checked_surface: Option<CheckedSurface>,
+    declared_only: bool,
+) -> ResolutionRecord {
     let mut walk = Walk {
         registry,
         state: HashMap::new(),
@@ -211,7 +263,7 @@ pub fn resolve_import(
                     library_version: request.library_version.clone(),
                     manifest_hash: request.manifest_hash.clone(),
                     source: request.source.clone(),
-                    declared_only: declared_only(request),
+                    declared_only,
                     closure: walk.closure,
                     transitive_requirements: requirements,
                     checked_surface,
@@ -228,18 +280,12 @@ pub fn resolve_import(
         library_version: request.library_version.clone(),
         manifest_hash: request.manifest_hash.clone(),
         source: request.source.clone(),
-        declared_only: declared_only(request),
+        declared_only,
         closure: walk.closure,
         transitive_requirements: Vec::new(),
         checked_surface,
         outcome,
     }
-}
-
-/// Whether the request's requirements participate as
-/// declared-not-checked: only an unverified URL import (§4).
-fn declared_only(request: &ImportRequest) -> bool {
-    matches!(request.source, ImportSource::Url { .. }) && !request.url_bytes_verified
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -402,7 +448,6 @@ mod tests {
             library_version: "1.0.0".to_string(),
             manifest_hash: hash.to_string(),
             source: ImportSource::Registry,
-            url_bytes_verified: false,
         }
     }
 
@@ -554,17 +599,34 @@ mod tests {
     /// declared-not-checked and the record displays that state.
     #[test]
     fn unverified_url_import_records_declared_only() {
+        let bytes = b"exported library bytes";
+        let hash = format!("blake3:{}", blake3::hash(bytes).to_hex());
         let mut registry = TestRegistry::default();
-        registry.add(manifest("root", "h-root", &[("RocCap", None)]), &[]);
-        let mut url_request = request("h-root");
+        registry.add(manifest("root", &hash, &[("RocCap", None)]), &[]);
+        let mut url_request = request(&hash);
         url_request.source = ImportSource::Url {
             url: "https://example.invalid/root.kdl".to_string(),
         };
+
         let unverified = resolve_import(&registry, &url_request, None);
         assert!(unverified.declared_only);
-        url_request.url_bytes_verified = true;
-        let verified = resolve_import(&registry, &url_request, None);
+        let verified = resolve_import_with_url_bytes(&registry, &url_request, None, bytes).unwrap();
         assert!(!verified.declared_only);
+        assert_eq!(verified.outcome, ResolutionOutcome::Resolved);
+        assert_eq!(verified.manifest_hash, hash);
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &url_request, None, b"different bytes"),
+            Err(UrlPinError::DigestMismatch)
+        );
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &request(&hash), None, bytes),
+            Err(UrlPinError::NotUrlImport)
+        );
+        url_request.manifest_hash = "blake3:ab".into();
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &url_request, None, bytes),
+            Err(UrlPinError::InvalidPin)
+        );
     }
 
     /// Oracle (§3/§4): the record carries the platform surface

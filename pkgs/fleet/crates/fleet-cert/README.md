@@ -108,7 +108,20 @@ Implements the fleet architecture spec v0.3
   JWK matches the canonical DER key material.
 - `fleet cert publish plan|verify` — read-only publication planning and mirror
   verification. `publish apply --bundle <dir> --staging-dir <dir>` writes only
-  public artifacts to an explicit local staging mirror.
+  public artifacts to an explicit local staging mirror. The local staging path
+  remains the default. Live publication uses the explicit command
+  `publish apply --bundle <dir> --to git|r2|both`; `both` commits/pushes the
+  synthetic tree to the configured Pages artifacts repo first, then mirrors it
+  to R2. If the R2 step fails, the command reports that the Pages source is
+  already current and can be retried. `publish verify --bundle <dir> --live`
+  checks both public hosts for direct HTTP 200, the spec content type, and
+  manifest-matching bytes (redirects fail). R2 access is read from `FLEET_PKI_R2_ENDPOINT`,
+  `FLEET_PKI_R2_ACCESS_KEY_ID`, and `FLEET_PKI_R2_SECRET_ACCESS_KEY`,
+  injected from Fleet secrets `cloudflare.r2-endpoint`,
+  `cloudflare.r2-access-key-id`, and `cloudflare.r2-secret-access-key`, never
+  command arguments. Tests exercise the live paths only against synthetic
+  bundles and local fake services; no production publication or certificate
+  issuance was performed.
   `publish status --bundle <dir> --staging-dir <dir> [--json]` checks that mirror
   against the source bundle's SHA-256 manifest and size index, without writes
   (including when staging is absent). Status exits 0 when in sync, 1 for drift
@@ -121,9 +134,10 @@ Implements the fleet architecture spec v0.3
 Not yet built (tracked as child issues under #9157): `revoke`/`crl`,
 `dns`, `key` escrow/restore and private export,
 profile validate/scaffold, algorithm benchmark/doctor,
-`batch`, bundle pack/unpack/diff/migrate,
-live publication/status (production-gated; local plan, apply, status and
-verify are built).
+`batch`, bundle pack/unpack/diff/migrate. Live publication backends
+are implemented behind explicit flags; the integration tests use synthetic
+bundles and local fake services only, and no production CA issuance or
+publication has been performed.
 
 ## Design decisions worth knowing
 

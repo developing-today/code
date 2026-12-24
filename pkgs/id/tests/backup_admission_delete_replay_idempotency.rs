@@ -91,22 +91,58 @@ fn backup_admission_delete_replays_idempotently_five_times() {
 
     let alice = key(51);
     let alice_pub = alice.verifying_key().to_bytes();
-    let blob = create_backup(PASSPHRASE.as_bytes(), &alice.to_bytes()).unwrap().envelope;
+    let blob = create_backup(PASSPHRASE.as_bytes(), &alice.to_bytes())
+        .unwrap()
+        .envelope;
     let kh = key_hash(&alice_pub);
     let upload_sig = sign_upload(&alice, &blob, 1).unwrap();
     let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", &alice, TENANT_A, blob);
-    let _ = admission.admit_upload(&mut store, op("bk-del-idem-up"), &up_env, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000).unwrap();
+    let _ = admission
+        .admit_upload(
+            &mut store,
+            op("bk-del-idem-up"),
+            &up_env,
+            &alice_pub,
+            1,
+            &upload_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap();
 
     let del_msg = delete_message(&kh, 1);
     let del_sig = sign_delete(&alice, 1);
     let del_env = carrier(BACKUP_DELETE_DOMAIN, "alice", &alice, TENANT_A, del_msg);
 
-    let first = admission.admit_delete(&mut store, op("bk-del-idem"), &del_env, &alice_pub, 1, &del_sig, &ctx("alice", TENANT_A)).unwrap();
+    let first = admission
+        .admit_delete(
+            &mut store,
+            op("bk-del-idem"),
+            &del_env,
+            &alice_pub,
+            1,
+            &del_sig,
+            &ctx("alice", TENANT_A),
+        )
+        .unwrap();
     assert!(matches!(first, BackupAdmissionOutcome::Committed { .. }));
     assert!(store.record(&alice_pub).is_none());
 
     for _ in 0..5 {
-        let replay = admission.admit_delete(&mut store, op("bk-del-idem"), &del_env, &alice_pub, 1, &del_sig, &ctx("alice", TENANT_A)).unwrap();
-        assert!(matches!(replay, BackupAdmissionOutcome::AlreadyCommitted { .. }));
+        let replay = admission
+            .admit_delete(
+                &mut store,
+                op("bk-del-idem"),
+                &del_env,
+                &alice_pub,
+                1,
+                &del_sig,
+                &ctx("alice", TENANT_A),
+            )
+            .unwrap();
+        assert!(matches!(
+            replay,
+            BackupAdmissionOutcome::AlreadyCommitted { .. }
+        ));
     }
 }

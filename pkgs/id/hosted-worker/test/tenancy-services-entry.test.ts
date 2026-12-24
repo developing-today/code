@@ -22,7 +22,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/worker.ts";
-import { TenantOpsDO } from "../src/tenant-ops.ts";
+import { TenantOpsDO, mintDoorProof } from "../src/tenant-ops.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 import type { TenantTokenIssuer } from "../src/credentials.ts";
 
@@ -32,6 +32,7 @@ const migrationsDir = join(here, "..", "tenancy", "migrations");
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACCOUNT = "acct-a";
 const AT = "2026-11-29T00:00:00.000Z";
+const PROOF_KEY = "test-identity-link-proof-key-0123456789";
 
 function freshTenancyDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
@@ -143,7 +144,10 @@ function seedActiveTenant(db: DatabaseSync) {
 function makeEnv(withIssuer = true) {
   const tenancyDb = registryDb();
   const { issuer, issued, revoked } = fakeIssuer();
-  const { ns, dbFor } = tenantOpsNs(tenancyDb, withIssuer ? { TENANT_TOKEN_ISSUER: issuer } : {});
+  const { ns, dbFor } = tenantOpsNs(tenancyDb, {
+    IDENTITY_LINK_PROOF_KEY: PROOF_KEY,
+    ...(withIssuer ? { TENANT_TOKEN_ISSUER: issuer } : {}),
+  });
   const users = {
     jurisdiction(_j: string) {
       return users;
@@ -234,10 +238,8 @@ test("identity links are served through the entry point under the H2 ceremony", 
   const { env, dbFor } = makeEnv();
   seedActiveTenant(dbFor(A));
 
-  const link = await worker.fetch(
-    post("/v1/tenant/identity-links", { proof: { door: "github", providerSub: "gh-1" } }),
-    env as never,
-  );
+  const proof1 = await mintDoorProof(PROOF_KEY, { bindingId: A, door: "github", providerSub: "gh-1" });
+  const link = await worker.fetch(post("/v1/tenant/identity-links", { proof: proof1 }), env as never);
   assert.equal(link.status, 200);
   const linkBody = (await link.json()) as { link: { accountId: string; door: string; unlinkedAt: null } };
   assert.equal(linkBody.link.accountId, ACCOUNT, "the link lands on the session's own account");
@@ -248,10 +250,8 @@ test("identity links are served through the entry point under the H2 ceremony", 
   assert.equal(list.status, 200);
   assert.equal(((await list.json()) as { links: unknown[] }).links.length, 1);
 
-  const dupe = await worker.fetch(
-    post("/v1/tenant/identity-links", { proof: { door: "github", providerSub: "gh-1" } }),
-    env as never,
-  );
+  const proofDupe = await mintDoorProof(PROOF_KEY, { bindingId: A, door: "github", providerSub: "gh-1" });
+  const dupe = await worker.fetch(post("/v1/tenant/identity-links", { proof: proofDupe }), env as never);
   assert.equal(dupe.status, 409);
   assert.equal(((await dupe.json()) as { error: string }).error, "already_linked");
 
@@ -261,10 +261,8 @@ test("identity links are served through the entry point under the H2 ceremony", 
   assert.equal(guarded.status, 409);
   assert.equal(((await guarded.json()) as { error: string }).error, "last_door_guard");
 
-  const second = await worker.fetch(
-    post("/v1/tenant/identity-links", { proof: { door: "google", providerSub: "g-1" } }),
-    env as never,
-  );
+  const proof2 = await mintDoorProof(PROOF_KEY, { bindingId: A, door: "google", providerSub: "g-1" });
+  const second = await worker.fetch(post("/v1/tenant/identity-links", { proof: proof2 }), env as never);
   assert.equal(second.status, 200);
   const unlinked = await worker.fetch(post("/v1/tenant/identity-links/unlink", { door: "github" }), env as never);
   assert.equal(unlinked.status, 200);
@@ -278,10 +276,8 @@ test("identity links are served through the entry point under the H2 ceremony", 
 test("identity link refuses an unknown door at the entry point", async () => {
   const { env, dbFor } = makeEnv();
   seedActiveTenant(dbFor(A));
-  const r = await worker.fetch(
-    post("/v1/tenant/identity-links", { proof: { door: "myspace", providerSub: "x" } }),
-    env as never,
-  );
+  const proof = await mintDoorProof(PROOF_KEY, { bindingId: A, door: "myspace", providerSub: "x" });
+  const r = await worker.fetch(post("/v1/tenant/identity-links", { proof }), env as never);
   assert.equal(r.status, 400);
   assert.equal(((await r.json()) as { error: string }).error, "bad_door");
 });

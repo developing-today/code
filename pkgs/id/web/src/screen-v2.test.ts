@@ -82,6 +82,9 @@ describe("Screen v2 patches", () => {
     });
     expect(applied?.cells[1]).toEqual(cell("x", ["sys.color.blue"]));
     expect(applied?.cells[0].tags).toEqual(BLUE_CAPE_TAGS);
+    // The applied surface stays a valid v2 surface: unchanged cells were
+    // validated on input and patch cells above, so apply need not rescan it.
+    expect(applied && isValidScreenSurfaceV2(applied)).toBe(true);
     expect(
       applyScreenPatchV2(before, {
         version: 2,
@@ -161,6 +164,16 @@ describe("decodeTaggedViewPatch", () => {
     expect(decoded?.patch.runs[0].cells[0].tags).toEqual(BLUE_CAPE_TAGS);
     // The v1 decoder rejects the same frame instead of dropping tags.
     expect(decodeViewPatch(bytes)).toBeNull();
+  });
+
+  it("rejects unknown tagged-cell fields per the strict wire schema", () => {
+    const bytes = frameBytes({
+      version: 2,
+      width: 1,
+      height: 1,
+      runs: [{ start: 0, cells: [{ ...cell("C", []), future: true }] }],
+    });
+    expect(decodeTaggedViewPatch(bytes)).toBeNull();
   });
 
   it("rejects v1 patches and invalid tag sets", () => {

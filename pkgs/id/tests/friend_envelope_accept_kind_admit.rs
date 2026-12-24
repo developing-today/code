@@ -1,10 +1,16 @@
 //! FriendAccept envelope kind admission oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -106,8 +112,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -131,11 +145,16 @@ fn friend_accept_envelope_commits_with_reply_reference() {
     let env = carrier("alice", &alice, serde_json::to_vec(&accept).unwrap());
 
     let FriendEnvelopeAdmissionOutcome::Committed { envelope, .. } = admission
-        .admit(OperationId::new("fe-accept-1").unwrap(), &env, &ctx(), |decoded| {
-            assert_eq!(decoded.kind, EnvelopeKind::FriendAccept);
-            assert_eq!(decoded.request.as_deref(), Some(req.id.as_str()));
-            Ok(())
-        })
+        .admit(
+            OperationId::new("fe-accept-1").unwrap(),
+            &env,
+            &ctx(),
+            |decoded| {
+                assert_eq!(decoded.kind, EnvelopeKind::FriendAccept);
+                assert_eq!(decoded.request.as_deref(), Some(req.id.as_str()));
+                Ok(())
+            },
+        )
         .unwrap()
     else {
         panic!("expected Committed");

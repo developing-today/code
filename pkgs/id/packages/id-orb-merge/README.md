@@ -1,0 +1,41 @@
+# Orb Merge contact phase
+
+`Contact.check(orbs)` validates the canonical input guard (at most 64 orbs;
+`Failure` is `TooMany`, `BadOrb(U64)`, or `NonCanonicalOrder(U64)`),
+`Contact.radius(tier)` maps tiers 1–10 to integer radii (returning `BadTier`
+otherwise), and `Contact.resolve(orbs)` handles one contact after a host has
+moved orbs.
+Orbs have strictly increasing nonzero IDs, integer centers from 0 to 65,535,
+and tiers 1–10. A pair at the exact radius sum counts as touching. A tier-10
+orb never merges beyond the cap. Ties choose the lowest lexicographic ID
+pair, retain the smaller ID, and use the floor of each midpoint coordinate.
+Later chain merges are separate ticks. The resulting score delta is the
+new tier squared. This module does not integrate velocity or gravity,
+resolve unequal-body collisions, move walls, or render the game.
+
+`Drop.land(arena, orbs, piece)` (returning `BadArena`, `BadPiece`, `BadStack(Contact.Failure)`, `Outside(U64)`, `Full`, or `TopOut` on failure) computes the first vertical landing against the floor or any
+existing circle. Side-wall clipping, highest support, stable support ties
+and top-out are explicit. Integer vertical contact rounds down by less than
+one unit when necessary so the contact resolver sees the settled overlap.
+It does not simulate sideways bouncing, settling the stack, or real time.
+
+`Game` (`Game.new(seed)`, `Game.preview(state)`, `Game.play(state, x)` returning
+`Outcome` `Placed` / `Joined(U64)` / `Blocked` or `Failure` `Ended` / `TurnLimit`
+/ `BadState` / `BadColumn`, and `Game.arena`) composes a seeded three-orb preview,
+an 800×900 arena, a vertical drop,
+and at most one same-tier merge per turn. The preview never advances the seed.
+A blocked drop tops out without consuming a turn or orb. Clamp a newly merged
+larger orb inside the arena; other settled orbs are unchanged. A run permits
+256 accepted drops. This is a discrete puzzle core, not a rigid-body simulator.
+
+## Exported modules and API
+
+- **`Contact`** (`Contact.roc`)
+  - Types: `Orb := { id : U64, tier : U64, x : U64, y : U64 }`, `Merged := { kept : U64, removed : U64, result : Orb, orbs : List(Orb), points : U64 }`, `Step := [Idle, Collision(Merged)]`, `Failure := [TooMany, BadOrb(U64), NonCanonicalOrder(U64)]`.
+  - Functions: `check`, `resolve`, `radius`.
+- **`Drop`** (`Drop.roc`)
+  - Types: `Arena := { width : U64, height : U64 }`, `Piece := { id : U64, tier : U64, x : U64 }`, `Support := [Floor, Stack(U64)]`, `Landing := { orb : Contact.Orb, support : Support, orbs : List(Contact.Orb) }`, `Failure := [BadArena, BadPiece, BadStack(Contact.Failure), Outside(U64), Full, TopOut]`.
+  - Functions: `land`.
+- **`Game`** (`Game.roc`)
+  - Types: `State := { seed : U64, orbs : List(Contact.Orb), turns : U64, points : U64, over : Bool }`, `Outcome := [Placed, Joined(U64), Blocked]`, `Turn := { state : State, outcome : Outcome }`, `Failure := [Ended, TurnLimit, BadState, BadColumn]`.
+  - Values & functions: `arena : Drop.Arena`, `new`, `preview`, `play`.

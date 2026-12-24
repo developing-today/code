@@ -359,6 +359,8 @@ export interface AccessRequest {
    * Consulted only for tier `public`, only for publication
    * references. */
   publicDb?: ReferenceStore;
+  /** When set, authorizedDbs rows satisfy access only if created_by matches owner. */
+  owner?: string;
 }
 
 export interface AccessDecision {
@@ -393,6 +395,7 @@ export function checkAccess(req: AccessRequest): AccessDecision {
   for (const store of req.authorizedDbs) {
     for (const row of store.referencesFor(contentId)) {
       if (row.tombstoned_at !== null) continue;
+      if (req.owner !== undefined && row.created_by !== req.owner) continue;
       if (!samePartition(row, req.partition)) continue;
       if (!classPermits(row.class, req.partition)) continue;
       return {

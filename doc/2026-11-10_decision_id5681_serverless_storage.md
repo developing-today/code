@@ -132,6 +132,23 @@ production incident, not a preference):
   Anything stronger is backend-specific and forbidden above the
   contract.
 
+#### Consistency vocabulary and boundary
+
+- **Single-key linearizability**: each operation on one key appears to take effect at one instant between invocation and response; operations respect real-time order for that key.
+- **Multi-key serializability**: committed transactions over keys are equivalent to some serial transaction order. That order need not respect real-time order between non-overlapping transactions.
+- **Strict serializability**: serializability plus real-time order; it is stronger than either guarantee alone.
+
+The single-primary / serialized-write descriptions above do not, by themselves, claim strict serializability for arbitrary transactions, cross-service operations, or separate journals. This decision relies on a narrower contract: one signed journal's sequence orders its entries; a reader needing read-your-writes or a particular prefix must use the explicit `read at ≥ N` watermark. Replica reads without that proof are explicitly stale-able. No wall-clock order is inferred across journals or between a journal and a materialized index.
+
+| Cross-service invariant in this synthesis                     | Minimum contract relied on                                                                            | Not promised                                                                                    |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Append and replay the signed stream into each backend         | One total sequence per journal; preserve and verify the exact prefix                                  | A global order across different journals or strict serializability of unrelated DB transactions |
+| Read derived world state, snapshots, or indexes at sequence N | All values come from the same journal prefix N; refuse if N is unavailable                            | A multi-key transaction spanning separate services or materializations                          |
+| Read-your-writes through a replica                            | The returned view includes at least the append sequence N, or the read refuses with its watermark     | Freshness from replica placement alone, or a bounded real-time lag                              |
+| Move a shard between materializations                         | Verify snapshot + delta before the signed placement append; treat that append as the authority change | An atomic cross-backend transaction or instantaneous refresh of every local placement cache     |
+
+**Placement-cache caveat:** §5.2 calls the local registry a cache, not the truth. A cache that cannot prove it includes the placement append's sequence must not be used to claim read-after-switch consistency; it must refresh from the signed manifest or refuse. The old materialization's retention window protects recovery, but is not itself a freshness guarantee. This freshness check is a requirement for readers, not evidence that every implementation already provides it.
+
 ### 4.2 Replication / journal fit (#806)
 
 Full guarantee table in §6. Summary: neither store's replication

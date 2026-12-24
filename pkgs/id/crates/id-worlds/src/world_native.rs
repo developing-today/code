@@ -502,9 +502,9 @@ fn apply_native_sandbox(
     // touch the heap (the parent's other threads may hold its locks).
     let (program_len, program) = native_seccomp_filter();
     let filter = libc::sock_fprog {
-        len: u16::try_from(program_len).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "filter too long")
-        })?,
+        // A raw OS error code, not `io::Error::new`: this hook runs between
+        // fork and exec, where allocating is not async-signal-safe.
+        len: u16::try_from(program_len).map_err(|_| std::io::Error::from_raw_os_error(2006))?,
         filter: program.as_ptr().cast_mut(),
     };
     // Safety: between fork and exec; `prctl(PR_SET_SECCOMP)` with a valid

@@ -76,6 +76,8 @@ pub enum Side {
 pub enum FrameClass {
     /// Becomes one committed, journaled world event.
     Event,
+    /// Mutates the world's bounded content-addressed blob store; journaled but not event-projected.
+    Blob,
     /// Connection-local presentation context; never journaled.
     Ephemeral,
     /// Read-only; never journaled.

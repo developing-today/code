@@ -3,6 +3,7 @@ package execsvc
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 )
 
 // SyntheticResult builds the result a dry run returns for a call it
@@ -23,10 +24,10 @@ func SyntheticResult(outputSchema json.RawMessage) json.RawMessage {
 	if len(outputSchema) > 0 {
 		var schema map[string]any
 		if json.Unmarshal(outputSchema, &schema) == nil {
-			structured = synthValue(schema)
+			structured = synthValue(schema, schema)
 		}
 	}
-	if structured == nil {
+	if len(outputSchema) == 0 {
 		structured = map[string]any{"dryRun": true}
 	}
 	text, err := json.Marshal(structured)
@@ -46,21 +47,53 @@ func SyntheticResult(outputSchema json.RawMessage) json.RawMessage {
 }
 
 // synthValue is the deterministic zero value of one JSON Schema.
-func synthValue(schema map[string]any) any {
+func synthValue(schema, document map[string]any) any {
 	if schema == nil {
 		return nil
+	}
+	if ref, ok := schema["$ref"].(string); ok && strings.HasPrefix(ref, "#/") {
+		resolved := document
+		for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+			part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+			next, ok := resolved[part].(map[string]any)
+			if !ok {
+				resolved = nil
+				break
+			}
+			resolved = next
+		}
+		if resolved != nil {
+			return synthValue(resolved, document)
+		}
 	}
 	if enum, ok := schema["enum"].([]any); ok && len(enum) > 0 {
 		return enum[0]
 	}
 	for _, key := range []string{"anyOf", "oneOf"} {
 		if branches, ok := schema[key].([]any); ok && len(branches) > 0 {
-			if first, ok := branches[0].(map[string]any); ok {
-				return synthValue(first)
+			for _, branch := range branches {
+				if candidate, ok := branch.(map[string]any); ok {
+					return synthValue(candidate, document)
+				}
 			}
 		}
 	}
+	if branches, ok := schema["allOf"].([]any); ok && len(branches) > 0 {
+		merged := map[string]any{}
+		for _, branch := range branches {
+			if part, ok := branch.(map[string]any); ok {
+				merged = mergeSchemas(merged, part)
+			}
+		}
+		merged = mergeSchemas(merged, schema)
+		delete(merged, "allOf")
+		return synthValue(merged, document)
+	}
 	typ, _ := schema["type"].(string)
+	if types, ok := schema["type"].([]any); ok && len(types) > 0 {
+		// Union schemas use their first declared type, keeping synthesis deterministic.
+		typ, _ = types[0].(string)
+	}
 	switch typ {
 	case "object":
 		props, _ := schema["properties"].(map[string]any)
@@ -72,7 +105,7 @@ func synthValue(schema map[string]any) any {
 		sort.Strings(names)
 		for _, name := range names {
 			sub, _ := props[name].(map[string]any)
-			out[name] = synthValue(sub)
+			out[name] = synthValue(sub, document)
 		}
 		return out
 	case "array":
@@ -88,7 +121,44 @@ func synthValue(schema map[string]any) any {
 	}
 	// No type: a schema with properties is an object in practice.
 	if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
-		return synthValue(map[string]any{"type": "object", "properties": props})
+		return synthValue(map[string]any{"type": "object", "properties": props}, document)
 	}
 	return map[string]any{"dryRun": true}
+}
+
+// mergeSchemas combines the object constraints commonly used by allOf.
+func mergeSchemas(a, b map[string]any) map[string]any {
+	out := make(map[string]any, len(a)+len(b))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		if k == "properties" {
+			left, _ := out[k].(map[string]any)
+			right, _ := v.(map[string]any)
+			props := make(map[string]any, len(left)+len(right))
+			for name, schema := range left {
+				props[name] = schema
+			}
+			for name, schema := range right {
+				props[name] = schema
+			}
+			out[k] = props
+		} else if k == "required" {
+			left, _ := out[k].([]any)
+			right, _ := v.([]any)
+			seen := map[string]bool{}
+			values := []any{}
+			for _, item := range append(left, right...) {
+				if name, ok := item.(string); ok && !seen[name] {
+					seen[name] = true
+					values = append(values, name)
+				}
+			}
+			out[k] = values
+		} else if _, exists := out[k]; !exists {
+			out[k] = v
+		}
+	}
+	return out
 }

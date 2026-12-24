@@ -41,6 +41,21 @@ use id_bevy_bridge::{
 use serde::Serialize;
 
 use crate::provider::{SurfaceGrants, audio_granted, input_granted, render_granted};
+use crate::remote::RemoteWorld;
+
+/// The remote link whose freshness is surfaced in [`PresentedFrame`].
+#[derive(Resource, Debug, Clone)]
+pub(crate) struct RemoteFeed(Arc<RemoteWorld>);
+
+impl RemoteFeed {
+    pub(crate) fn new(link: Arc<RemoteWorld>) -> Self {
+        Self(link)
+    }
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// The demo world's ID entity for the local avatar.
 pub const AVATAR: &str = "avatar-you";
@@ -155,6 +170,9 @@ pub struct PresentedFrame {
     pub applied: Option<u64>,
     /// Drawn entities, ordered by ID.
     pub entities: Vec<DrawnEntity>,
+    /// Whether a remote link has lost contact and has not projected a fresh read yet.
+    #[serde(skip_serializing_if = "is_false")]
+    pub stale: bool,
 }
 
 impl PresentedFrame {
@@ -446,7 +464,14 @@ fn compose_frame(world: &mut World) {
         })
         .collect();
     let applied = applied_position(world);
-    world.insert_resource(PresentedFrame { applied, entities });
+    let stale = world.get_resource::<RemoteFeed>().is_some_and(|feed| {
+        feed.0.feed_status().stale || world.contains_resource::<id_bevy_bridge::JournalHalt>()
+    });
+    world.insert_resource(PresentedFrame {
+        applied,
+        entities,
+        stale,
+    });
 }
 
 /// Colour for a drawn entity: the avatar, its prediction, or anything

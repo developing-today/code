@@ -85,8 +85,12 @@ impl Reauthorizer for AllowReauth {
 
 struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "err" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "err"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Veto {
             reason: "backup prep failed".to_string(),
@@ -111,6 +115,19 @@ fn backup_admission_prepare_err_aborts_before_write() {
     let blob = valid_blob(62);
     let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
-    assert!(admission.admit_upload(&mut store, op("bk-pe-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-pe-1"),
+                &env,
+                &alice_pub,
+                1,
+                &sig,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_none());
 }

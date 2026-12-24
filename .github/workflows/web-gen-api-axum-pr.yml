@@ -17,6 +17,9 @@ concurrency:
   group: web-gen-api-axum-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   test:
     name: "basic: web-gen-api-axum package tests"

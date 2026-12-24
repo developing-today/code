@@ -1,0 +1,23 @@
+[app]
+id = "tunnel-digger"
+name = "Tunnel Digger"
+version = "0.1.0"
+description = "Dig through soil, pump up the burrowers that chase you through your tunnels, and drop apples on them for chain bonuses. Three seeded levels on a 16 by 12 field; every action is one tick, and the host clock ticks while you wait."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/tunnel-digger"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/tunnel-digger-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

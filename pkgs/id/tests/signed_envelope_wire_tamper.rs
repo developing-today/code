@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -48,7 +54,13 @@ fn wire_byte_bit_flips_are_rejected_by_admit_canonical() {
         ScopeBindingAuthorizer,
     );
 
-    let env = signed_env(DOMAIN, "alice", &alice, TENANT_A, b"wire-integrity-payload".to_vec());
+    let env = signed_env(
+        DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        b"wire-integrity-payload".to_vec(),
+    );
     let wire = env.canonical_bytes().unwrap();
     assert!(gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).is_ok());
 
@@ -57,7 +69,8 @@ fn wire_byte_bit_flips_are_rejected_by_admit_canonical() {
         let mut mutated = wire.clone();
         mutated[pos] ^= 0x01;
         assert!(
-            gate.admit_canonical(&mutated, &ctx("alice", TENANT_A)).is_err(),
+            gate.admit_canonical(&mutated, &ctx("alice", TENANT_A))
+                .is_err(),
             "bit flip at byte {pos} must be rejected"
         );
     }

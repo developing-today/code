@@ -1,7 +1,13 @@
 //! 4-hook deterministic prepare ordering oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -131,8 +137,12 @@ struct OrderPrepare {
 }
 
 impl PrepareHook for OrderPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         PrepareDecision::Proceed
@@ -148,7 +158,12 @@ fn hosted_import_four_prepare_hooks_run_in_deterministic_id_order() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    for (id, ns) in [("hp4", "ns/4"), ("hp1", "ns/1"), ("hp3", "ns/3"), ("hp2", "ns/2")] {
+    for (id, ns) in [
+        ("hp4", "ns/4"),
+        ("hp1", "ns/1"),
+        ("hp3", "ns/3"),
+        ("hp2", "ns/2"),
+    ] {
         pipeline.register_prepare(Arc::new(OrderPrepare {
             id: HookId::new(id).unwrap(),
             ns,
@@ -157,10 +172,23 @@ fn hosted_import_four_prepare_hooks_run_in_deterministic_id_order() {
     }
     let admission = HostedImportAdmission::new(pipeline);
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-po-1")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-po-1")).unwrap(),
+    );
     let outcome = admission
-        .admit_import(OperationId::new("hi-ord-p-1").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-ord-p-1").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap();
-    assert!(matches!(outcome, HostedImportAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        outcome,
+        HostedImportAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), ["hp1", "hp2", "hp3", "hp4"]);
 }

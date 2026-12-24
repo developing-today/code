@@ -30,7 +30,7 @@ use p2panda_core::Hash;
 use super::{LocalEvents, now_ms};
 use id_core::id_shape::ContentId;
 use id_store::chain::{ChainExt, sign};
-use id_store::talk_page::{PostDraft, TALK_POST_KIND, TalkPost};
+use id_store::talk_page::{BodyMaterial, PostDraft, TALK_POST_KIND, TalkPost};
 
 /// The refusal for an object this node cannot see, whether or not it exists.
 pub const NOT_VISIBLE: &str = "the object is not visible to this node";
@@ -104,7 +104,7 @@ impl LocalEvents {
             post.check_supersedes(&earlier.post)?;
         }
         let post_id = post.post_id()?;
-        let event = self.record_post(group, &post.canonical_bytes()?)?;
+        let event = self.record_post(group, &post)?;
         Ok(TalkEntry {
             event,
             post_id,
@@ -218,12 +218,26 @@ impl LocalEvents {
                 for event in store.applied_events(&author, None, None, usize::MAX)? {
                     let ext = &event.header.extensions;
                     if ext.kind == TALK_POST_KIND && keep(ext.group) {
-                        let body = store.stored_body(&event.id)?;
+                        let Some(body) = store.stored_body(&event.id)? else {
+                            continue;
+                        };
+                        let Ok(mut post) = TalkPost::from_canonical_bytes(&body) else {
+                            continue;
+                        };
+                        if post.body().is_none()
+                            && let Some(material) =
+                                store.talk_body_material(&post.body_commitment())?
+                            && let Ok(material) = BodyMaterial::from_canonical_bytes(&material)
+                        {
+                            // A missing or invalid sidecar leaves a valid signed
+                            // record visible as an attributed tombstone.
+                            let _ = post.attach_body_material(material);
+                        }
                         found.push(CarriedTalk {
                             event: event.id,
                             group: ext.group,
                             signer: *event.header.verifying_key.as_bytes(),
-                            body,
+                            post,
                         });
                     }
                 }
@@ -232,9 +246,15 @@ impl LocalEvents {
         })
     }
 
-    /// Signs one talk event carrying `body` with the node's key, after a bounded frontier of
-    /// the other authors' heads, and ingests it with its body. The store must apply it.
-    fn record_post(&mut self, group: Option<Hash>, body: &[u8]) -> Result<Hash> {
+    /// Signs one talk event carrying the commitment-only record with the node's key, then
+    /// atomically admits its body and separate material. The store must apply it.
+    fn record_post(&mut self, group: Option<Hash>, post: &TalkPost) -> Result<Hash> {
+        let body = post.record_bytes()?;
+        let material = post
+            .body_material()?
+            .ok_or_else(|| anyhow!("new talk posts must carry v2 body material"))?
+            .canonical_bytes()?;
+        let commitment = post.body_commitment();
         let author = self.author();
         let after = self.bounded_after(&[])?;
         let chain = self
@@ -255,8 +275,12 @@ impl LocalEvents {
             anchor: None,
             thread: None,
         };
-        let event = sign(&self.key, chain.next_seq, chain.head, Some(body), ext)?;
-        self.admit_local_event(&event, Some(body))
+        let event = sign(&self.key, chain.next_seq, chain.head, Some(&body), ext)?;
+        self.admit_local_event_with_talk_body_material(
+            &event,
+            Some(&body),
+            Some((&commitment, &material)),
+        )
     }
 }
 
@@ -265,7 +289,7 @@ struct CarriedTalk {
     event: Hash,
     group: Option<Hash>,
     signer: [u8; 32],
-    body: Option<Vec<u8>>,
+    post: TalkPost,
 }
 
 /// Every valid post on `object` among the `carried` talk events of `group` (or of no
@@ -279,14 +303,7 @@ fn talk_entries(
 ) -> Vec<TalkEntry> {
     let mut entries = Vec::new();
     for carried in carried.iter().filter(|carried| carried.group == group) {
-        // A post whose body never arrived, or does not verify, is not on the page.
-        let Some(post) = carried
-            .body
-            .as_deref()
-            .and_then(|body| TalkPost::from_canonical_bytes(body).ok())
-        else {
-            continue;
-        };
+        let post = &carried.post;
         if post.object_id() != object.as_bytes() || *post.author() != carried.signer {
             continue;
         }
@@ -299,7 +316,7 @@ fn talk_entries(
         entries.push(TalkEntry {
             event: carried.event,
             post_id,
-            post,
+            post: post.clone(),
             superseded_by: None,
         });
     }
@@ -467,6 +484,59 @@ mod tests {
         assert_eq!(*event.header.verifying_key.as_bytes(), alice.author());
         assert_eq!(event.header.extensions.kind, TALK_POST_KIND);
         assert!(!written.is_superseded());
+    }
+
+    #[test]
+    fn test_local_post_event_contains_only_the_commitment_and_reads_from_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alice = node(dir.path(), key(71), None);
+        let object = alice.create_note("text/plain", b"the object").unwrap();
+
+        let written = alice
+            .post_talk(object, None, None, "private post content")
+            .unwrap();
+        let event_body = alice
+            .read_store(|store| store.event_body(&written.event))
+            .unwrap();
+        let record = TalkPost::from_canonical_bytes(&event_body).unwrap();
+
+        assert_eq!(record.body(), None, "immutable event bytes omit post text");
+        assert_eq!(record.post_id().unwrap(), written.post_id);
+        assert!(
+            !event_body
+                .windows(b"private post content".len())
+                .any(|window| window == b"private post content")
+        );
+
+        let stored_material = alice
+            .read_store(|store| store.talk_body_material(&record.body_commitment()))
+            .unwrap()
+            .expect("accepted post stores its body material by commitment");
+        assert_eq!(
+            id_store::talk_page::BodyMaterial::from_canonical_bytes(&stored_material)
+                .unwrap()
+                .body(),
+            "private post content"
+        );
+        assert_eq!(
+            entry(&alice.talk_page(object).unwrap(), written.post_id)
+                .post
+                .body(),
+            Some("private post content")
+        );
+
+        alice
+            .read_store(|store| {
+                store
+                    .remove_talk_body_material(&record.body_commitment())
+                    .map(|_| ())
+            })
+            .unwrap();
+        let tombstone = alice.talk_page(object).unwrap();
+        let tombstone = entry(&tombstone, written.post_id);
+        assert_eq!(tombstone.post.body(), None);
+        assert_eq!(tombstone.post.author(), written.post.author());
+        assert_eq!(tombstone.post_id, written.post_id);
     }
 
     #[test]

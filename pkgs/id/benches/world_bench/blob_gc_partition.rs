@@ -586,14 +586,27 @@ fn gc_list(name: &str, default: &str) -> Vec<u64> {
 /// Run the workload at each grace setting and print one profile line
 /// per setting.
 pub(super) fn bench_blob_gc_partition(quick: bool) -> Result<()> {
+    let require_all = match std::env::var("ID_BENCH_GC_REQUIRE_ALL").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => anyhow::bail!("ID_BENCH_GC_REQUIRE_ALL must be 0 or 1"),
+    };
     let (blobs, partition_ticks, gc_every, graces, link_mib) = if quick {
-        (512, 200, 20, vec![50, 100], 64)
+        let graces = if require_all {
+            vec![100]
+        } else {
+            vec![50, 100]
+        };
+        (512, 200, 20, graces, 64)
     } else {
         (
             mw_env("ID_BENCH_GC_BLOBS", 10_240).max(20) as u64,
             mw_env("ID_BENCH_GC_PARTITION_TICKS", 500).max(20) as u64,
             mw_env("ID_BENCH_GC_EVERY", 50).max(1) as u64,
-            gc_list("ID_BENCH_GC_GRACE_PCTS", "25,50,100,200"),
+            gc_list(
+                "ID_BENCH_GC_GRACE_PCTS",
+                if require_all { "100" } else { "25,50,100,200" },
+            ),
             mw_env("ID_BENCH_GC_LINK_MIB", 1024).max(1) as u64,
         )
     };
@@ -608,6 +621,10 @@ pub(super) fn bench_blob_gc_partition(quick: bool) -> Result<()> {
         .iter()
         .filter(|(_, kind)| *kind == Kind::Handoff)
         .count();
+    ensure!(
+        !require_all || handoffs > 0,
+        "blob_gc_partition: strict mode requires hand-off content"
+    );
     for grace_pct in graces {
         let grace = partition_ticks * grace_pct / 100;
         let start = Instant::now();
@@ -638,6 +655,11 @@ pub(super) fn bench_blob_gc_partition(quick: bool) -> Result<()> {
             outcome.step_total.as_secs_f64() * 1_000.0,
             sim_ms,
             if outcome.lost == 0 { "yes" } else { "no" },
+        );
+        ensure!(
+            !require_all || outcome.lost == 0,
+            "blob_gc_partition: strict mode lost {} referenced blobs at grace {grace_pct}%",
+            outcome.lost
         );
         ensure!(
             outcome.views_equal,

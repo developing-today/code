@@ -110,6 +110,7 @@ fn to_response(t: Tag) -> TagResponse {
         value: t.value.map(|v| v.display_lossy()),
         binary,
         timestamp: t.timestamp,
+        author: t.author.to_string(),
     }
 }
 
@@ -183,6 +184,9 @@ pub struct TagResponse {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
     pub timestamp: u64,
+    /// The iroh-docs author that wrote this tag entry, so a surface can
+    /// show who or what applied the tag (#26228).
+    pub author: String,
 }
 
 /// Generic success/error response.
@@ -640,6 +644,10 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0]["subject"], "a.md");
         assert_eq!(tags[0]["value"], "rust");
+        // Provenance (#26228): every tag names the author that wrote it
+        // and when, so the web header can show who applied it.
+        assert!(tags[0]["author"].as_str().is_some_and(|a| !a.is_empty()));
+        assert!(tags[0]["timestamp"].as_u64().is_some_and(|t| t > 0));
     }
 
     #[tokio::test]

@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,14 +111,23 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use id::admission::{Annotation, FileOperationLedger, FileOutboxJournal, HookId, PrepareDecision, PrepareHook, PrepareInput};
+use id::admission::{
+    Annotation, FileOperationLedger, FileOutboxJournal, HookId, PrepareDecision, PrepareHook,
+    PrepareInput,
+};
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "evtag" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "evtag"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("evtag", "src", b"edge".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("evtag", "src", b"edge".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -135,7 +150,9 @@ fn events_admission_durable_annotations_survive_restart() {
         );
         p.register_prepare(Arc::new(TagPrep(HookId::new("tp1").unwrap())));
         let adm = EventsAdmission::new(p);
-        let _ = adm.admit(&mut store, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+        let _ = adm
+            .admit(&mut store, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0)
+            .unwrap();
     }
 
     let storage2 = MemStorage::default();
@@ -148,9 +165,21 @@ fn events_admission_durable_annotations_survive_restart() {
         Arc::new(FileOutboxJournal::new(&odir)),
     );
     let adm2 = EventsAdmission::new(p2);
-    let replay = adm2.admit(&mut store2, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
-    assert!(matches!(replay, EventsAdmissionOutcome::AlreadyCommitted { .. }));
+    let replay = adm2
+        .admit(&mut store2, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
+    assert!(matches!(
+        replay,
+        EventsAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     // The annotations persist in the durable ledger's record of the op.
-    let entry = ledger2.entry(&op("ev-da-1")).expect("ledger entry after restart");
-    assert!(entry.annotations.iter().any(|a| a.namespace() == "evtag" && a.key() == "src"));
+    let entry = ledger2
+        .entry(&op("ev-da-1"))
+        .expect("ledger entry after restart");
+    assert!(
+        entry
+            .annotations
+            .iter()
+            .any(|a| a.namespace() == "evtag" && a.key() == "src")
+    );
 }

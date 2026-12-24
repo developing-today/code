@@ -18,7 +18,7 @@ Auth flow (same one the pm-stack services use):
      installation token scoped to the installation that owns the target repo
      (org installation for developing-today/*, personal for dezren39/*,
      resolved live from GET /app/installations — never hardcoded).
-  3. POST the issue/comment/close with that token, then GET the result back
+  3. POST the issue/comment with that token, then GET the result back
      and compare. Missing, empty, or mismatched readback = nonzero exit.
 
 Every successful write is appended to a local ledger
@@ -40,7 +40,7 @@ Usage:
   fleet_paperwork.py create --repo owner/name --title T --body-file F \
       [--label L ...] [--no-dedupe] [--dry-run]
   fleet_paperwork.py comment --repo owner/name --issue N --body-file F [--dry-run]
-  fleet_paperwork.py close --repo owner/name --issue N [--dry-run]
+  close is retired (#10136).
   fleet_paperwork.py token --repo owner/name
   fleet_paperwork.py api --repo owner/name --method GET --path /repos/owner/name
   fleet_paperwork.py api --repo owner/name --method POST \
@@ -146,6 +146,27 @@ def app_jwt(app_id: str, key_b64: str) -> str:
     return f"{header}.{payload}.{b64url(sig.stdout)}"
 
 
+def _api_url(path: str) -> str:
+    """Resolve a REST path against the GitHub API base — and nothing else.
+
+    #25771: `http_raw` used to treat any path starting with "http" as a
+    full request URL while unconditionally attaching the App installation
+    token, so a caller-supplied absolute URL (assembled, say, from issue
+    text) sent a write-capable token to an arbitrary host, and plain
+    http:// downgraded it to cleartext. Paths are therefore relative
+    REST paths only: they must start with "/" and carry no scheme or
+    authority. Anything else dies here, before any request is sent;
+    `cmd_api` validates with the same rule before a token is minted.
+    """
+    if not path.startswith("/") or path.startswith("//") or "://" in path:
+        die(
+            f"refusing path {path!r}: only relative REST paths starting "
+            f"with '/' against {API} are allowed (absolute URLs would "
+            "send the installation token to another host)"
+        )
+    return API + path
+
+
 def http_raw(
     method: str, path: str, token: str, data: bytes | None = None
 ) -> tuple[int, str]:
@@ -163,7 +184,7 @@ def http_raw(
     arrives as a bare TimeoutError, and both die with the method and URL
     named rather than escaping as a traceback.
     """
-    url = path if path.startswith("http") else API + path
+    url = _api_url(path)
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Accept", "application/vnd.github+json")
@@ -227,7 +248,7 @@ def http(
     `expect` is the one legitimate exception carved out by name:
     /app/installations returns a top-level array.
     """
-    url = path if path.startswith("http") else API + path
+    url = _api_url(path)
     data = json.dumps(body).encode() if body is not None else None
     status, raw = http_raw(method, path, token, data)
     if status >= 400:
@@ -371,7 +392,7 @@ class AppClient:
                 f"bound ({GITHUB_LIST_MAX_PAGES} pages of 100) before reaching its "
                 "total_count (#9150)"
             )
-        if repo not in seen:
+        if repo.casefold() not in {name.casefold() for name in seen}:
             die(
                 f"repo {repo} is not in the app installation scope for {owner} "
                 f"(in scope: {sorted(seen)})"
@@ -480,6 +501,8 @@ def cmd_check(args) -> int:
 
 
 def cmd_create(args) -> int:
+    if any(label.strip().lower() == "status:done" for label in args.label or []):
+        die("status:done is reserved for Kaneo (#10136)")
     client = AppClient(args.sops)
     client.assert_repo_in_scope(args.repo)
     title = args.title
@@ -617,18 +640,34 @@ def cmd_api(args) -> int:
     status goes to stderr and the response body to stdout; HTTP >= 400
     prints both and exits nonzero. Unlike the issue commands there is no
     readback verification — the caller owns verifying what it did."""
-    if not (args.path.startswith("/") or args.path.startswith("http")):
-        die(f"--path must be a REST path starting with '/': {args.path!r}")
-    client = AppClient(args.sops)
-    client.assert_repo_in_scope(args.repo)
-    token = client.token_for(args.repo.split("/")[0])
+    # #25771: validate before AppClient mints any token — an absolute
+    # URL here would send the installation token to another host.
+    _api_url(args.path)
     data = None
+    payload = None
     if args.input:
         try:
             payload = json.loads(Path(args.input).read_text())
         except (OSError, json.JSONDecodeError) as e:
             die(f"--input {args.input}: not readable JSON: {e}")
         data = json.dumps(payload).encode()
+    if args.method != "GET":
+        # No generic state/GraphQL route around the retired close command.
+        if args.path.split("?")[0].strip("/") == "graphql":
+            die("use the scoped REST commands (#10136)")
+        if (
+            isinstance(payload, list) and "status:done" in json.dumps(payload).lower()
+        ) or (
+            isinstance(payload, dict)
+            and (
+                str(payload.get("state", "")).lower() == "closed"
+                or "status:done" in json.dumps(payload.get("labels", [])).lower()
+            )
+        ):
+            die("automated closure and status:done are disabled (#10136)")
+    client = AppClient(args.sops)
+    client.assert_repo_in_scope(args.repo)
+    token = client.token_for(args.repo.split("/")[0])
     status, raw = http_raw(args.method, args.path, token, data)
     print(f"{args.method} {args.path} -> HTTP {status}", file=sys.stderr)
     if raw:
@@ -640,33 +679,7 @@ def cmd_api(args) -> int:
 
 
 def cmd_close(args) -> int:
-    client = AppClient(args.sops)
-    client.assert_repo_in_scope(args.repo)
-    token = client.token_for(args.repo.split("/")[0])
-    _, current = http("GET", f"/repos/{args.repo}/issues/{args.issue}", token)
-    if "pull_request" in current:
-        die(
-            f"refusing to close {args.repo}#{args.issue}: that number is a "
-            "pull request, not an issue (the issues API returns PRs as "
-            "issues); close it through the pull request workflow instead"
-        )
-    if current.get("state") == "closed":
-        print(f"already closed: {args.repo}#{args.issue}")
-        return 0
-    if args.dry_run:
-        print(f"dry-run: would close {args.repo}#{args.issue}")
-        return 0
-    pace(args.pace)
-    http("PATCH", f"/repos/{args.repo}/issues/{args.issue}", token, {"state": "closed"})
-    _, got = http("GET", f"/repos/{args.repo}/issues/{args.issue}", token)
-    if got.get("state") != "closed":
-        die(
-            f"close readback mismatch for {args.repo}#{args.issue}: "
-            f"state={got.get('state')!r}"
-        )
-    ledger_append("close", args.repo, str(args.issue), current.get("title", ""))
-    print(f"closed+verified: {args.repo}#{args.issue}")
-    return 0
+    die("automated issue closure is disabled (#10136). Review the issue on GitHub.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -727,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--input", help="file holding the JSON request body")
     p.set_defaults(fn=cmd_api)
 
-    p = sub.add_parser("close", help="close an issue (verified)")
+    p = sub.add_parser("close", help="retired (#10136), use GitHub directly")
     p.add_argument("--repo", required=True)
     p.add_argument("--issue", required=True, type=int)
     p.add_argument("--pace", type=float, default=3.0)

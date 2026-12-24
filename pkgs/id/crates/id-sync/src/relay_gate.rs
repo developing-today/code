@@ -175,6 +175,7 @@ pub enum GateDecision {
 /// for chained messages runs through [`RelayGate::decide`].
 pub struct RelayGate<F> {
     relay_secret: [u8; 32],
+    relay_id: String,
     frontier: F,
     dedupe: DedupeSet,
     max_hops: usize,
@@ -187,6 +188,7 @@ impl<F: MembershipFrontier> RelayGate<F> {
     pub fn new(relay_key: &SigningKey, frontier: F) -> Self {
         Self {
             relay_secret: relay_key.to_bytes(),
+            relay_id: hex_encode(&relay_key.verifying_key().to_bytes()),
             frontier,
             dedupe: DedupeSet::new(),
             max_hops: crate::chained_message::DEFAULT_MAX_HOPS,
@@ -201,18 +203,51 @@ impl<F: MembershipFrontier> RelayGate<F> {
         }
     }
 
-    /// This relay's account ID: the hex of its public key.
-    pub fn relay_id(&self) -> String {
-        hex_encode(
-            &SigningKey::from_bytes(&self.relay_secret)
-                .verifying_key()
-                .to_bytes(),
-        )
+    /// A gate with a custom bounded dedupe cache capacity and the default
+    /// hop cap ([`DEFAULT_MAX_HOPS`](crate::chained_message::DEFAULT_MAX_HOPS)).
+    pub fn with_dedupe_capacity(
+        relay_key: &SigningKey,
+        frontier: F,
+        dedupe_capacity: usize,
+    ) -> Self {
+        Self {
+            dedupe: DedupeSet::with_capacity(dedupe_capacity),
+            ..Self::new(relay_key, frontier)
+        }
     }
 
-    /// How many distinct message IDs this gate has forwarded.
+    /// Replace this gate's dedupe set with one bounded to `capacity` entries.
+    #[must_use]
+    pub fn with_dedupe_limit(mut self, capacity: usize) -> Self {
+        self.dedupe = DedupeSet::with_capacity(capacity);
+        self
+    }
+
+    /// This relay's account ID: the hex of its public key.
+    pub fn relay_id(&self) -> String {
+        self.relay_id.clone()
+    }
+
+    /// How many distinct message IDs are currently retained in this gate's
+    /// dedupe set (bounded by [`Self::dedupe_capacity`]).
     pub fn forwarded(&self) -> usize {
         self.dedupe.len()
+    }
+
+    /// How many distinct message IDs are currently retained in the dedupe set.
+    pub fn dedupe_len(&self) -> usize {
+        self.dedupe.len()
+    }
+
+    /// Configured maximum number of message IDs retained in the dedupe set.
+    pub const fn dedupe_capacity(&self) -> usize {
+        self.dedupe.capacity()
+    }
+
+    /// Total number of message IDs evicted from the dedupe set under its
+    /// capacity cap.
+    pub const fn evicted_count(&self) -> u64 {
+        self.dedupe.evicted()
     }
 
     /// Decide whether `msg` may be forwarded, appending this relay's
@@ -239,8 +274,7 @@ impl<F: MembershipFrontier> RelayGate<F> {
                 group: msg.envelope.group.clone(),
             });
         }
-        let relay_id = self.relay_id();
-        if let Some(refusal) = relay_refusal(&msg.hops, &relay_id, self.max_hops) {
+        if let Some(refusal) = relay_refusal(&msg.hops, &self.relay_id, self.max_hops) {
             return GateDecision::Refuse(refusal.into());
         }
         // Dedupe runs last among the refusals: only messages that
@@ -496,5 +530,56 @@ mod tests {
         }
         assert_eq!(gate_b.forwarded(), 0);
         assert_eq!(after_a.hops.len(), 1);
+    }
+
+    #[test]
+    fn relay_gate_with_dedupe_capacity_evicts_and_allows_post_eviction_replay() {
+        let mut frontier = AllowlistFrontier::new();
+        frontier.allow("group-1", &key_id(1));
+        let mut gate = RelayGate::with_dedupe_capacity(&key(7), frontier, 2);
+        assert_eq!(gate.dedupe_capacity(), 2);
+        assert_eq!(gate.dedupe_len(), 0);
+        assert_eq!(gate.evicted_count(), 0);
+
+        let m0 = RelayedMessage::new(envelope(1, 0));
+        let m1 = RelayedMessage::new(envelope(1, 1));
+        let m2 = RelayedMessage::new(envelope(1, 2));
+
+        assert!(matches!(gate.decide(&m0, 2_000), GateDecision::Forward(_)));
+        assert!(matches!(gate.decide(&m1, 2_001), GateDecision::Forward(_)));
+        assert_eq!(gate.dedupe_len(), 2);
+        assert_eq!(gate.evicted_count(), 0);
+
+        // Duplicate hit does not evict or increment evicted_count.
+        assert_eq!(
+            gate.decide(&m0, 2_002),
+            GateDecision::Refuse(GateRefusal::Duplicate)
+        );
+        assert_eq!(gate.dedupe_len(), 2);
+        assert_eq!(gate.evicted_count(), 0);
+
+        // Third distinct message evicts m0.
+        assert!(matches!(gate.decide(&m2, 2_003), GateDecision::Forward(_)));
+        assert_eq!(gate.dedupe_len(), 2);
+        assert_eq!(gate.evicted_count(), 1);
+        assert_eq!(
+            gate.decide(&m1, 2_004),
+            GateDecision::Refuse(GateRefusal::Duplicate)
+        );
+
+        // Replaying evicted m0 forwards again and evicts m1.
+        assert!(matches!(gate.decide(&m0, 2_005), GateDecision::Forward(_)));
+        assert_eq!(gate.dedupe_len(), 2);
+        assert_eq!(gate.evicted_count(), 2);
+    }
+
+    #[test]
+    fn relay_gate_with_dedupe_limit_builder_overrides_capacity() {
+        let mut frontier = AllowlistFrontier::new();
+        frontier.allow("group-1", &key_id(1));
+        let gate = RelayGate::with_max_hops(&key(7), frontier, 3).with_dedupe_limit(4);
+        assert_eq!(gate.dedupe_capacity(), 4);
+        assert_eq!(gate.dedupe_len(), 0);
+        assert_eq!(gate.evicted_count(), 0);
     }
 }

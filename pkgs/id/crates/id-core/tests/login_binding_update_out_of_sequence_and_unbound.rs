@@ -76,5 +76,8 @@ fn update_rejects_unbound_account_and_mismatched_generation_or_prev() {
         registry.update(wrong_gen, &NoRecoveryThreshold),
         Err(BindingError::OutOfSequence)
     );
-    assert_eq!(registry.bound_key(&acct), Some(k1.verifying_key().to_bytes()));
+    assert_eq!(
+        registry.bound_key(&acct),
+        Some(k1.verifying_key().to_bytes())
+    );
 }

@@ -66,14 +66,14 @@ $ fleet queue bind 19479 --worker repo-worker-code --session-id ses_01J9EXAMPLE0
 usage: repo-queue heartbeat <task-id> [--worker <id>] [--lane <id>] [--extend-seconds <n>] [--progress <p>] [--progress-file <f>]
 ```
 
-| Flag                     | Argument        | Default                          | Meaning                                                                              |
-| ------------------------ | --------------- | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `<task-id>` (positional) | task id         | required                         | The claimed task whose lease to refresh.                                             |
-| `--worker`               | worker id       | `repo-worker-code`               | Holder identity.                                                                     |
-| `--lane`                 | lane id         | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                   |
-| `--extend-seconds`       | integer seconds | 900 (15 min)                     | Minimum renewal window from now. Range 1..=86400, exit 2 outside.                    |
-| `--progress`             | text/JSON       | unset                            | Progress value merged into the row. Mutually exclusive with `--progress-file`.       |
-| `--progress-file`        | file path       | unset                            | File whose text is read as the progress value. Mutually exclusive with `--progress`. |
+| Flag                     | Argument        | Default                          | Meaning                                                                                                  |
+| ------------------------ | --------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `<task-id>` (positional) | task id         | required                         | The claimed task whose lease to refresh.                                                                 |
+| `--worker`               | worker id       | `repo-worker-code`               | Holder identity.                                                                                         |
+| `--lane`                 | lane id         | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                       |
+| `--extend-seconds`       | integer seconds | 900 (15 min)                     | Minimum renewal window from now. Range 1..=86400, exit 2 outside.                                        |
+| `--progress`             | JSON object     | unset                            | JSON object merged into the row. Mutually exclusive with `--progress-file`.                              |
+| `--progress-file`        | file path       | unset                            | File whose text must be a JSON object, used as the progress value. Mutually exclusive with `--progress`. |
 
 **Behaviour.** The Turso broker keeps the later of the current deadline and `now + extend_seconds`. It writes the resulting deadline to the task and its lease in one SQLite statement and refreshes `heartbeat_at`, including on an early heartbeat. A changed claim observed during renewal returns exit 5. Brokers built before [#13553](https://github.com/developing-today/code/issues/13553) replace the deadline with `now + extend_seconds` and can shorten a longer lease. Check the serving broker revision when interpreting older observations. `--progress`/`--progress-file` optionally merge a progress value into the row. Heartbeat goes through the fallback-switch path: a primary-store failure switches the work to the GitHub fallback, exit 6 (see [the fallback queue](queue-fallback.md)). Prints the row + `mode_line`.
 
@@ -90,14 +90,14 @@ $ fleet queue heartbeat 19479 --worker repo-worker-code --lane code-a
 usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] [--stage <s>] [--progress <p>] [--progress-file <f>]
 ```
 
-| Flag                     | Argument   | Default                          | Meaning                                                                              |
-| ------------------------ | ---------- | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `<task-id>` (positional) | task id    | required                         | The claimed task to checkpoint.                                                      |
-| `--worker`               | worker id  | `repo-worker-code`               | Holder identity.                                                                     |
-| `--lane`                 | lane id    | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                   |
-| `--stage`                | stage name | **required**                     | The checkpoint stage. Missing → exit 2.                                              |
-| `--progress`             | text/JSON  | unset                            | Progress value merged into the row. Mutually exclusive with `--progress-file`.       |
-| `--progress-file`        | file path  | unset                            | File whose text is read as the progress value. Mutually exclusive with `--progress`. |
+| Flag                     | Argument    | Default                          | Meaning                                                                                                  |
+| ------------------------ | ----------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `<task-id>` (positional) | task id     | required                         | The claimed task to checkpoint.                                                                          |
+| `--worker`               | worker id   | `repo-worker-code`               | Holder identity.                                                                                         |
+| `--lane`                 | lane id     | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                       |
+| `--stage`                | stage name  | **required**                     | The checkpoint stage. Missing → exit 2.                                                                  |
+| `--progress`             | JSON object | unset                            | JSON object merged into the row. Mutually exclusive with `--progress-file`.                              |
+| `--progress-file`        | file path   | unset                            | File whose text must be a JSON object, used as the progress value. Mutually exclusive with `--progress`. |
 
 **Behaviour.** Records progress + stage without touching the lease. The broker (`/checkpoint`) merges the progress (default `{}`) into the task row with `progress.last_checkpoint = {stage, at}` stamped in; upserts the per-worker KV row `checkpoints(worker_id, 'task:<id>') = {stage, progress, at}`; writes a `checkpoint` event. Fallback-switch path, like heartbeat: a primary-store failure switches, exit 6. Prints row + `mode_line`.
 
@@ -124,8 +124,8 @@ usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [
 | `--reason`                  | text                                              | **required**                                                   | Why the task is parked. Missing → exit 2.                                                                                                                                                                      |
 | `--delay-seconds`           | integer seconds                                   | broker default 1200 when neither delay nor not-before is given | Relative wait. Range 1..=604800 (7 days); 0 is rejected by design — "a park that waits zero seconds is a requeue, and a requeue already has its own verb (`release`)". Mutually exclusive with `--not-before`. |
 | `--not-before`              | RFC 3339 timestamp                                | unset                                                          | Absolute wake time; must be non-empty and ≤366 days in the future. Mutually exclusive with `--delay-seconds`.                                                                                                  |
-| `--progress`                | text/JSON                                         | unset                                                          | Progress merged into the row; may carry `ready_condition` (see Behaviour). Mutually exclusive with `--progress-file`.                                                                                          |
-| `--progress-file`           | file path                                         | unset                                                          | File whose text is read as the progress value.                                                                                                                                                                 |
+| `--progress`                | JSON object                                       | unset                                                          | Progress merged into the row; may carry `ready_condition` (see Behaviour). Mutually exclusive with `--progress-file`.                                                                                          |
+| `--progress-file`           | file path                                         | unset                                                          | File whose text must be a JSON object, used as the progress value.                                                                                                                                             |
 | `--ready-condition`         | JSON object                                       | derived (see Behaviour)                                        | What "done waiting" means. Non-JSON → exit 2; non-object JSON → exit 2.                                                                                                                                        |
 | `--execution`               | execution id                                      | unset                                                          | Folded into an execution record `{lane, lane_id?, session_id, fallback_reason?}`.                                                                                                                              |
 | `--required-budget-minutes` | integer minutes                                   | broker-derived for capacity waits (see Behaviour)              | The minimum remaining shift budget a future claimer must declare. Non-positive values record no requirement.                                                                                                   |
@@ -187,8 +187,8 @@ usage: repo-queue block <task-id> [--worker <id>] [--lane <id>] --reason-class <
 | `--lane`                 | lane id                                           | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                                   |
 | `--reason-class`         | class name                                        | **required**                     | Free-form block class (contrast `fail`, whose `--reason-class` is a closed enum). Missing → exit 2.                  |
 | `--blocker`              | text                                              | **required**                     | What blocks the task. Missing → exit 2.                                                                              |
-| `--progress`             | text/JSON                                         | unset                            | Progress merged into the row. Mutually exclusive with `--progress-file`.                                             |
-| `--progress-file`        | file path                                         | unset                            | File whose text is read as the progress value.                                                                       |
+| `--progress`             | JSON object                                       | unset                            | Progress merged into the row. Mutually exclusive with `--progress-file`.                                             |
+| `--progress-file`        | file path                                         | unset                            | File whose text must be a JSON object, used as the progress value.                                                   |
 | `--ledger-id`            | id                                                | unset                            | Needs-drew payload: the PM ledger id (see Behaviour).                                                                |
 | `--question`             | text                                              | unset                            | Needs-drew payload: the question for the owner. A hands item's `--action` serves as the question when none is given. |
 | `--context`              | text                                              | unset                            | Needs-drew payload: optional context.                                                                                |
@@ -434,7 +434,7 @@ usage: repo-queue complete <task-id> [--worker <id>] [--lane <id>] [--result <js
 | `--reason`               | text         | unset                                  | Required for rejection resolutions; included for resolution-bearing completion records.                                                                                                                                           |
 | `--ref`                  | target       | unset                                  | Required for redirection resolutions; names the successor task, issue, or PR.                                                                                                                                                     |
 
-**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. Completion closes the timeline binding window.
+**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. One exception (#27045): when the triage completion's verified disposition already records a `follow_up` successor, no fix-family clone is made from the triage key — the broker emits `triage_follow_on_skipped` with reason `disposition records a follow_up successor` instead, because the clone would carry the triage packet's scope and could only fail the fix-class evidence gate. Completion closes the timeline binding window.
 
 Client-side completion dressing (all fail-soft, explicit caller values win):
 
@@ -599,7 +599,7 @@ caller, or a concurrent change to retry).
 ## fleet queue lane-share
 
 ```text
-usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]
+usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]
 ```
 
 | Flag        | Argument   | Default       | Meaning                                                                                                                      |
@@ -608,6 +608,7 @@ usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--
 | `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
 | `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
 | `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
+| `--summary` | flag       | unset         | Print one readout-ready 7-day share line instead of the JSON document; `--out` still writes the JSON document.               |
 
 **Behaviour.** Calls the broker's `POST /lane-share-rows`
 (#1657), which starts from every terminal task in the range and
@@ -623,7 +624,11 @@ reason — every tally reconciles, `opencode + direct + excluded
 alongside, never in the denominator), the dates on which the
 below-floor alert fires (rolling share under 50% on two
 consecutive days, exactly once per streak), and the latest
-day's rolling share as the headline.
+day's rolling share as the headline. With `--summary`, stdout is
+one human-readable line for the inclusive 7-day window ending at
+`--through` (or today); it includes executed counts and exclusions,
+and says `unmeasured` when no task executed in that window. When
+combined with `--out`, the file remains the full JSON report.
 
 Exit codes: 0 success · 1 output write failure · 2 usage
 (including only one of `--from`/`--through`, or a `--days`

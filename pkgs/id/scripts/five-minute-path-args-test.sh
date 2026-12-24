@@ -6,7 +6,11 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/five-minute-path.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "five-minute-path-args-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 
 fail() {
@@ -54,6 +58,8 @@ run_reject "out-of-range --iroh-port" --iroh-port 70000
 run_reject "bad --world name" --world 'UPPER SPACE'
 run_reject "missing --id-bin file" --id-bin "$tmp/no-such-id"
 run_reject "non-empty --dir" --dir "$tmp/bin"
+run_reject "dash-prefixed --repo" --repo=--upload-pack=evil
+run_reject "dash-prefixed --repo value" --repo --upload-pack=evil
 
 # --help exits 0 and prints the contract.
 bash "$script" --help >"$tmp/help" 2>"$tmp/help.err" || fail "--help failed"
@@ -74,6 +80,14 @@ grep -q -- '--no-default-features' "$tmp/dry" && fail "--dry-run build step stri
 grep -q 'world join' "$tmp/dry" || fail "--dry-run printed no join step"
 [ ! -f "$TRACE" ] || fail "--dry-run ran a tool"
 [ ! -e "$tmp/run" ] || fail "--dry-run created the run directory"
+
+# Leading-zero numeric options are decimal, not octal: validation
+# accepts them, so they must be normalized before bash arithmetic
+# sees them in the deadline computation (#23653).
+bash "$script" --dry-run --budget=08 --step-timeout=09 --join-timeout=010 --iroh-port=017001 >"$tmp/dry-zeros" 2>&1 || fail "--dry-run with leading-zero options failed"
+grep -q 'budget: 8s' "$tmp/dry-zeros" || fail "leading-zero --budget was not normalized to decimal"
+grep -q 'iroh port: 17001' "$tmp/dry-zeros" || fail "leading-zero --iroh-port was not normalized to decimal"
+[ ! -f "$TRACE" ] || fail "leading-zero --dry-run ran a tool"
 
 # --dry-run with --id-bin skips the clone/build steps.
 bash "$script" --dry-run --id-bin "$tmp/bin/git" >"$tmp/dry-bin" 2>&1 || fail "--dry-run --id-bin failed"
@@ -101,5 +115,23 @@ if (cd "$tmp" && bash "$script" --id-bin "$tmp/bin/id-stub" --dir "$tmp/run-fail
 fi
 grep -q 'serve exited' "$tmp/serve-err" || fail "dying serve printed no serve failure"
 grep -q 'STUB-SERVE-FATAL-MARKER' "$tmp/serve-err" || fail "serve log was not echoed into the script output"
+
+# Empty mktemp output (#24252): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, never deriving
+# root-anchored fixture paths from an empty tmp.
+empty_mktemp_bin="$tmp/empty-mktemp-bin"
+mkdir -p "$empty_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+chmod +x "$empty_mktemp_bin/mktemp"
+if PATH="$empty_mktemp_bin:$PATH" bash "$(dirname "$script")/five-minute-path-args-test.sh" \
+  >"$tmp/empty-mktemp.out" 2>&1; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
+  cat "$tmp/empty-mktemp.out" >&2
+  echo "FAIL: empty mktemp failure did not name mktemp" >&2
+  exit 1
+fi
 
 echo "five-minute-path-args tests passed"

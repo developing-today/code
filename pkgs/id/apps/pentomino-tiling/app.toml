@@ -1,0 +1,23 @@
+[app]
+id = "pentomino-tiling"
+name = "Pentomino Tiling"
+version = "0.1.0"
+description = "Tile a 6x10, 5x12 or 4x15 rectangle with all twelve pentominoes, each used once, turned and flipped: a piece tray, overlap checks, a coverage count, counted hints and seeded rectangles."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pentomino-tiling"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/pentomino-tiling-web.wasm"
+purity = "pure"
+permissions = []

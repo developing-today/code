@@ -111,14 +111,15 @@ lease is 2700 seconds, but a heartbeat only adds 900 unless told
 otherwise. For a long stretch of work, say so:
 
 ```bash
-fleet queue heartbeat <task-id> --worker agent-next-05 --lane agent-next-05 --extend-seconds 3600 --progress "halfway through the fix"
+fleet queue heartbeat <task-id> --worker agent-next-05 --lane agent-next-05 --extend-seconds 3600 --progress '{"message":"halfway through the fix"}'
 ```
 
 `--extend-seconds` must be in `1..=86400`; values are rejected, never
 clamped, and `0` or a negative value would lapse your own claim, so it
 dies with exit `2`. `--progress <p>` (or `--progress-file <f>` — the two
 are mutually exclusive, both together is exit `2`) merges a progress
-value into the row.
+value into the row. The value must be a JSON object, such as
+`'{"message":"halfway through the fix"}'`; plain text is rejected.
 
 What can go wrong, and the fix:
 
@@ -144,7 +145,7 @@ lease. The broker merges the progress into the task row, stamps
 record, and writes a `checkpoint` event.
 
 ```bash
-fleet queue checkpoint <task-id> --worker agent-next-05 --lane agent-next-05 --stage implementing --progress "fix written; tests running"
+fleet queue checkpoint <task-id> --worker agent-next-05 --lane agent-next-05 --stage implementing --progress '{"message":"fix written; tests running"}'
 ```
 
 `--stage` is **required**. The help line brackets it as optional; the

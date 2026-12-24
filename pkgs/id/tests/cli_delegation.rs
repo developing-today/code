@@ -16,6 +16,12 @@ use id::groups::{Body, Delegate, DeviceOp, Event, GroupView, Outcome, Projection
 use p2panda_core::Hash;
 use tempfile::TempDir;
 
+fn id_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_id")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+}
+
 /// One node: its data directory. The group log is shared by every node of a test.
 struct Node {
     dir: PathBuf,
@@ -25,7 +31,7 @@ struct Node {
 impl Node {
     /// Runs `id` as this node, with the shared group log.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        Command::new(id_bin())
             .arg("--data-dir")
             .arg(&self.dir)
             .arg("--groups-log")

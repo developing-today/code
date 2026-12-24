@@ -9,12 +9,10 @@ on:
 permissions:
   contents: read
 
-# Same concurrency contract as research-workflow.yml: push-to-main runs
-# are keyed by run_id so every merged tree gets its own completed run;
-# pull-request runs share a per-ref group so a new push supersedes the
-# stale one.
+# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
+# so a per-ref concurrency group supersedes overlapping runs on the same ref.
 concurrency:
-  group: scripts-test-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: scripts-test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +30,46 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
+        run: |
+          test -f pkgs/id/scripts/test_update_nixpkgs_inputs.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs wrapper boundary tests (#24223)
+        run: |
+          test -f scripts/update-nixpkgs-inputs-wrapper-test.sh
+          bash scripts/update-nixpkgs-inputs-wrapper-test.sh
+      - name: Run research-book checker unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_check_research_book.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v
+      - name: Run key-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_key_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v
+      - name: Run term-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_term_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v
+      - name: Run visible-state receipt unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_visible_state_receipt.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v
+      - name: Run parity-generators unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_parity_generators.py
+          python3 -I pkgs/id/scripts/test_parity_generators.py -v
+      - name: Run board-games two-player unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_board_games_two_player.py
+          python3 -I pkgs/id/scripts/test_board_games_two_player.py -v
+      - name: Run variant-features boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/variant-features-test.sh
+          bash pkgs/id/scripts/variant-features-test.sh
+      - name: Run build-midway boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/build-midway-test.sh
+          bash pkgs/id/scripts/build-midway-test.sh
       - name: Run fleet per-seat bootstrap contract tests (#12236)
         run: |
           test -f scripts/tests/test_fleet_bootstrap.py
@@ -40,6 +78,18 @@ jobs:
         run: |
           test -f scripts/tests/test_muse_bootstrap_check_op.py
           python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_check_op.py' -v
+      - name: Run muse bootstrap pins contract tests (#18344)
+        run: |
+          test -f scripts/tests/test_muse_bootstrap_pins.py
+          python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v
+      - name: Run Muse pinned-binary reader tests (#18344)
+        run: |
+          test -x scripts/muse/pinned-binaries.sh
+          bash scripts/muse/test-pinned-binaries.sh
+      - name: Run Muse publish-fleet contract tests (#24179)
+        run: |
+          test -f scripts/muse/test-publish-fleet.sh
+          bash scripts/muse/test-publish-fleet.sh
       - name: Run fleet binary keeper contract tests (#14999)
         run: |
           test -f scripts/tests/test_fleet_binary_keeper.py
@@ -48,6 +98,10 @@ jobs:
         run: |
           test -f scripts/tests/test_record_worker_deploy.py
           python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v
+      - name: Run Fleet conductor hosted auto-release contract tests (#14134)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_fleet_conductor_auto_release.py' -v
+      - name: Run Voice Line automatic release contract tests (#14134 U6)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_voice_line_auto_release.py' -v
       - name: Run op-bws-reconcile coordination tests (#17142)
         run: |
           test -f scripts/fleet/op-bws-reconcile/test_op_bws_reconcile.py
@@ -56,6 +110,10 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
       - name: Run scheduled issue epic-lineage contract tests (#20345)
         run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
+      - name: Run keyring runner symlink-anchor tests (#24126)
+        run: |
+          test -f .github/scripts/run-keyring-auto-unlock-test.test.sh
+          bash .github/scripts/run-keyring-auto-unlock-test.test.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)
@@ -68,6 +126,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-budget.test.sh
           bash .github/scripts/main-broken-budget.test.sh
+      - name: Run main-broken GitHub read retry contract tests (#25553)
+        run: |
+          test -f .github/scripts/main-broken-gh-read.test.sh
+          bash .github/scripts/main-broken-gh-read.test.sh
       - name: Run release-gate self-test (#20530)
         run: |
           test -f .github/scripts/release-gate.sh
@@ -80,6 +142,18 @@ jobs:
         run: |
           test -f scripts/just-recipes-root-check-test.sh
           bash scripts/just-recipes-root-check-test.sh
+      - name: Run worktree first-push regression tests (#23218)
+        run: |
+          test -f scripts/worktree-first-push.test.sh
+          bash scripts/worktree-first-push.test.sh
+      - name: Run model-deprecation sweep contract tests (#23792)
+        run: |
+          test -f scripts/model-deprecation-watch-sweep.test.sh
+          bash scripts/model-deprecation-watch-sweep.test.sh
+      - name: Run check-design-14478 contract tests (#23793)
+        run: |
+          test -f scripts/check-design-14478.test.sh
+          bash scripts/check-design-14478.test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
@@ -94,12 +168,24 @@ jobs:
         run: |
           test -f scripts/tests/test_hardware_doc_init.py
           python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v
+      - name: Run check-design-19585 contract tests (#23823)
+        run: |
+          test -f scripts/check-design-19585.test.sh
+          bash scripts/check-design-19585.test.sh
+      - name: Run check-seat-scripts contract tests (#23821)
+        run: |
+          test -f scripts/muse/check-seat-scripts.test.sh
+          bash scripts/muse/check-seat-scripts.test.sh
       - name: Run provider retirement gate contract tests (#5610)
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v
       - name: Run restore row-count diff contract tests (#12788)
         run: |
           test -f scripts/tests/test_restore_row_count_diff.py
           python3 -m unittest discover -s scripts/tests -p 'test_restore_row_count_diff.py' -v
+      - name: Run proxy-mux acceptance harness contract tests (#24248)
+        run: |
+          test -f scripts/tests/test_proxy_mux_acceptance.py
+          python3 -m unittest discover -s scripts/tests -p 'test_proxy_mux_acceptance.py' -v
       - name: Run auto-format workflow contract tests (#7664)
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)
@@ -172,6 +258,10 @@ jobs:
         run: |
           test -f scripts/test_change_ledger.py
           python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v
+      - name: Run branch cleanup safety tests (#24427)
+        run: |
+          test -f scripts/test_branch_cleanup_safety.py
+          python3 -I -m unittest discover -s scripts -p 'test_branch_cleanup_safety.py' -v
       - name: Run fleet DNS cold-start tests (#17748)
         run: |
           test -f scripts/test_fleet_dns_cold_start.py
@@ -342,10 +432,12 @@ jobs:
           python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
       - name: Run recovery import pipeline tests (#17718)
         run: |
-          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+          for t in test_exact_flags.py test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done
+      - name: Run #12518 authenticated UI capability-gap receipt test
+        run: python3 -I scripts/recovery/test_12518_authenticated_ui_check.py
       - name: Run ainventory interpretation tests (#17720)
         run: python3 -m unittest discover -s scripts/tests -p 'test_ainventory_interpretation.py' -v
       - name: Run fleet turso helper tests (#17720)
@@ -364,10 +456,16 @@ jobs:
         run: |
           test -f scripts/tests/test_openchamber_start.py
           python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+      - name: Run Drive Door automatic release contract tests (#14134 U6)
+        run: |
+          test -f scripts/tests/test_drive_door_auto_release.py
+          python3 -m unittest discover -s scripts/tests -p 'test_drive_door_auto_release.py' -v
       - name: Run id Android shell structural tests (#17917)
         run: |
           test -f pkgs/id/android/check-android-shell.sh
           bash pkgs/id/android/check-android-shell.sh
+          test -f .github/scripts/id-android-guards.test.sh
+          bash .github/scripts/id-android-guards.test.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

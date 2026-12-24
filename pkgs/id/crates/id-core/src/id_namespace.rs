@@ -359,6 +359,18 @@ impl NamespaceRegistry {
     /// its path and query under that namespace's declarations. The
     /// fragment is ignored: it never reaches resolution.
     pub fn select(&self, uri: &IdUri) -> Result<Selection<'_>, ResolveError> {
+        self.select_with_extension_decoder(uri, |_encoding, _segments| None)
+    }
+
+    /// Selects and decodes a URL, delegating extension encodings to the
+    /// decoder installed by this server. The decoder receives the declared
+    /// encoding token and the percent-decoded path segments. Returning
+    /// `None` refuses the encoding; the URI grammar is unchanged.
+    pub fn select_with_extension_decoder(
+        &self,
+        uri: &IdUri,
+        mut decode_extension: impl FnMut(&str, &[Vec<u8>]) -> Option<NamespacePath>,
+    ) -> Result<Selection<'_>, ResolveError> {
         let url_server = ServerAuthority::of(uri);
         if url_server != self.server {
             return Err(ResolveError::WrongServer {
@@ -429,11 +441,15 @@ impl NamespaceRegistry {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            other @ Encoding::Extension(_) => {
-                return Err(ResolveError::UnsupportedEncoding {
-                    namespace: name,
-                    encoding: other.clone(),
-                });
+            Encoding::Extension(id) => {
+                let encoding = Encoding::Extension(id.clone());
+                let segments = uri.segment_bytes();
+                decode_extension(id, &segments).ok_or_else(|| {
+                    ResolveError::UnsupportedEncoding {
+                        namespace: name,
+                        encoding,
+                    }
+                })?
             }
         };
 
@@ -443,6 +459,30 @@ impl NamespaceRegistry {
             path,
             query,
         })
+    }
+
+    /// Resolves a URL and passes the selected declaration, decoded path,
+    /// and validated query to the handler dispatcher. The callback is the
+    /// runtime's handler table lookup: it receives the declaration's
+    /// registered handler ID, never a handler guessed from URL text.
+    pub fn dispatch<T>(
+        &self,
+        uri: &IdUri,
+        decode_extension: impl FnMut(&str, &[Vec<u8>]) -> Option<NamespacePath>,
+        dispatch_handler: impl FnOnce(
+            &HandlerId,
+            &NamespaceDeclaration,
+            &NamespacePath,
+            &[(String, String)],
+        ) -> T,
+    ) -> Result<T, ResolveError> {
+        let selection = self.select_with_extension_decoder(uri, decode_extension)?;
+        Ok(dispatch_handler(
+            selection.handler,
+            selection.namespace,
+            &selection.path,
+            &selection.query,
+        ))
     }
 }
 
@@ -746,5 +786,64 @@ mod tests {
             )),
             Err(DeclarationError::Duplicate("docs".into()))
         );
+    }
+
+    #[test]
+    fn dispatch_delivers_extension_decoded_path_to_declared_handler() {
+        // Oracle: the URI names a registered namespace, its declared
+        // extension codec turns the segment into bytes, and dispatch
+        // receives exactly the declaration's handler ID and decoded path.
+        // Unknown namespaces stop before the handler callback runs.
+        let mut reg = server("example.test");
+        reg.declare(declare(
+            "docs",
+            "docs-handler",
+            Encoding::Extension("hex-v1".to_owned()),
+            NamespaceRules::default(),
+        ))
+        .unwrap();
+
+        let address = uri("id://example.test/docs/666f6f");
+        let received = reg
+            .dispatch(
+                &address,
+                |encoding, segments| {
+                    if encoding != "hex-v1" {
+                        return None;
+                    }
+                    let decoded = segments
+                        .iter()
+                        .map(|segment| {
+                            let text = std::str::from_utf8(segment).ok()?;
+                            if text.len() % 2 != 0 {
+                                return None;
+                            }
+                            (0..text.len())
+                                .step_by(2)
+                                .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(NamespacePath::Bytes(decoded))
+                },
+                |handler, declaration, path, query| {
+                    assert_eq!(handler.0, "docs-handler");
+                    assert_eq!(declaration.name(), "docs");
+                    assert!(query.is_empty());
+                    path.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(received, NamespacePath::Bytes(vec![b"foo".to_vec()]));
+
+        let unknown = uri("id://example.test/missing/666f6f");
+        assert!(matches!(
+            reg.dispatch(
+                &unknown,
+                |_encoding, _segments| None,
+                |_handler, _declaration, _path, _query| ()
+            ),
+            Err(ResolveError::UnknownNamespace { .. })
+        ));
     }
 }

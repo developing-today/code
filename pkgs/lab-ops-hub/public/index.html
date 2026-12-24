@@ -126,13 +126,15 @@ Container starts on demand and sleeps after 2m idle.</pre>
         });
       }
       async function go(path, id) {
+        const output = document.getElementById(id);
+        output.textContent = "Loading…";
         const opts = path === "/api/health" ? {} : { headers: authHeaders() };
-        const r = await fetch(path, opts);
-        document.getElementById(id).textContent = JSON.stringify(
-          await r.json(),
-          null,
-          2,
-        );
+        try {
+          const r = await fetch(path, opts);
+          output.textContent = JSON.stringify(await r.json(), null, 2);
+        } catch (err) {
+          output.textContent = "Request failed: " + err.message;
+        }
       }
       async function crawl() {
         const u = document.getElementById("url").value;

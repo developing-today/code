@@ -7,13 +7,10 @@
 
 use super::*;
 
-fn blocked_deps_snapshot(row: &Value) -> Arg {
-    match row.get("blocked_deps") {
-        None | Some(Value::Null) => Arg::Null,
-        Some(Value::String(raw)) => Arg::Text(raw.clone()),
-        Some(value) => Arg::Text(value.to_string()),
-    }
-}
+mod health_lease_recovery;
+pub(crate) use health_lease_recovery::*;
+mod small_helpers;
+pub(crate) use small_helpers::{blocked_deps_snapshot, follow_on_key};
 
 pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
@@ -495,6 +492,10 @@ pub(crate) fn quarantine_recheck_verdict(row: &Value) -> QuarantineRecheck {
     // #10714 defence in depth: a lane block owns the row. Its
     // last_error may be a fossil of a repaired #5444 quarantine.
     if lane_blocked(row) {
+        return QuarantineRecheck::NotApplicable;
+    }
+    // Revalidation cannot certify an external event (e.g. the #22556 drain report).
+    if row.pointer("/ready_condition/kind").and_then(Value::as_str) == Some("external") {
         return QuarantineRecheck::NotApplicable;
     }
     let recorded = row.get("last_error").and_then(|v| v.as_str()).unwrap_or("");
@@ -1573,17 +1574,6 @@ pub(crate) fn task_issue(payload: &Value, dedupe_key: &str) -> Option<i64> {
         })
 }
 
-/// The follow-on fix key for a triage key: same family shape with
-/// the family swapped triage -> fix. None for keys with no fix
-/// counterpart (maintenance, pr families).
-pub(crate) fn follow_on_key(triage_key: &str) -> Option<String> {
-    if triage_key.contains(":triage:") && triage_key.contains(":issue:") {
-        Some(triage_key.replacen(":triage:", ":fix:", 1))
-    } else {
-        None
-    }
-}
-
 pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();
@@ -1844,7 +1834,21 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            match follow_on_key(&triage_key) {
+            // A triage completion that already recorded a verified
+            // follow_up names the live successor, so no fix-family
+            // clone may be made from the triage key: the clone
+            // (fleet failures 28147/28159/28470/28479) carries the
+            // triage packet's scope and can only fail "fix-class
+            // completion requires merged PR evidence".
+            let follow_up_recorded = disposition
+                .as_ref()
+                .map(|d| d.follow_up.is_some())
+                .unwrap_or(false);
+            match if follow_up_recorded {
+                None
+            } else {
+                follow_on_key(&triage_key)
+            } {
                 Some(fix_key) => {
                     // #20632: a dispatch-suffixed key
                     // (`<fix key>:dispatch:<suffix>`) is the same
@@ -2025,7 +2029,11 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         Some(task_id),
                         "triage_follow_on_skipped",
                         &json!({
-                            "reason": "dedupe key has no fix-family counterpart",
+                            "reason": if follow_up_recorded {
+                                "disposition records a follow_up successor"
+                            } else {
+                                "dedupe key has no fix-family counterpart"
+                            },
                             "dedupe_key": triage_key,
                         }),
                     )?;
@@ -2127,6 +2135,18 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
         conds += " AND dedupe_key = ?";
         args.push(Arg::Text(d.to_string()));
     }
+    // #21696: exact by-session lookup for dispatch's repo gate.
+    // Matches only the live progress.session_id binding or the
+    // durable progress.session_cleared.session_id record; never a
+    // substring. No index added: progress is JSON and this replaces
+    // up to 320 paged list calls with one broker-side scan; add a
+    // generated-column index only if broker measurement shows need.
+    if let Some(sid) = req_str(req, "session_id").filter(|s| !s.is_empty()) {
+        conds += " AND (json_extract(progress, '$.session_id') = ? \
+                   OR json_extract(progress, '$.session_cleared.session_id') = ?)";
+        args.push(Arg::Text(sid.to_string()));
+        args.push(Arg::Text(sid.to_string()));
+    }
     if let Some(filters) = req.get("meta").and_then(Value::as_object) {
         for (key, value) in filters {
             if crate::validate::validate_metadata_key(key).is_err() {
@@ -2196,6 +2216,8 @@ pub(crate) fn health_entry(queue: &str) -> Value {
         "failed": 0, "total": 0, "oldest_queued_at": Value::Null,
         "terminal_events_24h": 0, "terminal_events_7d": 0,
         "failed_events_24h": 0, "failed_events_7d": 0,
+        "lease_recovered_24h": 0, "lease_recovered_7d": 0,
+        "lease_recovered_previous_7d": 0,
     })
 }
 
@@ -2303,6 +2325,7 @@ pub(crate) fn apply_malformed_parked(by_queue: &mut Map<String, Value>, rows: &[
 
 pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
     let queue_filter = req_str(req, "queue").map(str::to_string);
+    let now = now_unix();
     let work = (|| -> Result<Value, TErr> {
         let mut sql = "SELECT queue, status, COUNT(*) AS n, \
                MIN(CASE WHEN status = 'queued' THEN created_at END) AS oldest_queued_at \
@@ -2423,9 +2446,9 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
              WHERE e.kind IN ('completed', 'failed', 'lease_expired_at_cap') AND e.created_at > ?"
         );
         let mut targs: Vec<Arg> = vec![
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 7 * 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 7 * 86_400)),
         ];
         if let Some(q) = &queue_filter {
             tsql += " AND t.queue = ?";
@@ -2434,6 +2457,8 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
         tsql += " GROUP BY t.queue";
         let trows = t.query_objs(&tsql, &targs, &[])?;
         apply_terminal_events(&mut by_queue, &trows);
+        let (rsql, rargs) = health_lease_recovery_query(now, queue_filter.as_deref());
+        apply_lease_recoveries(&mut by_queue, &t.query_objs(&rsql, &rargs, &[])?);
         Ok(Value::Array(by_queue.into_iter().map(|(_, v)| v).collect()))
     })();
     match work {

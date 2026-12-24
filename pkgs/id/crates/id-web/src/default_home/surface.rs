@@ -357,7 +357,8 @@ pub trait NativeAppExecutor: std::fmt::Debug + Send + Sync {
     /// Execute `view()` on the app's Wasmtime instance.
     ///
     /// Returns `None` if `app_id` is unknown or unsupported on `platform_id`.
-    fn render_view(&self, app_id: &str, platform_id: &str) -> Option<Result<NativeAppView, String>>;
+    fn render_view(&self, app_id: &str, platform_id: &str)
+    -> Option<Result<NativeAppView, String>>;
 
     /// Execute stateful `update(1, input)` + `view()` on the app's Wasmtime instance.
     fn apply_input(
@@ -610,7 +611,9 @@ async fn native_app_get(
     .await;
 
     match exec_result {
-        Ok(Some(Ok(view))) => (StatusCode::OK, Html(render_native_view_html(&view))).into_response(),
+        Ok(Some(Ok(view))) => {
+            (StatusCode::OK, Html(render_native_view_html(&view))).into_response()
+        }
         Ok(Some(Err(err))) => {
             tracing::error!(app = %clean, error = %err, "native app Wasmtime render failed");
             bad_gateway_html(clean, &err)
@@ -642,7 +645,9 @@ async fn native_app_post(
     .await;
 
     match exec_result {
-        Ok(Some(Ok(view))) => (StatusCode::OK, Html(render_native_view_html(&view))).into_response(),
+        Ok(Some(Ok(view))) => {
+            (StatusCode::OK, Html(render_native_view_html(&view))).into_response()
+        }
         Ok(Some(Err(err))) => {
             tracing::error!(app = %clean, error = %err, "native app Wasmtime input failed");
             bad_gateway_html(clean, &err)
@@ -715,12 +720,27 @@ pub async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/roc-web-wasm/web/styles.css"
     ));
+    const HOSTING_CLIENT_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/hosting-persistence-client.mjs"
+    ));
+    const HOSTING_CONSOLE_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/hosting-console.mjs"
+    ));
+    const RUN_REPLAY_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/run-replay.mjs"
+    ));
 
     let (content_type, body) = match file.as_str() {
         "embed.mjs" => ("text/javascript; charset=utf-8", EMBED_MJS),
         "runtime.mjs" => ("text/javascript; charset=utf-8", RUNTIME_MJS),
         "renderer.mjs" => ("text/javascript; charset=utf-8", RENDERER_MJS),
         "styles.css" => ("text/css; charset=utf-8", STYLES_CSS),
+        "hosting-persistence-client.mjs" => ("text/javascript; charset=utf-8", HOSTING_CLIENT_MJS),
+        "hosting-console.mjs" => ("text/javascript; charset=utf-8", HOSTING_CONSOLE_MJS),
+        "run-replay.mjs" => ("text/javascript; charset=utf-8", RUN_REPLAY_MJS),
         _ => {
             return (
                 StatusCode::NOT_FOUND,
@@ -898,10 +918,7 @@ fn render_compat_gemini_view(view: &NativeAppView) -> String {
 
 fn normalize_compat_selector_input(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches('/');
-    let stripped = trimmed
-        .strip_prefix("action/")
-        .unwrap_or(trimmed)
-        .trim();
+    let stripped = trimmed.strip_prefix("action/").unwrap_or(trimmed).trim();
     urlencoding::decode(&stripped.replace('+', " "))
         .map_or_else(|_| stripped.to_owned(), std::borrow::Cow::into_owned)
 }
@@ -1158,11 +1175,7 @@ async fn api_files_list(
             if s.is_empty() || s == "/workspace" || s == "/workspace/" {
                 None
             } else {
-                Some(
-                    s.strip_prefix("/workspace/")
-                        .unwrap_or(s)
-                        .to_owned(),
-                )
+                Some(s.strip_prefix("/workspace/").unwrap_or(s).to_owned())
             }
         });
         let target_dir = if let Some(rel) = rel_subpath {

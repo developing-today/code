@@ -103,10 +103,13 @@ impl ProtocolHandler for ServeProxyProtocol {
         let Some(frame) = first else {
             return Ok(());
         };
+        // Decode and validate the RESUME frame shape before acquiring the
+        // shared session registry mutex so malformed frames never contend
+        // with active connections and valid frames are decoded only once.
         let mut live_leg = LiveLeg::new();
-        let prepared = {
-            let mut sessions = self.sessions.lock().await;
-            if let Ok(request) = ResumeRequest::from_frame(&frame) {
+        let prepared = match ResumeRequest::from_frame(&frame) {
+            Ok(request) => {
+                let mut sessions = self.sessions.lock().await;
                 for (stream_id, _) in request.delivered() {
                     let Some(priority) = sessions.stream_priority(request.token(), *stream_id)
                     else {
@@ -114,14 +117,15 @@ impl ProtocolHandler for ServeProxyProtocol {
                     };
                     let _ = live_leg.open_stream(*stream_id, priority);
                 }
+                prepare_authenticated_resume_request(
+                    &request,
+                    &mut live_leg,
+                    &mut sessions,
+                    &identity,
+                    self.now(),
+                )
             }
-            prepare_authenticated_resume(
-                &frame,
-                &mut live_leg,
-                &mut sessions,
-                &identity,
-                self.now(),
-            )
+            Err(_malformed) => refuse_resume(&mut live_leg),
         };
         if let Err(error) = prepared {
             tracing::debug!("serve-proxy RESUME leg ended: {error:#}");
@@ -196,7 +200,16 @@ pub fn prepare_authenticated_resume(
     let Ok(request) = ResumeRequest::from_frame(frame) else {
         return refuse_resume(live_leg);
     };
+    prepare_authenticated_resume_request(&request, live_leg, sessions, authenticated_identity, now)
+}
 
+fn prepare_authenticated_resume_request(
+    request: &ResumeRequest,
+    live_leg: &mut LiveLeg,
+    sessions: &mut SessionRegistry,
+    authenticated_identity: &VerifyingKey,
+    now: Duration,
+) -> Result<ResumeOutcome> {
     // This is a newly established leg. Every stream in the signed vector
     // must already be restored on its live route before the registry can
     // consume acknowledgements or clear the dead-leg marker.
@@ -210,12 +223,12 @@ pub fn prepare_authenticated_resume(
         return refuse_resume(live_leg);
     }
 
-    let Ok(replay) = sessions.resume(&request, authenticated_identity, now) else {
+    let Ok(replay) = sessions.resume(request, authenticated_identity, now) else {
         return refuse_resume(live_leg);
     };
 
     let count = replay.len();
-    let ack = ResumeAck::from_replay(&request, &replay)
+    let ack = ResumeAck::from_replay(request, &replay)
         .and_then(|ack| ack.to_frame())
         .map_err(|_malformed| anyhow::anyhow!("building RESUME_ACK replay positions"))?;
     live_leg

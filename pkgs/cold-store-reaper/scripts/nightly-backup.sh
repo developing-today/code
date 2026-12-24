@@ -6,17 +6,19 @@
 # Steps, in order:
 #   1. cold-store backup-d1           export the D1 cold-store-manifest
 #                                     database and file it in db-backups/d1/
-#   2. scripts/export-turso.sh        file a portable SQLite export of
+#   2. scripts/export-d1-gateway.sh    file the active fleet-platform
+#                                      D1 Gateway snapshot
+#   3. scripts/export-turso.sh         file a portable SQLite export of
 #                                     every Turso database in
 #                                     db-backups/turso/ — only when the
 #                                     Turso platform token below is set;
 #                                     skipped (not an error) otherwise
-#   3. cold-store prune-backups --apply
+#   4. cold-store prune-backups --apply
 #                                     enforce 30 daily / 12 weekly /
 #                                     12 monthly retention across all DBs
-#   4. cold-store sync-manifest       push the local manifest (including
+#   5. cold-store sync-manifest       push the local manifest (including
 #                                     tonight's ledger rows) to D1
-#   5. cold-store status              one-screen summary (head)
+#   6. cold-store status              one-screen summary (head)
 #
 # Steps are ISOLATED: a step that fails never starves the steps after
 # it (the 2026-10-27 run lost retention, manifest sync, and status to
@@ -88,11 +90,13 @@ main() {
 
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   COLD_STORE="${COLD_STORE_BIN:-${SCRIPT_DIR}/../cold-store}"
+  EXPORT_D1_GATEWAY="${EXPORT_D1_GATEWAY_BIN:-${SCRIPT_DIR}/export-d1-gateway.sh}"
   EXPORT_TURSO="${EXPORT_TURSO_BIN:-${SCRIPT_DIR}/export-turso.sh}"
 
   FAILED_STEPS=()
 
   run_step backup-d1 "${COLD_STORE}" backup-d1
+  run_step export-d1-gateway "${EXPORT_D1_GATEWAY}"
   run_step export-turso "${EXPORT_TURSO}"
   run_step prune-backups "${COLD_STORE}" prune-backups --apply
   run_step sync-manifest "${COLD_STORE}" sync-manifest

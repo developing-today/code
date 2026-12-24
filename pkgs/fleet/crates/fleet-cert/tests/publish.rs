@@ -9,7 +9,13 @@ use fleet_cert::engine;
 use fleet_cert::graph::CrossSigningMode;
 use fleet_cert::model::{PublishPlanRequest, PublishVerifyRequest, RootCreateRequest};
 use fleet_cert::timeparse::Rfc3339;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 fn ts(s: &str) -> Rfc3339 {
     Rfc3339::parse(s).unwrap()
@@ -42,6 +48,8 @@ impl Drop for TempDir {
 fn root_bundle(tmp: &TempDir) -> PathBuf {
     let dir = tmp.path().join("roots");
     let req = RootCreateRequest {
+        set_name: None,
+        base_domain: None,
         organization: "Test Org LLC".into(),
         country: "US".into(),
         algorithms: vec![fleet_cert::algorithm::AlgorithmId::Ed25519],
@@ -70,6 +78,167 @@ fn copy_public_to_mirror(bundle: &Path, mirror: &Path) {
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::copy(&src, &dst).unwrap();
     }
+}
+
+type StoredObjects = Arc<Mutex<std::collections::BTreeMap<String, (String, Vec<u8>)>>>;
+
+fn git(cwd: Option<&Path>, args: &[&str]) {
+    let mut command = Command::new("git");
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let output = command.args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn scratch_pages_repo(tmp: &TempDir) -> PathBuf {
+    let bare = tmp.path().join("pages.git");
+    let seed = tmp.path().join("pages-seed");
+    git(
+        None,
+        &[
+            "init",
+            "--bare",
+            "--initial-branch=main",
+            bare.to_str().unwrap(),
+        ],
+    );
+    git(
+        None,
+        &["init", "--initial-branch=main", seed.to_str().unwrap()],
+    );
+    std::fs::write(seed.join("README.md"), "synthetic PKI artifacts\n").unwrap();
+    git(Some(&seed), &["add", "README.md"]);
+    git(
+        Some(&seed),
+        &[
+            "-c",
+            "user.name=publish test",
+            "-c",
+            "user.email=publish-test@localhost",
+            "commit",
+            "-m",
+            "seed",
+        ],
+    );
+    git(
+        Some(&seed),
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
+    git(Some(&seed), &["push", "--quiet", "origin", "main"]);
+    bare
+}
+
+fn start_fake_r2(
+    bucket: &str,
+    expected_requests: usize,
+) -> (String, StoredObjects, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let objects: StoredObjects = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
+    let server_objects = Arc::clone(&objects);
+    let bucket = format!("/{bucket}/");
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut handled = 0;
+        while handled < expected_requests {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    serve_r2_request(stream, &bucket, &server_objects);
+                    handled += 1;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "timed out awaiting R2 requests");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("accept R2 request: {error}"),
+            }
+        }
+    });
+    (endpoint, objects, server)
+}
+
+fn serve_r2_request(mut stream: TcpStream, bucket_prefix: &str, objects: &StoredObjects) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).unwrap();
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("").to_string();
+    let mut content_length = 0usize;
+    let mut content_type = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => content_length = value.trim().parse().unwrap(),
+                "content-type" => content_type = value.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    let mut body = vec![0; content_length];
+    reader.read_exact(&mut body).unwrap();
+    let status = match method {
+        "GET" => 404,
+        "PUT" => {
+            let key = path.strip_prefix(bucket_prefix).unwrap().to_string();
+            objects.lock().unwrap().insert(key, (content_type, body));
+            200
+        }
+        other => panic!("unexpected fake R2 method {other:?}"),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        if status == 404 { "Not Found" } else { "OK" }
+    )
+    .unwrap();
+}
+
+fn start_redirect_server(expected_requests: usize) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut handled = 0;
+        while handled < expected_requests {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                        line.clear();
+                    }
+                    write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: https://redirect.invalid/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    handled += 1;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out awaiting verify requests"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("accept verify request: {error}"),
+            }
+        }
+    });
+    (host, server)
 }
 
 #[test]
@@ -470,4 +639,183 @@ fn verify_accepts_mirror_and_reports_mismatch() {
     })
     .unwrap();
     assert!(!missing.valid);
+}
+
+fn live_config(
+    repo_url: String,
+    r2_endpoint: Option<String>,
+) -> fleet_cert::publish_live::LiveConfig {
+    fleet_cert::publish_live::LiveConfig {
+        r2_endpoint,
+        r2_access_key_id: Some("synthetic-access-key".into()),
+        r2_secret_access_key: Some("synthetic-secret-key".into()),
+        r2_bucket: "pki-artifacts".into(),
+        repo_url,
+        repo_branch: "main".into(),
+    }
+}
+
+#[test]
+fn both_live_targets_preserve_pages_source_and_r2_artifact_parity() {
+    // Oracle: each public manifest artifact is byte-identical in the synthetic
+    // Pages repo and fake R2 bucket, with the manifest's media type on every PUT.
+    let tmp = TempDir::new("live-parity");
+    let bundle = root_bundle(&tmp);
+    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
+    let public_count = manifest
+        .manifest
+        .files
+        .iter()
+        .filter(|file| file.visibility == "public")
+        .count();
+    let pages_repo = scratch_pages_repo(&tmp);
+    let (endpoint, objects, server) = start_fake_r2("pki-artifacts", public_count * 2);
+    let cfg = live_config(pages_repo.to_string_lossy().into_owned(), Some(endpoint));
+
+    let reports = fleet_cert::publish_live::publish_both(&bundle, &cfg).unwrap();
+    server.join().unwrap();
+
+    assert_eq!(
+        reports
+            .iter()
+            .map(|report| report.target.as_str())
+            .collect::<Vec<_>>(),
+        ["git", "r2"],
+        "publish both must update its Pages source before its R2 mirror"
+    );
+    let checkout = tmp.path().join("pages-checkout");
+    git(
+        None,
+        &[
+            "clone",
+            "--quiet",
+            pages_repo.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let objects = objects.lock().unwrap();
+    assert_eq!(objects.len(), public_count);
+    for file in manifest
+        .manifest
+        .files
+        .iter()
+        .filter(|file| file.visibility == "public")
+    {
+        let rel = file.path.strip_prefix("public/").unwrap_or(&file.path);
+        let expected = std::fs::read(bundle.join(&file.path)).unwrap();
+        assert_eq!(std::fs::read(checkout.join(rel)).unwrap(), expected);
+        let (content_type, r2_bytes) = objects.get(rel).unwrap();
+        assert_eq!(
+            content_type,
+            fleet_cert::publish::media_type_for(&file.path)
+        );
+        assert_eq!(r2_bytes, &expected);
+    }
+}
+
+#[test]
+fn pages_push_failure_prevents_any_r2_publish_attempt() {
+    // Oracle: a failed single-source Pages update must stop before R2 is touched.
+    let tmp = TempDir::new("live-pages-fail");
+    let bundle = root_bundle(&tmp);
+    let missing_repo = tmp.path().join("missing-pages.git");
+    let cfg = fleet_cert::publish_live::LiveConfig {
+        r2_endpoint: None,
+        r2_access_key_id: None,
+        r2_secret_access_key: None,
+        r2_bucket: "pki-artifacts".into(),
+        repo_url: missing_repo.to_string_lossy().into_owned(),
+        repo_branch: "main".into(),
+    };
+
+    let error = fleet_cert::publish_live::publish_both(&bundle, &cfg)
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("git"),
+        "Pages failure should be first: {error}"
+    );
+    assert!(
+        !error.contains("R2 publish needs"),
+        "R2 must not be touched after a failed Pages source push: {error}"
+    );
+}
+
+#[test]
+fn r2_failure_reports_pages_source_as_current_and_retryable() {
+    // Oracle: if the source push succeeds but the mirror fails, the caller must
+    // be told the source is current and the R2 step can be retried safely.
+    let tmp = TempDir::new("live-r2-fail");
+    let bundle = root_bundle(&tmp);
+    let pages_repo = scratch_pages_repo(&tmp);
+    let cfg = fleet_cert::publish_live::LiveConfig {
+        r2_endpoint: None,
+        r2_access_key_id: None,
+        r2_secret_access_key: None,
+        r2_bucket: "pki-artifacts".into(),
+        repo_url: pages_repo.to_string_lossy().into_owned(),
+        repo_branch: "main".into(),
+    };
+
+    let error = fleet_cert::publish_live::publish_both(&bundle, &cfg)
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("Pages source is current"),
+        "missing partial-state detail: {error}"
+    );
+    assert!(
+        error.contains("R2 mirror may be partial"),
+        "missing retry detail: {error}"
+    );
+    let checkout = tmp.path().join("pages-after-r2-failure");
+    git(
+        None,
+        &[
+            "clone",
+            "--quiet",
+            pages_repo.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
+    for file in manifest
+        .manifest
+        .files
+        .iter()
+        .filter(|file| file.visibility == "public")
+    {
+        let rel = file.path.strip_prefix("public/").unwrap_or(&file.path);
+        assert_eq!(
+            std::fs::read(checkout.join(rel)).unwrap(),
+            std::fs::read(bundle.join(&file.path)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn verify_live_rejects_redirect_responses_without_following_them() {
+    // Oracle: public retrieval paths must answer 200 directly; a 302 target
+    // cannot satisfy the manifest checks even if it points elsewhere.
+    let tmp = TempDir::new("live-redirect");
+    let bundle = root_bundle(&tmp);
+    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
+    let public_count = manifest
+        .manifest
+        .files
+        .iter()
+        .filter(|file| file.visibility == "public")
+        .count();
+    let (host, server) = start_redirect_server(public_count);
+
+    let report = fleet_cert::publish_live::verify_live(&bundle, &[host]).unwrap();
+    server.join().unwrap();
+
+    assert!(!report.valid);
+    assert_eq!(report.checks.len(), public_count);
+    assert!(report.checks.iter().all(|check| {
+        !check.ok && check.detail.contains("HTTP 302") && check.detail.contains("never redirect")
+    }));
 }

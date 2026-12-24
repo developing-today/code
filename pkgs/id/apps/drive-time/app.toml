@@ -1,0 +1,23 @@
+[app]
+id = "drive-time"
+name = "Drive Time"
+version = "0.1.0"
+description = "Estimate arrival time from departure, distance, average speed and planned stops."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/drive-time"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/drive-time-web.wasm"
+purity = "pure"
+permissions = []

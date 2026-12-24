@@ -427,7 +427,9 @@ pub struct DrillFreshness {
 /// Only passes in `records` count toward freshness; a newer failure does
 /// not hide an older pass that is still inside the window, and it is
 /// reported as the last attempt so the operator still sees it. Records
-/// are judged by their timestamps, not their order in the file.
+/// are judged by their timestamps, not their order in the file. Attempts
+/// after `now_secs` are ignored until the report clock reaches them;
+/// deletion tombstones remain authoritative.
 #[must_use]
 pub fn drill_freshness(
     records: &[DrillRecord],
@@ -435,16 +437,19 @@ pub fn drill_freshness(
     now_secs: u64,
     max_age_secs: u64,
 ) -> DrillFreshness {
-    let mine = records
-        .iter()
-        .filter(|record| record.world == world && record.kind == DrillRecordKind::Drill);
+    // A remote receipt with a future clock cannot prove freshness yet,
+    // nor can it defer a legitimate retry. Deletion records below use
+    // the separate tombstone rule and remain authoritative.
+    let mine = records.iter().filter(|record| {
+        record.world == world && record.kind == DrillRecordKind::Drill && record.at_secs <= now_secs
+    });
     let last_pass_at_secs = mine
         .clone()
         .filter(|record| record.outcome == DrillOutcome::Pass)
         .map(|record| record.at_secs)
         .max();
     let last_attempt = mine.max_by_key(|record| record.at_secs);
-    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs - at <= max_age_secs);
     let tombstone = tombstone_for(records, world);
     DrillFreshness {
         world: world.to_owned(),
@@ -990,8 +995,12 @@ mod tests {
         let records = [record_for("w", 900, DrillOutcome::Pass)];
         assert!(drill_freshness(&records, "w", 1_000, 100).fresh);
         assert!(!drill_freshness(&records, "w", 1_001, 100).fresh);
-        // A record from the future (clock skew) is not stale.
-        assert!(drill_freshness(&records, "w", 800, 100).fresh);
+        // A report cannot count an attempt until its timestamp is reached.
+        let before = drill_freshness(&records, "w", 899, 100);
+        assert!(!before.fresh);
+        assert_eq!(before.last_attempt_at_secs, None);
+        assert_eq!(before.last_pass_at_secs, None);
+        assert!(drill_freshness(&records, "w", 900, 100).fresh);
     }
 
     // Oracle (#13744 slice 2): only passes keep a world fresh; a newer

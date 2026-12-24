@@ -56,6 +56,8 @@ use id::shell_contract::{Phase, ShellContract};
 use id::world_presentation::{FormField, FormSurface, WorldSurface};
 use serde_json::{Map, Value, json};
 
+pub mod thin_profile;
+
 /// Shell-contract name this client speaks (F13.1).
 pub const CONTRACT_NAME: &str = "shell";
 /// Shell-contract major version implemented by this crate.

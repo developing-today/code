@@ -6,6 +6,7 @@
 //! ```text
 //! <root>/<did>/manifest.json            the last applied ingest's provenance manifest
 //! <root>/<did>/inventory.json           current mirror CIDs, not verified provenance
+//! <root>/<did>/follow-progress.json     live-follow progress (rev + resume cursors), not verified provenance
 //! <root>/<did>/<collection>/<rkey>.cbor the record's exact CID-checked DAG-CBOR bytes
 //! <root>/<did>/blobs/<cid>              a fetched blob's exact bytes, named by its CID
 //! ```
@@ -37,6 +38,7 @@ use crate::blobs::BlobStore;
 use crate::cbor::Value;
 use crate::cid::Cid;
 use crate::error::{Error, Result};
+use crate::live::LiveFollowProgress;
 use crate::manifest::{ProvenanceManifest, ProvenanceRecord};
 use crate::resolve::ResolvedIdentity;
 
@@ -185,6 +187,71 @@ impl FileRecordStore {
         fs::write(&tmp, json)
             .map_err(|e| Error::Store(format!("cannot write {}: {e}", tmp.display())))?;
         let path = self.manifest_path(&manifest.did);
+        fs::rename(&tmp, &path).map_err(|e| {
+            Error::Store(format!(
+                "cannot rename {} over {}: {e}",
+                tmp.display(),
+                path.display()
+            ))
+        })?;
+        Ok(())
+    }
+
+    fn follow_progress_path(&self, did: &str) -> PathBuf {
+        self.did_dir(did).join("follow-progress.json")
+    }
+
+    /// The live-follow progress persisted for `did`, if any: the
+    /// ordering boundary earlier `follow` invocations checkpointed,
+    /// kept separately from the verified snapshot manifest.
+    ///
+    /// # Errors
+    /// Returns [`Error::Store`] if a progress file exists but cannot
+    /// be read or parsed, or names another DID — a corrupt checkpoint
+    /// fails closed rather than silently reseeding the follow.
+    pub fn load_follow_progress(&self, did: &str) -> Result<Option<LiveFollowProgress>> {
+        let path = self.follow_progress_path(did);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| Error::Store(format!("cannot read {}: {e}", path.display())))?;
+        let progress: LiveFollowProgress = serde_json::from_slice(&bytes).map_err(|e| {
+            Error::Store(format!(
+                "follow progress {} is not valid JSON: {e}",
+                path.display()
+            ))
+        })?;
+        if progress.did != did {
+            return Err(Error::Store(format!(
+                "follow progress {} is for {}, not {did}",
+                path.display(),
+                progress.did
+            )));
+        }
+        Ok(Some(progress))
+    }
+
+    /// Persist live-follow `progress`, atomically (temporary file +
+    /// rename in the same directory). Callers checkpoint only after
+    /// the event's store mutations have succeeded, so the persisted
+    /// boundary never runs ahead of applied data.
+    ///
+    /// # Errors
+    /// Returns [`Error::Store`] on any filesystem failure.
+    pub fn save_follow_progress(&self, progress: &LiveFollowProgress) -> Result<()> {
+        let dir = self.did_dir(&progress.did);
+        fs::create_dir_all(&dir).map_err(|e| {
+            Error::Store(format!(
+                "cannot create DID directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+        let json = serde_json::to_string_pretty(progress)?;
+        let tmp = dir.join("follow-progress.json.tmp");
+        fs::write(&tmp, json)
+            .map_err(|e| Error::Store(format!("cannot write {}: {e}", tmp.display())))?;
+        let path = self.follow_progress_path(&progress.did);
         fs::rename(&tmp, &path).map_err(|e| {
             Error::Store(format!(
                 "cannot rename {} over {}: {e}",
@@ -378,10 +445,11 @@ impl RecordStore for FileRecordStore {
 impl BlobStore for FileRecordStore {
     fn put_blob(&mut self, did: &str, cid: &Cid, bytes: &[u8]) -> Result<()> {
         // The CID is the content address: refuse bytes that do not
-        // hash to it, so the blob directory can never hold a blob
-        // under a name its bytes do not earn.
-        let actual = Cid::for_bytes(bytes);
-        if actual != *cid {
+        // hash to it under its own codec (raw 0x55 for blob CIDs per
+        // the AT Protocol blob spec), so the blob directory can never
+        // hold a blob under a name its bytes do not earn.
+        if !cid.verify_bytes(bytes) {
+            let actual = Cid::for_bytes_as(cid.codec(), bytes);
             return Err(Error::Blob(format!(
                 "refusing to store bytes hashing to {actual} under blob {cid}"
             )));
@@ -407,7 +475,7 @@ impl BlobStore for FileRecordStore {
         }
         let bytes = fs::read(&path)
             .map_err(|e| Error::Blob(format!("cannot read blob {}: {e}", path.display())))?;
-        if Cid::for_bytes(&bytes) != *cid {
+        if !cid.verify_bytes(&bytes) {
             return Err(Error::Blob(format!(
                 "blob file {} does not hash to {cid}",
                 path.display()
@@ -566,6 +634,91 @@ mod tests {
         assert!(
             store
                 .list_records(did)
+                .unwrap_err()
+                .to_string()
+                .contains("not did:plc:subject")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle: the AT Protocol blob specification — blob CIDs are raw
+    /// (0x55), so the file blob store round-trips bytes under a raw CID
+    /// (verified under the raw codec, not dag-cbor), and still refuses
+    /// bytes that do not hash to the CID they are filed under.
+    #[test]
+    fn file_blob_store_roundtrips_raw_cid_blobs_and_rejects_wrong_bytes() {
+        let dir = tempfile_dir("blobs");
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let bytes = b"raw blob bytes".to_vec();
+        let cid = Cid::for_blob_bytes(&bytes);
+        store.put_blob("did:plc:subject", &cid, &bytes).unwrap();
+        assert_eq!(
+            store.get_blob("did:plc:subject", &cid).unwrap(),
+            Some(bytes.clone())
+        );
+        // Wrong bytes under the same CID are refused at write time.
+        assert!(
+            store
+                .put_blob("did:plc:subject", &cid, b"forged bytes")
+                .is_err()
+        );
+        // The dag-cbor CID over the same bytes is a different address:
+        // nothing is stored under it.
+        let repo_cid = Cid::for_bytes(&bytes);
+        assert_ne!(repo_cid, cid);
+        assert_eq!(store.get_blob("did:plc:subject", &repo_cid).unwrap(), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle (#22077): follow progress save/load round-trips through
+    /// a fresh store handle (the restart case), a missing checkpoint
+    /// is `None`, and a corrupt or foreign-DID checkpoint fails closed
+    /// instead of silently reseeding the follow.
+    #[test]
+    fn follow_progress_roundtrips_and_fails_closed() {
+        let dir = tempfile_dir("follow-progress");
+        let store = FileRecordStore::open(&dir).unwrap();
+        assert!(
+            store
+                .load_follow_progress("did:plc:subject")
+                .unwrap()
+                .is_none()
+        );
+
+        let progress = LiveFollowProgress {
+            did: "did:plc:subject".to_string(),
+            last_rev: Some("3jzfcijpj2z2c".to_string()),
+            last_seq: None,
+            last_time_us: Some(2_001),
+        };
+        store.save_follow_progress(&progress).unwrap();
+
+        let reopened = FileRecordStore::open(&dir).unwrap();
+        assert_eq!(
+            reopened.load_follow_progress("did:plc:subject").unwrap(),
+            Some(progress)
+        );
+        assert!(
+            reopened
+                .load_follow_progress("did:plc:other")
+                .unwrap()
+                .is_none(),
+            "another DID has no checkpoint in this store"
+        );
+
+        let path = reopened.follow_progress_path("did:plc:subject");
+        fs::write(&path, b"not JSON").unwrap();
+        assert!(reopened.load_follow_progress("did:plc:subject").is_err());
+        let foreign = LiveFollowProgress {
+            did: "did:plc:other".to_string(),
+            last_rev: None,
+            last_seq: None,
+            last_time_us: None,
+        };
+        fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
+        assert!(
+            reopened
+                .load_follow_progress("did:plc:subject")
                 .unwrap_err()
                 .to_string()
                 .contains("not did:plc:subject")

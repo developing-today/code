@@ -64,6 +64,17 @@ pub fn validate_world_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a server-authenticated caller belongs to the hub's configured
+/// partition. An unpartitioned hub keeps legacy behavior; a partitioned hub
+/// admits only an exact caller match.
+#[must_use]
+pub(crate) fn caller_partition_matches(
+    partition: Option<&str>,
+    caller_jurisdiction: Option<&str>,
+) -> bool {
+    partition.is_none_or(|partition| caller_jurisdiction == Some(partition))
+}
+
 /// A boxed future, so [`WorldOpener`] stays object-safe.
 pub type OpenFuture<'a> = Pin<Box<dyn Future<Output = Result<Option<WorldService>>> + Send + 'a>>;
 
@@ -592,6 +603,25 @@ impl WorldHub {
     #[must_use]
     pub fn default_world(&self) -> &str {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
+    }
+
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from the opener configuration, never from a world
+    /// name, journal, or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
+    /// Whether the authenticated caller belongs to this hub's configured
+    /// partition. Caller jurisdiction must be resolved by a trusted server
+    /// transport.
+    #[must_use]
+    pub fn admits_caller_jurisdiction(&self, caller_jurisdiction: Option<&str>) -> bool {
+        caller_partition_matches(self.partition(), caller_jurisdiction)
     }
 
     /// Whether `token` is the process-wide admin token.

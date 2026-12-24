@@ -35,12 +35,72 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddrV4;
+use std::time::Duration;
+
+use futures_lite::StreamExt;
 
 use iroh_base::EndpointId;
 use iroh_mainline_endpoint_discovery::{AddrIndex, Publisher, Resolver};
 use n0_mainline::{Dht, Id};
 
 use crate::dht::DhtPolicy;
+
+pub mod index;
+mod pkarr_fallback;
+
+/// Configuration for the Mainline service index, separate from Iroh address
+/// lookup. An explicit bootstrap list replaces the default Mainline seeds.
+#[derive(Debug, Clone, Default)]
+pub struct Network {
+    seeds: Vec<SocketAddrV4>,
+    indexes: Vec<SocketAddrV4>,
+}
+
+impl Network {
+    /// Use public defaults only when no seeds or indexes were supplied.
+    pub fn new(seeds: Vec<SocketAddrV4>, indexes: Vec<SocketAddrV4>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            seeds.is_empty() || !indexes.is_empty(),
+            "explicit Mainline seeds require an address index"
+        );
+        anyhow::ensure!(
+            seeds.len() <= 16
+                && indexes.len() <= 16
+                && seeds
+                    .iter()
+                    .chain(&indexes)
+                    .all(|addr| addr.port() != 0 && !addr.ip().is_unspecified()),
+            "expected at most 16 nonzero UDP addresses per list"
+        );
+        Ok(Self { seeds, indexes })
+    }
+
+    async fn open(&self) -> anyhow::Result<(Dht, AddrIndex)> {
+        let mut builder = Dht::builder();
+        if !self.seeds.is_empty() {
+            builder.bootstrap(&self.seeds);
+        }
+        let node = builder.build()?;
+        let index = if self.indexes.is_empty() {
+            pkarr_fallback::discover(node.clone()).await?
+        } else {
+            index_with_servers(node.clone(), &self.indexes).await?
+        };
+        Ok((node, index))
+    }
+
+    /// Construct a publisher without registering any service yet.
+    pub async fn announcer(&self, secret: iroh_base::SecretKey) -> anyhow::Result<WorldAnnouncer> {
+        let (node, index) = self.open().await?;
+        Ok(WorldAnnouncer::new(secret, node, index))
+    }
+
+    /// Construct an independent reader.
+    pub async fn resolver(&self) -> anyhow::Result<WorldResolver> {
+        let (node, index) = self.open().await?;
+        Ok(WorldResolver::new(node, index))
+    }
+}
 
 /// The domain prefix of the per-world infohash input:
 /// `BLAKE3(WORLD_INFOHASH_DOMAIN || world_id)`, then `SHA-1` of that
@@ -266,6 +326,30 @@ impl WorldResolver {
             .resolve(world_infohash(world_id))
             .await
             .map_err(|err| anyhow::anyhow!("world DHT resolve for {world_id}: {err}"))
+    }
+
+    /// Bound both fanout and latency. Retain candidates already resolved
+    /// even when another Mainline node or index fails to answer.
+    pub async fn resolve_bounded(
+        &self,
+        topic: &str,
+        budget: Duration,
+        limit: usize,
+    ) -> anyhow::Result<Vec<EndpointId>> {
+        let mut stream = self.resolver.resolve_stream(world_infohash(topic));
+        let mut ids = BTreeSet::new();
+        let outcome = tokio::time::timeout(budget, async {
+            while ids.len() < limit {
+                let Some(id) = stream.next().await else { break };
+                ids.insert(id);
+            }
+        })
+        .await;
+        anyhow::ensure!(
+            outcome.is_ok() || !ids.is_empty(),
+            "service lookup timed out"
+        );
+        Ok(ids.into_iter().collect())
     }
 
     /// The underlying resolver, for streaming resolution

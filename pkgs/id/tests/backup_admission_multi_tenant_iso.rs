@@ -103,8 +103,60 @@ fn backup_admission_enforces_cross_tenant_isolation() {
     let ea = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob_a);
     let eb = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, "tenant-b", blob_b);
 
-    assert!(admission.admit_upload(&mut store, op("bk-mt-b1"), &ea, &alice_pub, 1, &sig_a, &ctx("alice", "tenant-b"), 1000).is_err());
-    assert!(admission.admit_upload(&mut store, op("bk-mt-b2"), &eb, &alice_pub, 2, &sig_b, &ctx("alice", TENANT_A), 1000).is_err());
-    assert!(admission.admit_upload(&mut store, op("bk-mt-ok1"), &ea, &alice_pub, 1, &sig_a, &ctx("alice", TENANT_A), 1000).is_ok());
-    assert!(admission.admit_upload(&mut store, op("bk-mt-ok2"), &eb, &alice_pub, 2, &sig_b, &ctx("alice", "tenant-b"), 1000).is_ok());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-mt-b1"),
+                &ea,
+                &alice_pub,
+                1,
+                &sig_a,
+                &ctx("alice", "tenant-b"),
+                1000
+            )
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-mt-b2"),
+                &eb,
+                &alice_pub,
+                2,
+                &sig_b,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-mt-ok1"),
+                &ea,
+                &alice_pub,
+                1,
+                &sig_a,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_ok()
+    );
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-mt-ok2"),
+                &eb,
+                &alice_pub,
+                2,
+                &sig_b,
+                &ctx("alice", "tenant-b"),
+                1000
+            )
+            .is_ok()
+    );
 }

@@ -24,6 +24,7 @@ use axum::response::{Html, IntoResponse, Response};
 use super::AppState;
 use super::templates::{html_escape, render_page};
 use id_events::groups::{Event, Key, Projection, Role, fold};
+use id_groups::groups::warnings::{SIZE_THRESHOLDS, size_tier};
 use id_store::note_checkpoints::{GroupRoles, NoteRole};
 use p2panda_core::Hash;
 
@@ -122,6 +123,16 @@ pub fn note_group_roles(path: PathBuf) -> GroupRoles {
     })
 }
 
+fn render_group_size(members: usize) -> String {
+    let tier = size_tier(members);
+    let label = if tier == 0 {
+        format!("below {}", SIZE_THRESHOLDS[0])
+    } else {
+        format!("{tier}+")
+    };
+    format!("<p>Members: {members}. Size tier: {label}.</p>")
+}
+
 fn key_hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -154,6 +165,7 @@ pub fn render_groups(projection: &Projection) -> String {
             "<section class=\"group\"><h2>Group {}</h2><p>Status: {}</p>",
             id, status
         ));
+        html.push_str(&render_group_size(view.members.len()));
         if view.members.is_empty() {
             html.push_str("<p>No members.</p>");
         } else {
@@ -435,6 +447,24 @@ mod tests {
     }
 
     #[test]
+    fn web_group_size_tiers_match_the_cli_boundaries() {
+        for (count, tier) in [
+            (0, "below 96"),
+            (95, "below 96"),
+            (96, "96+"),
+            (127, "96+"),
+            (128, "128+"),
+            (999, "128+"),
+            (1_000, "1000+"),
+        ] {
+            assert_eq!(
+                render_group_size(count),
+                format!("<p>Members: {count}. Size tier: {tier}.</p>")
+            );
+        }
+    }
+
+    #[test]
     fn pending_friendship_renders_pending_not_dissolved() {
         use id_events::groups::{Pair, friendship_id};
 
@@ -460,6 +490,7 @@ mod tests {
         let projection = read_projection(&path).unwrap();
         let html = render_groups(&projection);
         assert!(html.contains("Status: pending"), "html: {html}");
+        assert!(html.contains("Size tier: below 96"), "html: {html}");
         assert!(!html.contains("Status: dissolved"), "html: {html}");
     }
 

@@ -7,8 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -16,9 +15,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::EventStore;
-use id::events_admission::{
-    EVENTS_DOMAIN, EventsAdmission, 
-};
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,16 +108,22 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use id::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "veto"
+    }
     fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            PrepareDecision::Veto { reason: "paused".to_string() }
+            PrepareDecision::Veto {
+                reason: "paused".to_string(),
+            }
         } else {
             PrepareDecision::Proceed
         }
@@ -132,12 +141,23 @@ fn events_admission_prepare_veto_leaves_op_retryable() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), block.clone())));
+    pipeline.register_prepare(Arc::new(ToggleVeto(
+        HookId::new("v1").unwrap(),
+        block.clone(),
+    )));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    assert!(admission.admit(&mut store, op("ev-pv-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("ev-pv-1"), &env, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
     block.store(false, Ordering::SeqCst);
-    assert!(admission.admit(&mut store, op("ev-pv-1"), &env, &ctx("alice", TENANT_A), 0).is_ok());
+    assert!(
+        admission
+            .admit(&mut store, op("ev-pv-1"), &env, &ctx("alice", TENANT_A), 0)
+            .is_ok()
+    );
 }

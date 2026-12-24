@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -42,7 +48,11 @@ fn admission_receipt_mirrors_envelope_and_context_fields_exactly() {
     let k = key(54);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
 
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, b"receipt-check".to_vec());
     let receipt = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();

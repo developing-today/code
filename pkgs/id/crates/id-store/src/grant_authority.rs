@@ -24,8 +24,9 @@
 //!
 //! This module only reads. Serving a `snapshot_once` grant's snapshot,
 //! and recording it with [`GrantSet::consume_snapshot`], is the
-//! caller's step; persisting grants is a later slice of #14790. Notes
-//! carry no stable collection here, so only object-scoped grants match.
+//! caller's step; [`crate::grant_store`] keeps each owner's set across
+//! restarts (#22244). Notes carry no stable collection here, so only
+//! object-scoped grants match.
 
 use std::collections::BTreeSet;
 

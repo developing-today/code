@@ -792,8 +792,8 @@ in
   #
   # Running it by hand leaves a long-lived process that rewrites opencode's
   # config (plugin -> plugins) behind your back; as a unit it is at least
-  # visible and restartable. The normalize path-unit above repairs the config
-  # either way.
+  # visible and restartable. The normalizer is not automatic yet: no path unit
+  # watches the config until the switched generation is verified to carry v2.
   #
   # Bound to loopback deliberately. OpenChamber warns
   # "OPENCHAMBER_UI_PASSWORD is not set / browser UI is unsecured" -- the
@@ -1019,6 +1019,7 @@ in
       # configured default — its rewrites must not dirty the repo tree.
       Environment = [
         "OPENCODE_CONFIG_PATH=%h/.local/state/opencode/opencode-runtime.jsonc"
+        "SYNC_MODELS_POLICY_PATH=%h/code/bin/sync-models.policy.json"
       ];
       # #883: run sync-models from the checkout ($HOME/code/bin), not via
       # a ${../../bin} store copy — the home layer is sourced from the
@@ -1039,12 +1040,76 @@ in
 
   systemd.user.timers.sync-models = {
     Unit = {
-      Description = "Periodically sync AI models for OpenCode providers";
+      Description = "Retired: periodic in-place OpenCode model sync";
     };
     Timer = {
       OnCalendar = "daily";
       Persistent = true;
       RandomizedDelaySec = "1h";
+    };
+    # The provider-catalog-sync timer owns recurring catalog updates now.
+    # Keep the unit available for explicit manual sync-models runs, but do
+    # not reinstall the conflicting daily writer.
+    Install.WantedBy = [ ];
+  };
+
+  systemd.user.services.provider-catalog-sync = {
+    Unit = {
+      Description = "Reviewable provider catalog sync from a clean checkout";
+      After = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      Environment = [
+        "GIT_TERMINAL_PROMPT=0"
+        "GH_PROMPT_DISABLED=1"
+      ];
+      ExecStart = toString (
+        pkgs.writeShellScript "provider-catalog-sync-run" ''
+          # Command line contract: this service accepts no arguments.
+          if [ "$#" -ne 0 ]; then
+            echo "provider-catalog-sync: this service accepts no arguments" >&2
+            exit 2
+          fi
+          set -euo pipefail
+          export PATH="/run/current-system/sw/bin:$HOME/.local/bin:$PATH"
+          repo="$HOME/.local/share/provider-catalog-sync"
+          if [ ! -d "$repo/.git" ]; then
+            if [ -e "$repo" ]; then
+              echo "provider-catalog-sync: refusing non-checkout path $repo" >&2
+              exit 1
+            fi
+            install -d -m 700 "$(dirname "$repo")"
+            clone_tmp="$(mktemp -d "''${repo}.clone.XXXXXX")"
+            trap 'rm -rf -- "$clone_tmp"' EXIT
+            git clone --filter=blob:none --single-branch --branch main \
+              https://github.com/developing-today/code.git "$clone_tmp"
+            mv -- "$clone_tmp" "$repo"
+            trap - EXIT
+          fi
+          origin="$(git -C "$repo" remote get-url origin)"
+          if [ "$origin" != "https://github.com/developing-today/code.git" ]; then
+            echo "provider-catalog-sync: unexpected origin in $repo: $origin" >&2
+            exit 1
+          fi
+          git -C "$repo" fetch --prune origin main
+          git -C "$repo" checkout --quiet main
+          git -C "$repo" reset --hard --quiet origin/main
+          git -C "$repo" clean -fdx
+          exec ${pkgs.nodejs}/bin/node "$repo/bin/provider-catalog-sync.mjs" \
+            --apply --open-pr --repo "$repo"
+        ''
+      );
+    };
+  };
+
+  systemd.user.timers.provider-catalog-sync = {
+    Unit = {
+      Description = "Run the reviewable provider catalog sync every six hours";
+    };
+    Timer = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "6h";
     };
     Install.WantedBy = [ "timers.target" ];
   };

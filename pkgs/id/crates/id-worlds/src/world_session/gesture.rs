@@ -246,7 +246,9 @@ impl GestureTranslator {
                 let Some(active) = self.active else {
                     return Vec::new();
                 };
-                if active.pointer_id != pointer_id {
+                // A late release from an earlier contact can carry the
+                // reused pointer ID. It cannot end a press that started later.
+                if active.pointer_id != pointer_id || at_ms < active.down_at_ms {
                     return Vec::new();
                 }
                 self.active = None;
@@ -258,8 +260,12 @@ impl GestureTranslator {
                 // threshold but below the long-press threshold is a
                 // deliberate slow press — a plain release, not a
                 // click and not a long press.
-                let held_duration_ms = at_ms.saturating_sub(active.down_at_ms);
-                let is_click = !active.moved && held_duration_ms < self.click_threshold_ms;
+                let held_duration_ms = at_ms - active.down_at_ms;
+                // A platform may coalesce intermediate motion. The release
+                // cell must still match the start cell to count as a tap.
+                let is_click = !active.moved
+                    && (x, y) == (active.down_x, active.down_y)
+                    && held_duration_ms < self.click_threshold_ms;
                 vec![GestureOutput::Frame(ClientFrame::Pointer {
                     event: PointerEvent::Release,
                     environment: InputEnvironment::Android,
@@ -601,6 +607,45 @@ mod tests {
         assert_eq!(is_click, Some(true));
     }
 
+    #[test]
+    fn release_in_a_different_cell_without_a_move_is_not_a_click() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 3, 4, 1_000);
+        let frame = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 4,
+            y: 4,
+            at_ms: 1_100,
+        }));
+        let (event, id, x, y, button, held, is_click, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::Release, 7, 4, 4));
+        assert_eq!(button, Some(PointerButton::Primary));
+        assert_eq!(held, Some(100));
+        assert_eq!(is_click, Some(false));
+    }
+
+    #[test]
+    fn delayed_lift_with_reused_pointer_id_does_not_end_the_new_press() {
+        let mut translator = GestureTranslator::new();
+        let lift = |at_ms| TouchInput::Up {
+            pointer_id: 7,
+            x: 3,
+            y: 4,
+            at_ms,
+        };
+        down(&mut translator, 7, 3, 4, 100);
+        let (_, _, _, _, _, held, is_click, ..) =
+            pointer_fields(only_frame(translator.handle(lift(120))));
+        assert_eq!((held, is_click), (Some(20), Some(true)));
+
+        down(&mut translator, 7, 3, 4, 200);
+        assert!(translator.handle(lift(120)).is_empty());
+        let (event, id, x, y, _, held, is_click, ..) =
+            pointer_fields(only_frame(translator.handle(lift(200))));
+        assert_eq!((event, id, x, y), (PointerEvent::Release, 7, 3, 4));
+        assert_eq!((held, is_click), (Some(0), Some(true)));
+    }
+
     // Oracle: design "The common core" — the click band is
     // exhaustive; a release at exactly the click threshold is not a
     // click.
@@ -779,6 +824,98 @@ mod tests {
         }));
         let (_, _, _, _, _, _, is_click, ..) = pointer_fields(frame);
         assert_eq!(is_click, Some(true));
+    }
+
+    #[test]
+    fn test_refused_contact_does_not_reset_the_primary_long_press() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 5, 5, 100);
+        let (gesture, reason) = only_refusal(translator.handle(TouchInput::Down {
+            pointer_id: 8,
+            x: 9,
+            y: 9,
+            at_ms: 450,
+        }));
+        assert_eq!(gesture, "press");
+        assert_eq!(reason, InputRefusalReason::MultiTouchDeferred);
+        assert!(
+            translator
+                .handle(TouchInput::Cancel { pointer_id: 8 })
+                .is_empty()
+        );
+        assert!(translator.advance_time(599).is_empty());
+
+        let frame = only_frame(translator.advance_time(600));
+        let (event, id, x, y, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::LongPress, 7, 5, 5));
+        assert!(translator.advance_time(900).is_empty());
+
+        let frame = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 5,
+            y: 5,
+            at_ms: 901,
+        }));
+        let (event, id, x, y, _, held, is_click, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::Release, 7, 5, 5));
+        assert_eq!(held, Some(801));
+        assert_eq!(is_click, Some(false));
+    }
+
+    #[test]
+    fn refused_contact_cannot_resume_or_release_a_fresh_press() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 1, 1, 0);
+        assert_eq!(
+            only_refusal(translator.handle(TouchInput::Down {
+                pointer_id: 8,
+                x: 9,
+                y: 9,
+                at_ms: 10,
+            })),
+            ("press", InputRefusalReason::MultiTouchDeferred)
+        );
+        let release = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 1,
+            y: 1,
+            at_ms: 20,
+        }));
+        let (event, id, ..) = pointer_fields(release);
+        assert_eq!((event, id), (PointerEvent::Release, 7));
+
+        assert!(
+            translator
+                .handle(TouchInput::Move {
+                    pointer_id: 8,
+                    x: 10,
+                    y: 9,
+                })
+                .is_empty()
+        );
+        down(&mut translator, 9, 4, 4, 30);
+        assert!(
+            translator
+                .handle(TouchInput::Up {
+                    pointer_id: 8,
+                    x: 10,
+                    y: 9,
+                    at_ms: 40,
+                })
+                .is_empty(),
+            "refused contact released the fresh press"
+        );
+        let release = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 9,
+            x: 4,
+            y: 4,
+            at_ms: 50,
+        }));
+        let (event, id, _, _, _, held, is_click, ..) = pointer_fields(release);
+        assert_eq!(
+            (event, id, held, is_click),
+            (PointerEvent::Release, 9, Some(20), Some(true))
+        );
     }
 
     // Oracle: design refusal table — pinch is refused

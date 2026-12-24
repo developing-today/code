@@ -109,24 +109,38 @@ fn rotating_signer_key_invalidates_old_key_and_admits_new_key() {
         serde_json::to_vec(&signed_friend(&alice_old, &bob, 700)).unwrap(),
     );
     let new_friend = signed_friend(&alice_new, &bob, 701);
-    let new_env = carrier("alice", &alice_new, serde_json::to_vec(&new_friend).unwrap());
+    let new_env = carrier(
+        "alice",
+        &alice_new,
+        serde_json::to_vec(&new_friend).unwrap(),
+    );
 
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit(OperationId::new("friend-rot-old").unwrap(), &old_env, &ctx, |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit(
+            OperationId::new("friend-rot-old").unwrap(),
+            &old_env,
+            &ctx,
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "signer_binding");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 
     let outcome = admission
-        .admit(OperationId::new("friend-rot-new").unwrap(), &new_env, &ctx, |e| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(e.id.clone())
-        })
+        .admit(
+            OperationId::new("friend-rot-new").unwrap(),
+            &new_env,
+            &ctx,
+            |e| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(e.id.clone())
+            },
+        )
         .unwrap();
     let FriendEnvelopeAdmissionOutcome::Committed { result, .. } = outcome else {
         panic!("expected Committed for rotated key");

@@ -1,11 +1,17 @@
 //! Zero-annotation list oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -111,14 +117,26 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct EmptyAnnPrepare(HookId);
 impl PrepareHook for EmptyAnnPrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/empty" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/empty"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(Vec::new())
     }
@@ -127,16 +145,31 @@ impl PrepareHook for EmptyAnnPrepare {
 #[test]
 fn hosted_empty_annotate_decision_commits_cleanly() {
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(EmptyAnnPrepare(HookId::new("empty-ann").unwrap())));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-ea")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-ea")).unwrap(),
+    );
     let HostedImportAdmissionOutcome::Committed { annotations, .. } = admission
-        .admit_import(OperationId::new("hi-empty-ann").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-empty-ann").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert!(annotations.is_empty());
 }

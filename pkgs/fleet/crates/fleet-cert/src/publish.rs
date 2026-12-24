@@ -17,8 +17,10 @@
 //! mirror read-only, and `apply_staging` writes public bytes only to
 //! an explicit local staging directory. CLI `status` reuses `verify_bundle`
 //! to inspect that directory without writing, even when it is absent.
-//! Live publication/status remain deferred per the #9155 gate map;
-//! this module has no network publication path.
+//! The live backends (R2 publish, artifacts-repo publish, live-host
+//! verify) live in `publish_live` — the 2026-12-14 decision record
+//! (§§4–5) settled the distribution hosts and superseded the #9155
+//! gate for those backends; this module remains the local half.
 
 use crate::bundle::load_bundle;
 use crate::chain::Check;

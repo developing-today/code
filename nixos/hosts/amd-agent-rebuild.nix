@@ -17,6 +17,13 @@ let
   # cannot inject other nix.conf settings into a root nix invocation.
   tokenFile = "/home/user/auth";
 
+  # Immutable reviewed code, not an agent-writable checkout. Same fixed live
+  # ledger default as the Home Manager recorder; never create it on deploy.
+  overrideLedger = pkgs.writeText "override_ledger.py" (
+    builtins.readFile ../../scripts/override_ledger.py
+  );
+  liveOverrideLedger = "/home/user/.local/state/fleet/overrides";
+
   agentRebuildSwitch = pkgs.writeShellApplication {
     name = "agent-rebuild-switch";
     # No inherited PATH: the caller's environment must never decide
@@ -44,10 +51,10 @@ let
         exit 1
       fi
 
-      # One rebuild at a time.
-      exec 9>/run/agent-rebuild-switch.lock
-      if ! flock -n 9; then
-        echo "agent-rebuild-switch: another rebuild is already running" >&2
+      # One cooperative Home Manager apply or system rebuild at a time.
+      # Trusted helper opens the pre-provisioned root-owned inode read-only.
+      ${builtins.readFile ./agent-rebuild-override-lock.sh}
+      if ! agent_rebuild_lock_overrides; then
         exit 1
       fi
 
@@ -109,6 +116,15 @@ let
         fi
         set -e
         return "$rc"
+      }
+
+      agent_rebuild_override_guard() {
+        # Read user-controlled data only as that user. Python is isolated;
+        # the guard validates records but never executes their probes.
+        run_logged ${pkgs.util-linux}/bin/runuser -u user -- \
+          ${pkgs.python3}/bin/python3 -I ${overrideLedger} guard \
+          --ledger-dir ${liveOverrideLedger} \
+          --host ${pkgs.lib.escapeShellArg config.networking.hostName} --user user
       }
 
       # lib/auth.sh raises this for large evaluations too.
@@ -178,6 +194,13 @@ in
   # Either way the run's output is also in /var/log/agent-rebuild/
   # (latest.log is the newest), readable by wheel, so `user` can read it.
   environment.systemPackages = [ agentRebuildSwitch ];
+
+  # Persistent inode for cooperative locking, not ledger initialization.
+  # No age/cleanup/replace rule: users may flock it, never replace its name.
+  systemd.tmpfiles.rules = [
+    "d /run/fleet-overrides 0755 root root -"
+    "f /run/fleet-overrides/activation.lock 0660 root users -"
+  ];
 
   security.sudo.extraRules = [
     {

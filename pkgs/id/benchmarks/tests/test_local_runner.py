@@ -119,6 +119,21 @@ def main(argv: list[str]) -> int:
     corrupted = json.loads(json.dumps(result))
     corrupted["runs"][1]["environment"]["dataset_digest"] = "sha256:" + "f" * 64
     require_rejected(lambda: validator.validate_result(corrupted), "engine digest mismatch")
+
+    bool_calls = json.loads(json.dumps(result))
+    bool_calls["runs"][0]["correctness"]["provider_calls"] = False
+    require_rejected(lambda: validator.validate_result(bool_calls), "boolean provider_calls")
+
+    bool_rev = json.loads(json.dumps(result))
+    bool_rev["engine_state"]["turso"]["sync_samples"][0]["local_revision"] = True
+    require_rejected(lambda: validator.validate_result(bool_rev), "boolean Turso local_revision")
+
+    inverted = json.loads(json.dumps(result))
+    inverted["runs"][0]["metrics"]["p50_ms"] = 10.0
+    inverted["runs"][0]["metrics"]["p95_ms"] = 5.0
+    inverted["runs"][0]["metrics"]["p99_ms"] = 2.0
+    require_rejected(lambda: validator.validate_result(inverted), "inverted latency percentiles")
+
     print("fixture-only local runner and validator oracles passed")
     return 0
 

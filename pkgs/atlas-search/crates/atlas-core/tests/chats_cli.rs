@@ -9,7 +9,14 @@ use std::process::{Command, Output};
 
 use atlas_core::version::version_string;
 
-const BIN: &str = env!("CARGO_BIN_EXE_atlas-chats");
+/// Resolves the `atlas-chats` binary under test: a runtime `CARGO_BIN_EXE_atlas-chats`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn atlas_chats_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_atlas-chats")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-chats")))
+}
 
 fn temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -25,7 +32,7 @@ fn temp_dir(label: &str) -> PathBuf {
 }
 
 fn chats(args: &[&str]) -> Output {
-    Command::new(BIN).args(args).output().unwrap()
+    Command::new(atlas_chats_bin()).args(args).output().unwrap()
 }
 
 fn stdout(output: &Output) -> String {

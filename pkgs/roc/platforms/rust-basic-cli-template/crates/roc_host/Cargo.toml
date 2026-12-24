@@ -18,4 +18,5 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "=0.2.150"
-roc_std = { git = "https://github.com/roc-lang/roc.git" }
+# Keep the host ABI aligned with the Roc compiler pinned in flake.lock.
+roc_std = { git = "https://github.com/roc-lang/roc.git", rev = "90db3b2db013de6f1e69d2dcd54be39e83ffacd8" }

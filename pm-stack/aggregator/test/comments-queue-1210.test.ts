@@ -128,6 +128,34 @@ describe("CommentsStore githubFailedAt (#8586)", () => {
   });
 });
 
+describe("CommentsStore grouping (#25412)", () => {
+  test("appends grouped comments and reuses the grouping for detailed counts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agg-comments-25412-"));
+    try {
+      const store = new CommentsStore(join(dir, "comments.json"));
+      const objectRef = "gh:developing-today/code#25412";
+      await store.add({ objectRef, kind: "note", author: { ...AUTHOR }, body: "first" });
+      await store.add({ objectRef, kind: "message", author: { ...AUTHOR }, body: "second" });
+
+      let groupingCalls = 0;
+      const byObject = store.byObject.bind(store);
+      store.byObject = async () => {
+        groupingCalls++;
+        return byObject();
+      };
+
+      const grouped = await store.byObject();
+      const detailed = await store.countsDetailed(grouped);
+
+      expect(groupingCalls).toBe(1);
+      expect(grouped.get(objectRef)?.map((item) => item.body)).toEqual(["first", "second"]);
+      expect(detailed.get(objectRef)).toMatchObject({ total: 2, notes: 1, messages: 1, messagesNew: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("dashCommentHtml failed state (#1210)", () => {
   test("shows age and last error and never promises a retry", () => {
     const html = dashCommentHtml(FAILED_GH);

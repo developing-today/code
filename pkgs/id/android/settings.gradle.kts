@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "id-android"
-include(":app")
+include(":app", ":launchpad")

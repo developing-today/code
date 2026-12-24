@@ -70,7 +70,7 @@ impl Parser {
     /// one `<document>` root element, misc, EOF.
     pub(crate) fn parse_document(mut self) -> Result<Document, BuildError> {
         self.skip_misc()?;
-        let root = self.parse_element()?;
+        let root = self.parse_element(false)?;
         if root.name != "document" {
             return Err(BuildError::new(
                 format!(
@@ -162,7 +162,7 @@ impl Parser {
     }
 
     /// Parses one element starting at `<`.
-    fn parse_element(&mut self) -> Result<Element, BuildError> {
+    fn parse_element(&mut self, preserve_space: bool) -> Result<Element, BuildError> {
         let span = self.span();
         if self.peek() != Some('<') {
             return Err(self.err("expected an element"));
@@ -293,7 +293,7 @@ impl Parser {
             });
         }
 
-        let children = self.parse_children(&name, span)?;
+        let children = self.parse_children(&name, span, preserve_space || name == "pre")?;
         Ok(Element {
             name,
             attrs,
@@ -328,7 +328,12 @@ impl Parser {
     }
 
     /// Parses children until the parent's matching close tag.
-    fn parse_children(&mut self, parent: &str, parent_span: Span) -> Result<Vec<Node>, BuildError> {
+    fn parse_children(
+        &mut self,
+        parent: &str,
+        parent_span: Span,
+        preserve_space: bool,
+    ) -> Result<Vec<Node>, BuildError> {
         let mut children = Vec::new();
         loop {
             match self.peek() {
@@ -365,7 +370,7 @@ impl Parser {
                     return Ok(children);
                 }
                 Some('<') => {
-                    let el = self.parse_element()?;
+                    let el = self.parse_element(preserve_space)?;
                     children.push(Node::Element(el));
                 }
                 Some(_) => {
@@ -377,7 +382,17 @@ impl Parser {
                         text.push(c);
                         self.bump();
                     }
-                    // Whitespace inside text collapses to single
+                    if preserve_space {
+                        // Comments are stripped without breaking a run of text.
+                        // Actual child elements retain their boundaries.
+                        if let Some(Node::Text(previous)) = children.last_mut() {
+                            previous.push_str(&text);
+                        } else {
+                            children.push(Node::Text(text));
+                        }
+                        continue;
+                    }
+                    // Whitespace inside ordinary text collapses to single
                     // spaces and the ends are trimmed (#5849 §2.1);
                     // whitespace-only runs between elements vanish.
                     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");

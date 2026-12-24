@@ -187,6 +187,86 @@ fn text_whitespace_collapses_decision_5849_s2_1() {
 }
 
 #[test]
+fn preformatted_source_preserves_indentation_and_inline_whitespace() {
+    let src = concat!(
+        r#"<document version="1"><page title="T"><pre>  one"#,
+        "\n    <code>two  three</code>\n  ",
+        r#"</pre><pre> </pre><text>  normal   text  </text></page></document>"#,
+    );
+    let doc = parse_and_validate(src).expect("valid code example");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [
+        Node::Element(pre),
+        Node::Element(blank),
+        Node::Element(ordinary),
+    ] = page.children.as_slice()
+    else {
+        panic!("expected two pre blocks and a normal text element");
+    };
+    let [Node::Text(before), Node::Element(code), Node::Text(after)] = pre.children.as_slice()
+    else {
+        panic!("expected text around an inline code element");
+    };
+    assert_eq!(before, "  one\n    ");
+    assert_eq!(code.children, [Node::Text("two  three".to_owned())]);
+    assert_eq!(after, "\n  ");
+    assert_eq!(blank.children, [Node::Text(" ".to_owned())]);
+    assert_eq!(ordinary.children, [Node::Text("normal text".to_owned())]);
+}
+
+#[test]
+fn preformatted_language_is_optional_source_metadata() {
+    let src = "<document version=\"1\"><page title=\"T\">\
+               <pre lang=\"rust\">  example\n    second</pre><pre>plain</pre>\
+               </page></document>";
+    let doc = parse_and_validate(src).expect("pre accepts optional language");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [Node::Element(labelled), Node::Element(plain)] = page.children.as_slice() else {
+        panic!("expected two preformatted blocks");
+    };
+    assert_eq!(labelled.attr("lang"), Some("rust"));
+    assert_eq!(
+        labelled.children,
+        [Node::Text("  example\n    second".to_owned())]
+    );
+    assert_eq!(plain.attr("lang"), None);
+    let invalid = src
+        .replace("<pre lang=", "<code lang=")
+        .replacen("</pre>", "</code>", 1);
+    assert!(
+        parse_and_validate(&invalid).is_err(),
+        "language is scoped to pre"
+    );
+}
+
+#[test]
+fn inline_code_accepts_an_optional_binding_name_not_an_expression() {
+    let src = r#"<document version="1"><page title="T"><code bind="example.output">fallback</code><code>static</code></page></document>"#;
+    let doc = parse_and_validate(src).expect("code accepts an optional binding name");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [Node::Element(bound), Node::Element(plain)] = page.children.as_slice() else {
+        panic!("expected two inline code elements");
+    };
+    assert_eq!(bound.attr("bind"), Some("example.output"));
+    assert_eq!(bound.children, [Node::Text("fallback".to_owned())]);
+    assert_eq!(plain.attr("bind"), None);
+    assert_eq!(plain.children, [Node::Text("static".to_owned())]);
+    let expression = src.replace("example.output", "example.output + 1");
+    let errors = parse_and_validate(&expression).expect_err("an expression is not a binding name");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("must be a name"))
+    );
+}
+
+#[test]
 fn sole_section_may_omit_title_decision_5849_s4_1() {
     let src = r#"<document version="1"><page title="T"><section><text>x</text></section></page></document>"#;
     assert!(parse_and_validate(src).is_ok());

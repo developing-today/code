@@ -3,6 +3,7 @@ name: pkarr-worker automatic release
 # U6 main-push release. The existing manual receipt-based workflow remains
 # available as an operator recovery path; it shares the same concurrency gate.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -64,8 +65,8 @@ jobs:
           cp -R -- src "$release/src"
           cd "$release"
           npm ci --ignore-scripts --no-audit --no-fund
-          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.7
-          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.0
+          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.8
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.1
           ./node_modules/.bin/cf -q build
           jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null

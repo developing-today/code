@@ -124,6 +124,9 @@ test("agy-lane-fire rejects invalid mode combinations and release values before 
     ["--release", "abc"],
     ["--release"],
     ["--release", "64"],
+    ["--release", "0"],
+    ["--release", "0", "--claim-id", "not-a-uuid"],
+    ["--claim-id", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
     ["--status", "--slot", "0"],
     ["--status=1"],
     ["--slot=64"],
@@ -139,18 +142,49 @@ test("agy-lane-fire rejects invalid mode combinations and release values before 
   }
 });
 
-test("agy-lane-fire status is a valid read-only mode and --release=value is parsed as one value", () => {
+test("agy-lane-fire release requires and matches the current live claim", () => {
+  const claimId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const otherClaimId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   withHome((home) => {
     const status = run(home, "agy-lane-fire.mjs", ["--status"]);
     assert.equal(status.status, 0, status.stderr);
     assert.match(status.stdout, /no slot claims/);
     assertNoRuntimeWrites(home);
 
-    const release = run(home, "agy-lane-fire.mjs", ["--release=0"]);
-    assert.equal(release.status, 0, release.stderr);
+    const absent = run(home, "agy-lane-fire.mjs", ["--release=0", "--claim-id", claimId]);
+    assert.equal(absent.status, 1, "oracle: absent claim is refused");
+    assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes/slot-0.json")), false,
+      "oracle: absent claim does not create a slot file");
+  });
+
+  for (const claim of [
+    { slot: 0, key: "1200-A", claimId, claimedAt: new Date().toISOString(), endedAt: "2026-12-14T08:00:00.000Z" },
+    { slot: 0, key: "1200-A", claimId: otherClaimId, claimedAt: new Date().toISOString(), endedAt: null },
+    { slot: 0, key: "1200-A", claimId, claimedAt: "2020-01-01T00:00:00.000Z", endedAt: null },
+  ]) {
+    withHome((home) => {
+      const claimPath = join(home, ".local/state/fleet/agy-lanes/slot-0.json");
+      mkdirSync(dirname(claimPath), { recursive: true });
+      writeFileSync(claimPath, JSON.stringify(claim, null, 2));
+      const before = readFileSync(claimPath, "utf8");
+      const release = run(home, "agy-lane-fire.mjs", ["--release", "0", "--claim-id", claimId]);
+      assert.equal(release.status, 1, "oracle: ended, mismatched, and expired claims are refused");
+      assert.equal(readFileSync(claimPath, "utf8"), before,
+        "oracle: refused release leaves the slot file byte-for-byte unchanged");
+    });
+  }
+
+  withHome((home) => {
     const claimPath = join(home, ".local/state/fleet/agy-lanes/slot-0.json");
-    assert.equal(JSON.parse(readFileSync(claimPath, "utf8")).releasedByLane, true,
-      "oracle: equals-form release addresses the requested integer slot");
+    mkdirSync(dirname(claimPath), { recursive: true });
+    writeFileSync(claimPath, JSON.stringify({
+      slot: 0, key: "1200-A", claimId, claimedAt: new Date().toISOString(), endedAt: null,
+    }));
+    const release = run(home, "agy-lane-fire.mjs", ["--release=0", "--claim-id", claimId]);
+    assert.equal(release.status, 0, release.stderr);
+    const updated = JSON.parse(readFileSync(claimPath, "utf8"));
+    assert.equal(updated.releasedByLane, true, "oracle: matching claim is released");
+    assert.ok(updated.endedAt, "oracle: matching live claim receives an end timestamp");
     assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes/slot-NaN.json")), false);
   });
 });
@@ -193,5 +227,11 @@ test("agy-lane-automations accepts equals-form values and dry-run writes no side
     assert.match(zeroTarget.stdout, /dry-run: config\.json sidecars would become/,
       "oracle: explicit target zero is honored instead of falling back to the saved/default target");
     assert.equal(existsSync(join(home, ".gemini/config/config.json")), false);
+
+    const installed = run(home, "agy-lane-automations.mjs", ["--target=1", "--project-id=local-project"]);
+    assert.equal(installed.status, 0, installed.stderr);
+    const prompt = readFileSync(join(home, ".gemini/config/sidecars/agy-lane-0/prompt.txt"), "utf8");
+    assert.match(prompt, /--release 0 --claim-id \{\{CLAIM_ID\}\}/,
+      "oracle: generated release command carries the per-run claim identity placeholder");
   });
 });

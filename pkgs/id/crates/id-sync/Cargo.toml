@@ -21,11 +21,14 @@ license = "MIT OR Apache-2.0"
 default = []
 # Mainline DHT address lookup (P7.3). Off in the default build; the
 # facade forwards its `dht` feature here.
-dht = ["dep:iroh-mainline-address-lookup", "dep:iroh-mainline-endpoint-discovery", "dep:n0-mainline"]
+dht = ["dep:iroh-mainline-address-lookup", "dep:iroh-mainline-endpoint-discovery", "dep:n0-mainline", "dep:udp-addr-index", "dep:udp-addr-index-proto"]
 test-utils = []
 
 [dependencies]
 anyhow = "1"
+# Text-carrier armor for #5808 frames (wire_frame::carrier, #21548); the
+# same version the rest of the workspace already uses.
+base64 = "0.23"
 blake3 = "1"
 cbor-core = { version = "=0.10.1", features = ["serde"] }
 futures-lite = "2"
@@ -40,6 +43,7 @@ id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-store = { path = "../id-store", default-features = false }
+id-wire = { path = "../id-wire", default-features = false, features = ["serde"] }
 iroh = "1"
 iroh-base = "1"
 iroh-blobs = "0.103"
@@ -50,6 +54,8 @@ iroh-mainline-address-lookup = { version = "0.6", optional = true }
 # the address lookup above (see world_dht.rs module docs).
 iroh-mainline-endpoint-discovery = { version = "0.2", optional = true }
 n0-mainline = { version = "0.8", optional = true }
+udp-addr-index = { version = "0.2", optional = true }
+udp-addr-index-proto = { version = "0.2", optional = true }
 p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 p2panda-sync = { path = "../../vendor/p2panda-sync" }
@@ -94,11 +100,14 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]

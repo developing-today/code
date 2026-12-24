@@ -173,9 +173,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper over a named or
-  configured repo scope (the Worker's `scheduled` handler runs
-  the same sweep on the wrangler cron trigger). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a
+  named or configured repo scope (the scheduled ingestion sweep
+  was retired in C2-S4, #17079; the Worker's `scheduled` handler
+  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
+  runs the hosted feed builder `runHostedFeedBuild` in
+  `src/feed-builder.ts`, #20764, regenerating the feed projection
+  from `QUEUE_D1` into `FEED_KV`). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -306,7 +310,20 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   reads a set back, `GET /v1/decisions/feed` answers resolutions
   in the fleet feed's `decisionResolutions[]` shape, and `POST
 /v1/decisions/sets/<setId>/retire` closes a set without deleting
-  it. The set page is served by the door itself: `GET
+  it. The decisions-store Cloudflare migration (2026-12-10) added
+  the store-of-record completion: `POST /v1/decisions/import`
+  imports one full stored record — verbatim when the door holds
+  no such setId (token, createdAt, source and resolutions
+  preserved), and as a resolution merge when it does (a
+  dual-held set keeps the door's token/createdAt/items; only
+  resolutions the door lacks are copied in, and a differing
+  door resolution is never overwritten — conflicts are
+  reported per question), recording a `set.imported` event
+  and publishing definitions like a raise; `GET
+/v1/decisions/sets` is the token-free set index (identity plus
+  counts); and drafts live in the `decisions_drafts` table
+  behind `GET`/`PUT /v1/decisions/sets/<setId>/draft` and the
+  `GET /v1/decisions/drafts` index. The set page is served by the door itself: `GET
 /decisions/<setId>?t=<token>` and `POST
 /decisions/<setId>/answers` are public routes whose authority is
   the set's per-set token; answers land as resolutions, first
@@ -317,8 +334,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
   store (local/dev semantics); no store wired → 503. The
-  seat-side client is `decisions-cli.ts` (resolution order:
-  local aggregator → this door → laptop).
+  seat-side client is `decisions-cli.ts` (submit resolution
+  order: this door → local aggregator → laptop; plus the
+  door-only `list`, `import --store <path>`, `draft` and
+  `draft-put` verbs).
 
 ## What is a stub
 
@@ -418,3 +437,18 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
+## Schedule Registry
+
+Recurring schedules for `fleet-hosted` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
+
+- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
+  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
+  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
+  `src/feed-builder.ts`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
+  (`29 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
+workflow cadence changes.

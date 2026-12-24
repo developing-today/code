@@ -1,0 +1,182 @@
+"""Build a Roc Wasm module with an exact-compiler receipt, or check a bundle.
+
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before resolving tools or
+touching files; unaccounted or malformed options exit with status 2.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from shutil import rmtree, which
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+ARTIFACT = "module.wasm"
+RECEIPT = "provenance.json"
+HEX256 = re.compile(r"[0-9a-f]{64}")
+MEMORY_DIGITS = re.compile(r"[1-9][0-9]{0,9}")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        state = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            state.update(chunk)
+        return state.hexdigest()
+
+
+def executable(preference):
+    command = which(preference)
+    if not command:
+        raise ValueError(f"Roc compiler not found: {preference}")
+    file = Path(command).resolve(strict=True)
+    if not file.is_file():
+        raise ValueError("Roc compiler must be a regular file")
+    return file
+
+
+def compiler_identity(compiler, expected):
+    if not expected:
+        raise ValueError("the Roc compiler pin is empty")
+    prior = digest(compiler)
+    result = subprocess.run([str(compiler), "version"], capture_output=True,
+                            text=True, timeout=15, check=False)
+    if result.returncode or result.stdout.strip() != f"Roc compiler version {expected}" or result.stderr.strip():
+        raise ValueError(f"Roc compiler does not match pin {expected}: "
+                         f"{(result.stdout + result.stderr).strip()}")
+    if digest(compiler) != prior:
+        raise ValueError("Roc compiler changed while reading its version")
+    return {"version": expected, "entrypoint_sha256": prior}
+
+
+def artifact_identity(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("module.wasm must be a regular file")
+    with path.open("rb") as stream:
+        if stream.read(8) != b"\x00asm\x01\x00\x00\x00":
+            raise ValueError("module.wasm does not have a core WebAssembly v1 header")
+    return {"name": ARTIFACT, "sha256": digest(path)}
+
+
+def build(compiler, pin, entry, bundle, memory=None):
+    entry = entry.resolve(strict=True)
+    if entry.suffix != ".roc" or not entry.is_file():
+        raise ValueError("entry must be a regular .roc source file")
+    bundle = bundle.absolute()
+    identity = compiler_identity(compiler, pin)
+    bundle.mkdir(mode=0o700)  # exclusive: never replace a prior bundle
+    try:
+        artifact = bundle / ARTIFACT
+        args = [str(compiler), "build", entry.name, "--target=wasm32", f"--output={artifact}"]
+        if memory is not None:
+            args.append(f"--wasm-memory={memory}")
+        subprocess.run(args, cwd=entry.parent, timeout=240, check=True)
+        if digest(compiler) != identity["entrypoint_sha256"]:
+            raise ValueError("Roc compiler changed during build")
+        data = {"schema": 1, "compiler": identity, "artifact": artifact_identity(artifact)}
+        with (bundle / RECEIPT).open("x", encoding="utf-8") as stream:
+            json.dump(data, stream, sort_keys=True, indent=2)
+            stream.write("\n")
+        return data
+    except BaseException:
+        rmtree(bundle)
+        raise
+
+
+def unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("duplicate field in Roc provenance receipt")
+        fields[key] = value
+    return fields
+
+
+def read_receipt(bundle):
+    receipt = bundle / RECEIPT
+    if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 4096:
+        raise ValueError("expected a small, regular provenance.json")
+    data = json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+        raise ValueError("unsupported Roc provenance schema")
+    if set(data) != {"schema", "compiler", "artifact"}:
+        raise ValueError("unexpected fields in Roc provenance receipt")
+    for field, extra, hash_field in [("compiler", "version", "entrypoint_sha256"),
+                                     ("artifact", "name", "sha256")]:
+        piece = data.get(field)
+        if (not isinstance(piece, dict) or set(piece) != {hash_field, extra}
+                or not isinstance(piece[hash_field], str) or not HEX256.fullmatch(piece[hash_field])):
+            raise ValueError(f"invalid {field} receipt")
+    version = data["compiler"]["version"]
+    if not isinstance(version, str) or not version.strip() or version.strip() != version:
+        raise ValueError("invalid compiler version in Roc provenance receipt")
+    if data["artifact"]["name"] != ARTIFACT:
+        raise ValueError("invalid Wasm artifact name in Roc provenance receipt")
+    return data
+
+
+def check(compiler, pin, bundle):
+    data = read_receipt(bundle)
+    if data["compiler"]["version"] != pin:
+        raise ValueError("Roc compiler version in receipt differs from pin")
+    if data["compiler"] != compiler_identity(compiler, pin):
+        raise ValueError("Roc compiler version or entrypoint SHA-256 differs from receipt")
+    if data["artifact"] != artifact_identity(bundle / ARTIFACT):
+        raise ValueError("Wasm artifact SHA-256 or name differs from receipt")
+
+
+def memory_value(text):
+    if not MEMORY_DIGITS.fullmatch(text):
+        raise argparse.ArgumentTypeError("Wasm memory must be in 1..4294967296 bytes")
+    value = int(text)
+    if not 0 < value <= 4 * 1024 ** 3:
+        raise argparse.ArgumentTypeError("Wasm memory must be in 1..4294967296 bytes")
+    return value
+
+
+def nonempty_path(raw):
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--roc", default=os.environ.get("ROC", "roc"))
+    actions = parser.add_subparsers(dest="action", required=True)
+    compile_app = actions.add_parser("build", allow_abbrev=False)
+    compile_app.add_argument("entry", type=nonempty_path)
+    compile_app.add_argument("bundle", type=nonempty_path, help="new directory for module and receipt")
+    compile_app.add_argument("--wasm-memory", type=memory_value)
+    verify = actions.add_parser("check", allow_abbrev=False)
+    verify.add_argument("bundle", type=nonempty_path)
+    args = parser.parse_args(argv)
+    if not args.roc.strip() or "\x00" in args.roc:
+        parser.error("--roc must be a non-empty executable name or path")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        roc = executable(args.roc)
+        pin = (ROOT / "nix/roc-version").read_text(encoding="utf-8").strip()
+        if args.action == "build":
+            record = build(roc, pin, args.entry, args.bundle, args.wasm_memory)
+            print(f"Built {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
+        else:
+            check(roc, pin, args.bundle)
+            print("Roc version, entrypoint and Wasm artifact match the receipt.")
+        return 0
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

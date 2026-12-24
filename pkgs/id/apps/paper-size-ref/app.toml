@@ -1,0 +1,23 @@
+[app]
+id = "paper-size-ref"
+name = "Paper, Photo & Ring Size Reference"
+version = "0.1.0"
+description = "Paper dimensions in mm and inches, standard photo print sizes, and ring-size conversions."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/paper-size-ref"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/paper-size-ref-web.wasm"
+purity = "pure"
+permissions = []

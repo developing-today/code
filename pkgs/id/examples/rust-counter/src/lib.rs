@@ -62,7 +62,7 @@ impl World for CounterWorld {
     fn restore(snapshot: &[u8]) -> Counter {
         let text = String::from_utf8_lossy(snapshot);
         Counter {
-            count: text.trim().parse::<i64>().unwrap_or(0),
+            count: text::trim(&text).parse::<i64>().unwrap_or(0),
         }
     }
 }
@@ -100,6 +100,9 @@ mod tests {
         let restored = CounterWorld::restore(&snap);
         assert_eq!(CounterWorld::snapshot(&restored).unwrap(), snap);
         assert_eq!(CounterWorld::restore(b"junk").count, 0);
+        // Oracle: ASCII trim matches zig-counter and RocText.trim (does not strip NBSP).
+        assert_eq!(CounterWorld::restore(b" 2 ").count, 2);
+        assert_eq!(CounterWorld::restore("\u{00a0}2".as_bytes()).count, 0);
     }
 
     #[test]

@@ -9,7 +9,9 @@
  * but the live H3 browser session, if the routes answer anything
  * but a structured 503 while no composition is supplied, or if the
  * full loop (issue → exchange → act → revoke → next request
- * denies) breaks end to end through `handlePmServiceFetch`.
+ * denies) breaks end to end through `handlePmServiceFetch`. The H3
+ * sliding 12h idle-cookie invariant also requires Surface C responses
+ * to preserve the refresh returned by owner-session authentication.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
 import { handlePmServiceFetch, type PmServiceEnv, type SurfaceCComposition } from "../src/worker.ts";
@@ -195,6 +197,9 @@ describe("PM worker surface C wiring (H4 #14262)", () => {
       env,
     );
     expect(issued.status).toBe(201);
+    expect(issued.headers.get("set-cookie")).toContain(cookie);
+    expect(issued.headers.get("set-cookie")).toMatch(/Max-Age=43200/i);
+    expect(issued.headers.get("set-cookie")).toContain("Max-Age=43200");
     const issuedBody = (await issued.json()) as { credential: { jti: string }; secret: string };
     expect(issuedBody.credential.jti).toBe("worker-credential-1");
     expect(issuedBody.secret).toBe("worker-fixture-secret");

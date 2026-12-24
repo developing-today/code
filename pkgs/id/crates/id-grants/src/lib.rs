@@ -492,6 +492,45 @@ impl GrantSet {
         self.grants.values()
     }
 
+    /// Total number of grants stored in the set (including revoked, expired, or consumed).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.grants.len()
+    }
+
+    /// Whether the set contains no grants.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.grants.is_empty()
+    }
+
+    /// Number of explicitly revoked grants in the set.
+    #[must_use]
+    pub fn revoked_count(&self) -> usize {
+        self.revoked.len()
+    }
+
+    /// Number of `snapshot_once` grants whose snapshot has already been served.
+    #[must_use]
+    pub fn consumed_count(&self) -> usize {
+        self.consumed.len()
+    }
+
+    /// Number of grants currently live at `now` (unrevoked lineage, unexpired, and unconsumed).
+    #[must_use]
+    pub fn live_count(&self, now: u64) -> usize {
+        self.grants
+            .values()
+            .filter(|grant| {
+                !grant.is_expired(now)
+                    && !self.revoked.contains(&grant.id)
+                    && !(grant.duration == Duration::SnapshotOnce
+                        && self.consumed.contains(&grant.id))
+                    && self.lineage_valid(grant, now)
+            })
+            .count()
+    }
+
     /// The root of `grant`'s delegation chain, when `grant` and every
     /// ancestor is present, unrevoked, and unexpired at `now`; `None`
     /// when any link is missing, revoked, or expired, or the chain is
@@ -558,13 +597,79 @@ impl GrantSet {
         self.grants
             .values()
             .find(|grant| {
-                grant.covers_requester(request.requester)
-                    && grant.covers_resource(request.object, request.collection)
+                !grant.is_expired(request.now)
                     && grant.operations.contains(&request.operation)
+                    && !self.revoked.contains(&grant.id)
                     && !(grant.duration == Duration::SnapshotOnce
                         && self.consumed.contains(&grant.id))
+                    && grant.covers_requester(request.requester)
+                    && grant.covers_resource(request.object, request.collection)
                     && self.valid_root(grant, request.now).is_some_and(&root_ok)
             })
             .map_or(Decision::Deny, |grant| Decision::Allow(grant.id.clone()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn root_grant(id: &str, subject: Subject, duration: Duration) -> Grant {
+        Grant {
+            id: GrantId(id.to_string()),
+            issuer: "owner".to_string(),
+            subject,
+            scopes: BTreeSet::from([Scope::Object("obj-1".to_string())]),
+            operations: BTreeSet::from([Operation::Read]),
+            duration,
+            delegation: Delegation::default(),
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn observability_counts_and_fast_path_authorize_match_lifecycle() {
+        let mut set = GrantSet::new();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set.live_count(100), 0);
+
+        set.insert_root(root_grant("g1", Subject::Public, Duration::ExpiresAt(50)))
+            .unwrap();
+        set.insert_root(root_grant("g2", Subject::Public, Duration::SnapshotOnce))
+            .unwrap();
+        set.insert_root(root_grant("g3", Subject::Public, Duration::Standing))
+            .unwrap();
+
+        assert_eq!(set.len(), 3);
+        assert_eq!(set.live_count(40), 3);
+        assert_eq!(set.live_count(60), 2);
+
+        let req = AccessRequest {
+            requester: None,
+            object: "obj-1",
+            collection: None,
+            operation: Operation::Read,
+            now: 60,
+        };
+        // g1 is expired at 60, so lowest-id live grant is g2.
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g2".to_string()))
+        );
+
+        assert!(set.consume_snapshot(&GrantId("g2".to_string())));
+        assert_eq!(set.consumed_count(), 1);
+        assert_eq!(set.live_count(60), 1);
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g3".to_string()))
+        );
+
+        assert!(set.revoke(&GrantId("g3".to_string())));
+        assert_eq!(set.revoked_count(), 1);
+        assert_eq!(set.live_count(60), 0);
+        assert_eq!(set.authorize(&req), Decision::Deny);
     }
 }

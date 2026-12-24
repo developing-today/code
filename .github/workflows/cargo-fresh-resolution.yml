@@ -1,0 +1,109 @@
+name: cargo fresh-resolution drift
+
+# Two distinct checks run weekly (and by workflow_dispatch):
+# - `frozen-lockfile` uses cargo metadata --frozen to reject manifest/lock
+#   drift without network access or rewriting a committed Cargo.lock.
+# - `fresh-resolution` is the #24809 SemVer audit: it re-resolves each
+#   workspace in a temporary copy to detect yanks/tightened bounds. That
+#   audit may select newer compatible versions but never changes the
+#   committed lockfiles. Published CLIs are installed with
+#   `cargo install --locked` for the same reason (see id-shell-release.yml).
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  frozen-lockfile:
+    name: "basic: committed Cargo locks match manifests (frozen)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+
+      - name: Contract — offline fixture proves frozen lock behavior
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+          CARGO_NET_OFFLINE: "true"
+        run: python3 -I .github/scripts/test-cargo-lockfile-frozen.py
+
+      # metadata needs the locked package manifests available locally. This
+      # prefetch is pinned by --locked and cannot update any Cargo.lock; the
+      # following gate itself runs offline with --frozen.
+      - name: Fetch exact committed dependency graphs
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+        run: |
+          set -euo pipefail
+          for manifest in \
+            pkgs/atlas-search/Cargo.toml \
+            pkgs/fleet/Cargo.toml \
+            pkgs/id/Cargo.toml \
+            pkgs/idp-provider/Cargo.toml \
+            pkgs/note-submission/Cargo.toml \
+            pkgs/web-gen-api-axum/Cargo.toml
+          do
+            cargo fetch --locked --manifest-path "$manifest"
+          done
+
+      - name: Check committed locks without network or writes
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/check-cargo-lockfiles-frozen.py \
+            --manifest-path pkgs/atlas-search/Cargo.toml \
+            --manifest-path pkgs/fleet/Cargo.toml \
+            --manifest-path pkgs/id/Cargo.toml \
+            --manifest-path pkgs/idp-provider/Cargo.toml \
+            --manifest-path pkgs/note-submission/Cargo.toml \
+            --manifest-path pkgs/web-gen-api-axum/Cargo.toml
+
+  fresh-resolution:
+    name: "basic: fresh cargo resolution matches committed locks"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Re-resolve each locked workspace and diff against its committed lock
+        run: |
+          set -euo pipefail
+          drift=0
+          tmp="$(mktemp -d)"
+          # Keep the packages tree intact: manifests such as web-gen-api-axum
+          # use relative path dependencies on sibling packages.
+          cp -r pkgs "$tmp/pkgs"
+          for manifest in \
+            pkgs/atlas-search/Cargo.toml \
+            pkgs/fleet/Cargo.toml \
+            pkgs/id/Cargo.toml \
+            pkgs/idp-provider/Cargo.toml \
+            pkgs/note-submission/Cargo.toml \
+            pkgs/web-gen-api-axum/Cargo.toml
+          do
+            dir="$(dirname "$manifest")"
+            tmp_manifest="$tmp/$manifest"
+            rm -f "$(dirname "$tmp_manifest")/Cargo.lock"
+            if ! cargo generate-lockfile --manifest-path "$tmp_manifest"; then
+              echo "::error::fresh resolution failed for $manifest"
+              drift=1
+              continue
+            fi
+            if ! diff -u "$dir/Cargo.lock" "$(dirname "$tmp_manifest")/Cargo.lock" > "$tmp/diff.txt"; then
+              echo "::error::fresh resolution drift for $manifest"
+              cat "$tmp/diff.txt"
+              drift=1
+            fi
+          done
+          rm -rf "$tmp"
+          exit "$drift"

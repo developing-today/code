@@ -34,6 +34,13 @@ OLD_SYSTEM=/nix/store/old-system
 
 say() { MESSAGES+=("$*"); }
 run_logged() { "$@"; }
+GUARD_STATUS=0
+GUARD_CHECKS=0
+agent_rebuild_override_guard() {
+  GUARD_CHECKS=$((GUARD_CHECKS + 1))
+  if [[ $GUARD_STATUS == late && $GUARD_CHECKS == 1 ]]; then return 0; fi
+  [[ $GUARD_STATUS == 0 ]]
+}
 # Fail the first $(cat $METADATA_FAILURES_FILE) resolves, then answer.
 # A file, not a variable: nix runs in a pipeline subshell.
 METADATA_FAILURES_FILE="$(mktemp)"
@@ -130,6 +137,8 @@ systemctl() {
 }
 
 reset_case() {
+  GUARD_STATUS=0
+  GUARD_CHECKS=0
   CALLS=()
   MESSAGES=()
   FLAKE_REFS=()
@@ -167,6 +176,23 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+
+for guard_status in 1 late; do
+  reset_case
+  GUARD_STATUS=$guard_status
+  if agent_rebuild_run github:developing-today/code/main; then
+    fail 'override hold must fail the forward run'
+  fi
+  ! has_call switch || fail 'override hold reached forward switch'
+  [[ $CURRENT_SYSTEM == "$OLD_SYSTEM" ]] || fail 'override hold changed generation'
+  if [[ $guard_status == 1 ]]; then
+    ! has_call build || fail 'initial override hold reached build'
+  else
+    has_call dry-activate || fail 'late override oracle did not reach dry activation'
+  fi
+  has_message 'override ledger' || fail 'override hold missing report'
+done
+echo 'PASS: override holds before build and immediately before forward activation'
 
 reset_case
 BUILD_STATUS=1
@@ -216,7 +242,7 @@ reset_case
 ACTIVE_SESSION=yes
 agent_rebuild_run github:developing-today/code/main || fail 'active-session deferral should be successful'
 [[ ${#CALLS[@]} == 0 ]] || fail 'active session reached build/switch commands'
-has_message 'active interactive session' || fail 'active-session deferral was not reported'
+has_message 'policy keep-active-session-guard' || fail 'active-session deferral did not name the selected policy'
 echo 'PASS: active interactive session defers before build'
 
 reset_case

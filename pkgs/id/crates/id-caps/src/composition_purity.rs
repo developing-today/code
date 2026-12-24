@@ -1406,6 +1406,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             world_requested: set(&["Screen", "LayoutPure", "layout.self"]),
             discovered_used: set(&["exec.python"]),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let refused_gate = check_integrated_import(
@@ -1428,6 +1429,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             world_requested: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             discovered_used: set(&["exec.python"]),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let refused_pure = check_integrated_import(
@@ -1468,6 +1470,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "Qr", "Pdf"]),
             world_requested: set(&["Screen", "LayoutPure", "Qr", "Pdf"]),
             discovered_used: BTreeSet::new(),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let pure_ok = check_integrated_import(

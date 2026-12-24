@@ -109,6 +109,9 @@ pub enum RegistryError {
     /// The author withdrew this exact content; it cannot be republished.
     #[error("the author withdrew the bundle with content hash {0}; publish a new version instead")]
     Withdrawn(String),
+    /// An authoritative signed tombstone delisted this exact content.
+    #[error("the bundle with content hash {0} is tombstoned; publish a new version instead")]
+    Tombstoned(String),
     /// No bundle with this content hash is listed.
     #[error("no bundle with content hash {0} is listed")]
     NotFound(String),
@@ -129,6 +132,7 @@ impl RegistryError {
             Self::NotAdmitted(_) => "not_admitted",
             Self::ProvenanceViolation { .. } => "provenance_violation",
             Self::Withdrawn(_) => "withdrawn",
+            Self::Tombstoned(_) => "tombstoned",
             Self::NotFound(_) => "not_found",
             Self::UnpublishSignature => "unpublish_signature",
             Self::Storage(_) => "storage",

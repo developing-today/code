@@ -1,7 +1,7 @@
 // fleet-conductor-hosted (#16851): the fleet conductor's control
 // plane on Cloudflare. The scaffold slice proved the hosted shape;
-// this driver slice makes the hosted plane the default driver under
-// the single-driver handover rule recorded on #16851 (slice 1):
+// the hosted Cron tick records control-plane state under the
+// single-driver handover rule recorded on #16851 (slice 1):
 //
 //   GET /health — unauthenticated: the Worker's version (the VERSION
 //     var the versions release workflow stamps per deploy, #15793;
@@ -23,12 +23,15 @@
 //   POST /cycles — authenticated (route "cycles:write"): record one
 //     completed cycle; accepted only for the driver the lease
 //     currently names, so the cycle record and the lease agree.
-//   Cron Trigger (*/15 * * * *) — the hosted driver cycle: claim the
-//     lease as "hosted" (lease = now + 2x cadence), record one
-//     conductor_cycles row for the tick, heartbeat. When another
-//     driver holds a live lease the tick stands down: it records no
-//     cycle and writes only the observed-holder heartbeat into this
-//     Worker's own conductor_hosted_meta table.
+//   Cron Trigger (*/15 * * * *) — the hosted control-plane tick: claim
+//     the lease as "hosted" (lease = now + 2x cadence), record one
+//     conductor_cycles row for the tick, heartbeat, then explicitly
+//     release the lease after all writes succeed. The lease protects
+//     the tick's critical section; it is not held between ticks, when
+//     a session-facing agent driver may claim it. When another driver
+//     holds a live lease the tick stands down: it records no cycle and
+//     writes only the observed-holder heartbeat into this Worker's own
+//     conductor_hosted_meta table.
 //
 // What a hosted cycle is, honestly: the control-plane cycle — lease
 // arbitration, the cycle record, and the cursors — runs here, on
@@ -316,12 +319,14 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
 }
 
 /**
- * Cron Trigger handler: the hosted driver cycle. Claims the lease
- * as "hosted" under the handover rule; on a held tick, records one
- * conductor_cycles row and the last_hosted_cycle cursor. On a tick
- * where another driver holds a live lease, stands down — no cycle
- * row, no claim — and writes only the observed-holder heartbeat,
- * exactly as the scaffold did.
+ * Cron Trigger handler: the hosted control-plane tick. Claims the
+ * lease as "hosted" under the handover rule; on a held tick, records
+ * one conductor_cycles row and the last_hosted_cycle cursor, writes
+ * its heartbeat, then releases the lease. The lock covers this tick's
+ * critical section, not the gap between ticks, so a session-facing
+ * agent driver can claim it when needed. When another driver holds a
+ * live lease, stands down — no cycle row, no claim — and writes only
+ * the observed-holder heartbeat, exactly as the scaffold did.
  */
 export async function handleScheduled(event: { cron: string }, env: Env): Promise<void> {
   const s = store(env);
@@ -349,9 +354,10 @@ export async function handleScheduled(event: { cron: string }, env: Env): Promis
   });
   await s.setCursor("last_hosted_cycle", cycleId, finishedAt);
   await s.heartbeat(finishedAt, event.cron, HOSTED_DRIVER);
-  console.log(
-    JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, holder: HOSTED_DRIVER }),
-  );
+  if (!(await s.releaseLease(HOSTED_DRIVER, finishedAt))) {
+    throw new Error("hosted cycle completed but its lease could not be released");
+  }
+  console.log(JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, released: true }));
 }
 
 export default {

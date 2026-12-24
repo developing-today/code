@@ -18,49 +18,58 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03.
+2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball, bricks, light-trails, backgammon and trio-drop were added with their apps on 2026-12-09. On 2026-12-22, the table was reconciled against `pkgs/id/apps/*/app.toml` to flip calc-basic, calc-prog, calc-units-fx, patience, pig-picnic, holdem, velvet-twenty-one, mastermind, battleship, cal-personal, and cal-shared into tree and remove duplicate rows already represented here.
 
-| App            | Witness property                                                                                                              |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| qr             | Generation as a pure function of input                                                                                        |
-| chess          | Turn-taking over shared state                                                                                                 |
-| checkers       | Turn-taking over shared state                                                                                                 |
-| tic-tac-toe    | Turn-taking over shared state (smallest complete proof)                                                                       |
-| asteroids      | Real-time input at rendering rate                                                                                             |
-| space-invaders | Real-time input at rendering rate                                                                                             |
-| pacifism       | Real-time input at rendering rate                                                                                             |
-| decks          | Markdown slide parsing and bounded navigation; not a playing-card engine                                                      |
-| cells          | Simulation at cellular scale                                                                                                  |
-| colony         | Simulation at cellular scale                                                                                                  |
-| orbit          | Simulation at orbital scale                                                                                                   |
-| chip8          | Hosting a foreign platform: an emulator with a fixed capability footprint (framebuffer, keypad, timer, beeper — nothing else) |
+| App               | Witness property                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| qr                | Generation as a pure function of input                                                                                           |
+| calc-basic        | Pure computation at level 0: exact base-10 arithmetic (`+ - * /`, precedence, parentheses, percent, memory) on Roc `Dec`         |
+| calc-prog         | Exact integer/bit semantics: fixed-width (8/16/32/64-bit) register with wrapping arithmetic, bitwise ops, shifts, and base views |
+| calc-units-fx     | Dimension-checked unit arithmetic and currency conversion from a pinned ECB reference table with a visible provenance banner     |
+| chess             | Turn-taking over shared state                                                                                                    |
+| checkers          | Turn-taking over shared state                                                                                                    |
+| tic-tac-toe       | Turn-taking over shared state (smallest complete proof)                                                                          |
+| connect-four      | Turn-taking over shared state with a gravity rule every peer applies                                                             |
+| reversi           | Turn-taking over shared state where a move flips lines and a blocked player is passed over                                       |
+| mancala           | Turn-taking over shared state where one move sows the whole board and can keep the turn                                          |
+| go                | Turn-taking over shared state where captures flood-fill groups and legality depends on the previous board                        |
+| patience          | Single-player completeness: a full Klondike-style solitaire game with a seeded deal and face-down cards kept out of every view   |
+| yacht             | Seeded randomness every peer reproduces: dice rolled from generator state kept in the snapshot                                   |
+| farkle            | Seeded randomness with a choice: set scoring dice aside, then press your luck or bank the turn                                   |
+| craps             | Seeded randomness across a multi-roll round: a point carried from roll to roll until it settles                                  |
+| backgammon        | Seeded randomness under a full rule set: hits, the bar and bearing off, with the turn passed when no move is left                |
+| pig-picnic        | Seeded randomness in a pig-style race to 30 points before a hungry pig raids the blanket                                         |
+| holdem            | Hidden information: 2-to-6-seat Texas Hold'em with per-viewer hole cards and SHA-256 deck commitments checked on reveal          |
+| velvet-twenty-one | Hidden information: five hands of blackjack with soft aces, naturals, and a double-down option                                   |
+| mastermind        | Hidden information: secret four-peg code of six colours hidden from the guesser until the game ends                              |
+| battleship        | Hidden information: two-player fleet placement where each viewer sees only its own fleet and SHA-256 commitments verify reveal   |
+| paddle-ball       | Real-time play on the host tick clock: two paddles and a ball, bounces drawn from the seeded generator                           |
+| bricks            | Pointer precision on the host tick clock: the paddle follows the pointer column for column                                       |
+| light-trails      | Two- to four-player real-time lockstep: every rider moves on the same tick on every peer                                         |
+| trio-drop         | Held-key timing on the host tick clock: a delayed auto shift, then a column a tick until the key is let go                       |
+| asteroids         | Real-time input at rendering rate                                                                                                |
+| space-invaders    | Real-time input at rendering rate                                                                                                |
+| pacifism          | Real-time input at rendering rate                                                                                                |
+| decks             | Markdown slide parsing and bounded navigation; not a playing-card engine                                                         |
+| cells             | Simulation at cellular scale                                                                                                     |
+| colony            | Simulation at cellular scale                                                                                                     |
+| orbit             | Simulation at orbital scale                                                                                                      |
+| cal-personal      | Journal-pure personal calendar with RFC 5545 iCalendar import/export and daily-to-yearly recurrence rules with exceptions        |
+| cal-shared        | Multi-writer shared calendar on a mergeable operation log with visible concurrent-edit conflicts and per-viewer `VFREEBUSY`      |
+| chip8             | Hosting a foreign platform: an emulator with a fixed capability footprint (framebuffer, keypad, timer, beeper — nothing else)    |
 
 ## To build
 
 Grouped by the property each app will prove, in the chapter's building
-order. The hidden-information group is the catalogue's most important
-gap: it is the one classic property with no witness in the current
-tree, and it is a security property, not a gameplay one.
+order. Hidden-information witnesses (`holdem`, `velvet-twenty-one`,
+`mastermind`, `battleship`) and the calendar pair (`cal-personal`,
+`cal-shared`) have landed in tree; the remaining gaps below still need
+named starter manifests under `pkgs/id/apps/`.
 
-| App                                          | Property it will prove                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| four-function calculator                     | Pure computation at level 0; the first memo-cache citizen (IDEA-0474)                             |
-| solitaire                                    | Single-player completeness: a full game with no second writer                                     |
-| dice family (pig, yahtzee-style, backgammon) | Randomness audit: seed and journal make every roll auditable after the fact                       |
-| poker (one variant)                          | Hidden information: a client cannot read what its capability does not grant                       |
-| blackjack                                    | Hidden information (dealer state)                                                                 |
-| mastermind                                   | Hidden information (the codemaker's secret)                                                       |
-| battleship                                   | Hidden information (fleet placement)                                                              |
-| unit/currency converter                      | Fetch-impure computation with declared sources and capture lifetimes (IDEA-0473)                  |
-| programmer's calculator                      | Exact integer/bit semantics: the Wasm determinism witness (IDEA-0472)                             |
-| go (9×9 first)                               | Turn-taking over shared state at board scale                                                      |
-| reversi                                      | Turn-taking over shared state                                                                     |
-| snake                                        | Real-time input at rendering rate                                                                 |
-| breakout                                     | Real-time input at rendering rate                                                                 |
-| pong                                         | Real-time input at rendering rate                                                                 |
-| playing-card substrate                       | Deck representation and operations for card-game starters; the slide viewer is not this substrate |
-| war                                          | The smallest two-player card proof                                                                |
-| personal calendar                            | Journal-pure state; recurrence rules as pure functions                                            |
-| shared world calendar                        | Multi-writer scheduling: concurrent edits to one object set                                       |
-| countdown/anniversary calendar               | Time as a declared input class — the level system must show it                                    |
-| a turn game with spectator mode              | Spectators and replay: journal replay as the replay mechanism                                     |
+| App                             | Property it will prove                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| snake                           | Real-time input at rendering rate (`pkgs/id/apps/snake-arena/` currently has no `app.toml`)       |
+| playing-card substrate          | Deck representation and operations for card-game starters; the slide viewer is not this substrate |
+| war                             | The smallest two-player card proof                                                                |
+| countdown/anniversary calendar  | Time as a declared input class — the level system must show it                                    |
+| a turn game with spectator mode | Spectators and replay: journal replay as the replay mechanism                                     |

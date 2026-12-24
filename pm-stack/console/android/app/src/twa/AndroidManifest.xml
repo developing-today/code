@@ -25,7 +25,7 @@
             android:resource="@string/asset_statements" />
 
         <activity
-            android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
+            android:name=".PmLauncherActivity"
             android:alwaysRetainTaskState="true"
             android:exported="true"
             android:label="@string/app_name">

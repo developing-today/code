@@ -1,5 +1,10 @@
 //! Relying-party side of the provider: verify access tokens
-//! against a JWKS and gate on roles (#13416).
+//! against a JWKS and gate on roles (#13416). Verification
+//! enforces the RFC 9068 JWT access-token profile (#24866):
+//! the header `typ` must be `at+jwt` or `application/at+jwt`
+//! (strict separation from ID tokens, whose typ is `JWT`), and
+//! the RFC 9068 §2.2 required claims — iss, exp, aud, sub,
+//! client_id, iat, jti — must all be present.
 //!
 //! This is the consumer half of the per-app integration pattern
 //! documented in the crate README. A consuming application:
@@ -47,6 +52,11 @@ pub struct VerifiedToken {
 pub struct TokenVerifier {
     issuer: String,
     jwks: Jwks,
+    /// The audience this resource server answers to, when the
+    /// deployment configures one: the token's `aud` must name it
+    /// (RFC 9068 §4). `None` requires `aud` to be present without
+    /// pinning its value.
+    audience: Option<String>,
 }
 
 fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
@@ -60,6 +70,22 @@ impl TokenVerifier {
         TokenVerifier {
             issuer: issuer.into(),
             jwks,
+            audience: None,
+        }
+    }
+
+    /// Build a verifier that also pins the token audience: the
+    /// token's `aud` (a string, or one member of an array) must
+    /// equal `audience` — this resource server's own identifier.
+    pub fn with_audience(
+        issuer: impl Into<String>,
+        jwks: Jwks,
+        audience: impl Into<String>,
+    ) -> Self {
+        TokenVerifier {
+            issuer: issuer.into(),
+            jwks,
+            audience: Some(audience.into()),
         }
     }
 
@@ -98,10 +124,12 @@ impl TokenVerifier {
     }
 
     /// Verify an access token: RS256 signature against the JWKS
-    /// key named by the token's `kid`, then issuer, `token_use`,
-    /// and expiry. Any failure is an error string the caller maps
-    /// to 401 — the checks are ordered so a forged token fails at
-    /// the signature, before any claim is read.
+    /// key named by the token's `kid`, the RFC 9068 header type,
+    /// then issuer, `token_use`, expiry, and the remaining
+    /// RFC 9068 §2.2 required claims. Any failure is an error
+    /// string the caller maps to 401 — the checks are ordered so
+    /// a forged token fails at the signature, before any claim
+    /// is read.
     pub fn verify_access_token(&self, token: &str) -> Result<VerifiedToken, String> {
         let parts: Vec<&str> = token.split('.').collect();
         if parts.len() != 3 {
@@ -111,6 +139,15 @@ impl TokenVerifier {
             .map_err(|e| format!("jwt header parse failed: {e}"))?;
         if header["alg"] != "RS256" {
             return Err("unexpected jwt alg".to_string());
+        }
+        // RFC 9068 §2.1: a JWT access token's `typ` header is
+        // `at+jwt` (or its media-type form
+        // `application/at+jwt`). Anything else — above all the
+        // ID token's plain `JWT` — is not an access token, no
+        // matter what its claims say.
+        match header["typ"].as_str() {
+            Some("at+jwt") | Some("application/at+jwt") => {}
+            _ => return Err("jwt typ is not at+jwt".to_string()),
         }
         let kid = header["kid"].as_str().ok_or("jwt header has no kid")?;
         let jwk = self
@@ -142,6 +179,34 @@ impl TokenVerifier {
             return Err("jwt expired".to_string());
         }
         let sub = claims["sub"].as_str().ok_or("jwt has no sub")?.to_string();
+        // RFC 9068 §2.2 required claims beyond iss/exp/sub:
+        // aud, client_id, iat, jti must all be present and
+        // well-formed; a token minted without them is not a
+        // profile-conformant access token.
+        let audiences: Vec<&str> = match &claims["aud"] {
+            Value::String(a) if !a.is_empty() => vec![a.as_str()],
+            Value::Array(list) if !list.is_empty() => list
+                .iter()
+                .map(|a| a.as_str().ok_or("jwt aud entry is not a string"))
+                .collect::<Result<_, _>>()?,
+            _ => return Err("jwt has no aud".to_string()),
+        };
+        if let Some(expected) = &self.audience {
+            if !audiences.iter().any(|a| a == expected) {
+                return Err("jwt audience does not name this resource server".to_string());
+            }
+        }
+        match claims["client_id"].as_str() {
+            Some(c) if !c.is_empty() => {}
+            _ => return Err("jwt has no client_id".to_string()),
+        }
+        if claims["iat"].as_i64().is_none() {
+            return Err("jwt has no iat".to_string());
+        }
+        match claims["jti"].as_str() {
+            Some(j) if !j.is_empty() => {}
+            _ => return Err("jwt has no jti".to_string()),
+        }
         let roles = claims["roles"]
             .as_array()
             .map(|a| {

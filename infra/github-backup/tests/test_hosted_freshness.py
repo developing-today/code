@@ -253,6 +253,23 @@ class LagTests(unittest.TestCase):
             entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, behind_by)
 
+    def test_unmeasurable_lag_age_still_names_the_commit_count(self):
+        # #25805 oracle (run 49411947466): the compare knew the code
+        # plain mirror was 7,149 commits behind but could not walk a
+        # first-parent line that long, so moved_past_at was None and
+        # the report said only "lag unmeasurable" — the size of the
+        # hole was invisible. The entry must stay stale and must name
+        # the count and the measurement cap.
+        def lag(repo, copy_head, source_head):
+            return {"relation": "behind", "behind_by": 7149, "moved_past_at": None}
+
+        report = self.behind(lag)
+        entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
+        self.assertEqual(entry["status"], hf.STALE)
+        self.assertEqual(entry["behind_by"], 7149)
+        self.assertIn("7149 commit(s) behind", entry["detail"])
+        self.assertIn("unmeasurable", entry["detail"])
+
     def test_lagging_bundle_beyond_modtime_slo_is_stale(self):
         report = self.behind(
             self.lagging(2), bundle=lambda repo: (HEAD_B, NOW - timedelta(hours=30))

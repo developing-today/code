@@ -1,0 +1,23 @@
+[app]
+id = "binairo"
+name = "Binairo"
+version = "0.1.0"
+description = "Fill the grid with 0s and 1s: equal counts in every row and column, never three alike side by side, and no two identical lines. Seeded puzzles with one solution, and broken lines marked as soon as they break."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/binairo"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/binairo-web.wasm"
+purity = "pure"
+permissions = []

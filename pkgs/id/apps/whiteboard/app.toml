@@ -1,0 +1,23 @@
+[app]
+id = "whiteboard"
+name = "Whiteboard"
+version = "0.1.0"
+description = "A shared board of sticky notes, frames and labelled links, with element locks, dot voting and live cursors, built from a Lamport-ordered operation log that replicas exchange and replay to the same board in any order."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/whiteboard"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/whiteboard-web.wasm"
+purity = "pure"
+permissions = []

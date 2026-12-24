@@ -44,6 +44,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import re
 import sys
 from pathlib import Path
@@ -237,37 +239,133 @@ def classify(logs: dict[str, str], tail: int = DEFAULT_TAIL_LINES) -> dict:
     }
 
 
+def _require_regular_file(path: Path, what: str) -> None:
+    try:
+        info = os.stat(path)
+    except OSError as exc:
+        raise ValueError(f"{what} {path}: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{what} {path}: not a regular file")
+
+
 def load_logs(paths: list[Path], manifest: Path | None) -> dict[str, str]:
     names: dict[str, str] = {}
     if manifest:
-        for row in manifest.read_text(encoding="utf-8", errors="replace").splitlines():
+        _require_regular_file(manifest, "jobs manifest")
+        rows = manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+        for row in rows:
+            if not row:
+                raise ValueError("jobs manifest contains a blank row")
             parts = row.split("\t")
-            if len(parts) >= 2:
-                names[parts[0]] = parts[1]
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+                raise ValueError(
+                    "jobs manifest rows must be exactly job_id<TAB>job_name "
+                    f"with both fields non-empty: {row!r}"
+                )
+            job_id, job_name = parts
+            if (
+                job_id != job_id.strip()
+                or job_name != job_name.strip()
+                or any((ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F for ch in row)
+            ):
+                raise ValueError(f"jobs manifest row is padded or forged: {row!r}")
+            if job_id in names:
+                raise ValueError(f"jobs manifest repeats job id {job_id!r}")
+            if job_name in names.values():
+                raise ValueError(f"jobs manifest repeats job name {job_name!r}")
+            names[job_id] = job_name
+        if not names:
+            raise ValueError("jobs manifest contains no job rows")
     logs: dict[str, str] = {}
+    seen_paths: set[Path] = set()
     for path in paths:
+        _require_regular_file(path, "log file")
+        resolved = path.resolve()
+        if resolved in seen_paths:
+            raise ValueError(f"log file given more than once: {path}")
+        seen_paths.add(resolved)
         job = names.get(path.stem, path.stem)
+        if job in logs:
+            raise ValueError(f"two log files map to job {job!r}; refusing to drop one")
         logs[job] = path.read_text(encoding="utf-8", errors="replace")
     return logs
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
     ap.add_argument("logfiles", nargs="*", help="log files to classify")
-    ap.add_argument("--logs-dir", type=Path, help="read every *.log in DIR")
-    ap.add_argument("--jobs-manifest", type=Path, help="TSV: job_id<TAB>job_name")
-    ap.add_argument("--tail-lines", type=int, default=DEFAULT_TAIL_LINES)
+    ap.add_argument(
+        "--logs-dir", type=Path, action="append", help="read every *.log in DIR"
+    )
+    ap.add_argument(
+        "--jobs-manifest",
+        type=Path,
+        action="append",
+        help="TSV: job_id<TAB>job_name",
+    )
+    ap.add_argument("--tail-lines", type=int, action="append")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if any(arg in ("-h", "--help") for arg in argv) and len(argv) != 1:
+        ap.error("--help must be the only argument")
     args = ap.parse_args(argv)
+    for name in ("logs_dir", "jobs_manifest", "tail_lines"):
+        values = getattr(args, name)
+        if values is not None and len(values) != 1:
+            ap.error(f"--{name.replace('_', '-')} must appear exactly once")
+    args.logs_dir = None if args.logs_dir is None else args.logs_dir[0]
+    args.jobs_manifest = None if args.jobs_manifest is None else args.jobs_manifest[0]
+    args.tail_lines = (
+        DEFAULT_TAIL_LINES if args.tail_lines is None else args.tail_lines[0]
+    )
+    if not 1 <= args.tail_lines <= 100_000:
+        ap.error("--tail-lines must be between 1 and 100000")
+    for value in [*args.logfiles, args.logs_dir, args.jobs_manifest]:
+        if value is None:
+            continue
+        text = str(value)
+        if (
+            not text
+            or text != text.strip()
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+        ):
+            ap.error("paths must be non-empty, unpadded, and control-free")
 
     paths: list[Path] = [Path(p) for p in args.logfiles]
     if args.logs_dir:
-        paths.extend(sorted(args.logs_dir.glob("*.log")))
+        if not args.logs_dir.is_dir():
+            print(
+                f"classify_failure: --logs-dir {args.logs_dir}: "
+                "not an existing directory",
+                file=sys.stderr,
+            )
+            return 2
+        entries = sorted(args.logs_dir.iterdir())
+        upper = [
+            e.name for e in entries if e.suffix.lower() == ".log" and e.suffix != ".log"
+        ]
+        if upper:
+            print(
+                "classify_failure: --logs-dir holds non-.log-suffixed logs "
+                f"that would be silently missed: {', '.join(upper)}",
+                file=sys.stderr,
+            )
+            return 2
+        dir_logs = sorted(args.logs_dir.glob("*.log"))
+        if not dir_logs:
+            print(
+                f"classify_failure: --logs-dir {args.logs_dir}: no *.log files",
+                file=sys.stderr,
+            )
+            return 2
+        paths.extend(dir_logs)
     if not paths:
         print("classify_failure: no log files given", file=sys.stderr)
         return 2
     try:
         logs = load_logs(paths, args.jobs_manifest)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"classify_failure: {exc}", file=sys.stderr)
         return 2
     result = classify(logs, tail=args.tail_lines)

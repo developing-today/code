@@ -1,11 +1,17 @@
 //! Three-hook prepare veto short-circuit oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -117,36 +123,66 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct FirstAnn(HookId, Arc<AtomicUsize>);
 impl PrepareHook for FirstAnn {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/first" }
-    fn priority(&self) -> i32 { 1 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/first"
+    }
+    fn priority(&self) -> i32 {
+        1
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        PrepareDecision::Annotate(vec![Annotation::new("ns/first", "k", b"v".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/first", "k", b"v".to_vec()).unwrap(),
+        ])
     }
 }
 
 struct SecondVeto(HookId);
 impl PrepareHook for SecondVeto {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/second" }
-    fn priority(&self) -> i32 { 2 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/second"
+    }
+    fn priority(&self) -> i32 {
+        2
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Veto { reason: "blocked by hook 2".to_string() }
+        PrepareDecision::Veto {
+            reason: "blocked by hook 2".to_string(),
+        }
     }
 }
 
 struct ThirdNeverRuns(HookId, Arc<AtomicUsize>);
 impl PrepareHook for ThirdNeverRuns {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/third" }
-    fn priority(&self) -> i32 { 3 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/third"
+    }
+    fn priority(&self) -> i32 {
+        3
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -158,21 +194,40 @@ fn hosted_veto_in_second_hook_short_circuits_third_hook_and_commit() {
     let first_runs = Arc::new(AtomicUsize::new(0));
     let third_runs = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(FirstAnn(HookId::new("h1").unwrap(), first_runs.clone())));
+    pipeline.register_prepare(Arc::new(FirstAnn(
+        HookId::new("h1").unwrap(),
+        first_runs.clone(),
+    )));
     pipeline.register_prepare(Arc::new(SecondVeto(HookId::new("h2").unwrap())));
-    pipeline.register_prepare(Arc::new(ThirdNeverRuns(HookId::new("h3").unwrap(), third_runs.clone())));
+    pipeline.register_prepare(Arc::new(ThirdNeverRuns(
+        HookId::new("h3").unwrap(),
+        third_runs.clone(),
+    )));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-vsc")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-vsc")).unwrap(),
+    );
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit_import(OperationId::new("hi-vsc").unwrap(), &env, false, &ctx(), |_e, _v| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_import(
+            OperationId::new("hi-vsc").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "vetoed");

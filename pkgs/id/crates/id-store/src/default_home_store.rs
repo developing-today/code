@@ -1051,7 +1051,9 @@ impl DefaultHomeStore {
     /// Returns [`DefaultHomeStoreError::CorruptMeta`] if any stored entry is
     /// truncated (`< 32` bytes), [`DefaultHomeStoreError::CorruptBlob`] if any
     /// namespace blob fails BLAKE3 verification, or a database error on read failure.
-    pub fn load_all_route_states(&self) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
+    pub fn load_all_route_states(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
         let rtxn = self.db.begin_read().map_err(redb_err)?;
         read_all_verified_route_states(&rtxn)
     }
@@ -1079,10 +1081,7 @@ impl DefaultHomeStore {
             let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
             let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
 
-            let existed = route_states
-                .remove(namespace)
-                .map_err(redb_err)?
-                .is_some();
+            let existed = route_states.remove(namespace).map_err(redb_err)?.is_some();
             if existed {
                 let summary = serde_json::to_vec(&json!({ "namespace": namespace }))?;
                 append_journal_entry(
@@ -1471,9 +1470,7 @@ fn seed_in_txn(
             edge.version = seq;
         }
         let bytes = serde_json::to_vec(edge)?;
-        reco_edges
-            .insert(seq, bytes.as_slice())
-            .map_err(redb_err)?;
+        reco_edges.insert(seq, bytes.as_slice()).map_err(redb_err)?;
         reco_seq = reco_seq.max(seq).max(edge.version);
     }
 
@@ -1719,11 +1716,11 @@ fn encode_route_state_envelope(payload: &[u8]) -> ([u8; 32], Vec<u8>) {
 }
 
 fn decode_verified_route_state_envelope(raw: &[u8]) -> Result<Vec<u8>, DefaultHomeStoreError> {
-    let (expected, payload) = raw
-        .split_at_checked(32)
-        .ok_or(DefaultHomeStoreError::CorruptMeta(
-            "truncated route state envelope",
-        ))?;
+    let (expected, payload) =
+        raw.split_at_checked(32)
+            .ok_or(DefaultHomeStoreError::CorruptMeta(
+                "truncated route state envelope",
+            ))?;
     let actual = *blake3::hash(payload).as_bytes();
     if actual.as_slice() != expected {
         return Err(DefaultHomeStoreError::CorruptBlob {
@@ -3738,12 +3735,8 @@ mod tests {
             let initial = store.load_or_seed(sample_seed()).unwrap();
             assert!(initial.route_states.is_empty());
 
-            store
-                .save_route_state("knowledge", br#"{"v":1}"#)
-                .unwrap();
-            store
-                .save_route_state("knowledge", br#"{"v":2}"#)
-                .unwrap();
+            store.save_route_state("knowledge", br#"{"v":1}"#).unwrap();
+            store.save_route_state("knowledge", br#"{"v":2}"#).unwrap();
             store
                 .save_route_state("layout_caps", br#"{"presets":{"a":"b"}}"#)
                 .unwrap();
@@ -3815,7 +3808,9 @@ mod tests {
         let del_err = store.delete_route_state("").unwrap_err();
         assert!(matches!(del_err, DefaultHomeStoreError::CorruptMeta(_)));
 
-        store.save_route_state("d5_graph", br#"{"objects":[]}"#).unwrap();
+        store
+            .save_route_state("d5_graph", br#"{"objects":[]}"#)
+            .unwrap();
         assert_eq!(
             store.load_route_state("d5_graph").unwrap(),
             Some(br#"{"objects":[]}"#.to_vec())

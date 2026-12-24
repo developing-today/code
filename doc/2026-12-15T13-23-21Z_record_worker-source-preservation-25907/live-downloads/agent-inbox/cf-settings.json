@@ -1,0 +1,42 @@
+{
+  "result": {
+    "placement": {},
+    "compatibility_date": "2026-10-01",
+    "compatibility_flags": [],
+    "usage_model": "standard",
+    "tags": [],
+    "tail_consumers": [],
+    "logpush": false,
+    "annotations": {
+      "workers/triggered_by": "secret"
+    },
+    "bindings": [
+      {
+        "name": "ADMIN_TOKEN",
+        "type": "secret_text"
+      },
+      {
+        "bucket_name": "agent-inbox-mail",
+        "name": "MAIL_BUCKET",
+        "type": "r2_bucket"
+      },
+      {
+        "name": "MAIL_DOMAIN",
+        "text": "agents.security.cab",
+        "type": "plain_text"
+      },
+      {
+        "name": "TURSO_TOKEN",
+        "type": "secret_text"
+      },
+      {
+        "name": "TURSO_URL",
+        "text": "https://muse-meta-dezren39.aws-us-east-1.turso.io",
+        "type": "plain_text"
+      }
+    ]
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

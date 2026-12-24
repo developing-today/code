@@ -104,7 +104,20 @@ fn backup_admission_refuses_truncated_wire_envelopes() {
     for cut in [0, 1, wire.len() / 2, wire.len() - 1] {
         let ok = Envelope::decode(&wire[..cut])
             .ok()
-            .and_then(|e| admission.admit_upload(&mut store, op(&format!("bk-tw-{cut}")), &e, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).ok())
+            .and_then(|e| {
+                admission
+                    .admit_upload(
+                        &mut store,
+                        op(&format!("bk-tw-{cut}")),
+                        &e,
+                        &alice_pub,
+                        1,
+                        &sig,
+                        &ctx("alice", TENANT_A),
+                        1000,
+                    )
+                    .ok()
+            })
             .is_some();
         assert!(!ok, "truncated len {cut} must fail");
     }

@@ -121,11 +121,15 @@ jobs:
           WRANGLER_WRITE_LOGS: "false"
         run: |
           set -euo pipefail
-          test -n "$CLOUDFLARE_ACCOUNT_ID"
-          test -n "$CLOUDFLARE_API_TOKEN"
-          test -n "$ACCESS_CLIENT_ID_VALUE"
-          test -n "$ACCESS_CLIENT_SECRET_VALUE"
-          test -n "$MACHINE_BEARER_VALUE"
+          # Printable ASCII excluding space only: test -n counted
+          # NBSP/BOM/ZWSP-only or -padded secrets as present, so a
+          # paste-artifact credential was uploaded/used and failed
+          # obscurely downstream instead of failing fast (#24226).
+          [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]
+          [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]
+          [[ $ACCESS_CLIENT_ID_VALUE =~ ^[!-~]+$ ]]
+          [[ $ACCESS_CLIENT_SECRET_VALUE =~ ^[!-~]+$ ]]
+          [[ $MACHINE_BEARER_VALUE =~ ^[!-~]+$ ]]
           secrets_file="$RUNNER_TEMP/desktop-commander-worker-secrets.json"
           trap 'rm -f "$secrets_file"' EXIT
           node --input-type=module -e '

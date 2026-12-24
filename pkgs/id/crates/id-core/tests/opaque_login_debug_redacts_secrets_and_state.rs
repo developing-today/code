@@ -35,7 +35,10 @@ fn debug_formatting_redacts_all_secret_bearing_opaque_types() {
     let id_key = SigningKey::from_bytes(&[0x66; 32]);
 
     let (reg_req, pending_reg) = client_registration_start(password).unwrap();
-    assert_eq!(format!("{pending_reg:?}"), "PendingClientRegistration { .. }");
+    assert_eq!(
+        format!("{pending_reg:?}"),
+        "PendingClientRegistration { .. }"
+    );
     let reg_resp = server.registration_response(&account, &reg_req).unwrap();
     let upload = pending_reg.finish(password, &reg_resp, &id_key).unwrap();
     let record = server.finish_registration(&upload).unwrap();

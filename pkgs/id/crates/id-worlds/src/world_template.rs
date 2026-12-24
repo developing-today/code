@@ -1244,6 +1244,7 @@ mod tests {
                 release_proof_signature: None,
                 module_signature: None,
                 publisher_trust: None,
+                capability_audit: None,
                 policy: InstallPolicy::Pinned,
             })
         }

@@ -10,6 +10,8 @@
 //! opt-out takes effect on the next session, when the endpoint is bound
 //! again. A record already published stays on the DHT until its TTL ends.
 
+pub mod directory;
+
 use std::collections::BTreeSet;
 
 use iroh::{address_lookup::AddressLookupBuilder, endpoint::Builder};

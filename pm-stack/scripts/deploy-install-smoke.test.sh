@@ -304,6 +304,11 @@ AGG_SRC="$TMP/aggregator-src"
 AGG_HOME="$TMP/aggregator-home"
 AGG_EXPECTED_SRC="$AGG_HOME/git/code/pm-stack/aggregator"
 mkdir -p "$AGG_SRC" "$AGG_HOME/secrets" "$AGG_HOME/git/code/pm-stack/systemd"
+# install.sh reads the D1 gateway manifest from the checkout copy to render
+# the fleet-platform database ID (Dec 2 D1 flip); the minimal copy must
+# carry it, or the install smoke fails closed before rendering anything.
+mkdir -p "$AGG_HOME/git/code/pkgs/d1-gateway/worker"
+cp "$PM_STACK_DIR/../pkgs/d1-gateway/worker/wrangler.jsonc" "$AGG_HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
 cp "$AGG_INSTALL" "$AGG_SRC/install.sh"
 printf '%s\n' '{"name":"smoke-aggregator","version":"1.0.0"}' >"$AGG_SRC/package.json"
 printf '%s\n' 'fake lockfile' >"$AGG_SRC/bun.lock"
@@ -324,6 +329,7 @@ if env HOME="$AGG_HOME" PATH="$STUB_BIN:$SYSTEM_PATH" \
   PM_TEST_ROOT="$TMP" PM_TEST_SECRETS="$AGG_HOME/secrets/pm-stack.sops.yaml" \
   PM_TEST_COMMAND_LOG="$COMMAND_LOG" PM_TEST_SOPS_LOG="$AGG_SOPS_LOG" \
   PM_TEST_BUILD_VERSION=smoke-build-v1 TAILNET_IP=100.64.20.21 \
+  CLOUDFLARE_ACCOUNT_ID=0123456789abcdef0123456789abcdef \
   "$BASH_BIN" "$AGG_EXPECTED_SRC/install.sh" >"$AGG_OUTPUT" 2>&1; then
   pass 'aggregator install smoke completes using temporary HOME and stubs'
 else

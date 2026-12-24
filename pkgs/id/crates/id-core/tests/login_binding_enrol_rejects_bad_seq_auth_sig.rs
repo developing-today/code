@@ -47,7 +47,10 @@ fn enrol_rejects_out_of_sequence_authority_and_tampered_signature() {
     with_auth.authority = Some(BindingAuthority::Recovery(vec![1, 2, 3]));
     assert!(matches!(
         registry.enrol(&session, with_auth),
-        Err(BindingError::Field { field: "authority", .. })
+        Err(BindingError::Field {
+            field: "authority",
+            ..
+        })
     ));
 
     let mut gen2_stmt = gen1_statement(acct, &sk);

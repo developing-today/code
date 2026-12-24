@@ -16,7 +16,8 @@ import (
 // counts tools/call requests. callResult is what tools/call returns.
 type schemaServer struct {
 	*scriptedServer
-	calls atomic.Int64
+	calls     atomic.Int64
+	arguments any
 }
 
 func newSchemaServer(t *testing.T, tools []any, callResult map[string]any) (*schemaServer, *mcpclient.Client, chan mcpclient.Warning) {
@@ -30,6 +31,7 @@ func newSchemaServer(t *testing.T, tools []any, callResult map[string]any) (*sch
 			return map[string]any{"resultType": "complete", "tools": tools}
 		case "tools/call":
 			ss.calls.Add(1)
+			ss.arguments = params["arguments"]
 			return callResult
 		}
 		return nil
@@ -89,6 +91,111 @@ func TestCallToolRejectsInvalidArgumentsBeforeTheTransport(t *testing.T) {
 	}
 	if got := ss.calls.Load(); got != 1 {
 		t.Fatalf("upstream received %d tools/call requests for valid arguments, want 1", got)
+	}
+}
+
+func TestCallToolAllOfRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"type":"object","allOf":[{"properties":{"x":{"type":["string","null"]}}},{"required":["x"]}]}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
+func TestCallToolLocalRefRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#/$defs/args","$defs":{"args":{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
+func TestCallToolPercentEncodedLocalRefRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#/$defs/nullable%20args","$defs":{"nullable args":{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through percent-encoded local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
+func TestCallToolPercentEncodedLocalRefLeadingSlashRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#%2F$defs%2Fargs","$defs":{"args":{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through percent-encoded local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
+func TestCallToolLocalRefThroughArrayRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#/$defs/wrapper/allOf/0","$defs":{"wrapper":{"allOf":[{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through array-index local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
 	}
 }
 
@@ -250,6 +357,9 @@ func TestCallToolNullForOptionalPropertyIsAnOmission(t *testing.T) {
 	}
 	if _, err := c.CallTool(ctx, "opts", map[string]any{"region": "us-east1", "verbose": nil}); err != nil {
 		t.Fatalf("null for optional property: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"region":"us-east1","verbose":null}` {
+		t.Fatalf("upstream arguments = %s, want optional null preserved on the wire", got)
 	}
 	if got := ss.calls.Load(); got != 1 {
 		t.Fatalf("upstream received %d tools/call requests, want 1", got)

@@ -83,6 +83,28 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
         Self { backend, store }
     }
 
+    /// The number of transfer IDs a request must carry: one per leg
+    /// (T1, the fee leg when a fee is charged, T3).
+    fn expected_transfer_ids(request: &ConversionRequest) -> usize {
+        if request.fee_amount > 0 { 3 } else { 2 }
+    }
+
+    /// The transfer-ID count diagnostic, shared by [`Self::prepare`]
+    /// and [`Self::preflight`]. The count is a pure function of the
+    /// request, so it can be reported before `build_legs` consumes
+    /// IDs — whose generic missing-leg error would otherwise mask
+    /// the precise expected/actual counts on the too-few path.
+    fn check_transfer_id_count(request: &ConversionRequest) -> Result<()> {
+        let expected_transfer_ids = Self::expected_transfer_ids(request);
+        if request.transfer_ids.len() != expected_transfer_ids {
+            bail!(
+                "preflight: transfer_ids must cover every leg (T1, fee, T3): expected {expected_transfer_ids} IDs, got {}",
+                request.transfer_ids.len()
+            );
+        }
+        Ok(())
+    }
+
     /// Build the legs for a request. Every leg but the last is
     /// `linked`; the batch is submitted as one chain.
     pub fn build_legs(request: &ConversionRequest) -> Result<Vec<Transfer>> {
@@ -161,13 +183,7 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
             );
         }
 
-        let expected_transfer_ids = if request.fee_amount > 0 { 3 } else { 2 };
-        if request.transfer_ids.len() != expected_transfer_ids {
-            bail!(
-                "preflight: transfer_ids must cover every leg (T1, fee, T3): expected {expected_transfer_ids} IDs, got {}",
-                request.transfer_ids.len()
-            );
-        }
+        Self::check_transfer_id_count(request)?;
 
         let mut transfer_ids = HashSet::with_capacity(request.transfer_ids.len());
         for id in &request.transfer_ids {
@@ -244,12 +260,29 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
         Ok(())
     }
 
-    /// Write-ahead phase: pre-flight, build the legs, and persist the
-    /// intent record (state `Recorded`) BEFORE any submission. Kept
-    /// separate from [`Self::submit`] so the crash window between
-    /// intent and submission is directly testable.
+    /// Write-ahead phase: resolve any persisted intent for this
+    /// conversion ID first; for a genuinely new conversion, pre-flight,
+    /// build the legs, and persist the intent record (state
+    /// `Recorded`) BEFORE any submission. Kept separate from
+    /// [`Self::submit`] so the crash window between intent and
+    /// submission is directly testable.
+    ///
+    /// The existing-intent resolution comes BEFORE funding preflight
+    /// (#24643): after a conversion posts, the same request may no
+    /// longer pass current-balance checks — an exact-balance
+    /// conversion spends the user's source balance, so a retry after
+    /// a lost response would fail preflight with insufficient funds
+    /// even though its persisted intent is already `Posted`. A
+    /// genuinely new conversion still runs the full preflight below.
     pub fn prepare(&mut self, request: &ConversionRequest) -> Result<IntentRecord> {
-        self.preflight(request)?;
+        // The ID-count check runs first: it is a pure function of
+        // the request, and `build_legs` would otherwise mask it on
+        // the too-few path with its generic missing-leg error. An
+        // identical retry always carries a valid count — the
+        // original request passed this check before its intent was
+        // persisted — so the existing-intent resolution below is
+        // unaffected.
+        Self::check_transfer_id_count(request)?;
         let legs = Self::build_legs(request)?;
         let amount_out = request.quote.amount_out(request.amount_in).context(
             "rate quote is malformed (zero denominator) or its multiplication overflows",
@@ -290,6 +323,7 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
                 record.conversion_id
             );
         }
+        self.preflight(request)?;
         self.store
             .put(&record)
             .context("write-ahead intent persist failed")?;

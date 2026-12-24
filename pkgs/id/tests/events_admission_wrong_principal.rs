@@ -120,7 +120,13 @@ fn events_admission_refuses_wrong_principal_before_ingest() {
     let ev = make_event(&chain_key(42), 0, None, b"ev-wp");
     let env = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(&mut store, op("ev-wp-1"), &env, &ctx("mallory", TENANT_A), 0);
+    let res = admission.admit(
+        &mut store,
+        op("ev-wp-1"),
+        &env,
+        &ctx("mallory", TENANT_A),
+        0,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("ev-wp-1")).is_none());
 }

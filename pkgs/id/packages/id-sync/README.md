@@ -1,0 +1,133 @@
+# id-sync
+
+Pure decisions for disconnected apps, shared documents and multiplayer state.
+Import only the modules you use. The host handles persistence, transport, stream
+identity, authorization, receipt validation and resource limits.
+
+For a package next to this one, add `sync: "../id-sync/package.roc"` to its
+dependency record. For example, an app can reconcile each editable text field
+independently before submitting its next update.
+
+```roc
+import sync.Reconcile
+
+save_label = |base, draft, latest| match Reconcile.field(base, draft, latest) {
+    Ok(text) => Save(text)
+    Err(conflict) => AskUser(conflict.local, conflict.remote)
+}
+```
+
+## Ordered delivery
+
+Use one **Outbox** per outbound stream and one **Cursor** per incoming stream.
+Persist both with their stream identifiers. Sequence numbers start at 1.
+A new stream has a committed position of 0.
+
+1. Call `Outbox.restore(0, [], capacity)` or restore a persisted prefix and
+   pending list. Capacity counts items. Bound payload bytes in the host.
+2. Persist successful `enqueue` results before sending. On `Full`, apply
+   backpressure. `replay(queue, limit)` returns a batch with the first ID and
+   consecutive items. Retries reuse IDs. A send does not remove anything.
+3. Run `Cursor.inspect(committed, id)` on receipt. Atomically persist the
+   application change and new position on `Apply`. Ignore duplicates. On
+   `Gap(needed)`, request the missing prefix. Reject sequence 0.
+4. Feed the receiver's validated cumulative position to `Outbox.acknowledge`.
+   Stale receipts leave the queue intact. A receipt beyond the tail fails.
+5. On reconnect, `Cursor.resume(committed, pruned_through, head)` distinguishes
+   retained replay, snapshot recovery, a lagging peer and inconsistent bounds.
+   Installing a snapshot must also install its position. Start a fresh stream
+   identity if the sequence space runs out. Never wrap or reuse IDs.
+
+## Concurrent edits
+
+**LogicalClock** compares a Lamport tick first and numeric writer ID second.
+Persist a unique writer ID and its tick. Use `advance` for a new local event and
+`receive` when observing a remote event. Exhausted clocks return an error.
+Lamport ticks and contiguous delivery sequences serve separate purposes.
+
+**Register** resolves one field by maximum stamp. Each stamp must identify
+exactly one write. For valid histories the merge is associative, commutative
+and idempotent. `StampReused` flags conflicting equal stamps when compared.
+The register retains only the winning write and cannot audit older collisions.
+Retain deletion tombstones until older writes can no longer arrive.
+
+Use **Reconcile** for drafts where diverging values need human resolution.
+`resolve` checks the chosen value against the latest remote text again.
+
+See [consumer tests](tests/Consumer.roc) for imports, boundary cases and
+exhaustive combinations over small sets. Run `roc test packages/id-sync/tests/package.roc`
+from the ID root on a Fleet runner with the pinned compiler.
+
+## Merging replica histories
+
+Use `OrderedLog` for immutable operations where identity and display order
+differ. Start with an operation ID such as writer plus sequence and a strict
+total order such as logical clock, writer, sequence. Include tie breakers.
+
+```roc
+import sync.OrderedLog
+
+key = |event| event.id
+earlier = |a, b| if a.tick == b.tick { a.unique_rank < b.unique_rank } else { a.tick < b.tick }
+local = OrderedLog.normalize(decoded, key, earlier)
+incoming = OrderedLog.normalize(peer_a, key, earlier)
+updated = OrderedLog.merge(local, incoming, key, earlier)
+all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
+```
+
+- `normalize` takes one decoded history in any order. `merge_all` accepts
+  multiple unsorted histories, examines each operation once for identity
+  and sorts the unique entries only if needed.
+- `merge` expects two normalized histories. It indexes local IDs, filters
+  known entries from the incoming stream, then weaves the two sorted lists.
+  This takes linear expected work with ordinary hash distribution and linear
+  temporary storage.
+- `high_water(entries, writer, sequence)` indexes the largest observed
+  sequence by writer. Advance a recovered writer past any previous IDs
+  before accepting new writes. Gaps can exist, so use `Cursor` for
+  contiguous delivery.
+- The earliest input copy wins, including when malformed operations reuse
+  an ID with a different payload. Verify the source and reject such conflicts
+  upstream when required. Convergence under exchange assumes immutable IDs.
+  Apply byte and operation limits before decoding untrusted histories.
+
+See [Checklist](../../apps/checklist/core/App.roc) and
+[Shared Calendar](../../apps/cal-shared/core/App.roc) for examples that
+keep their snapshot and command formats. They opt into a 1 MiB JSON
+input budget through `RocJson.decode_bounded`. Larger saves are preserved
+unmodified and read-only. `encode_document` retains the whole local model
+for storage. The default 64 KiB limit for other callers and the nesting
+checks stay in place. Hosts may impose lower transport or storage limits.
+Discover the API with
+`python3 scripts/roc-kit.py list sync.OrderedLog` from `pkgs/id`.
+
+From `pkgs/id`, exercise both standalone browser guests against a separate
+reference implementation, including cold reopen and replay at several sizes.
+
+```sh
+bash examples/roc-web-wasm/build-apps.sh checklist cal-shared
+node examples/roc-web-wasm/test/ordered-log.mjs
+```
+
+Set `ID_LOG_BASELINE` to a directory containing both prior `*-web.wasm` files
+to run the same checks against them for smaller inputs. Timings are single
+samples for inspection and do not gate correctness.
+
+## Exported functions and nominal types
+
+- `Cursor`
+  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`.
+- `LogicalClock`
+  - Types: `Stamp := { tick : U64, writer : U64 }`.
+  - Functions: `zero`, `advance`, `reserve`, `receive`, `receive_all` (batch receive strictly after `local` and every remote stamp), `compare`, `is_before`, `is_after`, `max`, `max_all`, `min`, `min_all`, `same_writer`, `is_concurrent_tick` (same tick from distinct writers), `is_zero`, `tick_delta`.
+- `OrderedLog`
+  - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
+- `Outbox`
+  - Types: `Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }`, `Batch(payload) := { first : U64, items : List(payload) }`.
+  - Functions: `empty`, `restore`, `enqueue`, `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`.
+- `Reconcile`
+  - Types: `Conflict := { base : Str, local : Str, remote : Str }`.
+  - Functions: `field`, `resolve`, `has_conflict`, `resolve_local`, `resolve_remote`, `fields`.
+- `Register`
+  - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
+  - Functions: `present`, `deleted`, `is_deleted`, `value`, `text_bytes`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).

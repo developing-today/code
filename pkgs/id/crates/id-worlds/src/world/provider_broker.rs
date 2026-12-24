@@ -723,6 +723,7 @@ fn validate_args(manifest: &ProviderManifest, args: &serde_json::Value) -> Resul
                         ArgumentType::String => value.is_string(),
                         ArgumentType::UnsignedInteger => value.is_u64(),
                         ArgumentType::Object => value.is_object(),
+                        ArgumentType::Array => value.is_array(),
                     };
                     if !kind_ok {
                         return Err(CapError::bad_args_with("arg_type_mismatch"));

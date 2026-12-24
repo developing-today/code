@@ -56,6 +56,7 @@ def make_result(record, outcome="pass", observed="1.2.0", probe=None):
         "probe": probe if probe is not None else dict(record["probe"]),
         "outcome": outcome,
         "observed": observed,
+        "rectification": "absorbed",
     }
 
 
@@ -80,6 +81,29 @@ class DecideTests(unittest.TestCase):
         decision = report["decisions"][0]
         self.assertEqual(decision["decision"], "close")
         self.assertIn("nixos-system-amd-42", decision["reason"])
+
+    def test_reapplied_override_stays_open_after_passing_probe(self):
+        """Oracle: a passing probe does not prove the flake absorbed a reapply."""
+        record = make_record()
+        result = make_result(record)
+        result["rectification"] = "reapplied"
+        report = post.decide([record], make_manifest([result]))
+        decision = report["decisions"][0]
+        self.assertEqual(decision["decision"], "keep-open")
+        self.assertEqual(decision["new_cycles_open"], 1)
+        self.assertIn("reapplied", decision["reason"])
+        self.assertEqual(report["closed"], 0)
+
+    def test_missing_rectification_provenance_stays_open(self):
+        """Oracle: legacy manifests cannot claim absorption by omission."""
+        record = make_record()
+        result = make_result(record)
+        del result["rectification"]
+        report = post.decide([record], make_manifest([result]))
+        decision = report["decisions"][0]
+        self.assertEqual(decision["decision"], "keep-open")
+        self.assertIn("no rectification provenance", decision["reason"])
+        self.assertEqual(report["closed"], 0)
 
     def test_failed_probe_keeps_entry_open_and_advances_cycle(self):
         record = make_record()
@@ -159,12 +183,85 @@ class DecideTests(unittest.TestCase):
         with self.assertRaises(post.ProbeError):
             post.decide([record], bad)
 
+    def test_contradictory_exact_value_pass_fails_closed(self):
+        """Oracle: U4 verification cannot accept evidence contradicting its probe."""
+        for kind, expected, observed in (
+            ("version", "1.2.0", "1.1.0"),
+            ("file-hash", "sha256:abc123", "sha256:def456"),
+        ):
+            with self.subTest(kind=kind):
+                record = make_record(
+                    probe={"kind": kind, "target": "live target", "expected": expected}
+                )
+                with self.assertRaisesRegex(post.ProbeError, "observed.*expected"):
+                    post.decide(
+                        [record],
+                        make_manifest([make_result(record, observed=observed)]),
+                    )
+
+    def test_unknown_rectification_provenance_fails_closed(self):
+        """Oracle: provenance only accepts the two stated rectification paths."""
+        record = make_record()
+        result = make_result(record)
+        result["rectification"] = "probably-absorbed"
+        with self.assertRaisesRegex(post.ProbeError, "rectification"):
+            post.decide([record], make_manifest([result]))
+
     def test_pass_without_observed_fails_closed(self):
         record = make_record()
         result = make_result(record)
         del result["observed"]
         with self.assertRaises(post.ProbeError):
             post.decide([record], make_manifest([result]))
+
+
+class ExactValueInvariantTests(unittest.TestCase):
+    def test_only_matching_pass_can_close_exact_value_probe(self):
+        """Oracle: exact string equality AND pass are necessary for closure (U4)."""
+        for kind, expected in (("version", "1.2.0"), ("file-hash", "sha256:abc123")):
+            for observed in (
+                expected,
+                "different",
+                " " + expected,
+                expected + "\n",
+                expected.upper(),
+            ):
+                for outcome in ("pass", "fail"):
+                    with self.subTest(kind=kind, observed=observed, outcome=outcome):
+                        record = make_record(
+                            probe={
+                                "kind": kind,
+                                "target": "live target",
+                                "expected": expected,
+                            }
+                        )
+                        manifest = make_manifest(
+                            [make_result(record, outcome=outcome, observed=observed)]
+                        )
+                        if outcome == "pass" and observed != expected:
+                            with self.assertRaises(post.ProbeError):
+                                post.decide([record], manifest)
+                        else:
+                            report = post.decide([record], manifest)
+                            self.assertEqual(report["closed"], int(outcome == "pass"))
+                            self.assertEqual(
+                                report["kept_open"], int(outcome == "fail")
+                            )
+
+    def test_behaviour_pass_does_not_require_literal_equality(self):
+        """Oracle: behaviour outcomes are producer-defined, not exact-value probes."""
+        record = make_record(
+            probe={
+                "kind": "behaviour",
+                "target": "health check",
+                "expected": "service healthy",
+            }
+        )
+        report = post.decide(
+            [record],
+            make_manifest([make_result(record, observed="HTTP 200; checks passed")]),
+        )
+        self.assertEqual(report["closed"], 1)
 
 
 class CliTests(unittest.TestCase):
@@ -178,6 +275,106 @@ class CliTests(unittest.TestCase):
         path = pathlib.Path(tmp) / "manifest.json"
         path.write_text(json.dumps(manifest))
         return path
+
+    def test_cli_contradictory_pass_never_mutates_any_ledger_entry(self):
+        """Oracle: invalid evidence aborts the whole apply, byte-for-byte (U4)."""
+        for kind in ("version", "file-hash"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                valid = make_record()
+                invalid = make_record(
+                    changed={"kind": "config", "name": "settings"},
+                    path="/home/user/.config/settings",
+                    probe={"kind": kind, "target": "live target", "expected": "wanted"},
+                )
+                ledger_dir = self._write_ledger(tmp, [valid, invalid])
+                before = {p.name: p.read_bytes() for p in ledger_dir.iterdir()}
+                manifest_path = self._write_manifest(
+                    tmp,
+                    make_manifest(
+                        [
+                            make_result(valid),
+                            make_result(invalid, observed="not wanted"),
+                        ]
+                    ),
+                )
+                rc = post.main(
+                    [
+                        "verify",
+                        "--ledger-dir",
+                        str(ledger_dir),
+                        "--manifest",
+                        str(manifest_path),
+                        "--apply",
+                    ]
+                )
+                self.assertEqual(rc, 1)
+                self.assertEqual(
+                    {p.name: p.read_bytes() for p in ledger_dir.iterdir()}, before
+                )
+
+    def test_cli_matching_exact_value_pass_closes_and_fail_stays_open(self):
+        """Oracle: U4 closes only verified passes, never explicit failures."""
+        for kind in ("version", "file-hash"):
+            for outcome, expected_rc, expected_status in (
+                ("pass", 0, "closed"),
+                ("fail", 2, "open"),
+            ):
+                with (
+                    self.subTest(kind=kind, outcome=outcome),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    record = make_record(
+                        probe={
+                            "kind": kind,
+                            "target": "live target",
+                            "expected": "wanted",
+                        }
+                    )
+                    ledger_dir = self._write_ledger(tmp, [record])
+                    manifest_path = self._write_manifest(
+                        tmp,
+                        make_manifest(
+                            [make_result(record, outcome=outcome, observed="wanted")]
+                        ),
+                    )
+                    rc = post.main(
+                        [
+                            "verify",
+                            "--ledger-dir",
+                            str(ledger_dir),
+                            "--manifest",
+                            str(manifest_path),
+                            "--apply",
+                        ]
+                    )
+                    self.assertEqual(rc, expected_rc)
+                    updated = ledger.load_ledger(ledger_dir)[0]
+                    self.assertEqual(updated.get("status", "open"), expected_status)
+                    if outcome == "fail":
+                        self.assertEqual(updated["cycles_open"], 1)
+
+    def test_cli_apply_keeps_reapplied_record_open(self):
+        """Oracle: apply persists reapply cycle without closing the live override."""
+        with tempfile.TemporaryDirectory() as tmp:
+            record = make_record()
+            ledger_dir = self._write_ledger(tmp, [record])
+            result = make_result(record)
+            result["rectification"] = "reapplied"
+            manifest_path = self._write_manifest(tmp, make_manifest([result]))
+            rc = post.main(
+                [
+                    "verify",
+                    "--ledger-dir",
+                    str(ledger_dir),
+                    "--manifest",
+                    str(manifest_path),
+                    "--apply",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            updated = ledger.load_ledger(ledger_dir)[0]
+            self.assertEqual(updated.get("status", "open"), "open")
+            self.assertEqual(updated["cycles_open"], 1)
 
     def test_cli_exit_codes_and_apply_writes_back(self):
         record = make_record()

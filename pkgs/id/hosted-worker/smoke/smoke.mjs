@@ -129,7 +129,7 @@ async function waitUp(port, tries) {
     check("B cannot read A's blob by hash (isolation)", r.status === 404);
     r = await fetch(base + blob(BB, BB, "us"), { method: "PUT", body: bytes });
     const putB = await r.json();
-    check("PUT same bytes on B dedups to the same hash", r.status === 200 && putB.hash === hash && putB.deduped === true, JSON.stringify(putB));
+    check("PUT same bytes on B returns same hash without cross-tenant dedup oracle", r.status === 200 && putB.hash === hash && putB.deduped === false, JSON.stringify(putB));
     r = await fetch(base + blob(BB, BB, "us", hash));
     check("GET blob on B via its own reference", r.status === 200 && (await r.text()) === bytes);
     r = await fetch(base + blob(BA, BA, "us", hash), { method: "DELETE" });

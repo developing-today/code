@@ -255,11 +255,12 @@ class ScriptTree:
             # python3 shim keeps the wrapper's fallback interpreter
             # hermetic — a host python3 may live outside /usr/bin:/bin
             # (e.g. on NixOS) and must not leak into the 127 setup.
-            # The shell wrapper also needs dirname, absent from /bin and
-            # /usr/bin on NixOS; expose only that executable in the test PATH.
-            dirname = shutil.which("dirname")
-            if dirname:
-                (self.bin / "dirname").symlink_to(dirname)
+            # The shell wrapper also needs readlink and dirname, absent from
+            # /bin and /usr/bin on NixOS; expose only those in the test PATH.
+            for utility in ("readlink", "dirname"):
+                executable = shutil.which(utility)
+                if executable:
+                    (self.bin / utility).symlink_to(executable)
             _write_executable(
                 self.bin / "python3",
                 f'#!/bin/sh\nexec {sys.executable} "$@"\n',

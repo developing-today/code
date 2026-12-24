@@ -13,15 +13,20 @@ with its approval basis: (a) per-item approval, (b) surfaced-with-link
 
 ## Where things live
 
-| Piece               | Location                                                                                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Table               | `agent_external_comms` in the Turso database **fleet-platform**                                                                                      |
-| Migration           | `migration-0001-agent-external-comms.sql` (original Postgres DDL) + `migration-0002-agent-external-comms-turso.sql` (Turso DDL, executed 2026-11-07) |
-| Writer CLI + pusher | `record-external-send` (this directory; deployed from the primary clone `~/git/code` on the laptop)                                                  |
-| Outbox (spill)      | `~/.local/state/external-comms/outbox.jsonl` on the laptop                                                                                           |
-| Pusher health       | `~/.local/state/external-comms/pusher-health.json` on the laptop                                                                                     |
-| Pusher supervision  | systemd **user** units `external-comms-pusher.service` / `.timer` (this directory; installed to `~/.config/systemd/user/`, timer every minute)       |
-| Backfill            | `backfill-2026-11-05.jsonl` — the 68 sends enumerated by the 2026-11-05 audit, loaded once via `record-many`                                         |
+| Piece               | Location                                                                                                                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Table               | `agent_external_comms` in the Turso database **fleet-platform**                                                                                                                                                                                     |
+| Migration           | `migration-0001-agent-external-comms.sql` (original Postgres DDL) + `migration-0002-agent-external-comms-turso.sql` (Turso DDL, executed 2026-11-07) + `migration-0003-agent-external-comms-force-rls.up.sql` (PostgreSQL-only FORCE RLS follow-up) |
+| Writer CLI + pusher | `record-external-send` (this directory; deployed from the primary clone `~/git/code` on the laptop)                                                                                                                                                 |
+| Outbox (spill)      | `~/.local/state/external-comms/outbox.jsonl` on the laptop                                                                                                                                                                                          |
+| Pusher health       | `~/.local/state/external-comms/pusher-health.json` on the laptop                                                                                                                                                                                    |
+| Pusher supervision  | systemd **user** units `external-comms-pusher.service` / `.timer` (this directory; installed to `~/.config/systemd/user/`, timer every minute)                                                                                                      |
+| Backfill            | `backfill-2026-11-05.jsonl` — the 68 sends enumerated by the 2026-11-05 audit, loaded once via `record-many`                                                                                                                                        |
+
+The FORCE RLS up/down files apply only to the original PostgreSQL table. The
+active `agent_external_comms` table is in Turso; do not send PostgreSQL RLS DDL
+to that database. The disposable PostgreSQL regression test is
+`test-force-rls.sh`.
 
 ## Write pattern: database-first, spill to outbox, pusher drains
 
@@ -91,3 +96,11 @@ systemctl --user enable --now external-comms-pusher.timer
 The units execute the script from the deployed primary clone
 (`%h/git/code/pm-stack/external-comms/record-external-send`), so a
 merge to main + pm-git-sync is the deploy.
+
+## Schedule Registry
+
+`external-comms-pusher.timer` (`OnBootSec=2min`, `OnUnitActiveSec=1min`,
+`Persistent=true`, triggering `external-comms-pusher.service`) is tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 2b**. Update the registry whenever the timer cadence or deployment
+state changes.
