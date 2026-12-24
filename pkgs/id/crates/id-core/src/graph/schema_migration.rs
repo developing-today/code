@@ -69,7 +69,9 @@ impl MigrationPlan {
     /// the name is empty or longer than [`MAX_MIGRATION_BYTES`].
     pub fn new(from: ContentId, to: ContentId, name: &str) -> Result<Self, MigrationError> {
         if from == to {
-            return Err(MigrationError::InvalidPlan("source and target schema are the same"));
+            return Err(MigrationError::InvalidPlan(
+                "source and target schema are the same",
+            ));
         }
         if name.is_empty() || name.len() > MAX_MIGRATION_BYTES {
             return Err(MigrationError::InvalidPlan("migration name length"));
@@ -560,8 +562,8 @@ impl MigrationRunner {
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(MigrationError::Checkpoint("too large"));
         }
-        let value =
-            decode_canonical(bytes).map_err(|_error| MigrationError::Checkpoint("not canonical"))?;
+        let value = decode_canonical(bytes)
+            .map_err(|_error| MigrationError::Checkpoint("not canonical"))?;
         let Value::Array(items) = value else {
             return Err(MigrationError::Checkpoint("not an array"));
         };
@@ -601,7 +603,9 @@ impl MigrationRunner {
         .ok_or(MigrationError::Checkpoint("digest"))?;
         if phase != Phase::Backfilling && phase != Phase::RolledBack && watermark != Watermark::End
         {
-            return Err(MigrationError::Checkpoint("cut over before the backfill ended"));
+            return Err(MigrationError::Checkpoint(
+                "cut over before the backfill ended",
+            ));
         }
         Ok(Self {
             plan,
@@ -646,6 +650,7 @@ mod tests {
             .collect()
     }
 
+    #[allow(clippy::unnecessary_wraps)]
     fn upper(_key: &[u8], record: &[u8]) -> Result<Vec<u8>, &'static str> {
         Ok(record.to_ascii_uppercase())
     }
@@ -712,7 +717,11 @@ mod tests {
     fn resume_from_checkpoint_matches_uninterrupted_run() {
         let records = source(17);
         let mut straight = MigrationRunner::new(plan());
-        while !straight.tick(view(&records), BUDGET, upper).unwrap().exhausted {}
+        while !straight
+            .tick(view(&records), BUDGET, upper)
+            .unwrap()
+            .exhausted
+        {}
 
         let mut runner = MigrationRunner::new(plan());
         let small = TickBudget {
@@ -793,7 +802,11 @@ mod tests {
     fn rollback_is_instant_until_contract() {
         let records = source(4);
         let mut runner = MigrationRunner::new(plan());
-        while !runner.tick(view(&records), BUDGET, upper).unwrap().exhausted {}
+        while !runner
+            .tick(view(&records), BUDGET, upper)
+            .unwrap()
+            .exhausted
+        {}
         runner.cut_over().unwrap();
         let drop = runner.rollback().unwrap();
         assert_eq!(drop.schema, *plan().to());
