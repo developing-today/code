@@ -34,6 +34,42 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkcs5_pbkdf2_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2183_content_disposition.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2387_multipart_related.py' -v
+      - name: Run Cargo/SenML/X.509/NSEC3 conformance helper tests (#27145 #27148 #27147 #27150)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_semver_req.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8428_senml.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8410_x509.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9276_nsec3.py' -v
+      - name: Run k8s/RFC conformance helper tests (#27446 #27467 #26582 #26481)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_label_selector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_finalizer.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8746_typed_arrays.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc6902_json_patch.py' -v
+      - name: Run spec contract helper tests (#27485 #27479 #27448 #27447)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_asm_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_createuser_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_dropdb_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prometheus_exporter_lint.py' -v
+      - name: Run RFC boundary conformance helper tests (#27330 #27318 #27286 #27063)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc5322_message.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3629_utf8.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3987_iri.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9090_cbor_oid.py' -v
+      - name: Run DNSSEC/RDAP/HKDF/Cargo-registry conformance helper tests (#27161 #27157 #27156 #27154)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8198_aggressive_dnssec.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)

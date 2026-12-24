@@ -190,6 +190,37 @@ Duration := {}.{
     ## Whole elapsed 24-hour days (ceiling).
     to_days_ceil : U64 -> U64
     to_days_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 86400 + 1 }
+
+    ## Whether `seconds` falls within the inclusive range between `lo` and `hi`.
+    is_within : U64, U64, U64 -> Bool
+    is_within = |seconds, lo, hi| {
+        (low, high) = if lo <= hi { (lo, hi) } else { (hi, lo) }
+        seconds >= low and seconds <= high
+    }
+
+    ## Decompose elapsed seconds into whole 24-hour days and sub-day remainder seconds.
+    split_days : U64 -> { days : U64, remainder : U64 }
+    split_days = |seconds| {
+        days: seconds / 86400,
+        remainder: seconds % 86400,
+    }
+
+    ## Format elapsed seconds with day, hour, minute, and second suffixes (e.g. `"2d 3h 5s"`),
+    ## matching `Duration.parse_human`.
+    format_days_human : U64 -> Str
+    format_days_human = |seconds| {
+        if seconds == 0 {
+            "0s"
+        } else {
+            split = Duration.split_days(seconds)
+            p = Duration.parts(split.remainder)
+            d_part = if split.days > 0 { [Str.concat(split.days.to_str(), "d")] } else { [] }
+            h_part = if p.hours > 0 { [Str.concat(p.hours.to_str(), "h")] } else { [] }
+            m_part = if p.minutes > 0 { [Str.concat(p.minutes.to_str(), "m")] } else { [] }
+            s_part = if p.seconds > 0 { [Str.concat(p.seconds.to_str(), "s")] } else { [] }
+            Str.join_with(List.concat(List.concat(d_part, h_part), List.concat(m_part, s_part)), " ")
+        }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -344,3 +375,14 @@ expect Duration.to_hours_ceil(3601) == 2
 expect Duration.to_days_ceil(0) == 0
 expect Duration.to_days_ceil(86400) == 1
 expect Duration.to_days_ceil(86401) == 2
+expect Duration.is_within(15, 10, 20)
+expect Duration.is_within(15, 20, 10)
+expect !Duration.is_within(25, 10, 20)
+expect {
+    s = Duration.split_days(90061)
+    s.days == 1 and s.remainder == 3661
+}
+expect Duration.format_days_human(0) == "0s"
+expect Duration.format_days_human(86400) == "1d"
+expect Duration.format_days_human(183605) == "2d 3h 5s"
+expect Duration.parse_human(Duration.format_days_human(183605)) == Ok(183605)
