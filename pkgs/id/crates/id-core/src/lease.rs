@@ -255,10 +255,7 @@ impl LeaseTable {
             .checked_add(1)
             .ok_or(LeaseError::EpochOverflow)?;
         let id = LeaseId(self.next_id);
-        let next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or(LeaseError::IdExhausted)?;
+        let next_id = self.next_id.checked_add(1).ok_or(LeaseError::IdExhausted)?;
         if self.leases.contains_key(&id) {
             return Err(LeaseError::IdExhausted);
         }

@@ -615,11 +615,15 @@ mod tests {
             fuel_ceiling: Some(1_000_000),
             source_date_epoch: Some(1_700_000_000),
         };
-        assert!(zero_fuel
-            .replay_gaps(&valid)
-            .contains(&ReplayGap::NoFuelCeiling));
-        assert!(valid
-            .replay_gaps(&zero_fuel)
-            .contains(&ReplayGap::NoFuelCeiling));
+        assert!(
+            zero_fuel
+                .replay_gaps(&valid)
+                .contains(&ReplayGap::NoFuelCeiling)
+        );
+        assert!(
+            valid
+                .replay_gaps(&zero_fuel)
+                .contains(&ReplayGap::NoFuelCeiling)
+        );
     }
 }

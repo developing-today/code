@@ -5,8 +5,7 @@ use std::collections::BTreeSet;
 
 use id_caps::admission_lock::{AdmissionFacts, DomainLocks, LockExpr, Verb};
 use id_caps::cap_class::{
-    CAP_CLASSES, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, is_known_cap_class,
-    resolve_cap_class,
+    CAP_CLASSES, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, is_known_cap_class, resolve_cap_class,
 };
 use id_caps::cap_diff::{
     compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff,
