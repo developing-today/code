@@ -356,8 +356,9 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
     outcomes.map((o) => o.kind),
     Array(9).fill("accepted"),
   );
-  // Per event: the decision probe, the append's proof and head reads
-  // and its write batch, and the release check, plus one for the
-  // batch. Before the probe this was 91 (#29749).
-  assert.ok(trips <= 9 * 5 + 1, `${trips} round trips for 9 accepted events`);
+  // Per event: the decision probe, the append's state read and its
+  // write batch, and the release check, plus one for the batch.
+  // Before the probe this was 91 (#29749), and 46 before the append
+  // read its proof and head together (#29755).
+  assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
 });

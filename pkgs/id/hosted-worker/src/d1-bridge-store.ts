@@ -560,11 +560,12 @@ export class D1BridgeStore {
     if (!(event.bytes instanceof Uint8Array) || event.bytes.length === 0) {
       throw new Error("malformed event: bytes are required");
     }
-    const proof = await this.lowestProof(event.author);
+    // The author's lowest fork proof and chain head in one read
+    // (#29755): D1 runs a database's queries one at a time.
+    const { proof, head } = await this.appendState(event.author);
     if (proof !== null && event.seq >= proof.seq) {
       throw new Error(`frozen: author ${event.author} is frozen at sequence ${proof.seq}`);
     }
-    const head = await this.chainHead(event.author);
     if (event.seq !== head.next_seq) {
       throw new Error(`sequence_gap: author ${event.author} is at ${head.next_seq}, append names ${event.seq}`);
     }
@@ -1319,8 +1320,8 @@ export class D1BridgeStore {
           await this.recordFork(row.author, row.seq, decision.first, decision.second);
           break;
         case "store": {
-          await this.storeSigned(event);
-          const chain = await this.chainHead(row.author);
+          // The append returns the head it wrote (#29755).
+          const chain = await this.storeSigned(event);
           if (row.seq < chain.next_seq) released.push(row.id);
           break;
         }
@@ -1334,8 +1335,8 @@ export class D1BridgeStore {
     }
   }
 
-  private async storeSigned(event: SignedEvent): Promise<void> {
-    await this.appendEvent(
+  private async storeSigned(event: SignedEvent): Promise<D1ChainHead> {
+    return await this.appendEvent(
       { author: event.authorHex, seq: event.seq, id: event.id, bytes: event.bytes },
       event.checkpoint
         ? { header: event.checkpoint.headerEncoding, seq: event.checkpoint.segmentSeq.toString() }
@@ -1498,6 +1499,23 @@ export class D1BridgeStore {
     return row === null ? 0 : Number(row.n);
   }
 
+  /** `lowestProof` and `chainHead` for one author, in one query. */
+  private async appendState(author: string): Promise<{ proof: { seq: number } | null; head: D1ChainHead }> {
+    const row = await this.db
+      .prepare(
+        `SELECT (SELECT seq FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1) AS proof_seq,
+                c.next_seq AS next_seq, c.head AS head
+           FROM (SELECT 1) LEFT JOIN bridge_chains c ON c.author = ?`,
+      )
+      .bind(author, author)
+      .first<{ proof_seq: unknown; next_seq: unknown; head: unknown }>();
+    const proof = row === null || row.proof_seq === null ? null : { seq: Number(row.proof_seq) };
+    const head: D1ChainHead =
+      row === null || row.next_seq === null
+        ? { next_seq: 0, head: null }
+        : { next_seq: Number(row.next_seq), head: (row.head as string | null) ?? null };
+    return { proof, head };
+  }
   private async lowestProof(author: string): Promise<{ seq: number } | null> {
     const row = await this.db
       .prepare("SELECT seq FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1")
