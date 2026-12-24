@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NM priority/normal tranche 31 guards (#22860 #22869 #22897 #22383)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hub_lease_reboot_grace_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_read_txn_lifetime_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hlc_clock_drift_quarantine_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_receiving_share_cap_guard.py' -v
+          python3 scripts/hub_lease_reboot_grace_guard.py
+          python3 scripts/read_txn_lifetime_guard.py
+          python3 scripts/hlc_clock_drift_quarantine_guard.py
+          python3 scripts/receiving_share_cap_guard.py
+          echo LANE-NM-VERIFY-PASS
       - name: lane-NF priority/low tranche 27 guards (#10185 #22302 #22936 #22354)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_reputation_attribution_guard.py' -v
