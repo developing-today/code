@@ -452,6 +452,7 @@ let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
 const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
 const verifyBackoff = new Map();
+const pendingLocalWrites = new Map();
 const MAX_VERIFY_ATTEMPTS = 3;
 let activeSyncRunId = null;
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
@@ -502,7 +503,7 @@ function activeRunConsent() {
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
-  await runStore.putRun({
+  await trackLocalWrite(bundle.header.runId, () => runStore.putRun({
     runId: bundle.header.runId,
     appId: bundle.header.appId,
     startedAt: bundle.header.startedAt,
@@ -514,7 +515,7 @@ async function persistLocalRun(finalized = false) {
     header: bundle.header,
     frames: bundle.frames,
     summary: bundle.summary,
-  }).catch(() => null);
+  }));
   if (finalized) {
     void replayPanel?.refreshRunList?.();
     if (immersive && bundle.summary.lifecycle==="ended") {
@@ -531,13 +532,57 @@ function verifiedRunSyncOwner() {
   return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
+function trackLocalWrite(runId, writeFn) {
+  const prev = pendingLocalWrites.get(runId);
+  const run = () => {
+    try { return Promise.resolve(writeFn()).catch(() => null); }
+    catch { return Promise.resolve(null); }
+  };
+  const next = prev ? prev.catch(() => null).then(run) : run();
+  pendingLocalWrites.set(runId, next);
+  next.finally(() => {
+    if (pendingLocalWrites.get(runId) === next) pendingLocalWrites.delete(runId);
+  });
+  return next;
+}
+async function awaitLocalWrite(runId) {
+  while (pendingLocalWrites.has(runId)) {
+    await pendingLocalWrites.get(runId);
+  }
+}
+function cloneBundleRecord(runId, bundle) {
+  return {
+    runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary?.offline ?? false,
+    consent: bundle.header.consent ? { ...bundle.header.consent } : undefined,
+    header: { ...bundle.header, consent: bundle.header.consent ? { ...bundle.header.consent } : undefined },
+    frames: Array.isArray(bundle.frames) ? bundle.frames.slice() : [],
+    summary: bundle.summary ? { ...bundle.summary } : undefined,
+  };
+}
+function hydrateVerifyState(runId, record) {
+  if (!record) return;
+  if (record.verified === true) {
+    verifiedRunIds.add(runId);
+    verifyDoneRunIds.add(runId);
+  } else if (record.verifyDone === true) {
+    verifyDoneRunIds.add(runId);
+  }
+}
 function recordVerifyFailure(runId, prevAttempts = 0) {
   const attempts = (Number.isInteger(prevAttempts) ? prevAttempts : 0) + 1;
   const delay = 30_000 * (2 ** Math.min(attempts - 1, 4));
   verifyBackoff.set(runId, { attempts, nextAt: Date.now() + delay });
   return attempts;
 }
-function canRetryVerify(runId, storedAttempts = 0) {
+function canRetryVerify(runId, storedAttempts = 0, record = null) {
+  if (record?.verified === true || record?.verifyDone === true) {
+    hydrateVerifyState(runId, record);
+    return false;
+  }
   if (verifiedRunIds.has(runId) || verifyDoneRunIds.has(runId)) return false;
   const mem = verifyBackoff.get(runId);
   const attempts = Math.max(Number.isInteger(storedAttempts) ? storedAttempts : 0, mem?.attempts ?? 0);
@@ -557,9 +602,11 @@ function flushRunToServer({ keepalive = false } = {}) {
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
     const ended = runSession.lifecycle === "ended";
     const pool = isPoolApp(bundle.header.appId);
+    if (ended && runStore) await awaitLocalWrite(runId);
     const storedBefore = (ended && runStore) ? await runStore.getRun(runId).catch(() => null) : null;
+    hydrateVerifyState(runId, storedBefore);
     const alreadySynced = syncedRunIds.has(runId) || storedBefore?.synced === true;
-    const needsVerify = ended && !pool && !keepalive && canRetryVerify(runId, storedBefore?.verifyAttempts ?? 0);
+    const needsVerify = ended && !pool && !keepalive && !storedBefore?.verified && !storedBefore?.verifyDone && canRetryVerify(runId, storedBefore?.verifyAttempts ?? 0, storedBefore);
     if (!pending.length && (!ended || (alreadySynced && !needsVerify))) return;
     if (navigator.onLine === false) {
       const stats = await runStore?.stats?.().catch(() => null);
@@ -598,14 +645,14 @@ function flushRunToServer({ keepalive = false } = {}) {
         let rankLabel = "Synced to Cloudflare";
         if (needsVerify) {
           const vr = await runSync.verifyRun(runId).catch(() => null);
-          if (vr?.ok && vr.data) {
+          if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
             verifyBackoff.delete(runId);
             if (vr.data.verified === true) {
               verifiedFlag = true;
               verifyDoneFlag = true;
               verifiedRunIds.add(runId);
               verifyDoneRunIds.add(runId);
-            } else if (vr.data.verified === false) {
+            } else {
               verifyDoneFlag = true;
               verifyDoneRunIds.add(runId);
             }
@@ -615,19 +662,23 @@ function flushRunToServer({ keepalive = false } = {}) {
           } else {
             verifyFailed = true;
             verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
+            if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+            }
           }
         }
         if (runStore) {
+          await awaitLocalWrite(runId);
           const stored = await runStore.getRun(runId).catch(() => null);
-          if (stored) {
-            stored.synced = true;
-            if (verifiedFlag) stored.verified = true;
-            if (verifyDoneFlag) stored.verifyDone = true;
-            stored.verifyAttempts = verifyAttempts;
-            await runStore.putRun(stored).catch(() => null);
-            void replayPanel?.refreshRunList?.();
-            void replayPanel?.refreshCacheMeter?.();
-          }
+          const record = stored ?? cloneBundleRecord(runId, bundle);
+          record.synced = true;
+          if (verifiedFlag) record.verified = true;
+          if (verifyDoneFlag) record.verifyDone = true;
+          record.verifyAttempts = verifyAttempts;
+          await runStore.putRun(record).catch(() => null);
+          void replayPanel?.refreshRunList?.();
+          void replayPanel?.refreshCacheMeter?.();
         }
         const stats = await runStore?.stats?.().catch(() => null);
         if (verifyFailed) {
@@ -668,13 +719,15 @@ function flushQueuedRuns() {
         if (savedConsent?.privateArchive !== true) return false;
         const ended = r?.summary?.lifecycle === "ended";
         if (!r.synced) return true;
-        return ended && !isPoolApp(r.appId) && canRetryVerify(r.runId, r.verifyAttempts ?? 0);
+        hydrateVerifyState(r.runId, r);
+        return ended && !isPoolApp(r.appId) && !r.verified && !r.verifyDone && canRetryVerify(r.runId, r.verifyAttempts ?? 0, r);
       });
       if (!pendingRuns.length) return;
       emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
       let verifyPending = 0;
       for (const row of pendingRuns) {
         if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        await awaitLocalWrite(row.runId);
         const full = await runStore.getRun(row.runId).catch(() => null);
         if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
         const runId = full.header.runId;
@@ -698,22 +751,27 @@ function flushQueuedRuns() {
             full.synced = true;
             syncedRunIds.add(runId);
           }
-          if (full.summary?.lifecycle === "ended" && !pool && canRetryVerify(runId, full.verifyAttempts ?? 0)) {
+          hydrateVerifyState(runId, full);
+          if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
             const vr = await runSync.verifyRun(runId).catch(() => null);
-            if (vr?.ok && vr.data) {
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
                 full.verified = true;
                 full.verifyDone = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
-              } else if (vr.data.verified === false) {
+              } else {
                 full.verifyDone = true;
                 verifyDoneRunIds.add(runId);
               }
             } else {
               verifyPending++;
               full.verifyAttempts = recordVerifyFailure(runId, full.verifyAttempts ?? 0);
+              if (full.verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+              }
             }
           }
           await runStore.putRun(full).catch(() => null);
@@ -777,7 +835,7 @@ function archiveDetachedSession(prevSession, reason) {
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
-    void runStore.putRun({
+    void trackLocalWrite(bundle.header.runId, () => runStore.putRun({
       runId: bundle.header.runId,
       appId: bundle.header.appId,
       startedAt: bundle.header.startedAt,
@@ -789,10 +847,10 @@ function archiveDetachedSession(prevSession, reason) {
       header: bundle.header,
       frames: bundle.frames,
       summary: bundle.summary,
-    }).then(() => {
+    })).then(() => {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
-    }).catch(() => null);
+    });
   }
   if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
     const savedConsent = bundle.header.consent;
@@ -833,33 +891,37 @@ function archiveDetachedSession(prevSession, reason) {
           let verifiedFlag = false, verifyDoneFlag = false, verifyAttempts = 0, verifyFailed = false;
           if (!pool && canRetryVerify(runId, 0)) {
             const vr = await runSync.verifyRun(runId).catch(() => null);
-            if (vr?.ok && vr.data) {
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
                 verifiedFlag = true;
                 verifyDoneFlag = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
-              } else if (vr.data.verified === false) {
+              } else {
                 verifyDoneFlag = true;
                 verifyDoneRunIds.add(runId);
               }
             } else {
               verifyFailed = true;
               verifyAttempts = recordVerifyFailure(runId, 0);
+              if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+              }
             }
           }
           if (runStore) {
+            await awaitLocalWrite(runId);
             const stored = await runStore.getRun(runId).catch(() => null);
-            if (stored) {
-              stored.synced = true;
-              if (verifiedFlag) stored.verified = true;
-              if (verifyDoneFlag) stored.verifyDone = true;
-              stored.verifyAttempts = verifyAttempts;
-              await runStore.putRun(stored).catch(() => null);
-              void replayPanel?.refreshRunList?.();
-              void replayPanel?.refreshCacheMeter?.();
-            }
+            const record = stored ?? cloneBundleRecord(runId, bundle);
+            record.synced = true;
+            if (verifiedFlag) record.verified = true;
+            if (verifyDoneFlag) record.verifyDone = true;
+            record.verifyAttempts = verifyAttempts;
+            await runStore.putRun(record).catch(() => null);
+            void replayPanel?.refreshRunList?.();
+            void replayPanel?.refreshCacheMeter?.();
           }
           const stats = await runStore?.stats?.().catch(() => null);
           if (verifyFailed) {

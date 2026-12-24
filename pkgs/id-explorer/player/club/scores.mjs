@@ -483,12 +483,19 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
     container.append(list);
   }
-  const rowKey=r=>r.runId || r.receipt?.runId || `${r.trust||""}|${r.rank??""}|${r.playerId||r.displayName||r.name||""}|${r.score??""}`;
-  const mergeUnique=(prev,next)=>{
+  const rowKey=(r,fallbackTrust="")=>{
+    const rid=r?.runId || r?.receipt?.runId;
+    if (rid) return `run:${rid}`;
+    const trust=r?.trust || fallbackTrust || "";
+    const pid=r?.playerId ?? r?.owner ?? r?.userId ?? "";
+    const nm=r?.name ?? r?.alias ?? r?.displayName ?? "";
+    return `row:${trust}:${pid}:${nm}:${r?.score??""}`;
+  };
+  const mergeUnique=(prev,next,fallbackTrust="")=>{
     const seen=new Set();
     const out=[];
     for (const r of [...prev,...next]) {
-      const k=rowKey(r);
+      const k=rowKey(r,fallbackTrust);
       if (seen.has(k)) continue;
       seen.add(k);
       out.push(r);
@@ -530,8 +537,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       if (viewerRank) {
         const total=(Number.isSafeInteger(viewerRank.totalPlayers) && viewerRank.totalPlayers>0)
           ? viewerRank.totalPlayers
-          : ((Number.isSafeInteger(totalPlayers) && totalPlayers>0) ? totalPlayers : viewerRank.rank);
-        const banner=node("p","Your rank: #"+viewerRank.rank.toLocaleString()+" of "+total.toLocaleString()+
+          : ((Number.isSafeInteger(totalPlayers) && totalPlayers>0) ? totalPlayers : null);
+        const banner=node("p","Your rank: #"+viewerRank.rank.toLocaleString()+
+          (total ? " of "+total.toLocaleString() : "")+
           (Number.isFinite(viewerRank.score)?" · Score "+viewerRank.score.toLocaleString():"")+
           (viewerRank.trust?" · "+provenanceLabel(viewerRank.trust):""));
         banner.className="viewer-rank-banner";
@@ -549,10 +557,10 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       }
       const visible=pacifism ? rows.filter(({receipt:r})=>
         r && pacifismLevel({initial:r.settings,mode:r.gameMode})===level) : rows;
-      const mergedVerified=mergeUnique(acc.verified || [],visible);
-      const mergedSelf=mergeUnique(acc.self || [],selfReportedRows);
-      const mergedStep=mergeUnique(acc.step || [],stepAssistedRows);
-      const mergedOffline=mergeUnique(acc.offline || [],offlineRows);
+      const mergedVerified=mergeUnique(acc.verified || [],visible,"verified");
+      const mergedSelf=mergeUnique(acc.self || [],selfReportedRows,"self_reported");
+      const mergedStep=mergeUnique(acc.step || [],stepAssistedRows,"step_assisted");
+      const mergedOffline=mergeUnique(acc.offline || [],offlineRows,"offline");
       if (!supported && !mergedSelf.length && !mergedStep.length && !mergedOffline.length) {
         standings.append(node("p","Receipt verification unavailable on this host."));
       }
@@ -567,12 +575,12 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       }
       if (viewerWindow.length) {
         const seen=new Set([
-          ...mergedVerified.map(rowKey),
-          ...mergedSelf.map(rowKey),
-          ...mergedStep.map(rowKey),
-          ...mergedOffline.map(rowKey),
+          ...mergedVerified.map(r=>rowKey(r,"verified")),
+          ...mergedSelf.map(r=>rowKey(r,"self_reported")),
+          ...mergedStep.map(r=>rowKey(r,"step_assisted")),
+          ...mergedOffline.map(r=>rowKey(r,"offline")),
         ]);
-        const nearby=viewerWindow.filter(r=>!seen.has(rowKey(r)));
+        const nearby=viewerWindow.filter(r=>!seen.has(rowKey(r,"verified")));
         if (nearby.length) renderTierRows(standings,"Around your rank",nearby);
       }
       const totalShown=mergedVerified.length+mergedSelf.length+mergedStep.length+mergedOffline.length;

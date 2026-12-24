@@ -136,15 +136,17 @@ export function createSuperBackHandler({
       const replaySheet = dialog.querySelector?.('.cabinet-replay-sheet')
       if (replaySheet) {
         const closeBtn = replaySheet.querySelector?.('.cabinet-replay-close')
-        if (closeBtn?.click) closeBtn.click()
-        else replaySheet.remove?.()
+        if (closeBtn?.click) {
+          try { closeBtn.click() } catch {}
+        } else replaySheet.remove?.()
         return true
       }
       const drawer = dialog.querySelector?.('.cabinet-scores')
       if (drawer) {
         const scoresBtn = dialog.querySelector?.('header .cabinet-scores-toggle[aria-expanded="true"]')
-        if (scoresBtn?.click) scoresBtn.click()
-        else drawer.remove?.()
+        if (scoresBtn?.click) {
+          try { scoresBtn.click() } catch {}
+        } else drawer.remove?.()
         return true
       }
       if (exitBtn?.hidden || isRoomClosed() || isIdentityLocked()) return true
@@ -2122,7 +2124,7 @@ if (HAS_DOM) {
           if(!data||data.ok===false)throw Error('Unavailable')
           const links=Array.isArray(data.links)?data.links:[]
           const ids=Array.isArray(data.ids)?data.ids:Array.isArray(data.peers)?data.peers:[]
-          const others=links.length?links:ids.filter(item=>(typeof item==='string'?item:item?.peer||item?.id)!==scope)
+          const others=(links.length?links:ids).filter(item=>(typeof item==='string'?item:item?.peer||item?.id)!==scope)
           linkedBox.replaceChildren()
           add(linkedBox,'h3',others.length?'Linked accounts ('+others.length+')':'Linked accounts')
           if(!others.length){
@@ -2148,6 +2150,7 @@ if (HAS_DOM) {
           }
           if(heading&&data?.alias)heading.textContent=data.alias
         }catch{
+          if(!root.isConnected)return
           statusEl.textContent='Linked accounts temporarily unavailable. Open your full profile to manage links.'
         }
       }else{

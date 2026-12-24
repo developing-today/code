@@ -3,10 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import {fileURLToPath} from 'node:url'
-import {cabinetBack, cabinetURL, fetchCabinetScores, isReplayCapable} from './cabinet.mjs'
+import {cabinetBack, cabinetURL, cabinetView, fetchCabinetScores, isReplayCapable} from './cabinet.mjs'
 import {createSuperBackHandler} from './main.mjs'
 import {createRunSyncClient, isPoolExcludedId, normalizeRunConsent, readRunConsent} from '../player/replay-viewer.mjs'
 import {createAppServices} from '../player/club/app-services.mjs'
+import {mountScorebook} from '../player/club/scores.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = rel => fs.readFileSync(path.join(here, rel), 'utf8')
@@ -302,7 +303,7 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   ])
   assert.equal(mergedBoard.rawCount, 4)
   assert.equal(mergedBoard.totalPlayers, null)
-  assert.equal(mergedBoard.viewerRank.totalPlayers, 9420)
+  assert.equal(mergedBoard.viewerRank.totalPlayers, null)
   assert.equal(mergedBoard.viewerWindow.length, 1)
 
   // Pool is hard-excluded across canonical + obfuscated bypass vectors
@@ -451,21 +452,30 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(main, /if\(game\.id!=='irc'\)cabinetView/)
   assert.match(main, /cabinetView\(api,dialog,frame,preferences\)/)
   assert.match(main, /window\.idSuperHandleBack\s*=/)
-  assert.match(cabinet, /!e\.origin\|\|e\.origin==='null'\|\|e\.origin!==globalThis\.location\?\.origin/)
-  assert.match(cabinet, /e\.source!==frame\.contentWindow/)
-  assert.match(cabinet, /scoresBtn\.className='cabinet-scores-toggle'/)
-  assert.match(cabinet, /const hideScores=activeGame\?\.id==='irc'/)
+  assert.match(cabinet, /const hideScores=activeGame\?\.id==='irc'\|\|isPoolExcludedId\(activeGame\?\.id\)/)
+  assert.match(cabinet, /!e\.source\|\|!frame\.contentWindow\|\|e\.source!==frame\.contentWindow/)
+  assert.match(cabinet, /parsed\.username\|\|parsed\.password/)
   assert.match(cabinet, /!loaded\.scores\.length&&!loaded\.viewerRank&&!failure/)
   assert.match(cabinet, /Load more/)
   assert.match(playerMjs, /isPoolExcludedId/)
   assert.match(playerMjs, /if \(p0 !== owner\) return false/)
   assert.match(playerMjs, /MAX_VERIFY_ATTEMPTS/)
   assert.match(playerMjs, /activeSyncRunId/)
+  assert.match(playerMjs, /pendingLocalWrites/)
+  assert.match(playerMjs, /await awaitLocalWrite\(/)
+  assert.match(playerMjs, /cloneBundleRecord\(runId, bundle\)/)
+  assert.match(playerMjs, /record\?\.verified === true \|\| record\?\.verifyDone === true/)
+  assert.match(playerMjs, /!storedBefore\?\.verified && !storedBefore\?\.verifyDone/)
+  assert.match(playerMjs, /!r\.verified && !r\.verifyDone/)
+  assert.match(playerMjs, /!full\.verified && !full\.verifyDone/)
+  assert.match(playerMjs, /typeof vr\.data\.verified === "boolean"/)
   assert.match(scores, /isPoolExcludedId as isPoolApp/)
   assert.match(scores, /if \(sel\) sel\.disabled=finished/)
   assert.match(scores, /if \(!services\?\.online \|\| isPoolApp\(id\)\) return false/)
   assert.match(scores, /if \(isPoolApp\(id\)\) \{ resetOnline\(\); return; \}/)
+  assert.match(scores, /total \? " of "\+total\.toLocaleString\(\) : ""/)
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
+  assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
   assert.match(sw, /id-super-shell-41/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
@@ -475,4 +485,515 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.match(playerHtml, /viewport-fit=cover/)
   assert.match(replaysHtml, /viewport-fit=cover/)
   assert.match(replayCss, /\.overlay-controls :is\(button, select\)\s*\{[^}]*min-height:\s*44px/)
+})
+
+function makeMiniDom() {
+  class MiniClassList {
+    constructor() { this._set = new Set() }
+    add(...names) { for (const n of names) if (n) this._set.add(n) }
+    remove(...names) { for (const n of names) this._set.delete(n) }
+    toggle(name, force) {
+      const on = force === undefined ? !this._set.has(name) : Boolean(force)
+      if (on) this._set.add(name); else this._set.delete(name)
+      return on
+    }
+    contains(name) { return this._set.has(name) }
+  }
+  class MiniEl extends EventTarget {
+    constructor(tag) {
+      super()
+      this.tagName = String(tag).toUpperCase()
+      this.children = []
+      this.parentNode = null
+      this.attrs = new Map()
+      this.classList = new MiniClassList()
+      this.className = ''
+      this.textContent = ''
+      this.hidden = false
+      this.disabled = false
+      this.onclick = null
+      this.src = ''
+      this.href = ''
+    }
+    get firstChild() { return this.children[0] ?? null }
+    setAttribute(k, v) { this.attrs.set(k, String(v)) }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (!n) continue
+        if (n.parentNode) n.remove()
+        n.parentNode = this
+        this.children.push(n)
+      }
+    }
+    prepend(...nodes) {
+      for (const n of nodes.reverse()) {
+        if (!n) continue
+        if (typeof n === 'string') {
+          const t = {textContent: n, children: [], allText() { return n }, parentNode: this}
+          this.children.unshift(t)
+          continue
+        }
+        if (n.parentNode) n.remove()
+        n.parentNode = this
+        this.children.unshift(n)
+      }
+    }
+    add(node) { this.append(node) }
+    insertBefore(node, ref) {
+      if (node.parentNode) node.remove()
+      const idx = ref ? this.children.indexOf(ref) : -1
+      node.parentNode = this
+      if (idx === -1) this.children.push(node)
+      else this.children.splice(idx, 0, node)
+      return node
+    }
+    replaceChildren(...nodes) {
+      for (const c of this.children) c.parentNode = null
+      this.children = []
+      this.append(...nodes)
+    }
+    remove() {
+      if (!this.parentNode) return
+      const idx = this.parentNode.children.indexOf(this)
+      if (idx !== -1) this.parentNode.children.splice(idx, 1)
+      this.parentNode = null
+    }
+    focus() {}
+    scrollIntoView() {}
+    querySelector(sel) {
+      const match = el => {
+        if (sel === 'header') return el.tagName === 'HEADER'
+        if (sel === '#exit') return el.id === 'exit'
+        if (sel.startsWith('.')) return el.className.split(/\s+/).includes(sel.slice(1))
+        return false
+      }
+      for (const c of this.children) {
+        if (match(c)) return c
+        const deep = c.querySelector?.(sel)
+        if (deep) return deep
+      }
+      return null
+    }
+    querySelectorAll(pred) {
+      const out = []
+      for (const c of this.children) {
+        if (pred(c)) out.push(c)
+        if (c.querySelectorAll) out.push(...c.querySelectorAll(pred))
+      }
+      return out
+    }
+    allText() {
+      return [this.textContent, ...this.children.map(c => c.allText())].filter(Boolean).join(' | ')
+    }
+  }
+  const doc = new EventTarget()
+  doc.hidden = false
+  doc.fullscreenEnabled = false
+  doc.fullscreenElement = null
+  doc.documentElement = new MiniEl('html')
+  doc.body = new MiniEl('body')
+  doc.activeElement = doc.body
+  doc.createElement = tag => new MiniEl(tag)
+  return {doc, MiniEl}
+}
+
+test('R5-M3 i3 • cabinet.mjs deduplicates real trust=all rows without runId and maps unknown trust to Self-reported', async () => {
+  const res = await fetchCabinetScores({id: 'comet-rally'}, {
+    limit: 25,
+    fetchImpl: async url => {
+      const u = new URL(url, 'https://id.test')
+      if (u.pathname === '/try/league/api') {
+        return {
+          ok: true,
+          json: async () => ({
+            scope: 'comet-rally',
+            totalPlayers: 0,
+            offset: 0,
+            rows: [
+              {displayName: 'Alice', score: 100, rank: 1, trust: 'verified'},
+              {displayName: 'Bob', score: 90, rank: 2, trust: 'self_reported'},
+              {displayName: 'Carol', score: 80, rank: 3, trust: 'step_assisted'},
+              {displayName: 'Dave', score: 70, rank: 4, trust: 'offline'},
+              {displayName: 'Mallory', score: 60, rank: 5, trust: 'unverified_future'},
+            ],
+            // Bucket-local rank: 1 in secondary arrays must dedupe against combined ranks 2,3,4!
+            selfReportedRows: [{displayName: 'Bob', score: 90, rank: 1, trust: 'self_reported'}],
+            stepAssistedRows: [{displayName: 'Carol', score: 80, rank: 1, trust: 'step_assisted'}],
+            offlineRows: [{displayName: 'Dave', score: 70, rank: 1, trust: 'offline'}],
+            viewerRank: {rank: 9420, totalPlayers: 0, score: 12, trust: 'self_reported'},
+            viewerWindow: [
+              {displayName: 'Bob', score: 90, trust: 'self_reported'}, // no runId, missing rank
+              {displayName: 'Eve', score: 12, rank: 9420, trust: 'self_reported'},
+            ],
+          }),
+        }
+      }
+      return {ok: true, json: async () => ({items: []})}
+    },
+  })
+  assert.deepEqual(
+    res.scores.map(r => [r.player, r.tier, r.rank]),
+    [
+      ['Alice', 'Verified', 1],
+      ['Bob', 'Self-reported', 2],
+      ['Carol', 'Step-assisted', 3],
+      ['Dave', 'Offline', 4],
+      ['Mallory', 'Self-reported', 5],
+    ],
+  )
+  assert.equal(res.viewerRank.totalPlayers, null)
+  assert.equal(res.totalPlayers, null)
+})
+
+test('R5-M3 i3 • cabinetView hides Scores on Pool, dedupes viewerWindow without runId, preserves Load more on 500, rejects detached message source', async () => {
+  const {doc, MiniEl} = makeMiniDom()
+  const prevDoc = globalThis.document
+  const prevLoc = globalThis.location
+  const prevFetch = globalThis.fetch
+  const prevAdd = globalThis.addEventListener
+  const prevRem = globalThis.removeEventListener
+  const prevHist = globalThis.history
+  const host = new EventTarget()
+  host.document = doc
+  const stack = [{page: 'super'}]
+  host.history = {
+    get state() { return stack.at(-1) },
+    pushState(s) { stack.push(s) },
+    replaceState(s) { stack[stack.length - 1] = s },
+    back() { if (stack.length > 1) stack.pop(); host.dispatchEvent(new Event('popstate')) },
+  }
+  const origWindow = globalThis.window
+  globalThis.window = host
+  globalThis.document = doc
+  globalThis.location = {origin: 'https://id.test'}
+  globalThis.addEventListener = host.addEventListener.bind(host)
+  globalThis.removeEventListener = host.removeEventListener.bind(host)
+  globalThis.history = host.history
+
+  const makeDialog = () => {
+    const dialog = new MiniEl('dialog')
+    const header = new MiniEl('header')
+    const exit = new MiniEl('button')
+    exit.id = 'exit'
+    header.append(exit)
+    dialog.append(header)
+    return {dialog, header, exit}
+  }
+  const makeApi = game => {
+    const exits = []
+    let closed = false
+    return {
+      currentGame: game,
+      owner: () => 'guest',
+      local: (_k, d) => d,
+      onClose(fn) { exits.push(fn) },
+      close() {
+        if (closed) return
+        closed = true
+        while (exits.length) exits.pop()()
+      },
+    }
+  }
+
+  try {
+    // 1. Backroom Pool hides Scores button entirely and never renders "No scores yet."
+    {
+      const {dialog, header} = makeDialog()
+      const api = makeApi({id: 'backroom-pool', title: 'Pool', hasReplayOverlay: true})
+      const frame = new MiniEl('iframe')
+      frame.contentWindow = null
+      cabinetView(api, dialog, frame, {fullScreen: false})
+      const scoresBtn = header.querySelector('.cabinet-scores-toggle')
+      assert.equal(scoresBtn, null)
+      assert.equal(dialog.querySelector('.cabinet-scores'), null)
+      api.close()
+    }
+
+    // 2. onCabinetMessage rejects source: null when frame.contentWindow === null
+    {
+      const {dialog} = makeDialog()
+      const api = makeApi({id: 'comet-rally', title: 'Comet Rally'})
+      let closeCount = 0
+      api.onClose(() => { closeCount++ })
+      const frame = new MiniEl('iframe')
+      frame.contentWindow = null
+      cabinetView(api, dialog, frame, {fullScreen: false})
+      host.dispatchEvent(Object.assign(new Event('message'), {
+        origin: 'https://id.test',
+        source: null,
+        data: {type: 'id-cabinet-close'},
+      }))
+      assert.equal(closeCount, 0)
+      // Real matching source closes cleanly
+      const fakeWin = {}
+      frame.contentWindow = fakeWin
+      host.dispatchEvent(Object.assign(new Event('message'), {
+        origin: 'https://id.test',
+        source: fakeWin,
+        data: {type: 'id-cabinet-close'},
+      }))
+      assert.equal(closeCount, 1)
+    }
+
+    // 3. viewerWindow overlap dedupe without runId, totalPlayers: 0, and loadMore() HTTP 500 recovery
+    {
+      const {dialog, header} = makeDialog()
+      const api = makeApi({id: 'comet-rally', title: 'Comet Rally', hasReplayOverlay: true})
+      const frame = new MiniEl('iframe')
+      frame.contentWindow = {}
+      const seenOffsets = []
+      let page2Status = 500
+      globalThis.fetch = async url => {
+        const u = new URL(url, 'https://id.test')
+        if (u.pathname === '/try/league/api') {
+          const off = Number(u.searchParams.get('offset') || 0)
+          seenOffsets.push(off)
+          if (off === 0) {
+            return {
+              ok: true,
+              json: async () => ({
+                scope: 'comet-rally',
+                totalPlayers: 0,
+                offset: 0,
+                hasMore: true,
+                rows: [
+                  {displayName: 'OverlapBob', score: 55, rank: 2, trust: 'self_reported'},
+                ],
+                selfReportedRows: [
+                  {displayName: 'OverlapBob', score: 55, rank: 1, trust: 'self_reported'},
+                ],
+                viewerRank: {rank: 9420, totalPlayers: 0, score: 12, trust: 'self_reported'},
+                viewerWindow: [
+                  {displayName: 'OverlapBob', score: 55, trust: 'self_reported'},
+                ],
+              }),
+            }
+          }
+          if (page2Status === 500) return {ok: false, status: 500, json: async () => ({})}
+          return {
+            ok: true,
+            json: async () => ({
+              scope: 'comet-rally',
+              totalPlayers: 0,
+              offset: off,
+              hasMore: false,
+              rows: [{displayName: 'Page2Player', score: 10, rank: 3, trust: 'self_reported'}],
+            }),
+          }
+        }
+        return {ok: true, json: async () => ({items: []})}
+      }
+      cabinetView(api, dialog, frame, {fullScreen: false})
+      const scoresBtn = header.querySelector('.cabinet-scores-toggle')
+      assert.ok(scoresBtn)
+      scoresBtn.onclick()
+      await new Promise(r => setTimeout(r, 15))
+      const drawer = dialog.querySelector('.cabinet-scores')
+      assert.ok(drawer)
+      const text1 = drawer.allText()
+      // OverlapBob appears exactly once (not duplicated by selfReportedRows or viewerWindow)
+      assert.equal(text1.split('OverlapBob').length - 1, 1)
+      // totalPlayers: 0 must NOT render "of 0" or "of 9,420"
+      assert.match(text1, /You: #9,420/)
+      assert.doesNotMatch(text1, /of 0|of 9,420/)
+      // Load more transient HTTP 500 preserves hasMore & offset
+      const moreBtn1 = drawer.querySelector('.cabinet-load-more')
+      assert.ok(moreBtn1)
+      moreBtn1.onclick()
+      await new Promise(r => setTimeout(r, 15))
+      assert.match(drawer.allText(), /Could not load leaderboard/)
+      const moreBtn2 = drawer.querySelector('.cabinet-load-more')
+      assert.ok(moreBtn2, 'Load more button must stay visible after transient HTTP 500')
+      // Retrying page 2 succeeds and requests the SAME offset (not skipped!)
+      page2Status = 200
+      moreBtn2.onclick()
+      await new Promise(r => setTimeout(r, 15))
+      assert.equal(seenOffsets[1], seenOffsets[2])
+      assert.match(drawer.allText(), /Page2Player/)
+      assert.equal(drawer.querySelector('.cabinet-load-more'), null)
+      api.close()
+    }
+  } finally {
+    globalThis.window = origWindow
+    globalThis.document = prevDoc
+    globalThis.location = prevLoc
+    globalThis.fetch = prevFetch
+    globalThis.addEventListener = prevAdd
+    globalThis.removeEventListener = prevRem
+    globalThis.history = prevHist
+  }
+})
+
+test('R5-M3 i3 • cabinetBack handles async visible close A -> open B race and guards double api.close()', async () => {
+  const host = new EventTarget()
+  const doc = new EventTarget()
+  doc.hidden = false
+  host.document = doc
+  const stack = [{page: 'super'}]
+  let idx = 0
+  let backCalls = 0
+  const queued = []
+  host.history = {
+    get state() { return stack[idx] },
+    pushState(s) {
+      stack.splice(idx + 1)
+      stack.push(s)
+      idx = stack.length - 1
+    },
+    replaceState(s) { stack[idx] = s },
+    back() {
+      backCalls++
+      queued.push(() => {
+        if (idx > 0) idx--
+        host.dispatchEvent(new Event('popstate'))
+      })
+    },
+  }
+  const makeApi = () => {
+    let release = () => {}
+    let closes = 0
+    return {
+      get closes() { return closes },
+      onClose(fn) { release = fn },
+      close() { closes++; release() },
+    }
+  }
+
+  // Open A -> close A (async back queued) -> double-close A calls history.back() only once
+  const apiA = makeApi()
+  cabinetBack(apiA, host)
+  assert.equal(stack.length, 2)
+  const keyA = stack[1].superCabinet
+  apiA.close()
+  apiA.close()
+  assert.equal(backCalls, 1)
+
+  // Open B BEFORE A's queued popstate fires
+  const apiB = makeApi()
+  cabinetBack(apiB, host)
+  const keyB = stack[idx].superCabinet
+  assert.notEqual(keyB, keyA)
+  assert.equal(stack.length, 2)
+  assert.equal(stack.some(s => s.superCabinet === keyA), false)
+
+  // Fire A's delayed popstate -> B MUST stay open with zero ghost keyA
+  queued.shift()()
+  assert.equal(apiB.closes, 0)
+  assert.equal(stack.length, 2)
+  assert.equal(idx, 1)
+  assert.equal(stack[1].superCabinet, keyB)
+  assert.equal(stack.some(s => s.superCabinet === keyA), false)
+
+  // Close B -> pops cleanly back to root hotel
+  apiB.close()
+  assert.equal(backCalls, 2)
+  queued.shift()()
+  assert.equal(idx, 0)
+  assert.deepEqual(stack[0], {page: 'super'})
+
+  // Open C -> close C (async back queued) -> open D -> close D BEFORE C's pop fires -> C's pop lands cleanly at root
+  const apiC = makeApi()
+  cabinetBack(apiC, host)
+  apiC.close()
+  assert.equal(backCalls, 3)
+  const apiD = makeApi()
+  cabinetBack(apiD, host)
+  apiD.close()
+  assert.equal(backCalls, 3) // inherits C's in-flight back, does NOT pop past root
+  queued.shift()()
+  assert.equal(idx, 0)
+  assert.deepEqual(stack[0], {page: 'super'})
+})
+
+test('R5-M3 i3 • scores.mjs dedupes viewerWindow without runId/rank and omits "of N" when totalPlayers=0', async () => {
+  const {doc, MiniEl} = makeMiniDom()
+  doc.getElementById = id => (id === 'status' ? {after() {}} : null)
+  const prevDoc = globalThis.document
+  const prevOption = globalThis.Option
+  globalThis.document = doc
+  globalThis.Option = class FakeOption extends MiniEl {
+    constructor(text, value) {
+      super('option')
+      this.textContent = text
+      this.value = value
+    }
+  }
+  try {
+    const host = new MiniEl('section')
+    host.className = 'scores-host'
+    host.closest = () => null
+    host.querySelector = () => null
+    const services = {
+      online: true,
+      discussions: () => [],
+      async verifiedStandings() {
+        return {
+          supported: true,
+          hidden: 0,
+          rawCount: 1,
+          offset: 0,
+          hasMore: false,
+          totalPlayers: 0,
+          viewer: {id: 'u-' + 'b'.repeat(64)},
+          viewerRank: {rank: 9420, totalPlayers: 0, score: 12, trust: 'self_reported'},
+          rows: [],
+          selfReportedRows: [{displayName: 'SelfOne', score: 55, rank: 2, trust: 'self_reported'}],
+          stepAssistedRows: [],
+          offlineRows: [],
+          viewerWindow: [
+            {displayName: 'SelfOne', score: 55, trust: 'self_reported'},
+            {displayName: 'Neighbor', score: 11, rank: 9421, trust: 'self_reported'},
+          ],
+        }
+      },
+      replayURL: id => '/try/runs/' + encodeURIComponent(id),
+    }
+    const book = mountScorebook({
+      id: 'pacifism',
+      game: {name: 'Pacifism'},
+      host,
+      redraw() {},
+      services,
+      eligible: () => false,
+      storage: () => ({getItem: () => null, setItem() {}}),
+    })
+    const opened = await book.openStandings()
+    assert.equal(opened, true)
+    await new Promise(r => setTimeout(r, 15))
+    const text = host.allText()
+    assert.equal(text.split('SelfOne').length - 1, 1, 'SelfOne must appear once (no viewerWindow duplicate)')
+    assert.equal(text.split('Neighbor').length - 1, 1)
+    assert.match(text, /Your rank: #9,420/)
+    assert.doesNotMatch(text, /of 0|of 9,420/)
+  } finally {
+    globalThis.document = prevDoc
+    if (prevOption === undefined) delete globalThis.Option
+    else globalThis.Option = prevOption
+  }
+})
+
+test('R5-M3 i3 • createSuperBackHandler swallows throwing closeBtn.click() and scoresBtn.click()', () => {
+  const replayHandler = createSuperBackHandler({
+    dialog: {
+      open: true,
+      querySelector: sel => {
+        if (sel === '.cabinet-replay-sheet') return {querySelector: () => ({click: () => { throw Error('replay click boom') }})}
+        return null
+      },
+    },
+  })
+  assert.equal(replayHandler(), true)
+
+  const drawerHandler = createSuperBackHandler({
+    dialog: {
+      open: true,
+      querySelector: sel => {
+        if (sel === '.cabinet-scores') return {remove() {}}
+        if (sel === 'header .cabinet-scores-toggle[aria-expanded="true"]') return {click: () => { throw Error('scores click boom') }}
+        return null
+      },
+    },
+  })
+  assert.equal(drawerHandler(), true)
 })

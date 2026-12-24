@@ -299,8 +299,18 @@ export function personalPlays(id,owner,local=[],remote=[]){
   return [...rows.values()].sort((a,b)=>b.at-a.at)
 }
 
-function cabinetRowKey(r){
-  return r?.id||`${r?.tier||''}|${r?.rank??''}|${r?.player||''}|${r?.score??''}`
+const cabinetRowKeys=new WeakMap()
+function computeCabinetRowKey(r,fallbackTier=''){
+  const rid=runKey(r?.receipt?.runId)?r.receipt.runId:runKey(r?.runId)?r.runId:runKey(r?.id)?r.id:null
+  if(rid)return `run:${rid}`
+  const tier=r?.tier||fallbackTier||''
+  const pid=r?.playerId??r?.owner??r?.userId??''
+  const nm=r?.name??r?.alias??r?.displayName??r?.player??''
+  return `row:${tier}:${pid}:${nm}:${r?.score??''}`
+}
+function cabinetRowKey(r,fallbackTier=''){
+  if(r&&typeof r==='object'&&cabinetRowKeys.has(r))return cabinetRowKeys.get(r)
+  return computeCabinetRowKey(r,fallbackTier)
 }
 const safePosInt=n=>Number.isSafeInteger(n)&&n>0?n:null
 
@@ -370,14 +380,20 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
   const sections=[['rows','Verified'],['selfReportedRows','Self-reported'],['stepAssistedRows','Step-assisted'],['offlineRows','Offline']]
   const tierOf=(raw,fallback)=>{
-    if(raw==='audited'||raw==='verified'||raw==='verified_tier')return 'Verified'
-    if(raw==='self_reported'||raw==='self-reported')return 'Self-reported'
-    if(raw==='step_assisted'||raw==='step-assisted')return 'Step-assisted'
-    if(raw==='offline')return 'Offline'
-    return fallback
+    if(raw==null||raw==='')return fallback
+    if(raw==='audited'||raw==='verified'||raw==='verified_tier'||raw==='Verified')return 'Verified'
+    if(raw==='self_reported'||raw==='self-reported'||raw==='Self-reported')return 'Self-reported'
+    if(raw==='step_assisted'||raw==='step-assisted'||raw==='Step-assisted')return 'Step-assisted'
+    if(raw==='offline'||raw==='Offline')return 'Offline'
+    return 'Self-reported'
   }
-  const normalizeRow=(r,fallback)=>({player:nameOf(r),score:r.score,rank:r.rank,tier:tierOf(r.trust??r.tier,fallback),
-    id:runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null})
+  const normalizeRow=(r,fallback)=>{
+    const tier=tierOf(r.trust??r.tier,fallback)
+    const id=runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null
+    const norm={player:nameOf(r),score:r.score,rank:r.rank,tier,id}
+    cabinetRowKeys.set(norm,computeCabinetRowKey({...r,tier,id,player:norm.player},tier))
+    return norm
+  }
   const boardValue=board.status==='fulfilled'?board.value:null
   let scores=cached?.scores??[]
   if(boardValue){
@@ -389,7 +405,7 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
       for(const r of list){
         if(!Number.isFinite(r?.score))continue
         const norm=normalizeRow(r,fallback)
-        const key=cabinetRowKey(norm)
+        const key=cabinetRowKey(norm,norm.tier)
         if(seen.has(key))continue
         const used=bucketCount.get(norm.tier)||0
         if(used>=size)continue
@@ -404,7 +420,7 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   const viewerRankRaw=boardValue?.viewerRank
   const viewerRank=viewerRankRaw&&safePosInt(viewerRankRaw.rank)
     ?{rank:viewerRankRaw.rank,
-      totalPlayers:safePosInt(viewerRankRaw.totalPlayers)??totalPlayers??viewerRankRaw.rank,
+      totalPlayers:safePosInt(viewerRankRaw.totalPlayers)??totalPlayers??null,
       score:Number.isFinite(viewerRankRaw.score)?viewerRankRaw.score:null,
       runId:runKey(viewerRankRaw.runId)?viewerRankRaw.runId:null,
       trust:typeof viewerRankRaw.trust==='string'?viewerRankRaw.trust:null,
@@ -416,7 +432,7 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     for(const r of boardValue.viewerWindow){
       if(!Number.isFinite(r?.score))continue
       const norm=normalizeRow(r,tierOf(r.trust??r.tier,'Verified'))
-      const key=cabinetRowKey(norm)
+      const key=cabinetRowKey(norm,norm.tier)
       if(winSeen.has(key))continue
       winSeen.add(key)
       viewerWindow.push(norm)
@@ -458,18 +474,32 @@ export function replayOverlayURL(game){
 // Keep WebView Back inside this document. The cabinet owns exactly one
 // history entry. Closing via X releases it without reloading the hotel.
 const pendingDeferredBacks=new WeakMap()
+const pendingVisibleBacks=new WeakMap()
 
 export function cabinetBack(api,host=globalThis.window){
   const history=host?.history
   if(!history?.pushState||!host.addEventListener)return
   const key=crypto.randomUUID()
   const doc=host.document
-  const prior=pendingDeferredBacks.get(host)
-  if(prior){
-    prior.clear()
+  let awaitingPendingPop=false
+  let inheritedEntry=null
+  const priorDeferred=pendingDeferredBacks.get(host)
+  const priorVisible=pendingVisibleBacks.get(host)
+  if(priorDeferred){
+    priorDeferred.clear()
     pendingDeferredBacks.delete(host)
-    if(history.state?.superCabinet===prior.key&&typeof history.replaceState==='function'){
+    if(history.state?.superCabinet===priorDeferred.key&&typeof history.replaceState==='function'){
       try{history.replaceState({...history.state,superCabinet:key},'')}catch{return}
+    }else{
+      try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+    }
+  }else if(priorVisible?.inFlight){
+    if(history.state?.superCabinet===priorVisible.key&&typeof history.replaceState==='function'){
+      try{history.replaceState({...history.state,superCabinet:key},'')}catch{return}
+      awaitingPendingPop=true
+      inheritedEntry=priorVisible
+      inheritedEntry.key=key
+      inheritedEntry.takenOver=true
     }else{
       try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
     }
@@ -477,6 +507,7 @@ export function cabinetBack(api,host=globalThis.window){
     try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
   }
   let popped=false
+  let closed=false
   let pendingVisibility=null
   const clearDeferred=()=>{
     if(pendingVisibility&&doc?.removeEventListener){
@@ -485,27 +516,68 @@ export function cabinetBack(api,host=globalThis.window){
     }
     if(pendingDeferredBacks.get(host)?.key===key)pendingDeferredBacks.delete(host)
   }
+  const onInheritedPop=()=>{
+    if(!awaitingPendingPop)return
+    awaitingPendingPop=false
+    inheritedEntry=null
+    if(!closed&&!popped&&history.state?.superCabinet!==key){
+      try{history.pushState({...history.state,superCabinet:key},'')}catch{}
+    }
+  }
+  if(inheritedEntry)inheritedEntry.onPop=onInheritedPop
   const back=()=>{
+    if(awaitingPendingPop){
+      onInheritedPop()
+      return
+    }
     if(history.state?.superCabinet===key)return
     popped=true
     clearDeferred()
     api.close()
   }
+  const startVisibleBack=()=>{
+    const entry={key,inFlight:true,takenOver:false,onPop:null}
+    const onPendingPop=()=>{
+      entry.inFlight=false
+      host.removeEventListener('popstate',onPendingPop)
+      if(pendingVisibleBacks.get(host)===entry)pendingVisibleBacks.delete(host)
+      if(entry.takenOver&&entry.onPop)entry.onPop()
+    }
+    pendingVisibleBacks.set(host,entry)
+    host.addEventListener('popstate',onPendingPop)
+    try{
+      history.back()
+    }catch(err){
+      entry.inFlight=false
+      host.removeEventListener('popstate',onPendingPop)
+      if(pendingVisibleBacks.get(host)===entry)pendingVisibleBacks.delete(host)
+      throw err
+    }
+  }
   host.addEventListener('popstate',back)
   api.onClose(()=>{
+    if(closed)return
+    closed=true
     host.removeEventListener('popstate',back)
-    if(popped||history.state?.superCabinet!==key)return
+    if(awaitingPendingPop){
+      clearDeferred()
+      return
+    }
+    if(popped||history.state?.superCabinet!==key){
+      clearDeferred()
+      return
+    }
     if(doc?.hidden&&doc.addEventListener){
       clearDeferred()
       pendingVisibility=()=>{
         if(doc.hidden)return
         clearDeferred()
-        if(!popped&&history.state?.superCabinet===key)history.back()
+        if(!popped&&history.state?.superCabinet===key)startVisibleBack()
       }
       pendingDeferredBacks.set(host,{key,clear:clearDeferred})
       doc.addEventListener('visibilitychange',pendingVisibility)
     }else{
-      history.back()
+      startVisibleBack()
     }
   })
 }
@@ -569,7 +641,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       const origin=globalThis.location?.origin
       if(!origin||origin==='null')return
       const parsed=new URL(url,origin)
-      if(parsed.origin!==origin||!parsed.pathname.startsWith('/try/'))return
+      if(parsed.origin!==origin||parsed.username||parsed.password||!parsed.pathname.startsWith('/try/'))return
       safeHref=parsed.href
     }catch{return}
     closeReplaySheet()
@@ -609,7 +681,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       openReplaySheet(watchURL,'All runs · '+String(activeGame?.title||activeGame?.id||'game'))
     }
   }
-  const hideScores=activeGame?.id==='irc'
+  const hideScores=activeGame?.id==='irc'||isPoolExcludedId(activeGame?.id)
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
   scoresBtn.className='cabinet-scores-toggle'
@@ -748,8 +820,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           .map(row=>({...row,replay:row.id?'server':''})),true)
       }
       if(Array.isArray(loaded.viewerWindow)&&loaded.viewerWindow.length){
-        const topKeys=new Set(loaded.scores.map(cabinetRowKey))
-        const nearby=loaded.viewerWindow.filter(r=>!topKeys.has(cabinetRowKey(r)))
+        const topKeys=new Set(loaded.scores.map(r=>cabinetRowKey(r,r.tier)))
+        const nearby=loaded.viewerWindow.filter(r=>!topKeys.has(cabinetRowKey(r,r.tier)))
         if(nearby.length){
           group('Around your rank',nearby.map(row=>({...row,replay:row.id?'server':''})),true)
         }
@@ -810,13 +882,34 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     const readLocal=(app,who)=>historyClient()?.recent(app,who)??[]
     const nextOffset=(Number.isSafeInteger(loaded.offset)?loaded.offset:0)+(loaded.rawCount||50)
     const stop=setTimeout(()=>current.abort(),10000)
-    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset})
+    let data
+    try{
+      data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset})
+    }catch(err){
+      clearTimeout(stop)
+      if(disposed||!drawer||request!==current||owner!==currentOwner()){loadingMore=false;return}
+      const msg=err?.message||'Unavailable'
+      loaded={...loaded,errors:{...loaded.errors,leaderboard:msg},error:msg}
+      loadingMore=false
+      renderDrawer()
+      return
+    }
     clearTimeout(stop)
     if(disposed||!drawer||request!==current||owner!==currentOwner()){loadingMore=false;return}
-    const seen=new Set(loaded.scores.map(cabinetRowKey))
+    if(data.errors?.leaderboard){
+      loaded={
+        ...loaded,
+        errors:{...loaded.errors,leaderboard:data.errors.leaderboard},
+        error:data.errors.leaderboard,
+      }
+      loadingMore=false
+      renderDrawer()
+      return
+    }
+    const seen=new Set(loaded.scores.map(r=>cabinetRowKey(r,r.tier)))
     const merged=loaded.scores.slice()
     for(const row of data.scores){
-      const key=cabinetRowKey(row)
+      const key=cabinetRowKey(row,row.tier)
       if(seen.has(key))continue
       seen.add(key)
       merged.push(row)
@@ -910,7 +1003,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const onCabinetMessage=e=>{
     if(disposed||!frame)return
     if(!e.origin||e.origin==='null'||e.origin!==globalThis.location?.origin)return
-    if(e.source!==frame.contentWindow)return
+    if(!e.source||!frame.contentWindow||e.source!==frame.contentWindow)return
     if(e.data?.type==='id-cabinet-close')api.close()
   }
   if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
