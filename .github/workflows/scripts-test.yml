@@ -25,6 +25,14 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_outcome_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agents_bolt_dispatch_guard.py' -v
+          python3 scripts/org_run_producer_guard.py
+          python3 scripts/pm_dispatch_outcome_guard.py
+          python3 scripts/agents_bolt_dispatch_guard.py
       - name: lane-LN priority/low tranche 25 guards
         run: python3 scripts/mcpx_extensibility_guard.py && python3 scripts/esp32_platform_guard.py && python3 scripts/metadata_schema_evolution_guard.py && python3 scripts/mtc_experiment_guard.py && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_extensibility_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_esp32_platform_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_metadata_schema_evolution_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mtc_experiment_guard.py' -v && echo LANE-LN-VERIFY-PASS
       - name: lane-LI priority/high tranche 18 guards (#8976 #8990 #9196 #9077)
