@@ -1325,7 +1325,7 @@ mod substrate_tests {
     fn hostile_substrate_duplicate_keys_and_unknown_transport_fields_fail_closed() {
         let base = String::from_utf8(served(&signed(5, NOW, 3600))).unwrap();
         // Inject a duplicate top-level key before the closing brace.
-        let dup_top = format!("{},"sequence":99}}", &base[..base.len() - 1]);
+        let dup_top = format!("{},\"sequence\":99}}", &base[..base.len() - 1]);
         let wk_dup = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
             Some(dup_top.as_bytes().to_vec())
         });

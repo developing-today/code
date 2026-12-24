@@ -37,6 +37,10 @@ impl Backend {
 #[derive(Component, Clone, Copy)]
 struct Id(usize);
 
+// The variant size difference is the point of the harness: it compares a
+// boxed Bevy world, a hecs world, and the packed SoA layout side by side, so
+// boxing the packed variant to satisfy the lint would distort the comparison.
+#[allow(clippy::large_enum_variant)]
 enum Storage {
     Bevy(Box<World>),
     Hecs(hecs::World),
