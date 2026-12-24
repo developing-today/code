@@ -65,18 +65,21 @@ try {
     assert.ok(await owner.getByRole("button", {name:label}).isVisible(), `${label} remains in the first toolbar row`);
   }
   const more = owner.getByRole("button", {name:"More formatting"});
-  const extraButtons = owner.locator(".page-extra button");
+  // A new document has no selected link. Its contextual removal command
+  // should stay hidden even when the formatting group is expanded.
+  const extraButtons = owner.locator('.page-extra button:not([aria-label="Remove link"])');
   assert.equal(await more.getAttribute("aria-expanded"), "false");
   assert.ok(await extraButtons.count() > 0, "the collapsed formatting group contains commands");
   await more.tap();
   assert.equal(await more.getAttribute("aria-expanded"), "true");
+  assert.equal(await owner.locator('.page-extra button[aria-label="Remove link"]').isHidden(), true);
   const extraGeometry = await extraButtons.evaluateAll(buttons => buttons.map(button => {
     const rect = button.getBoundingClientRect();
     return {label:button.getAttribute("aria-label"),width:rect.width,height:rect.height,top:rect.top,bottom:rect.bottom};
   }));
   assert.ok(extraGeometry.every(button => button.label && button.width > 0 && button.height > 0 &&
-    button.top >= 0 && button.bottom <= innerHeight),
-  "one More tap exposes every formatting command within the 390px viewport");
+    button.top >= 0 && button.bottom <= geometry.height),
+  "one More tap exposes every applicable formatting command within the 390px viewport");
   await more.tap();
   assert.equal(await more.getAttribute("aria-expanded"), "false");
   await edit(owner).tap();

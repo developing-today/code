@@ -1,6 +1,6 @@
 # Texas Hold'em (holdem)
 
-Texas Hold'em for 2 to 6 seats for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Texas Hold'em for 2 to 6 seats for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. Chips are play chips only; nothing in the app stands for money.
 
