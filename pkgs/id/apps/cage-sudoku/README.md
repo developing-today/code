@@ -12,6 +12,12 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` native line-mode entrypoint (`Game.stdio_program`, `"records"` toggles JSON export).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `cage-sudoku` (`name = "Cage Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cage-sudoku` (`mode = "adapter"`, `wasm_bundle = "web/cage-sudoku-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 35 inline `expect` checks.
+
 ## Puzzles (All Verified Uniquely Solvable)
 
 | #   | Slug      | Grid | Description                                                       |

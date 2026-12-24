@@ -16,12 +16,12 @@
 
 ## Release Evolution (`0.2.6` → `0.2.7` → Pre-`0.3` Freeze)
 
-| Release | Date | Architectural & Platform Changes |
-| :--- | :--- | :--- |
+| Release                | Date         | Architectural & Platform Changes                                                                                                                                                                                                                                                                                                                                                                  |
+| :--------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **`0.2.6` / `0.2.6b`** | `2024-02-28` | Complete **preprocessor removal** via `z8lua` (modified Lua 5.2 parser directly handles `?` print and legacy `if ... do` quirks); **macOS Universal Binaries** (Apple Silicon + Intel, including exported games; macOS 10.8+ floor); `merge_joysticks` for handheld+docked play; `menuitem()` high-bit button-press filtering (`0x100`/`0x200`); Splore star-ranked search & BBS metadata mending |
-| **`0.2.7`** | `2025-08-16` | **Security patch for untrusted local cartridges**; **`rrect()` / `rrectfill()`** rounded rectangles (shared with Picotron/Voxatron); **P8SCII text outlines (`\^o` 8-neighbor bitmask) & underlines (`\^u`)**; **Splore background cart prefetching** (`max_prefetch_threads`) into a non-expiring `[CACHE]` directory; `fav:username` / `like:username` public BBS filters |
+| **`0.2.7`**            | `2025-08-16` | **Security patch for untrusted local cartridges**; **`rrect()` / `rrectfill()`** rounded rectangles (shared with Picotron/Voxatron); **P8SCII text outlines (`\^o` 8-neighbor bitmask) & underlines (`\^u`)**; **Splore background cart prefetching** (`max_prefetch_threads`) into a non-expiring `[CACHE]` directory; `fav:username` / `like:username` public BBS filters                       |
 
-*Sources: [PICO-8 0.2.6 — Lexaloffle](https://www.lexaloffle.com/bbs/?tid=140421), [PICO-8 0.2.7 — Lexaloffle](https://www.lexaloffle.com/bbs/?tid=150992).*
+_Sources: [PICO-8 0.2.6 — Lexaloffle](https://www.lexaloffle.com/bbs/?tid=140421), [PICO-8 0.2.7 — Lexaloffle](https://www.lexaloffle.com/bbs/?tid=150992)._
 
 ## Key Engineering Insights & Failure Modes
 
@@ -37,14 +37,14 @@
 
 ## Fantasy Console Contract Comparison
 
-| System | Display & Constraints | Language / Runtime | Distribution & Discovery | License / Openness |
-| :--- | :--- | :--- | :--- | :--- |
-| **PICO-8 `0.2.7`** | 128×128, 16 colors, 32 KB `.p8.png` | Modified Lua 5.2 (`z8lua`) | Integrated Splore BBS + offline `[CACHE]` prefetch | Proprietary commercial runtime (open cart sharing) |
-| **Picotron `0.3` Beta** | 480×270, 64 colors, 256 KB `.p64.png`, 8 MIPS | Lua 5.4 + userland OS + POD | Integrated BBS + workstation tooling | Proprietary commercial runtime |
-| **TIC-80** | 240×136, 16 colors | Lua / JS / Wasm / Wren / Ruby | Website + `.tic`/`.png` carts | MIT open source |
-| **WASM-4** | 160×160, 4 colors, 64 KB linear RAM | Any Wasm32 language (Rust, Zig, Roc, C) | Static `.wasm` + browser/native runtime | ISC open source |
+| System                  | Display & Constraints                         | Language / Runtime                      | Distribution & Discovery                           | License / Openness                                 |
+| :---------------------- | :-------------------------------------------- | :-------------------------------------- | :------------------------------------------------- | :------------------------------------------------- |
+| **PICO-8 `0.2.7`**      | 128×128, 16 colors, 32 KB `.p8.png`           | Modified Lua 5.2 (`z8lua`)              | Integrated Splore BBS + offline `[CACHE]` prefetch | Proprietary commercial runtime (open cart sharing) |
+| **Picotron `0.3` Beta** | 480×270, 64 colors, 256 KB `.p64.png`, 8 MIPS | Lua 5.4 + userland OS + POD             | Integrated BBS + workstation tooling               | Proprietary commercial runtime                     |
+| **TIC-80**              | 240×136, 16 colors                            | Lua / JS / Wasm / Wren / Ruby           | Website + `.tic`/`.png` carts                      | MIT open source                                    |
+| **WASM-4**              | 160×160, 4 colors, 64 KB linear RAM           | Any Wasm32 language (Rust, Zig, Roc, C) | Static `.wasm` + browser/native runtime            | ISC open source                                    |
 
-*Cross-reference: See [Picotron 0.2–0.3 Beta](./picotron-02-to-03-beta-2026-fantasy-workstation-pod-filesystem-pfx6416-synth-8mips-lua-54-and-256k-png-cartridges-2026.md), [TIC-80 & Playdate](./tic-80-and-playdate-constrained-fantasy-and-handheld-arcade-contracts-2026.md), and [WASM-4](./wasm4-64kb-webassembly-fantasy-console-mmio-save-states-and-ggpo-netplay-2026.md).*
+_Cross-reference: See [Picotron 0.2–0.3 Beta](./picotron-02-to-03-beta-2026-fantasy-workstation-pod-filesystem-pfx6416-synth-8mips-lua-54-and-256k-png-cartridges-2026.md), [TIC-80 & Playdate](./tic-80-and-playdate-constrained-fantasy-and-handheld-arcade-contracts-2026.md), and [WASM-4](./wasm4-64kb-webassembly-fantasy-console-mmio-save-states-and-ggpo-netplay-2026.md)._
 
 ## Concrete Relevance to ROC Arcade Catalog (`#28437`)
 

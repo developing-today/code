@@ -126,6 +126,15 @@ outside the candidate set.
   range alternative first, then enforce the caller's candidate budget before
   selecting the highest or lowest matching candidate (returning
   `Try(Selection, CandidateBudgetFailure)`).
+- Additional bounded `VersionRange` filter, count, and comparison helpers:
+  `matching_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `excluding_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `count_matching_bounded(range, candidates, maximum)` (`Try(U64, CandidateBudgetFailure)`),
+  `ranges_agree_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `added == 0` and `removed == 0`), `is_narrowing_bounded(before, after, candidates, maximum)`
+  (`Try(Bool, CompareFailure)`, true when `added == 0`), and
+  `is_widening_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `removed == 0`).
 - `VersionRange` nominal types: `Explanation` (`Matched`, `OutsideRange`,
   `PrereleaseExcluded`), `ExplainedCandidate` (`{ candidate, explanation }`),
   `ComparedCandidate` (`{ candidate, before_matches, after_matches }`),
@@ -136,10 +145,22 @@ excluded }`).
   `is_valid(text)`, `is_equal(left, right)`, `is_newer(left, right)`,
   `is_older(left, right)`, `max(left, right)`, `min(left, right)`,
   `is_compatible_major(left, right)` (false for `0.x.y`),
-  `strip_prerelease(version)`, and `prerelease_tag(text)` (returns the leading
-  prerelease identifier or `Err(NoPrerelease)`).
+  `is_compatible_minor(left, right)` (matches same major and minor including
+  `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
+  metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
+  `prerelease_tag(text)` (returns the leading prerelease identifier or
+  `Err(NoPrerelease)`), `in_range(version, min_ver, max_ver)`
+  (`Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])`, returns
+  `Ok(Bool.False)` when `min_ver > max_ver`), `clamp(version, min_ver, max_ver)`
+  (`Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])`,
+  preserving the winning operand's spelling), `has_build_metadata(text)`
+  (`Try(Bool, [InvalidVersion])`), and `strip_build_metadata(text)`
+  (`Try(Str, [InvalidVersion])`).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`
-  alternatives), `count_matching(range, candidates)`, and
-  `has_match(range, candidates)`.
+  alternatives), `alternative_count(range)` (returns 1..8 branches or
+  `Err(InvalidRange)`), `count_matching(range, candidates)`,
+  `has_match(range, candidates)`, `all_match(range, candidates)`, and
+  `excluding_any(range, candidates)` (returns excluded candidates in
+  input order).

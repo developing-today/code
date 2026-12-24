@@ -2,7 +2,7 @@
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm } from "./forms.mjs";
+import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -46,7 +46,9 @@ import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createTouch } from "./touch/view.mjs";
+import { createToolForm } from "./touch/tool-form.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -302,7 +304,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -368,12 +370,23 @@ function sendKeys(keys) {
   });
   surface.focus({preventScroll:true});
 }
+// A touch screen's button can stand for several commands. Deliver them as one
+// move, and let the first press start a game that is waiting for its player.
+function sendCommands(list) {
+  if (!list.length || replayActive || browsing || restoring || pair?.input(list)) return;
+  if (awaitingStart) $("pause").click();
+  playerAudio?.onInput(list[0], { isCalculator: false, isNote: false });
+  update(()=>{
+    join();
+    for (const command of list) moveGuest(player,command);
+  });
+}
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas;
+let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -414,7 +427,9 @@ function isRunHosted() {
 
 function collectRunSettings() {
   const s = { appVersion: meta?.version ?? "1" };
-  if (table) s.opponent = table.mode();
+  // Go has a board but no computer opponent, and a run refuses an undefined setting.
+  const opponent = table?.mode();
+  if (opponent) s.opponent = opponent;
   if (id === "pacifism" && arena) {
     const rec = (() => { try { return app?.records(); } catch { return null; } })();
     s.walls = rec?.initial?.walls ?? "classic";
@@ -844,8 +859,23 @@ function controls(kind) {
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
-    b.onclick = () => {
+    // After a swipe, some touch browsers suppress the next compatibility
+    // click. Activate the Abyss pad on a release inside its button, and
+    // swallow only the duplicate click for that physical touch.
+    let touched=false;
+    if(id==="abyss-ledger"){
+      b.onpointerdown=()=>{touched=false};
+      b.onpointerup=e=>{
+        if(e.pointerType!=="touch" || !e.isPrimary)return;
+        const rect=b.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        touched=true;
+        b.click();
+      };
+    }
+    b.onclick = event => {
       if (id==="abyss-ledger") {
+        if(touched&&event?.detail){touched=false;return}
         if (key==="commands") {
           $("line").hidden=!$("line").hidden;
           if (!$("line").hidden) $("command").focus();
@@ -1401,7 +1431,13 @@ function settle() {
   }
 }
 
+let wireDraft;
 function submit(payload) {
+  if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
+    wireDraft=payload.values;
+    input(wireEnvelope(wireDraft));
+    return;
+  }
   input(formInput(id,payload));
 }
 
@@ -1625,6 +1661,13 @@ function paint(preserve = false, steering = false) {
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    // Asteroids records count incoming threats but only its snapshot
+    // has their exact positions. Leave scoring and replay records intact.
+    if (id==="asteroids" && (state.ufo_active || state.ufo_shots_count)) {
+      const {ufo,ufo_shots}=JSON.parse(app.snapshot());
+      state.ufo=ufo;
+      state.ufo_shots=ufo_shots;
+    }
     pilot?.report(state);
     const over=state.phase==="lost";
     if (over!==document.body.hasAttribute("data-flight-over")) {
@@ -1668,7 +1711,13 @@ function paint(preserve = false, steering = false) {
   }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
-  const kind = renderSurface(surface,parsed,{
+  if(id==="awg-wire-drop" && preserve && !wireDraft){
+    const form=surface.querySelector(".wire-form");
+    if(form)wireDraft=Object.fromEntries(new FormData(form));
+  }
+  // A game with a touch screen keeps its text one tap away, under Text.
+  if (touch) $("graphics").hidden = false;
+  const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
@@ -1727,6 +1776,10 @@ function paint(preserve = false, steering = false) {
       ? [restartBtn.textContent]
       : [];
     dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if(id==="awg-wire-drop"){
+      wireCalculator(surface,wireDraft);
+      wireDraft=undefined;
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
@@ -1811,18 +1864,13 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = id==="fifteen-puzzle" ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
+      const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
-        for (const [key,label] of abyssPanelActions(rawText)) {
-          const action=document.createElement("button");
-          action.textContent=label;
-          action.onclick=()=>input(key);
-          surface.append(action);
-        }
       }
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
+      const panel=id==="abyss-ledger" && illustrated && abyssPanel(surface,rawText,rec,input);
+      if (panel || preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
@@ -2888,7 +2936,8 @@ async function start() {
   }
   const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
   rhythmView = studio.supported ? studio : null;
-  gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+  touch = createTouch(id, { send: sendCommands, active: ()=>!replayActive && !browsing && !restoring && !paused });
+  gridCanvas = (!classic && !table && !rhythmView && !touch && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
   if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
@@ -3139,17 +3188,26 @@ $("leave").onclick = () => {
   if (replayActive) return;
   update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 };
-$("line").onsubmit = e=>{
-  e.preventDefault();
-  if (replayActive) return;
-  const text = $("command").value;
+// Send one typed command, whether from the command box or a tool's form.
+function typed(text) {
   if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
   } else input(text);
+}
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  if (replayActive) return;
+  typed($("command").value);
   $("command").select();
 };
+const toolForm = createToolForm(id, list=>{
+  if (replayActive) return;
+  if (pad || list.length === 1) list.forEach(typed);
+  else sendCommands(list);
+});
+if (toolForm) surface.before(toolForm);
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
@@ -3182,6 +3240,19 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
+    e.preventDefault();input("map");return;
+  }
+  // The shell focuses the surface on launch and after a move. Let the
+  // interactive board receive the first key without a preliminary click.
+  if (usesPuzzleDeck(id)) {
+    const deck = surface.querySelector(".puzzle-deck");
+    if (deck) {
+      deck.onkeydown?.(e);
+      return;
+    }
+  }
+  if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);

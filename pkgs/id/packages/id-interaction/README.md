@@ -60,8 +60,10 @@ expect match Form.text(entries, "page") {
   `after_remove_range`, and `after_insert_range` adjust selections across edits.
   `bounds` returns a half-open interval, with [0, 0) for an empty selection. Also
   exposes `select_all`, `is_empty`, `is_single`, `is_all`, `count`,
-  `contains`, `step` (clamped `Up`/`Down` cursor stepping with an `extend`
-  flag), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
+  `contains`, `is_reversed` (true when `cursor < anchor`), `step` (clamped
+  `Up`/`Down` cursor stepping with an `extend` flag), `jump` (`ToStart`/
+  `ToEnd` edge jump with an `extend` flag), `toggle` (single-row toggle),
+  `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
   `collapse_to_cursor`, and `collapse_to_anchor`.
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`
@@ -74,6 +76,12 @@ For a virtual list, call `Selection.after_remove` with the **old** total
 and deleted index. If the returned selection is nonempty, pass its cursor
 and the **new** total to `Page.reveal`. This preserves a backwards range's
 anchor and keeps the cursor visible when a final page disappears.
+
+## Exported Types
+
+- **`Form`**: `Entry`, `Failure`.
+- **`Selection`**: `Range`, `Bounds`.
+- **`Page`**: `Window`.
 
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.

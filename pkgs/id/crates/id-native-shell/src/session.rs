@@ -856,7 +856,7 @@ mod tests {
         }
         let overflow = json!({
             "type": "provider_request",
-            "nonce": "0badf00d",
+            "nonce": "ff00",
             "provider": "client.file.read",
             "args": {},
             "deadline_ms": 5000

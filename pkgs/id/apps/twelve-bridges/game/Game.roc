@@ -13,6 +13,7 @@
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Tape
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
@@ -284,7 +285,7 @@ restore = |text| {
 ## ---- tests --------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, |state, b| update(state, 1, b))
 
 ## Seed 0: A follows the cards straight ahead and is trapped first.
 route_b : Str

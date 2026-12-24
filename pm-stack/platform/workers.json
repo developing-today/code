@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "2a6d4f4ab510dd52416ad3f90cd1856391441ead"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "decision-events",
@@ -157,7 +157,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "578268acb51e1b3f7f26c5b5e2255985b456d025"
+      "lastDeployedCommit": "4edcfe26d2281dcd5d959cf8fb2d2a730a4e8e9d"
     },
     {
       "name": "fleet-conductor-hosted",

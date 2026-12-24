@@ -29,15 +29,15 @@
 
 ## Postgres Sync Engine Comparison (`2026`)
 
-| Dimension | Rocicorp Zero `v1.0` | PowerSync (`2025`–`2026`) | ElectricSQL `v1.5` |
-| :--- | :--- | :--- | :--- |
-| **License & Self-Hosting** | Apache 2.0; Docker (`zero-cache`) | Open-source core + self-hosted CLI | Apache 2.0; Elixir service (Electric Cloud shut down Sep 2026) |
-| **Client Store & Query API** | In-memory/local cache + **ZQL** (~232 KB gz, no Wasm) | **Standard SQLite** (OPFS on Web, native/Rust client on mobile) | Client-agnostic HTTP **Shapes** |
-| **Write & Conflict Model** | **Server-authoritative** dual-execution TS mutators | One-way replication + custom **write-back** API | Read-path HTTP Shapes + custom write API / CRDT layer |
-| **Authorization Boundary** | Query/mutator rules on `zero-cache` + server | Server-enforced **Sync Rules / Sync Streams** | Server-enforced **Shape** filters |
-| **Postgres Limitations** | Postgres 15+ direct (no pooler); no views, array columns, or JSON filtering | Broad DB support (Postgres, MySQL, MongoDB, SQL Server, Neon) | Postgres logical replication; watch `ORDER BY` SQLi patch (`1.5.0`) |
+| Dimension                    | Rocicorp Zero `v1.0`                                                        | PowerSync (`2025`–`2026`)                                       | ElectricSQL `v1.5`                                                  |
+| :--------------------------- | :-------------------------------------------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------------------ |
+| **License & Self-Hosting**   | Apache 2.0; Docker (`zero-cache`)                                           | Open-source core + self-hosted CLI                              | Apache 2.0; Elixir service (Electric Cloud shut down Sep 2026)      |
+| **Client Store & Query API** | In-memory/local cache + **ZQL** (~232 KB gz, no Wasm)                       | **Standard SQLite** (OPFS on Web, native/Rust client on mobile) | Client-agnostic HTTP **Shapes**                                     |
+| **Write & Conflict Model**   | **Server-authoritative** dual-execution TS mutators                         | One-way replication + custom **write-back** API                 | Read-path HTTP Shapes + custom write API / CRDT layer               |
+| **Authorization Boundary**   | Query/mutator rules on `zero-cache` + server                                | Server-enforced **Sync Rules / Sync Streams**                   | Server-enforced **Shape** filters                                   |
+| **Postgres Limitations**     | Postgres 15+ direct (no pooler); no views, array columns, or JSON filtering | Broad DB support (Postgres, MySQL, MongoDB, SQL Server, Neon)   | Postgres logical replication; watch `ORDER BY` SQLi patch (`1.5.0`) |
 
-*Cross-reference: See [PowerSync 2025–2026](./powersync-2025-2026-sqlite-first-sync-streams-opfs-rust-client-and-encryption-vs-zero-and-electricsql-2026.md) and [ElectricSQL v1.0–v1.5](./electricsql-v10-to-v15-2025-2026-postgres-shapes-chunked-log-sqli-fix-and-databricks-cloud-shutdown-2026.md).*
+_Cross-reference: See [PowerSync 2025–2026](./powersync-2025-2026-sqlite-first-sync-streams-opfs-rust-client-and-encryption-vs-zero-and-electricsql-2026.md) and [ElectricSQL v1.0–v1.5](./electricsql-v10-to-v15-2025-2026-postgres-shapes-chunked-log-sqli-fix-and-databricks-cloud-shutdown-2026.md)._
 
 ## Failure Modes & Relevance to `id` and `atlas`
 
