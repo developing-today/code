@@ -315,11 +315,9 @@ fn media_type_for_path(rel: &str) -> &'static str {
 /// backup silently drops them and a restore cannot return them.
 fn is_sidecar_snapshot_filename(name: &str) -> bool {
     name == "hash.metadata"
-        || name
-            .strip_prefix("hash.metadata.")
-            .is_some_and(|digest| {
-                !digest.is_empty() && digest.bytes().all(|b| b.is_ascii_hexdigit())
-            })
+        || name.strip_prefix("hash.metadata.").is_some_and(|digest| {
+            !digest.is_empty() && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 fn collect_world_files(

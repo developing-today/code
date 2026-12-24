@@ -655,10 +655,13 @@ mod tests {
 
     #[test]
     fn indexed_collector_preserves_plan_order_under_out_of_order_recording() {
-        let mut fanout = FanoutCollector::new("me".to_owned(), vec!["local".to_owned()], 0, DEADLINE);
+        let mut fanout =
+            FanoutCollector::new("me".to_owned(), vec!["local".to_owned()], 0, DEADLINE);
         let peers: Vec<String> = (0..32).map(|i| format!("peer-{i:02}")).collect();
         for peer in &peers {
-            fanout.plan(peer, vec!["me".to_owned(), peer.clone()]).unwrap();
+            fanout
+                .plan(peer, vec!["me".to_owned(), peer.clone()])
+                .unwrap();
         }
         assert_eq!(
             fanout.plan("peer-15", Vec::new()),

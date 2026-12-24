@@ -315,7 +315,9 @@ impl std::fmt::Debug for ForwardingSink {
 impl ChainedSink for ForwardingSink {
     fn deliver(&self, forwarded: &RelayedMessage) {
         self.local.deliver(forwarded);
-        self.counters.local_delivered.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .local_delivered
+            .fetch_add(1, Ordering::Relaxed);
         let targets = self.next_targets(forwarded);
         if targets.is_empty() {
             return;
