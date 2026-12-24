@@ -48,6 +48,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run dispatch-duplicate-launch/metadata-stamp-durability/ledger-receipt-coverage/push-delivery-ledger guard tests (#19567 #16096 #26732 #14048 lane-JZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dispatch_duplicate_launch_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_stamp_durability_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_receipt_coverage_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_delivery_ledger_guard.py' -v
+          python3 scripts/dispatch_duplicate_launch_guard.py
+          python3 scripts/metadata_stamp_durability_guard.py
+          python3 scripts/ledger_receipt_coverage_guard.py
+          python3 scripts/push_delivery_ledger_guard.py
       - name: Run observability-flags/relocation-code-model/readiness-gates/coverage-pipeline tests (#27279 #27268 #27229 #27199 lane-JS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_observability_flags_guard.py' -v
