@@ -279,6 +279,11 @@ impl InstancePoolOrchestrator {
     /// Authenticates and stores a single-writer [`SpillCursorProof`] for a
     /// spillover peer using [`SignedCursorAuthenticator`]. Fails closed on any
     /// forged, unpinned, or mismatched proof.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::InvalidSpillCursorProof`] if the cursor proof fails
+    /// cryptographic authentication.
     pub fn register_peer_cursor_proof(&mut self, proof: SpillCursorProof) -> Result<(), PoolError> {
         let ok = self.cursor_auth.authenticate_cursor(
             &proof.holder,
@@ -294,6 +299,11 @@ impl InstancePoolOrchestrator {
     }
 
     /// Spawns a new local authoritative instance of `app_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::UnregisteredApp`] if `app_id` is not registered, or
+    /// [`PoolError::PoolSaturated`] if the local per-app instance cap is reached.
     pub fn spawn_local_instance(
         &mut self,
         app_id: &str,
@@ -352,6 +362,11 @@ impl InstancePoolOrchestrator {
     ///
     /// Rejects duplicate `instance_id`s fail-closed and advances
     /// `next_instance_seq` strictly past any `-inst-NNNN` numeric suffix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::DuplicateInstanceId`] if an instance with the same
+    /// identifier already exists in the pool.
     pub fn restore_instance(
         &mut self,
         descriptor: GameInstanceDescriptor,
@@ -382,6 +397,10 @@ impl InstancePoolOrchestrator {
 
     /// Attaches or refreshes a verified read replica on `instance_id` for
     /// spectator offload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::InstanceNotFound`] if `instance_id` does not exist.
     pub fn attach_replica(
         &mut self,
         instance_id: &str,
@@ -398,6 +417,10 @@ impl InstancePoolOrchestrator {
     }
 
     /// Updates player/spectator counts and journal progress on `instance_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::InstanceNotFound`] if `instance_id` does not exist.
     pub fn update_instance_load(
         &mut self,
         instance_id: &str,
@@ -423,6 +446,10 @@ impl InstancePoolOrchestrator {
 
     /// Updates hosting shape of an existing instance (used during zero-downtime
     /// shape graduation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::InstanceNotFound`] if `instance_id` does not exist.
     pub fn set_instance_shape(
         &mut self,
         instance_id: &str,
@@ -474,7 +501,7 @@ impl InstancePoolOrchestrator {
                             proof.replayed_position,
                             &proof.proof,
                         ) && proof.replayed_position <= journal_tip
-                            && journal_tip - proof.replayed_position
+                            && journal_tip.saturating_sub(proof.replayed_position)
                                 <= self.config.max_spill_catch_up_lag
                     });
                 (id.clone(), eligible)
@@ -516,7 +543,8 @@ impl InstancePoolOrchestrator {
         );
         (valid
             && proof.replayed_position <= journal_tip
-            && journal_tip - proof.replayed_position <= self.config.max_spill_catch_up_lag)
+            && journal_tip.saturating_sub(proof.replayed_position)
+                <= self.config.max_spill_catch_up_lag)
             .then(|| (member.identity.clone(), proof.clone()))
     }
 
@@ -530,7 +558,9 @@ impl InstancePoolOrchestrator {
         if freshness.verified_through_sequence > inst.last_sequence {
             return None;
         }
-        let lag = inst.last_sequence - freshness.verified_through_sequence;
+        let lag = inst
+            .last_sequence
+            .saturating_sub(freshness.verified_through_sequence);
         (lag <= self.config.max_replica_lag_sequences).then(|| (host.clone(), freshness))
     }
 
@@ -796,6 +826,11 @@ impl InstancePoolOrchestrator {
 
     /// Explicitly drains one named instance, refusing `PinnedPermanent`
     /// instances fail-closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError::InstanceNotFound`] if `instance_id` does not exist, or
+    /// [`PoolError::PinnedPermanentProtected`] if the instance is pinned permanent.
     pub fn drain_instance(
         &mut self,
         instance_id: &str,
@@ -819,5 +854,203 @@ impl InstancePoolOrchestrator {
         };
         self.instances.remove(instance_id);
         Ok(hook)
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn test_registration(app_id: &str, max_players: u32) -> LanGameRegistration {
+        LanGameRegistration {
+            app_id: app_id.to_owned(),
+            title: format!("Title {app_id}"),
+            max_players,
+            supports_spectators: true,
+            default_persistence: InstancePersistenceClass::Ephemeral,
+            requires_cross_world_write: false,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn prop_parse_instance_seq_suffix_roundtrip(
+            prefix in "[a-z][a-z0-9_-]{0,12}",
+            seq in 0u64..1_000_000u64,
+        ) {
+            let instance_id = format!("{prefix}-inst-{seq:04}");
+            prop_assert_eq!(parse_instance_seq_suffix(&instance_id), Some(seq));
+        }
+
+        #[test]
+        fn prop_parse_instance_seq_suffix_rejects_non_numeric(
+            prefix in "[a-z]{1,8}",
+            bad_suffix in "[a-zA-Z]{1,6}",
+        ) {
+            let instance_id = format!("{prefix}-inst-{bad_suffix}");
+            prop_assert_eq!(parse_instance_seq_suffix(&instance_id), None);
+        }
+
+        #[test]
+        fn prop_set_next_instance_seq_is_monotonic_and_clamped_to_one(
+            first in 0u64..10_000u64,
+            second in 0u64..10_000u64,
+        ) {
+            let mut orch = InstancePoolOrchestrator::new("node-a", InstancePoolConfig::default());
+            orch.register_game(test_registration("chess", 4));
+            orch.set_next_instance_seq(first);
+            orch.set_next_instance_seq(second);
+            let expected = first.max(second).max(1);
+            let spawned = orch
+                .spawn_local_instance("chess", None, HostingShape::SoloLan, None, 1_000)
+                .unwrap();
+            prop_assert_eq!(parse_instance_seq_suffix(&spawned.instance_id), Some(expected));
+        }
+
+        #[test]
+        fn prop_spawn_enforces_cap_and_monotonic_ids(
+            cap in 1usize..=6usize,
+            attempts in 1usize..=10usize,
+            max_players in 0u32..=16u32,
+        ) {
+            let config = InstancePoolConfig {
+                max_local_instances_per_app: cap,
+                ..InstancePoolConfig::default()
+            };
+            let mut orch = InstancePoolOrchestrator::new("node-a", config);
+            orch.register_game(test_registration("arcade", max_players));
+
+            let mut last_seq = 0u64;
+            let mut spawned_count = 0usize;
+            for step in 0..attempts {
+                let res = orch.spawn_local_instance(
+                    "arcade",
+                    None,
+                    HostingShape::SoloLan,
+                    None,
+                    step as u64 * 100,
+                );
+                if spawned_count < cap {
+                    let inst = res.unwrap();
+                    let seq = parse_instance_seq_suffix(&inst.instance_id).unwrap();
+                    prop_assert!(seq > last_seq);
+                    prop_assert_eq!(inst.max_players, max_players.max(1));
+                    last_seq = seq;
+                    spawned_count += 1;
+                } else {
+                    prop_assert!(
+                        matches!(res, Err(PoolError::PoolSaturated { .. })),
+                        "expected PoolSaturated"
+                    );
+                }
+            }
+            prop_assert_eq!(orch.instances_for_app("arcade").len(), cap.min(attempts));
+        }
+
+        #[test]
+        fn prop_restore_rejects_duplicate_and_advances_watermark(
+            suffix_seq in 1u64..50_000u64,
+            now_ms in 0u64..100_000u64,
+        ) {
+            let mut orch = InstancePoolOrchestrator::new("node-a", InstancePoolConfig::default());
+            let descriptor = GameInstanceDescriptor {
+                instance_id: format!("chess-inst-{suffix_seq:04}"),
+                world_id: format!("world-chess-{suffix_seq}"),
+                app_id: "chess".to_owned(),
+                title: "Chess".to_owned(),
+                host_node: "node-a".to_owned(),
+                hosting_shape: HostingShape::SoloLan,
+                persistence: InstancePersistenceClass::Ephemeral,
+                active_players: 0,
+                max_players: 4,
+                active_spectators: 0,
+                last_sequence: 10,
+                graph_head: [0u8; 32],
+                last_activity_ms: now_ms,
+                replica_host: None,
+                replica_verified_through_sequence: None,
+                draining: false,
+            };
+
+            orch.restore_instance(descriptor.clone()).unwrap();
+            prop_assert!(matches!(
+                orch.restore_instance(descriptor),
+                Err(PoolError::DuplicateInstanceId(_))
+            ));
+
+            let next = orch
+                .spawn_local_instance("chess", None, HostingShape::SoloLan, None, now_ms)
+                .unwrap();
+            let next_seq = parse_instance_seq_suffix(&next.instance_id).unwrap();
+            prop_assert!(next_seq > suffix_seq);
+        }
+
+        #[test]
+        fn prop_drain_protects_pinned_and_emits_autosaved_hook(
+            idle_after_ms in 1u64..10_000u64,
+            extra_ms in 0u64..10_000u64,
+            checkpoint_interval_secs in 1u64..3600u64,
+        ) {
+            let config = InstancePoolConfig {
+                idle_drain_after_ms: idle_after_ms,
+                max_local_instances_per_app: 4,
+                ..InstancePoolConfig::default()
+            };
+            let mut orch = InstancePoolOrchestrator::new("node-a", config);
+            orch.register_game(test_registration("world", 4));
+
+            let pinned = orch
+                .spawn_local_instance(
+                    "world",
+                    None,
+                    HostingShape::SoloLan,
+                    Some(InstancePersistenceClass::PinnedPermanent {
+                        gc_pin_id: "pin-1".to_owned(),
+                        lease_id: None,
+                    }),
+                    0,
+                )
+                .unwrap();
+            let autosaved = orch
+                .spawn_local_instance(
+                    "world",
+                    None,
+                    HostingShape::SoloLan,
+                    Some(InstancePersistenceClass::AutoSaved {
+                        checkpoint_interval_secs,
+                    }),
+                    0,
+                )
+                .unwrap();
+
+            let drained = orch.drain_idle(idle_after_ms.saturating_add(extra_ms));
+            prop_assert_eq!(drained.len(), 1);
+            prop_assert_eq!(&drained[0].0, &autosaved.instance_id);
+            prop_assert!(drained[0].1.is_some());
+            prop_assert!(orch.instance(&pinned.instance_id).is_some());
+            prop_assert!(matches!(
+                orch.drain_instance(&pinned.instance_id),
+                Err(PoolError::PinnedPermanentProtected(_))
+            ));
+        }
+
+        #[test]
+        fn prop_spill_cursor_proof_json_roundtrip(
+            holder in "[a-z0-9-]{1,16}",
+            epoch in any::<u64>(),
+            replayed_position in any::<u64>(),
+            proof in proptest::collection::vec(any::<u8>(), 0..64),
+        ) {
+            let item = SpillCursorProof {
+                holder,
+                epoch,
+                replayed_position,
+                proof,
+            };
+            let encoded = serde_json::to_string(&item).unwrap();
+            let decoded: SpillCursorProof = serde_json::from_str(&encoded).unwrap();
+            prop_assert_eq!(decoded, item);
+        }
     }
 }

@@ -1,13 +1,14 @@
 # Roc Yacht world
 
 A one-player Yacht world program for `id`, sharing the platform in
-`../../examples/roc-world`. Yacht is the public-domain dice game Yahtzee grew
-out of. Each turn the player rolls five dice up to three times, holding any of
-them between rolls, then scores the dice in one of thirteen categories: ones to
-sixes, three and four of a kind, full house (25), small straight (30), large
-straight (40), yacht (five of a kind, 50) and chance. Each category is used
-once, so a game is thirteen turns, and 63 or more in the upper six earns a
-35-point bonus. There are no extra-yacht bonuses or joker rules.
+`../../examples/roc-world` alongside standalone `roc-web-wasm` and `roc-stdio`
+adapters. Yacht is the public-domain dice game Yahtzee grew out of. Each turn
+the player rolls five dice up to three times, holding any of them between
+rolls, then scores the dice in one of thirteen categories: ones to sixes, three
+and four of a kind, full house (25), small straight (30), large straight (40),
+yacht (five of a kind, 50) and chance. Each category is used once, so a game is
+thirteen turns, and 63 or more in the upper six earns a 35-point bonus. There
+are no extra-yacht bonuses or joker rules.
 
 Inputs are `roll`, a die number `1`-`5` to hold or release it after a roll,
 a category name (`ones` ... `sixes`, `three_kind`, `four_kind`, `full_house`,
@@ -30,10 +31,18 @@ maximum, or a turn in progress after the last category) restores a new game.
 
 ## Build and test
 
+Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
+`permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter
+route `/yacht`, `wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
+and `roc-ssh` from the shared `game/Game.roc` package (which carries the 44
+in-source `expect` tests):
+
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+roc test game/main.roc        # 44 in-source expect tests in game/Game.roc
+bash program/build.sh         # builds program/yacht.wasm (roc-world)
+bash web/build.sh             # builds web/yacht-web.wasm (roc-web-wasm)
+bash stdio/build.sh           # builds stdio/yacht-stdio (roc-stdio)
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

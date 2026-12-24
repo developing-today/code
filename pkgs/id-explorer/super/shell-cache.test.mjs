@@ -191,3 +191,27 @@ test('a changed worker cannot write over the active cache under the same name',a
   state.network=disconnected
   assert.equal(await (await old.visit('main.mjs')).text(),'installed')
 })
+
+// #27731: the browser learns every static import of main.mjs from the page,
+// so none waits for its parent to download before it is requested, and the
+// service worker installs the same graph for the offline shell.
+test('Critical path oracle • index.html preloads exactly the static import graph of main.mjs and sw.mjs installs all of it',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const {dirname,relative,resolve}=await import('node:path')
+  const {fileURLToPath}=await import('node:url')
+  const here=dirname(fileURLToPath(import.meta.url))
+  const staticImport=/^\s*(?:import|export)\s+(?:[^'";]*?\sfrom\s+)?['"](\.{1,2}\/[^'"]+)['"]/gm
+  const graph=new Set(),queue=[resolve(here,'main.mjs')]
+  while(queue.length){
+    const file=queue.shift()
+    if(graph.has(file))continue
+    graph.add(file)
+    for(const m of readFileSync(file,'utf8').matchAll(staticImport))queue.push(resolve(dirname(file),m[1]))
+  }
+  const asPage=file=>{const r=relative(here,file);return r.startsWith('..')?r:'./'+r}
+  const preloaded=[...page.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map(m=>m[1])
+  assert.equal(new Set(preloaded).size,preloaded.length,'no module is preloaded twice')
+  assert.deepEqual([...preloaded].sort(),[...graph].map(asPage).sort())
+  const files=new Set(eval(/const files=(\[[^\]]*\])/.exec(source)[1]).map(f=>f.replace(/^\.\//,'')))
+  for(const file of graph)assert.ok(files.has(relative(here,file)),`sw.mjs installs ${relative(here,file)}`)
+})

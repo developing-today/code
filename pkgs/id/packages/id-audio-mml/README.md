@@ -130,3 +130,35 @@ not BPM; both validate the full map.
 tick whose rounded elapsed time is no greater than the requested time.
 The end boundary is inclusive; requests past it return `Outside`.
 The timing and rounding convention is the same as `TempoMap.at`.
+
+`TempoMap.spans(changes, start, stop)` returns tempo intervals clipped to
+the half-open tick range, keeping absolute tick positions. It retains
+explicit equal-tempo boundaries, rejects malformed maps even for an
+empty range, and does not play or rewrite the score.
+
+### Time a selection without editing the score
+
+Use `TempoMap.spans` to draw the tempo boundaries in a selection, and
+`TempoMap.span(changes, start, stop)` for its duration in microseconds.
+For a relative playhead, subtract the selection's absolute start time
+from each absolute tick boundary, or call `span` from the selection
+start to that tick. This uses the same rounding for every boundary.
+
+For example, with 120 BPM starting at tick 0 and 60 BPM starting at
+tick 16, the selection [8, 24) lasts 750,000 microseconds. Its tempo
+changes at tick 16, which is 250,000 microseconds into the selection.
+The reported spans still use absolute ticks: [8, 16) and [16, 24).
+
+Use `Arrangement.clip_with_tempos` instead when exporting a stand-alone
+selection that starts at tick zero. Its rebased timing may differ by one
+microsecond from a span measured on the original score because absolute
+boundaries are rounded before subtraction.
+
+## Exported Module Surface
+
+- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
+- **`Tempo`** (type: `Failure`): `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`.
+- **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
+- **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
+- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`.
+- **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.

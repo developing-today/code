@@ -3,6 +3,8 @@ id = "star-sector-bbs"
 name = "Star Sector BBS"
 version = "0.1.0"
 description = "Trade Wars 2002-inspired sector-trading BBS door game with conserved ledger and corp chat."
+primary_genre = "bbs-door"
+genres = ["bbs-door", "economy", "strategy"]
 
 [program]
 kind = "roc-world"

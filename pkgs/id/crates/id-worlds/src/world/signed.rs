@@ -290,8 +290,11 @@ impl MoveChain {
     }
 
     /// Advance the chain past an accepted move.
+    ///
+    /// Uses saturating addition so an event at `u32::MAX` cannot panic in
+    /// debug builds or wrap back to sequence `0` in release builds.
     pub fn accept(&mut self, event: &Event) {
-        self.next_seq = event.header.seq_num + 1;
+        self.next_seq = event.header.seq_num.saturating_add(1);
         self.frontier = Some(event.id);
     }
 
@@ -525,5 +528,128 @@ mod tests {
                 .verify_journaled(&payloadless.bytes, "ttt", &author)
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn world_group_is_deterministic_and_separates_distinct_worlds(
+            a in "[a-z0-9_-]{1,24}",
+            b in "[a-z0-9_-]{1,24}",
+        ) {
+            prop_assert_eq!(world_group(&a), world_group(&a));
+            if a != b {
+                prop_assert_ne!(world_group(&a), world_group(&b));
+            }
+        }
+
+        #[test]
+        fn verify_and_accept_rejects_wrong_world_author_or_tampered_input_without_advancing(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            world_a in "[a-z0-9_-]{1,12}",
+            world_b in "[a-z0-9_-]{1,12}",
+            input in proptest::collection::vec(any::<u8>(), 1..32),
+            tampered in proptest::collection::vec(any::<u8>(), 1..32),
+        ) {
+            let key_a = SigningKey::from_bytes(&seed_a);
+            let author_a = *key_a.verifying_key().as_bytes();
+            let key_b = SigningKey::from_bytes(&seed_b);
+            let author_b = *key_b.verifying_key().as_bytes();
+
+            let event = sign_move(&key_a, &world_a, 0, None, &input)
+                .expect("in-domain move signs");
+            let mut chain = MoveChain::new();
+
+            if world_a != world_b {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_b, &input, &author_a).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+            if author_a != author_b {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_a, &input, &author_b).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+            if input != tampered {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_a, &tampered, &author_a).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+
+            let accepted = chain
+                .verify_and_accept(&event.bytes, &world_a, &input, &author_a)
+                .expect("matching move verifies and advances");
+            prop_assert_eq!(accepted.id, event.id);
+            prop_assert_eq!(chain.next_seq(), 1);
+            prop_assert_eq!(chain.frontier(), Some(event.id));
+        }
+
+        #[test]
+        fn verify_and_verify_journaled_reject_mismatched_sequence_or_backlink(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z0-9_-]{1,12}",
+            first_input in proptest::collection::vec(any::<u8>(), 1..24),
+            second_input in proptest::collection::vec(any::<u8>(), 1..24),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let author = *key.verifying_key().as_bytes();
+
+            let ev0 = sign_move(&key, &world_id, 0, None, &first_input)
+                .expect("first move signs");
+            let ev1 = sign_move(&key, &world_id, 1, Some(ev0.id), &second_input)
+                .expect("second move signs");
+
+            let mut chain = MoveChain::new();
+            // Sequence 1 cannot be accepted at sequence 0.
+            prop_assert!(chain.verify(&ev1.bytes, &world_id, &second_input, &author).is_err());
+            prop_assert!(chain.verify_journaled(&ev1.bytes, &world_id, &author).is_err());
+            prop_assert_eq!(chain.next_seq(), 0);
+            prop_assert_eq!(chain.frontier(), None);
+
+            chain
+                .verify_and_accept(&ev0.bytes, &world_id, &first_input, &author)
+                .expect("first move accepted");
+
+            // Replaying sequence 0 fails at sequence 1 without mutating the chain.
+            prop_assert!(chain.verify(&ev0.bytes, &world_id, &first_input, &author).is_err());
+            prop_assert!(chain.verify_journaled(&ev0.bytes, &world_id, &author).is_err());
+            prop_assert_eq!(chain.next_seq(), 1);
+            prop_assert_eq!(chain.frontier(), Some(ev0.id));
+
+            // Sequence 1 with a mismatched backlink fails both live and journaled verification.
+            let forged_backlink = Hash::digest(b"forged-backlink");
+            if forged_backlink != ev0.id {
+                let bad_link = sign_move(&key, &world_id, 1, Some(forged_backlink), &second_input)
+                    .expect("forged-backlink move signs");
+                prop_assert!(chain.verify(&bad_link.bytes, &world_id, &second_input, &author).is_err());
+                prop_assert!(chain.verify_journaled(&bad_link.bytes, &world_id, &author).is_err());
+                prop_assert_eq!(chain.next_seq(), 1);
+                prop_assert_eq!(chain.frontier(), Some(ev0.id));
+            }
+        }
+
+        #[test]
+        fn accept_saturates_at_u32_max_without_panicking_or_wrapping(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z0-9_-]{1,12}",
+            input in proptest::collection::vec(any::<u8>(), 1..24),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let mut event = sign_move(&key, &world_id, 0, None, &input)
+                .expect("in-domain move signs");
+            event.header.seq_num = u32::MAX;
+            let mut chain = MoveChain::new();
+            chain.accept(&event);
+            prop_assert_eq!(chain.next_seq(), u32::MAX);
+            prop_assert_eq!(chain.frontier(), Some(event.id));
+        }
     }
 }

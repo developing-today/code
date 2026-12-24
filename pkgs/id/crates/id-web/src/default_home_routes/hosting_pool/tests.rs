@@ -689,3 +689,494 @@ async fn hosting_pool_sync_trigger_blocks_cross_kind_collisions_dual_fields_and_
     assert_eq!(persisted_legit_manifest["kind"], "backup_manifest");
     assert_eq!(persisted_legit_manifest["state"], "retained-until");
 }
+
+#[tokio::test]
+async fn hosting_auto_create_persistence_sync_telemetry_and_load_drain() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosted_autosaved_id: String;
+    let hosted_pinned_id: String;
+
+    {
+        let state = build_state_at(dir.path()).await;
+        let router = create_router(state, WebSecurity::default());
+
+        // Invalid world_id with auto_create_persistence fails closed without creating hosted game.
+        let (st, bad) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/host",
+            Some(json!({
+                "app_id": "chess",
+                "world_id": "bad world!",
+                "auto_create_persistence": true
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(bad["error"], "invalid_identifier");
+        let (_, games_empty) = send_json(&router, "GET", "/api/hosting/lan/games", None).await;
+        assert_eq!(games_empty["count"], 0);
+
+        // Host autosaved LAN game with auto_create_persistence: true.
+        let (st, hosted_a) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/host",
+            Some(json!({
+                "app_id": "chess",
+                "world_id": "world-lan-auto",
+                "title": "LAN Auto Chess",
+                "shape": "solo-lan",
+                "persistence": "autosaved",
+                "relay_urls": ["https://relay.example:3340"],
+                "auto_create_persistence": true
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(hosted_a["persistence_created"], true);
+        hosted_autosaved_id = hosted_a["instance"]["instance_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Confirm GamePersistenceStore instance exists with autosaved policy.
+        let (st, inst_a) = send_json(
+            &router,
+            "GET",
+            &format!("/api/instances/{hosted_autosaved_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(inst_a["instance"]["app_id"], "chess");
+        assert_eq!(inst_a["instance"]["world_id"], "world-lan-auto");
+        assert_eq!(inst_a["instance"]["policy"]["kind"], "auto_saved");
+
+        // Host pinned LAN game with auto_create_persistence: true.
+        let (st, hosted_p) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/host",
+            Some(json!({
+                "app_id": "checkers",
+                "world_id": "world-lan-pin",
+                "shape": "solo-lan",
+                "persistence": "pinned",
+                "auto_create_persistence": true
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(hosted_p["persistence_created"], true);
+        hosted_pinned_id = hosted_p["instance"]["instance_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Telemetry validation errors.
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/telemetry",
+            Some(json!({ "instance_id": hosted_autosaved_id })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "missing_telemetry_action");
+
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/telemetry",
+            Some(json!({ "instance_id": hosted_autosaved_id, "path": "carrier_pigeon" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "invalid_path");
+
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/telemetry",
+            Some(json!({ "instance_id": "missing-inst", "path": "lan_direct" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(err["error"], "hosted_instance_not_found");
+
+        // Observe path upgrade + graduate shape -> ticket re-minted and /lan/games synced.
+        let old_uri = hosted_a["ticket_uri"].as_str().unwrap().to_owned();
+        let (st, tel) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/lan/telemetry",
+            Some(json!({
+                "instance_id": hosted_autosaved_id,
+                "path": "lan_direct",
+                "rtt_ms": 4,
+                "remote_addr": "192.168.1.50:4433",
+                "target_shape": "community-hub",
+                "relay_urls": ["https://relay.community.example:3340"],
+                "ttl_secs": 1800
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(tel["instance"]["hosting_shape"], "community_hub");
+        assert_eq!(tel["telemetry"]["current_path"], "lan_direct");
+        assert_ne!(tel["ticket_uri"].as_str().unwrap(), old_uri);
+
+        // Pool load validation errors.
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/pool/load",
+            Some(json!({ "instance_id": hosted_autosaved_id, "graph_head_hex": "zz" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "invalid_graph_head");
+
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/pool/load",
+            Some(json!({ "instance_id": "missing-inst", "active_players": 2 })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(err["error"], "instance_not_found");
+
+        // Update load -> /api/hosting/lan/games reflects synced active_players!
+        let (st, loaded) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/pool/load",
+            Some(json!({
+                "instance_id": hosted_autosaved_id,
+                "active_players": 3,
+                "active_spectators": 2,
+                "last_sequence": 42
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(loaded["instance"]["active_players"], 3);
+        let (_, games) = send_json(&router, "GET", "/api/hosting/lan/games", None).await;
+        let auto_game = games["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["instance_id"] == hosted_autosaved_id)
+            .unwrap();
+        assert_eq!(auto_game["active_players"], 3);
+        assert_eq!(auto_game["hosting_shape"], "community_hub");
+        assert_eq!(auto_game["path"], "lan_direct");
+
+        // Draining pinned instance MUST return 409 and keep it listed.
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/pool/load",
+            Some(json!({ "instance_id": hosted_pinned_id, "drain": true })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(err["error"], "pinned_permanent_protected");
+
+        // Draining autosaved instance succeeds with checkpoint_hook and removes from /lan/games.
+        let (st, drained) = send_json(
+            &router,
+            "POST",
+            "/api/hosting/pool/load",
+            Some(json!({ "instance_id": hosted_autosaved_id, "drain": true })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(drained["drained"], true);
+        assert_eq!(
+            drained["checkpoint_hook"]["instance_id"],
+            hosted_autosaved_id
+        );
+        assert_eq!(drained["checkpoint_hook"]["last_sequence"], 42);
+        let (_, games_after) = send_json(&router, "GET", "/api/hosting/lan/games", None).await;
+        assert_eq!(games_after["count"], 1);
+        assert_eq!(games_after["games"][0]["instance_id"], hosted_pinned_id);
+    }
+
+    // Cold restart check: drained game stays gone, pinned game + persistence record survive.
+    let state = build_state_at(dir.path()).await;
+    let router = create_router(state, WebSecurity::default());
+    let (_, games) = send_json(&router, "GET", "/api/hosting/lan/games", None).await;
+    assert_eq!(games["count"], 1);
+    assert_eq!(games["games"][0]["instance_id"], hosted_pinned_id);
+    let (st, inst_p) = send_json(
+        &router,
+        "GET",
+        &format!("/api/instances/{hosted_pinned_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(inst_p["instance"]["policy"]["kind"], "pinned_permanent");
+}
+
+#[tokio::test]
+async fn lan_host_409_conflict_and_targeted_rollback_preserve_concurrent_mutations() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state_at(dir.path()).await;
+    let router = create_router(state.clone(), WebSecurity::default());
+
+    // Pre-create a persisted instance matching the second auto-generated ID (`checkers-inst-0002`).
+    let (st, _) = send_json(
+        &router,
+        "POST",
+        "/api/instances",
+        Some(json!({
+            "instance_id": "checkers-inst-0002",
+            "app_id": "checkers",
+            "world_id": "pre-existing-world",
+            "policy": "autosaved"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // Host `chess` first -> consumes seq 1 (`chess-inst-0001`).
+    let (st, chess) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "chess",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(chess["instance"]["instance_id"], "chess-inst-0001");
+
+    // Colliding `checkers` host -> 409 Conflict, rolls back `hp` cleanly & rewinds seq.
+    let (st, conflict) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "checkers",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(conflict["error"], "instance_already_exists");
+
+    // Pre-existing `checkers-inst-0002` is untouched; `chess-inst-0001` remains intact;
+    // no orphan `checkers` registration or hosted game leaked into `hp`.
+    let (st, existing) = send_json(&router, "GET", "/api/instances/checkers-inst-0002", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(existing["instance"]["world_id"], "pre-existing-world");
+    {
+        let hp = state
+            .default_home
+            .routes_state()
+            .hosting_pool
+            .inner
+            .read()
+            .unwrap();
+        assert_eq!(hp.hosted_games.len(), 1);
+        assert_eq!(hp.instances.len(), 1);
+        assert!(!hp.registrations.iter().any(|r| r.app_id == "checkers"));
+        assert_eq!(hp.next_instance_seq, 2);
+    }
+
+    // Next non-colliding host reuses seq 2 cleanly.
+    let (st, asteroids) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "asteroids",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(asteroids["instance"]["instance_id"], "asteroids-inst-0002");
+
+    // Simulate a failed flush for a *fresh* `target-app` host AFTER a concurrent
+    // `concurrent-app` host landed in both `hp` and `pb`.
+    let (st, target) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "target-app",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let target_id = target["instance"]["instance_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delta_target = super::handlers::LanHostDelta {
+        seq_before: 3,
+        seq_after: 4,
+        inserted_reg_app_id: Some("target-app".to_owned()),
+        created_instance_id: target_id.clone(),
+    };
+
+    // Concurrent host arrives before rollback runs (bumping seq to 5).
+    let (st, concurrent) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "concurrent-app",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let concurrent_id = concurrent["instance"]["instance_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Targeted rollback removes ONLY `target-app` and does NOT rewind `next_instance_seq`
+    // past the concurrent host or delete the concurrent `pb` instance.
+    assert!(super::handlers::rollback_lan_host_in_memory(
+        &state,
+        &delta_target,
+        true
+    ));
+    {
+        let hp = state
+            .default_home
+            .routes_state()
+            .hosting_pool
+            .inner
+            .read()
+            .unwrap();
+        assert!(!hp.instances.iter().any(|i| i.instance_id == target_id));
+        assert!(
+            !hp.hosted_games
+                .iter()
+                .any(|g| g.instance.instance_id == target_id)
+        );
+        assert!(!hp.registrations.iter().any(|r| r.app_id == "target-app"));
+        assert!(hp.instances.iter().any(|i| i.instance_id == concurrent_id));
+        assert!(
+            hp.registrations
+                .iter()
+                .any(|r| r.app_id == "concurrent-app")
+        );
+        assert_eq!(hp.next_instance_seq, 5);
+    }
+    let (st, _) = send_json(&router, "GET", &format!("/api/instances/{target_id}"), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = send_json(
+        &router,
+        "GET",
+        &format!("/api/instances/{concurrent_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // If a concurrent autosave lands on an instance before rollback runs,
+    // `rollback_lan_host_in_memory` refuses to delete the `pb` record.
+    let (st, raced) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "raced-app",
+            "auto_create_persistence": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let raced_id = raced["instance"]["instance_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (st, _) = send_json(
+        &router,
+        "POST",
+        &format!("/api/instances/{raced_id}/autosave"),
+        Some(json!({
+            "seq": 1,
+            "tick": 1,
+            "write_lease_epoch": 1,
+            "state": "{\"live\":true}"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let delta_raced = super::handlers::LanHostDelta {
+        seq_before: 5,
+        seq_after: 6,
+        inserted_reg_app_id: Some("raced-app".to_owned()),
+        created_instance_id: raced_id.clone(),
+    };
+    assert!(!super::handlers::rollback_lan_host_in_memory(
+        &state,
+        &delta_raced,
+        true
+    ));
+    let (st, still_there) =
+        send_json(&router, "GET", &format!("/api/instances/{raced_id}"), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(still_there["instance"]["latest_autosave_seq"], 1);
+
+    // Also confirm `auto_create_persistence: false` delta rollback removes `hp` without touching `pb`.
+    let (st, hp_only) = send_json(
+        &router,
+        "POST",
+        "/api/hosting/lan/host",
+        Some(json!({
+            "app_id": "hp-only-app",
+            "auto_create_persistence": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let hp_only_id = hp_only["instance"]["instance_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delta_hp_only = super::handlers::LanHostDelta {
+        seq_before: 5,
+        seq_after: 6,
+        inserted_reg_app_id: Some("hp-only-app".to_owned()),
+        created_instance_id: hp_only_id.clone(),
+    };
+    assert!(!super::handlers::rollback_lan_host_in_memory(
+        &state,
+        &delta_hp_only,
+        false
+    ));
+    {
+        let hp = state
+            .default_home
+            .routes_state()
+            .hosting_pool
+            .inner
+            .read()
+            .unwrap();
+        assert!(!hp.instances.iter().any(|i| i.instance_id == hp_only_id));
+        assert!(!hp.registrations.iter().any(|r| r.app_id == "hp-only-app"));
+        assert_eq!(hp.next_instance_seq, 5);
+    }
+    let (st, _) = send_json(
+        &router,
+        "GET",
+        &format!("/api/instances/{concurrent_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+}

@@ -7,7 +7,7 @@ use std::sync::{PoisonError, RwLock};
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use id_store::instance_persistence::{GamePersistenceSnapshot, GamePersistenceStore};
 use serde::{Deserialize, Serialize};
 
@@ -185,6 +185,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/backup/{backup_id}/download",
             get(backup_handlers::api_backup_download_get),
+        )
+        .route(
+            "/api/backup/{backup_id}",
+            delete(backup_handlers::api_backup_delete),
         )
         .route(
             "/api/backup/verify",

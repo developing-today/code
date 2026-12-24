@@ -6,7 +6,7 @@ import { catalogDb } from "./catalog-db.mjs";
 const origin = "https://id.test";
 const owner = "owner@example.org";
 const member = "artist@example.org";
-const input = {kind:"app",name:"棋 / Board",description:"Play together",platforms:["Web"],version:"1",topology:"local"};
+const input = {kind:"app",name:"棋 / Board",description:"Play together",platforms:["Web"],version:"1",topology:"local",primaryGenre:"board"};
 
 test("oracle: only allowlisted humans can publish and only the owner curates",async t=>{
   assert.equal(await storeActor("issuer/subject", undefined, owner),null);
@@ -65,8 +65,13 @@ test("oracle: manifest limits, server targets and HTTPS links are enforced at th
   const listing = {...input,namespace:"g-art"};
   for (const extra of [{image:"data:,x"},{video:"file:///x"},{launch:"javascript:0"},
     {platforms:[]},{minFps:60,recommendedFps:30},{tickRate:-1},{shards:2},
-    {topology:"sharded"},{pages:Array(6).fill({title:"x",markdown:"x"})}]) {
+    {topology:"sharded"},{pages:Array(6).fill({title:"x",markdown:"x"})},
+    {primaryGenre:undefined},{primaryGenre:""},{primaryGenre:"BOARD"},
+    {primaryGenre:"__proto__"},{genres:"board"},{genres:["BAD"]}]) {
     assert.throws(()=>manifest({...listing,...extra}),{status:400});
   }
-  assert.equal(manifest({...listing,topology:"sharded",shards:25}).shards,25);
+  const ok = manifest({...listing,topology:"sharded",shards:25,genres:["strategy","board","strategy"]});
+  assert.equal(ok.shards,25);
+  assert.equal(ok.primaryGenre,"board");
+  assert.deepEqual(ok.genres,["board","strategy"]);
 });

@@ -164,6 +164,7 @@ impl SpillDecision {
 /// A current grant or handoff must
 /// be replayed before admission; later renewals and rejection audits do not
 /// move this ownership boundary. Bootstrap/unstamped legacy boundaries are 0.
+#[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_spill(
     scope: &Scope,
@@ -642,5 +643,145 @@ mod tests {
         assert!(combined.has_residency_denial());
         assert!(combined.has_lease_denial());
         assert!(combined.has_replay_pending());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::cell::RefCell;
+
+    use id_core::residency::{Evidence, EvidenceVerifier, Plane, Policy, Scope};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct AlwaysValidVerifier;
+
+    impl EvidenceVerifier for AlwaysValidVerifier {
+        fn signature_valid(&self, _evidence: &Evidence) -> bool {
+            true
+        }
+
+        fn revoked(&self, _evidence: &Evidence) -> bool {
+            false
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn dispatch_spill_invokes_send_once_iff_allow_and_preserves_reasons_on_deny(
+            payload in proptest::collection::vec(any::<u8>(), 0..=128),
+            allow in any::<bool>(),
+            replayed in 0_u64..10_000,
+            required in 1_u64..10_000,
+        ) {
+            let decision = if allow {
+                SpillDecision::Allow
+            } else {
+                SpillDecision::Deny(vec![SpillDeny::ReplayPending {
+                    replayed_position: replayed,
+                    required_position: required,
+                }])
+            };
+            let sent: RefCell<Vec<Vec<u8>>> = RefCell::new(Vec::new());
+            let result = dispatch_spill(&decision, &payload, |bytes| {
+                sent.borrow_mut().push(bytes.to_vec());
+            });
+            if allow {
+                prop_assert!(result.is_ok());
+                prop_assert_eq!(sent.borrow().len(), 1);
+                prop_assert_eq!(&sent.borrow()[0], &payload);
+            } else {
+                prop_assert_eq!(
+                    result,
+                    Err(vec![SpillDeny::ReplayPending {
+                        replayed_position: replayed,
+                        required_position: required,
+                    }])
+                );
+                prop_assert!(sent.borrow().is_empty());
+            }
+        }
+
+        #[test]
+        fn single_writer_exclusivity_for_any_two_distinct_hosts(
+            host_a in "[a-z0-9_-]{1,16}",
+            host_b in "[a-z0-9_-]{1,16}",
+            epoch in 0_u64..100,
+            now_ms in 0_u64..10_000_000,
+            expires_delta in 0_u64..10_000_000,
+        ) {
+            prop_assume!(host_a != host_b);
+            let lease = WriteLease {
+                holder: Some(host_a.clone()),
+                epoch,
+                expires_at_ms: Some(now_ms.saturating_add(expires_delta)),
+                history: Vec::new(),
+            };
+            let verifier = AlwaysValidVerifier;
+            let dec_a = evaluate_spill(
+                &Scope::Unscoped,
+                &[],
+                &lease,
+                &host_a,
+                epoch,
+                0,
+                1_000,
+                now_ms,
+                &verifier,
+            );
+            let dec_b = evaluate_spill(
+                &Scope::Unscoped,
+                &[],
+                &lease,
+                &host_b,
+                epoch,
+                0,
+                1_000,
+                now_ms,
+                &verifier,
+            );
+            prop_assert!(!(dec_a.is_allow() && dec_b.is_allow()));
+            prop_assert!(!dec_b.is_allow());
+        }
+
+        #[test]
+        fn combined_residency_and_lease_failures_accumulate_both_denial_reasons(
+            holder in "[a-z0-9_-]{1,12}",
+            other_host in "[a-z0-9_-]{1,12}",
+            epoch in 1_u64..50,
+            now_ms in 1_000_u64..1_000_000,
+        ) {
+            prop_assume!(holder != other_host);
+            let policy = Policy::new(["operator-ca".to_string()])
+                .allow(Plane::Processing, &["eu"], &["spill-eu"])
+                .trust_evidence_source(Plane::Processing, "provider-control-plane");
+            let scope = Scope::Scoped(policy);
+            let lease = WriteLease {
+                holder: Some(holder),
+                epoch,
+                expires_at_ms: Some(now_ms.saturating_add(60_000)),
+                history: Vec::new(),
+            };
+            let decision = evaluate_spill(
+                &scope,
+                &[],
+                &lease,
+                &other_host,
+                epoch,
+                0,
+                1_000,
+                now_ms,
+                &AlwaysValidVerifier,
+            );
+            match decision {
+                SpillDecision::Allow => prop_assert!(false, "expected Deny when both gates fail"),
+                SpillDecision::Deny(reasons) => {
+                    prop_assert!(reasons.iter().any(|r| matches!(r, SpillDeny::Residency(_))));
+                    prop_assert!(reasons.iter().any(|r| matches!(r, SpillDeny::Lease(LeaseRejectionReason::NotHolder))));
+                }
+            }
+        }
     }
 }

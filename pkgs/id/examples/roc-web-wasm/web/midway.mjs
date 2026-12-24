@@ -1,5 +1,7 @@
-// Input and presentation for both ID browser hosts. The world remains
-// responsible for the clock, physics, scores, and all move validation.
+// Input and presentation metadata for both ID browser hosts (`../ABI.md`
+// and `../../roc-world/ABI.md`, including declared `time.tick` capability
+// subscriptions). The world remains responsible for the clock, physics,
+// scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
@@ -43,6 +45,9 @@ export const midway = new Map([
   ["bridge-builder", playhouse("puzzles","Bridge Builder",
     "Brace the deck with beams and cables under a budget, then send the truck. Overloaded members break and failures cascade. H, U, R and L add members from the cursor.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
+  ["mirror-market", playhouse("puzzles","Mirror Market",
+    "Make your row mirror the north row: read right to left with every sign turned. A trade mirrors a span, swapping its ends and turning its signs; trading the same pair twice puts it back.",
+    [["a","Left"],["d","Right"],["x","Pick end"],["u","Undo"],["v","Level"]])],
   ["window-tax", playhouse("puzzles","Window Tax",
     "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
@@ -281,6 +286,21 @@ export const midway = new Map([
   ["defender-scroll", game("Defender Scroll",
     "Patrol a wrap-around planetary sector with a live radar minimap. Shoot Landers before they abduct humanoids (H), catch falling humanoids mid-air, fire smart-bombs (Z), and jump via hyperspace (F).",
     [...arrows,["x","Laser"],["z","Smart-bomb"],["f","Hyperspace"],["p","Pause"],["v","Difficulty"]], ["time.tick"])],
+  ["tempest-tunnel", game("Tempest Tunnel",
+    "Ride the rim of cycling geometric tunnel webs (CIRCLE, SQUARE, V-WING). Fire bolts down lanes (X), unleash the per-wave superzapper (Z), and warp forward on wave clear.",
+    [["a","Lane left"],["d","Lane right"],["x","Fire"],["z","Zapper"],["tick","Tick"],["v","Difficulty"]])],
+  ["lunar-lander", game("Lunar Lander",
+    "Tilt the lander (A/D) and burn the main engine (W/thrust) against gravity and gusts to land softly on scored terrain pads across three stages.",
+    [["a","Tilt left"],["d","Tilt right"],["s","Level"],["w","Thrust"],["o","Coast"],["tick","Tick"],["x","Next stage"]])],
+  ["snake-arena", game("Snake Arena",
+    "Outmaneuver a deterministic 2-ply AI rival on a simultaneous-move 8x8 grid with tail-vacation collisions and multi-round match progression.",
+    [["w","North"],["d","East"],["s","South"],["a","West"],["tick","Tick"],["x","Next round"]])],
+  ["hex-tactics", game("Hex Tactics",
+    "Radius-3 axial hex skirmish for two sides or a deterministic AI bot. Move infantry, archers and riders across seeded shrine, hill and forest terrain; hold the shrine three rounds or eliminate the rival squad.",
+    [["end","End turn"],["bot","Computer plays B"],["reset","New match"]])],
+  ["cart-runner", game("Cart Runner",
+    "Fantasy-console fixed-tick endless runner with jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking and replay hash verification.",
+    [["jump","Jump"],["slide","Slide"],["reset","Restart"]], ["time.tick"])],
 ]);
 
 export function gameKey(key) {
@@ -288,7 +308,9 @@ export function gameKey(key) {
   if (key === " " || key === "Enter") return "x";
   const arrow = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"].indexOf(key);
   if (arrow >= 0) return arrows[arrow][0];
-  if (key === "reset" || key === "tick") return key;
+  // Word commands that a touch button sends as is. No keyboard event's key is
+  // spelled in lower case like these, so they never shadow a typed key.
+  if (["reset","tick","end","bot","jump","slide"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 
