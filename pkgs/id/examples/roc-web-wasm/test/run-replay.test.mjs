@@ -1,3 +1,6 @@
+// Replay tests for `../web/run-replay.mjs` over the `WebWasmApp` surface
+// (`../ABI.md`, 14 `web_*` exports); guest snapshots and replay frames stay
+// opaque UTF-8 payloads per `../ABI.md` and `../../roc-world/ABI.md`.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
