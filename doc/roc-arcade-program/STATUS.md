@@ -33,7 +33,7 @@
 | Playable Roc apps `<260` raw lines (`<250` census `thin_apps`: **0**)   |        47 | **2** (`orbit-sweep`: 258 raw / 213 code; `rain-diver`: 258 raw / 221 code) |
 | Apps declaring `graph` / `graph.read`                                   |         2 |                                                               **32** |
 | Apps declaring `players`                                                |         8 |                                                               **10** |
-| Pinned Super cabinets (`cabinet-registry.mjs`)                          |       296 |        **386** (`sync_cabinet_registry.py --check`, append-only) |
+| Pinned Super cabinets (`cabinet-registry.mjs`)                          |       296 | **390** (`sync_cabinet_registry.py --check`, append-only; refreshed post-PR [#30986](https://github.com/developing-today/code/pull/30986)) |
 | Bespoke mini arcade cabinet SVG icons                                   |         0 | **408** root SVGs (`374` app + `15` built-in app + `15` built-in platform/runtime + `4` handcrafted) + **64** genre SVGs (`472` SVG files on disk; refreshed post-PR [#30986](https://github.com/developing-today/code/pull/30986)) |
 | Enriched apps in `app-metadata.json` (`qualityTier: "featured"`: 48)    |         0 |        **376** (`enrich_app_metadata.py --check`, 376 manifests) |
 | Verified headless Chrome screenshots                                    |         0 |                **5** (`doc/roc-arcade-program/media/screenshots/`) |
@@ -41,4 +41,4 @@
 > **LOC threshold & census snapshot note (`2026-12-24`):**
 > - `pkgs/id/scripts/roc_app_census.py` counts raw `splitlines()` across `*.roc` files and flags `thin_apps` at **`<250` raw lines** (currently **0** apps). At **`<260` raw lines**, **2** apps match (`orbit-sweep` and `rain-diver`, both `258` raw lines). At **`<260` non-blank, non-comment code lines**, **34** apps fall below the threshold (`quiet-march` is `364` raw / `281` code lines).
 > - `doc/roc-arcade-program/CENSUS.json` and `CENSUS.md` remain **historical Wave 4 snapshots** (`293` apps / `43` packages, `0` failed, vs `375` apps / `78` packages on `main`) awaiting regeneration on a Roc-equipped runner with `python3 pkgs/id/scripts/roc_app_census.py --write`.
-> - Cabinet SVG counts in the table above were refreshed post-PR `#30986` (`e30f7eb91`, adding 15 bespoke platform/runtime SVGs); the remaining `f0e7197f4` rows reflect the earlier `2026-12-24` sweep.
+> - Cabinet registry and SVG counts in the table above were refreshed post-PR `#30986` (`e30f7eb91`, appending 4 pinned cabinet entries and adding 15 bespoke platform/runtime SVGs); the remaining `f0e7197f4` rows reflect the earlier `2026-12-24` sweep.
