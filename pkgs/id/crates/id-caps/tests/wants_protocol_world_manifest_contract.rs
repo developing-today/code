@@ -34,7 +34,7 @@ fn parse_rejects_unknown_top_level_and_profile_keys_and_accepts_all_profile_fiel
 module_hash = "0123456789abcdef"
 seed = 42
 grants = ["time.now", "kv.get"]
-ceiling = ["time.now", "kv.get", "kv.put"]
+ceiling = ["time.now", "kv.get", "kv.set"]
 
 [profile]
 wasm_fuel = 500000
@@ -297,7 +297,7 @@ fn apply_step_kinds_and_atomic_rollback_on_later_failure() {
     );
 }
 
-const KNOWN_SAMPLE_CAPS: &[&str] = &["time.now", "kv.get", "kv.put", "blob.get", "chat.say"];
+const KNOWN_SAMPLE_CAPS: &[&str] = &["time.now", "kv.get", "kv.set", "blob.get", "chat.say"];
 
 proptest! {
     #[test]

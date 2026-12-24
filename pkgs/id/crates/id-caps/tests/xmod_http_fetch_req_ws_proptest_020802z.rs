@@ -136,7 +136,7 @@ proptest! {
         proto_a in "[a-z0-9._-]{2,12}",
         proto_b in "[a-z0-9._-]{2,12}",
     ) {
-        let ws_entry = format!("wss://{host}");
+        let ws_entry = host.clone();
         let ws_url = format!("wss://{host}/{path_seg}");
         prop_assert!(validate_ws_url(&ws_url).is_some());
         prop_assert!(ws_entry_admits(&ws_entry, &ws_url));

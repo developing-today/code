@@ -206,6 +206,8 @@ proptest! {
         chunk_a in "[a-zA-Z0-9]{1,24}",
         chunk_b in "[a-zA-Z0-9]{1,24}",
     ) {
+        // Production create_item refuses blank titles (BadInput).
+        prop_assume!(!title_a.trim().is_empty() && !title_b.trim().is_empty());
         let world = "work-prop";
         let t0 = 1_800_000_000u64;
         let owner = SurfaceActor::owner("owner");

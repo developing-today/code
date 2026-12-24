@@ -70,7 +70,7 @@ proptest! {
     ) {
         let world = "world-xmod-del";
         let board = "sprint";
-        let (mut surfaces, registry, mut td, role_name, owner_actor) =
+        let (mut surfaces, mut registry, mut td, role_name, owner_actor) =
             setup_world_with_starter(world, board, now);
 
         let owner_key = key_from_seed(owner_seed);
@@ -88,6 +88,10 @@ proptest! {
         let delegation =
             Delegation::issue(&owner_key, &binding, WorldScopes::GUEST, now, lifetime).unwrap();
         let grant = verify_join(&binding, Some(&delegation), world, now).unwrap();
+        // TaskDelegation::transition checks the registry grant for the
+        // acting role; register the agent's grant explicitly.
+        let agent_id_for_grant = AgentId::from_verifying_key(&agent_key.verifying_key());
+        let _ = registry.grant(&role_name, agent_id_for_grant, "owner", now);
 
         prop_assert_eq!(grant.agent, agent_id);
         prop_assert_eq!(grant.role.as_str(), role_name.as_str());
@@ -156,7 +160,7 @@ proptest! {
     ) {
         let world = "world-xmod-mismatch";
         let board = "ops";
-        let (mut surfaces, registry, mut td, role_name, owner_actor) =
+        let (mut surfaces, mut registry, mut td, role_name, owner_actor) =
             setup_world_with_starter(world, board, now);
 
         let owner_key = key_from_seed(owner_seed);

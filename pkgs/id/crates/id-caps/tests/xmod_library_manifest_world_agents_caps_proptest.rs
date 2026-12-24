@@ -7,13 +7,23 @@ use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
 use id_caps::world_agents::{ConcurrencyCaps, WorldAgents};
 use id_caps::world_caps::{
     CapLedger, Decision, MAX_KV_KEY_BYTES, MAX_SCHEDULE_ID_BYTES, MAX_SCHEDULE_RECURRENCES,
-    PROVIDER_REGISTRY, Subscription, validate_blob_hash, validate_kv_key, validate_schedule_id,
-    validate_schedule_recurrence,
+    PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, Subscription, validate_blob_hash,
+    validate_kv_key, validate_schedule_id, validate_schedule_recurrence,
 };
 use proptest::prelude::*;
 
 fn ident_strategy() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_-]{1,20}".prop_map(String::from)
+}
+
+/// Library manifest requirements validate against the PRODUCTION
+/// catalog, which is narrower than the provider registry.
+fn production_catalog_name_strategy() -> impl Strategy<Value = &'static str> {
+    let names: Vec<&'static str> = PRODUCTION_CATALOG_ENTRIES
+        .iter()
+        .map(|entry| entry.name)
+        .collect();
+    proptest::sample::select(names)
 }
 
 fn catalog_name_strategy() -> impl Strategy<Value = &'static str> {
@@ -30,7 +40,7 @@ proptest! {
     fn library_manifest_pure_and_unknown_requirement_boundaries(
         name in ident_strategy(),
         hash_hex in "[0-9a-f]{8,24}",
-        cap in catalog_name_strategy(),
+        cap in production_catalog_name_strategy(),
         bogus_suffix in "[a-z0-9]{4,12}",
     ) {
         let pure_kdl = format!(

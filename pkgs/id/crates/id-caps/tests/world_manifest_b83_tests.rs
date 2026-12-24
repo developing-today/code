@@ -26,7 +26,8 @@ fn world_manifest_plan_and_apply_update_seed_and_diff() {
     let mut state = WorldState::default();
     let steps = plan(&desired, &state);
     assert!(!steps.is_empty());
-    assert!(!diff(&desired, &state).is_empty());
+    // diff() renders drift as text ("no drift" when converged).
+    assert_ne!(diff(&desired, &state), "no drift");
 
     let applied = apply(&steps, &mut state).expect("apply steps");
     assert!(applied > 0);

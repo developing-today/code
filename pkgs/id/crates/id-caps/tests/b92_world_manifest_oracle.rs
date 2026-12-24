@@ -27,7 +27,9 @@ fn parse_round_trip_and_plan_apply_converge_to_zero_diff() {
     assert!(changed > 0);
     assert_eq!(state.seed, Some(42));
     assert!(plan(&manifest, &state).is_empty());
-    assert!(diff(&manifest, &state).is_empty());
+    // diff() renders drift as text; a converged state renders
+    // exactly "no drift".
+    assert_eq!(diff(&manifest, &state), "no drift");
 }
 
 #[test]

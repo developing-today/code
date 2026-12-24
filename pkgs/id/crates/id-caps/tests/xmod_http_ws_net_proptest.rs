@@ -88,9 +88,11 @@ proptest! {
         // Current contract (#1062): http URLs validate.
         prop_assert!(validate_http_fetch_url(&http_plain).is_ok());
         prop_assert!(validate_http_fetch_url(&http_creds).is_err());
-        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_err(), "condition must hold");
+        // http.request accepts http URLs under the current contract.
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_ok());
         prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err(), "condition must hold");
-        prop_assert!(validate_ws_url(&ws_plain).is_none());
+        // Both ws and wss URLs validate under the current contract.
+        prop_assert!(validate_ws_url(&ws_plain).is_some());
         prop_assert!(validate_ws_url(&ws_creds).is_none());
     }
 
