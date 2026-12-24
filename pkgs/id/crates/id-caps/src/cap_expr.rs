@@ -74,6 +74,55 @@ pub enum ParamVal {
     StrList(Vec<String>),
 }
 
+impl ParamVal {
+    /// Borrow the inner string if this is [`ParamVal::Str`].
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Return the inner integer if this is [`ParamVal::Int`].
+    #[must_use]
+    pub const fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Int(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Return the inner boolean if this is [`ParamVal::Bool`].
+    #[must_use]
+    pub const fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Borrow the inner string slice if this is [`ParamVal::StrList`].
+    #[must_use]
+    pub fn as_str_list(&self) -> Option<&[String]> {
+        match self {
+            Self::StrList(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase type tag for diagnostics and schema errors.
+    #[must_use]
+    pub const fn type_name(&self) -> &'static str {
+        match self {
+            Self::Str(_) => "string",
+            Self::Int(_) => "integer",
+            Self::Bool(_) => "boolean",
+            Self::StrList(_) => "string_list",
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for ParamVal {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -193,6 +242,38 @@ impl CapExpr {
                 1 + items.iter().map(Self::node_count).sum::<usize>()
             }
         }
+    }
+
+    /// True when this node is a single leaf [`CapExpr::Atom`].
+    #[must_use]
+    pub const fn is_atom(&self) -> bool {
+        matches!(self, Self::Atom { .. })
+    }
+
+    /// True when this expression is the trivially satisfied empty conjunction `AllOf([])`.
+    #[must_use]
+    pub fn is_trivial(&self) -> bool {
+        matches!(self, Self::AllOf(items) if items.is_empty())
+    }
+
+    /// Deterministic sorted set of all leaf capability names referenced in this tree.
+    #[must_use]
+    pub fn referenced_caps(&self) -> BTreeSet<&str> {
+        fn collect<'a>(expr: &'a CapExpr, out: &mut BTreeSet<&'a str>) {
+            match expr {
+                CapExpr::Atom { cap, .. } => {
+                    out.insert(cap.as_str());
+                }
+                CapExpr::AllOf(items) | CapExpr::AnyOf(items) | CapExpr::Prefer(items) => {
+                    for item in items {
+                        collect(item, out);
+                    }
+                }
+            }
+        }
+        let mut caps = BTreeSet::new();
+        collect(self, &mut caps);
+        caps
     }
 }
 
@@ -2724,5 +2805,45 @@ required = { cap = "Screen", extra = true }
                 }
             }
         ));
+    }
+
+    #[test]
+    fn param_val_accessors_and_cap_expr_ast_helpers() {
+        let s = ParamVal::Str("hello".to_owned());
+        assert_eq!(s.as_str(), Some("hello"));
+        assert_eq!(s.as_i64(), None);
+        assert_eq!(s.type_name(), "string");
+
+        let i = ParamVal::Int(42);
+        assert_eq!(i.as_i64(), Some(42));
+        assert_eq!(i.as_bool(), None);
+        assert_eq!(i.type_name(), "integer");
+
+        let b = ParamVal::Bool(true);
+        assert_eq!(b.as_bool(), Some(true));
+        assert_eq!(b.type_name(), "boolean");
+
+        let l = ParamVal::StrList(vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(l.as_str_list().map(<[String]>::len), Some(2));
+        assert_eq!(l.type_name(), "string_list");
+
+        let trivial = CapExpr::AllOf(vec![]);
+        assert!(trivial.is_trivial());
+        assert!(!trivial.is_atom());
+        assert!(trivial.referenced_caps().is_empty());
+
+        let atom = CapExpr::atom("kv.get");
+        assert!(atom.is_atom());
+        assert!(!atom.is_trivial());
+
+        let tree = CapExpr::AllOf(vec![
+            CapExpr::atom("kv.get"),
+            CapExpr::AnyOf(vec![
+                CapExpr::atom("chat.say"),
+                CapExpr::Prefer(vec![CapExpr::atom("kv.get"), CapExpr::atom("notify")]),
+            ]),
+        ]);
+        let caps: Vec<&str> = tree.referenced_caps().into_iter().collect();
+        assert_eq!(caps, vec!["chat.say", "kv.get", "notify"]);
     }
 }

@@ -140,6 +140,7 @@ The seven rules, in operator language:
 | `systemd/`             | laptop user units + timers + installer                                                    |
 | `docs/RUNBOOK.md`      | copy-paste operations: install, add org, upgrade, DR                                      |
 | `tests/`               | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937) |
+
 ## Schedule Registry
 
 All recurring timers and hosted workflows for `github-backup` are tracked in

@@ -8,7 +8,7 @@ Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web
 | --------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------- |
 | Collab          | `/ws/collab/{doc_id}`                                           | Binary MessagePack                                                                                  | Both                  |
 | Tags            | `/ws/tags`                                                      | JSON text                                                                                           | Server to client only |
-| World bridge    | `/ws/world` (default; from `[interfaces.web]`)                  | JSON text                                                                                           | Both                  |
+| World bridge    | `/ws/world` (default; from `[interfaces.web]`)                  | JSON text; binary MessagePack for negotiated view patches (`screen_msgpack` / `screen_compress`)    | Both                  |
 | Activity stream | `/ws/stream` (`default_home/stream_ui.rs`)                      | JSON text; a `snapshot` message first                                                               | Both                  |
 | Run session     | `/v1/sessions/{id}/socket` (`sessions.rs`; loopback peers only) | JSON text: each event as `{ id, event, data }`; input frames answered as the input endpoint answers | Both                  |
 
@@ -34,13 +34,9 @@ Implementation: `crates/id-web/src/collab.rs`. Frames are MessagePack arrays of 
 
 Compatibility: a legacy Init frame without the `mode` field still decodes; `mode` defaults to `raw`.
 
-### The route parameter (WEB-6)
+### Alignment with `WEB.md` and `web/README.md`
 
-The route is `/ws/collab/{doc_id}`. The `web/README` connection flow names the parameter `{file_path}`. That is disagreement WEB-6: the registered route, and `WEB.md`'s own table, both use `{doc_id}`.
-
-### The documented tag table is six tags behind (WEB-5)
-
-The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, version, doc]`. The code defines tags 0–11, and Init is `[0, version, doc, mode]`. CursorRemove (6), NewVersion (7), Auth (8), AuthOk (9), Checkpoint (10) and Checkpointed (11) are absent from that README. The `collab.rs` module documentation is complete; the README is the stale copy. That is disagreement WEB-5.
+The registered route is `/ws/collab/{doc_id}`, and the wire table above covers all 12 tags (`0`–`11`) plus empty text frames, with `Init` as `[0, version, doc, mode]`. Both `WEB.md` and `web/README.md` now match `collab.rs` (resolving former disagreements WEB-5 and WEB-6).
 
 ### Keepalive, timeouts and cleanup
 
@@ -52,9 +48,9 @@ The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, versio
 | Cursor removal                     | 5 min after disconnect           | A disconnected client's cursor is removed.                                          |
 | Document cleanup                   | 1 h after the last client leaves | The document's in-memory collab state is cleaned up.                                |
 
-### The empty-text cadence (WEB-8)
+### The empty-text cadence
 
-The `web/README` timeout section states that the server sends empty text messages _instead of_ Ping frames. The code sends both: a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by the empty text message. A client must therefore handle Ping frames and empty text frames on the same socket. That is disagreement WEB-8; the cadence in the table above is the code behaviour.
+The server sends a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by an empty text message (`""`), so a client must handle both Ping frames and empty text frames on the same socket. `web/README.md` now matches this cadence (resolving former disagreement WEB-8).
 
 ### Worked example
 
@@ -90,9 +86,9 @@ Route: `/ws/tags`. Implementation: `crates/id-web/src/tags_ws.rs`; the event typ
 
 Namespaces: `ns` is `global` (the default), `node`, or a custom paired (α/Ω) namespace. Tag values are arbitrary bytes on the store side; the REST surface in [The web UI: pages and HTTP API](web-ui.md) carries binary values as `value_b64`.
 
-### The documented field names do not parse (WEB-7)
+### Wire format notes
 
-Both `WEB.md` and `web/README` show the event types capitalised — `{"type":"Set"|"Del"|"DelAll"|"Transfer", …}` — and name the transfer fields `from_subject` and `to_subject`. The code serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and the transfer fields are `from`, `to` and `count`. There are no `from_subject` or `to_subject` fields. A client written to the documents cannot parse real frames. That is disagreement WEB-7; the table above is the wire format.
+`TagEvent` serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and transfer events carry `from`, `to`, and `count` (never `from_subject` or `to_subject`). Both `WEB.md` and `web/README.md` now match this wire format (resolving former disagreement WEB-7).
 
 ### Worked example
 
@@ -110,9 +106,11 @@ Toy data: a file named `report.txt` in the `global` namespace.
 
 Socket: `/ws/world` by default. The path is the app's `[interfaces.web]` `socket` value; see [Configuration and environment](configuration.md). The adapter is `crates/id-web/src/world_ws.rs`. The protocol itself is owned by `id_worlds::world_session` and is shared with the Iroh transport, so the same frames travel over both.
 
+`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE). It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`.
+
 Rules that apply to every frame:
 
-- Frames are JSON text.
+- Frames are JSON text, except negotiated binary MessagePack view patches (`screen_msgpack` / `screen_compress`) sent server → client as binary WebSocket messages.
 - Each frame is bounded by `MAX_FRAME_BYTES`.
 - The first frame must arrive within the 10 s join timeout (`SessionConfig::default`). A client that connects and sends nothing for 10 s is dropped before it joins.
 - The server sends a WebSocket Ping every 30 s (`WS_PING_INTERVAL` in `world_ws.rs`, #18620). A peer that has not answered a Ping with a Pong one full interval later is treated as gone: the session ends the same way it does on a send failure. Client Pings are still answered with Pongs.
@@ -123,7 +121,7 @@ Rules that apply to every frame:
 
 | Kind                       | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `join`                     | Fields: `capability`, optional `expected_module_hash`, optional `expected_release_identity`, `after`, `screen_patches`, `screen_msgpack`, `resume_token`, `agent_profile`, `device_input`. A browser sends both release identities only after verifying the signed current-release declaration and exact module bytes over HTTP and recording explicit publisher acceptance in this tab. `expected_release_identity` is SHA-256 of the exact signed manifest, including its capability declaration. The actor checks both values with the active bundle during serialized admission and snapshot creation, so a declaration-only change with identical module bytes refuses the join. |
+| `join`                     | Fields: `capability`, optional `expected_module_hash`, optional `expected_release_identity`, optional `expected_agreement_digest`, optional `preflight_surface`, `after`, `screen_patches`, `screen_msgpack`, `screen_compress`, `resume_token`, `agent_profile`, `device_input`. A browser sends both release identities only after verifying the signed current-release declaration and exact module bytes over HTTP and recording explicit publisher acceptance in this tab. `expected_release_identity` is SHA-256 of the exact signed manifest, including its capability declaration; `expected_agreement_digest` and `preflight_surface` bind pre-flight capability synthesis fail-closed before snapshot or suffix replay. The actor checks these values with the active bundle during serialized admission and snapshot creation, so a declaration-only change with identical module bytes refuses the join. |
 | `info`                     | Session information request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `metrics`                  | Metrics request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `records`                  | Records request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -259,11 +257,15 @@ it does not overwrite saved working-set values or issue input effects.
 The world WebSocket uses version 1 of the [shell contract](https://github.com/developing-today/code/blob/main/pkgs/id/contract/shell-contract.v1.json). Its `revision` field tracks additive changes; refer to that file for the current complete schema. Selected milestones relevant to WebSocket clients:
 
 - **Revision 11** — agent profiles and semantic diffs. The subscribable event classes are `chat_posted`, `input_applied`, `object_changed`, `system_event` and `program_changed`. Two further change kinds exist and are not subscribable: `region_changed` and `notification`.
-- **Revision 12** — negotiated binary MessagePack screen patches. This revision applies only on byte-capable transports.
+- **Revision 12** — negotiated binary MessagePack screen patches (`join.screen_msgpack`). This revision applies only on byte-capable transports.
+- **Revision 16** — compressed binary MessagePack screen patches (`join.screen_compress`, raw-DEFLATE RFC 1951 bounded by the 1 MiB frame limit, #805) on byte-capable transports when `screen_patches` and `screen_msgpack` are also set.
 - **Revision 19** — `join.expected_module_hash` optionally binds admission to the expected executable bytes.
 - **Revision 21** — `join.expected_release_identity` optionally also binds admission to the digest of the exact signed manifest. That distinguishes releases that share executable bytes but differ in their declarations.
 - **Revision 24** — admission locks and account tags (#21488): `set_world_lock`, `clear_world_lock`, `get_world_locks`, `add_tag` and `remove_tag`, answered by `world_lock`, `world_lock_cleared`, `world_locks` and `tag`.
 - **Revision 25** — lock dry run (#21488): `test_world_lock`, answered by `world_lock_test`.
+- **Revision 26** — request-scoped working-set record queries (`selected_records` client/server frames, see above).
+- **Revision 28** — joined-session content-addressed blob uploads (`blob_put` up to 4096 decoded / 5464 base64 bytes, answered by `blob_stored`).
+- **Revision 29** (current `shell-contract.v1.json`) — pre-connect capability pre-flight (`preflight_query` / `preflight_manifest` and `join.expected_agreement_digest` / `preflight_surface`), idempotent form submission tracking (`attempt_id` and `revision` on `form_result` / `form_result_status`), and signed bundle update discovery/application (`discover_updates` / `updates_discovered`, `apply_update` / `update_applied` / `update_approval_required`).
 
 ### Worked example
 

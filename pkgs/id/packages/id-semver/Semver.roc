@@ -192,6 +192,61 @@ Semver := {}.{
             Ok(b) => Ok(a.major == b.major and a.minor == b.minor)
         }
     }
+
+    ## True when `version` lies within the inclusive SemVer 2.0.0 range `[min_ver, max_ver]`.
+    ## Returns `Ok(Bool.False)` if `min_ver` has higher precedence than `max_ver`.
+    in_range : Str, Str, Str -> Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])
+    in_range = |version, min_ver, max_ver| match parse_version(version) {
+        Err(_) => Err(InvalidVersion)
+        Ok(v) => match parse_version(min_ver) {
+            Err(_) => Err(InvalidMin)
+            Ok(lo) => match parse_version(max_ver) {
+                Err(_) => Err(InvalidMax)
+                Ok(hi) => {
+                    above_lo = order(v, lo) != Older
+                    below_hi = order(v, hi) != Newer
+                    Ok(above_lo and below_hi)
+                }
+            }
+        }
+    }
+
+    ## Clamp `version` to `[min_ver, max_ver]`, preserving the winning operand's spelling.
+    clamp : Str, Str, Str -> Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])
+    clamp = |version, min_ver, max_ver| match parse_version(version) {
+        Err(_) => Err(InvalidVersion)
+        Ok(v) => match parse_version(min_ver) {
+            Err(_) => Err(InvalidMin)
+            Ok(lo) => match parse_version(max_ver) {
+                Err(_) => Err(InvalidMax)
+                Ok(hi) => {
+                    if order(lo, hi) == Newer {
+                        Err(InvertedBounds)
+                    } else if order(v, lo) == Older {
+                        Ok(min_ver)
+                    } else if order(v, hi) == Newer {
+                        Ok(max_ver)
+                    } else {
+                        Ok(version)
+                    }
+                }
+            }
+        }
+    }
+
+    ## True when the valid SemVer string carries `+...` build metadata.
+    has_build_metadata : Str -> Try(Bool, [InvalidVersion])
+    has_build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => Ok(List.len(Str.split_on(text, "+")) == 2)
+    }
+
+    ## Return a validated SemVer string with any `+...` build metadata removed.
+    strip_build_metadata : Str -> Try(Str, [InvalidVersion])
+    strip_build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => Ok(List.first(Str.split_on(text, "+")) ?? text)
+    }
 }
 
 format_core : Version -> Str
@@ -364,3 +419,17 @@ expect Semver.build_metadata("1.2.3+bad!") == Err(InvalidVersion)
 expect Semver.is_compatible_minor("0.5.0", "0.5.9") == Ok(Bool.True)
 expect Semver.is_compatible_minor("0.5.0", "0.6.0") == Ok(Bool.False)
 expect Semver.is_compatible_minor("bad", "0.5.0") == Err(InvalidLeft)
+expect Semver.in_range("1.2.3", "1.0.0", "2.0.0") == Ok(Bool.True)
+expect Semver.in_range("1.0.0-rc.1", "1.0.0", "2.0.0") == Ok(Bool.False)
+expect Semver.in_range("1.5.0", "2.0.0", "1.0.0") == Ok(Bool.False)
+expect Semver.in_range("bad", "1.0.0", "2.0.0") == Err(InvalidVersion)
+expect Semver.clamp("0.9.0", "1.0.0", "2.0.0") == Ok("1.0.0")
+expect Semver.clamp("1.4.0+meta", "1.0.0", "2.0.0") == Ok("1.4.0+meta")
+expect Semver.clamp("3.0.0", "1.0.0", "2.0.0") == Ok("2.0.0")
+expect Semver.clamp("1.5.0", "2.0.0", "1.0.0") == Err(InvertedBounds)
+expect Semver.has_build_metadata("1.2.3+sha.abc") == Ok(Bool.True)
+expect Semver.has_build_metadata("1.2.3-alpha.1") == Ok(Bool.False)
+expect Semver.has_build_metadata("01.2.3") == Err(InvalidVersion)
+expect Semver.strip_build_metadata("1.2.3-rc.1+build.9") == Ok("1.2.3-rc.1")
+expect Semver.strip_build_metadata("1.2.3") == Ok("1.2.3")
+expect Semver.strip_build_metadata("1.2.3+bad!") == Err(InvalidVersion)

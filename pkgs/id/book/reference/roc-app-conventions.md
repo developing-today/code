@@ -131,7 +131,16 @@ bash scripts/roc-check-apps.sh --jobs 4 --tests
 ```
 
 This runs `roc check` on every entrypoint and `roc test` on every app and
-shared package. `roc-test.sh` also refuses a change that pastes back one of
+shared package. Before merging a branch, the quick form checks only what it can
+break: the apps and packages it changed and every app or package that
+imports a changed package, however indirectly.
+
+```sh
+bash scripts/roc-check-apps.sh --jobs 4 --tests --changed origin/main
+```
+
+A change to a widely shared package, such as `examples/roc-world`, still
+reaches nearly every app. `roc-test.sh` also refuses a change that pastes back one of
 the shared helpers listed in [Shared Roc helpers](roc-shared-helpers.md).
 A warning fails the check, so name unused parameters with a leading
 underscore and never shadow a module-level name.

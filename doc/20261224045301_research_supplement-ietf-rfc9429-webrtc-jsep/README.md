@@ -6,7 +6,7 @@
 
 ## Overview
 
-IETF RFC 9429 (*JavaScript Session Establishment Protocol (JSEP)*, J. Uberti, C. Jennings, and E. Rescorla, Ed., April 2024, Proposed Standard) obsoletes RFC 8829 and defines the signaling state machine and Session Description Protocol (SDP) generation/application rules that allow a JavaScript application to control a WebRTC multimedia session through the W3C `RTCPeerConnection` API without coupling the browser to a single signaling wire protocol.
+IETF RFC 9429 (_JavaScript Session Establishment Protocol (JSEP)_, J. Uberti, C. Jennings, and E. Rescorla, Ed., April 2024, Proposed Standard) obsoletes RFC 8829 and defines the signaling state machine and Session Description Protocol (SDP) generation/application rules that allow a JavaScript application to control a WebRTC multimedia session through the W3C `RTCPeerConnection` API without coupling the browser to a single signaling wire protocol.
 
 ## Core Signaling & Media Semantics
 

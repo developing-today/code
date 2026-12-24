@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the complete browser recording, in addition to the engine's final-state check.
 # On Fleet, run bash pkgs/id/examples/flock-lab/check-recordings.sh with Cargo and Python 3.
+# Replays `../flock-roc/migration.flock` across native/browser hosts; invokes no
+# Wasm32 guest ABI exports (`../roc-web-wasm/ABI.md`, `../roc-world/ABI.md`) or
+# native stdio callbacks (`../roc-stdio/platform.roc`) directly.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 cargo build --locked --release --bin id-flock
