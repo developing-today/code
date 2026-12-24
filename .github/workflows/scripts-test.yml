@@ -201,6 +201,16 @@ jobs:
           python3 scripts/nix_content_store_benchmark_guard.py
           python3 scripts/six_cliff_curve_record_guard.py
           echo LANE-OO-VERIFY-PASS
+      - name: Run divergence-severity/retained-scene-graph/cache-trust-split/vc-attestation tests (#22946 #22948 #22953 #22965 lane-PJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_divergence_severity_tag_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_retained_scene_graph_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cache_trust_split_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_vc_attestation_adapter_guard.py' -v
+          python3 scripts/divergence_severity_tag_guard.py
+          python3 scripts/retained_scene_graph_guard.py
+          python3 scripts/cache_trust_split_guard.py
+          python3 scripts/vc_attestation_adapter_guard.py
       - name: Run credit-balance/quota-producer/keyring-state/conductor-identity tests (#16913 #12200 #10724 #16840 lane-PM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_antigravity_credit_balance_guard.py' -v
