@@ -511,6 +511,14 @@ pub fn parse_key_event(bytes: &[u8]) -> Option<KeyEvent> {
         Some("") | None => None,
         Some(value) => Some(value.parse().ok()?),
     };
+    if let Some(base_code) = key_parts.next()
+        && !base_code.is_empty()
+    {
+        let _: u32 = base_code.parse().ok()?;
+    }
+    if key_parts.next().is_some() {
+        return None;
+    }
     let (modifiers, kind) = match fields.next() {
         None | Some("") => (0, KeyEventKind::Press),
         Some(modifier_field) => {
@@ -522,6 +530,9 @@ pub fn parse_key_event(bytes: &[u8]) -> Option<KeyEvent> {
                 Some("3") => KeyEventKind::Release,
                 Some(_) => return None,
             };
+            if parts.next().is_some() {
+                return None;
+            }
             (u8::try_from(encoded.saturating_sub(1)).ok()?, kind)
         }
     };
@@ -712,8 +723,15 @@ mod tests {
         assert_eq!(repeat.shifted_code, Some(65));
         assert_eq!(repeat.kind, KeyEventKind::Repeat);
         assert_eq!(repeat.modifiers, 1);
+        // The optional base-layout code is accepted but not exposed by KeyEvent.
+        assert_eq!(
+            parse_key_event(b"\x1b[97:65:97;1u").unwrap().shifted_code,
+            Some(65)
+        );
         // Malformed inputs are not events.
         assert_eq!(parse_key_event(b"\x1b[97;5:9u"), None);
+        assert_eq!(parse_key_event(b"\x1b[97:65:97:999;1u"), None);
+        assert_eq!(parse_key_event(b"\x1b[97;1:2:3u"), None);
         assert_eq!(parse_key_event(b"\x1b[xu"), None);
         assert_eq!(parse_key_event(b"\x1b[97a"), None);
         assert_eq!(push_keyboard_flags(3), "\x1b[>3u");
