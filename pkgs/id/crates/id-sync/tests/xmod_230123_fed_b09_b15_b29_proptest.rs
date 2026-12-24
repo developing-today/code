@@ -55,7 +55,9 @@ fn make_policy(
 }
 
 fn key_bytes(seed: u8) -> KeyBytes {
-    SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes()
+    SigningKey::from_bytes(&[seed; 32])
+        .verifying_key()
+        .to_bytes()
 }
 
 proptest! {
