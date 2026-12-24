@@ -22,6 +22,7 @@ use crate::resolve::ResolvedIdentity;
 
 /// One record's provenance within a manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceRecord {
     /// The record's collection (e.g. `app.bsky.feed.post`).
     pub collection: String,
@@ -35,6 +36,7 @@ pub struct ProvenanceRecord {
 
 /// The provenance of one verified repo ingest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceManifest {
     /// The account's DID.
     pub did: String,
