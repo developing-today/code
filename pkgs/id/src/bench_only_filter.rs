@@ -139,7 +139,12 @@ mod tests {
 
         assert_eq!(
             matching_benchmarks("stress_"),
-            vec!["stress_gen", "stress_selfcheck", "stress_mem", "stress_join"]
+            vec![
+                "stress_gen",
+                "stress_selfcheck",
+                "stress_mem",
+                "stress_join"
+            ]
         );
         assert!(matching_benchmarks("no_such_prefix_").is_empty());
     }
@@ -148,7 +153,11 @@ mod tests {
     fn benchmark_registry_has_unique_trimmed_names() {
         let mut seen = HashSet::new();
         for name in BENCHMARKS {
-            assert_eq!(name, name.trim(), "benchmark name must not have padding: {name}");
+            assert_eq!(
+                name,
+                name.trim(),
+                "benchmark name must not have padding: {name}"
+            );
             assert!(!name.is_empty(), "benchmark name must not be empty");
             assert!(seen.insert(name), "duplicate benchmark name: {name}");
         }

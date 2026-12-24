@@ -285,7 +285,10 @@ mod tests {
             watermark: u64::MAX,
             ..exact.clone()
         };
-        assert_eq!(ahead.watermark_headroom(&req), Some(u64::MAX - req.min_watermark));
+        assert_eq!(
+            ahead.watermark_headroom(&req),
+            Some(u64::MAX - req.min_watermark)
+        );
 
         let stale = FreezeAck {
             watermark: req.min_watermark - 1,
