@@ -2,6 +2,7 @@ import lib.RocCap
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Tape
 
 # Joust Flap: flap a mount around a lava arena and unseat enemy riders.
 #
@@ -358,28 +359,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole fight.
 snapshot : Model -> Str
-snapshot = |m| "JF1${(m.seed + 10).to_str()}${m.path}"
+snapshot = |m| Tape.write_seed("JF1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("JF1") {
-        init(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count {
-            init(0)
-        } else {
-            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay_seed(text, "JF1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

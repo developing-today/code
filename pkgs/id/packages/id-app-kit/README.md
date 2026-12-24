@@ -57,6 +57,11 @@ and reset. `Panel.with_help` starts with those two actions and adds **How to
 use** when there are results or an error. Handle its `help` action via
 `Commands.read`.
 
+`Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`
+is the whole view of a seated table game: a heading for the viewer, the last
+message, the table rows, the last 12 journal lines and a status bar with the
+viewport size (80x24 when a size is 0), with New match and Help actions.
+
 On failure, set `ok` to false, put the correction in `message` and retain
 the previous result in `lines`. The semantic panel and `Panel.text` show the
 error first and label any previous result. `Panel.records` keeps the original

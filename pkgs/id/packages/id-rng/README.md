@@ -18,6 +18,10 @@ does not provide secret randomness or read clocks, files, or the host.
   Midway puzzles deal with, so moving a game onto it keeps its streams. A zero
   count returns `Err(EmptyRange)`, a state that steps to zero returns
   `Err(ZeroState)`, and 64 rejections in a row return `Err(RejectionLimit)`.
+- `Rng.park_miller_sample(state, count)` is the same draw as a plain record,
+  `{ rng, index }`, for games that keep only the next state and the index. It
+  returns index 0 with the state unchanged where `park_miller_draw` would
+  return an error.
 - `Rng.advance_steps(state, count)` and `Rng.advance_park_miller_steps(state, count)`
   advance their respective streams by up to 4096 steps (`Err(TooManySteps)` above
   4096); zero steps leaves the state unchanged.

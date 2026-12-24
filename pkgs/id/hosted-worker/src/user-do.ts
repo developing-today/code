@@ -2385,12 +2385,16 @@ export class UserDO {
         // many authors would pass what a response header may carry, so
         // past PULL_HEADS_HEADER_MAX they are left out and marked, and
         // the caller reads them from the heads leg (#29872).
-        const heads = JSON.stringify(await store.heads());
+        // A caller that reads heads only from the last page says so
+        // (#29894), and a page with more then skips reading every
+        // author's chain.
+        const headsAtEnd = req.headers.get("x-bridge-heads-at-end") === "1";
         const headers: Record<string, string> = {
           "content-type": "application/octet-stream",
           "x-bridge-more": more ? "1" : "0",
         };
-        if (heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
+        const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
+        if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
         else headers["x-bridge-heads-omitted"] = "1";
         return this.withNextNonce(req, new Response(encodeBatch(batch), { status: 200, headers }));
       }
@@ -2765,7 +2769,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }

@@ -106,6 +106,19 @@ class DocsWorkflowTests(unittest.TestCase):
                 self.assertIn("    branches: [main]", raw_text)
 
                 doc = _load_workflow_via_yq(wf_path)
+                # Oracle: other books, PRs, manual checks and nightlies never
+                # share a lane. A running publication is never interrupted.
+                self.assertEqual(
+                    doc.get("concurrency"),
+                    {
+                        "group": (
+                            "docs-${{ github.workflow }}-"
+                            "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' "
+                            "&& 'main' || github.run_id }}"
+                        ),
+                        "cancel-in-progress": False,
+                    },
+                )
                 # YAML 1.1 parsers decode unquoted `on:` as `"true"`; YAML 1.2 keeps `"on"`.
                 triggers = doc.get("on") if "on" in doc else doc.get("true")
                 self.assertIsInstance(

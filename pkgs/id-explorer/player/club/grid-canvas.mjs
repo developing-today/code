@@ -630,6 +630,7 @@ export function createGridCanvas(id, send) {
       canvas.style.boxSizing = "border-box";
     }
     if (send) {
+      if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
@@ -650,6 +651,10 @@ export function createGridCanvas(id, send) {
   const puzzleState={};
   return function draw(pre, text, records, enabled = true, snapshot) {
     if (!pre || !canvas) return false;
+    if(usesPuzzleDeck(id) && send){
+      if(!enabled)return true;
+      if(drawDeck(pre,id,records,send,puzzleState))return true;
+    }
     if(puzzleGuides.has(id) && send){
       if(!enabled)return true;
       if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
@@ -723,7 +728,7 @@ export function createGridCanvas(id, send) {
     if (id==="abyss-ledger") {
       lines.pop(); // Keyboard shortcut list is still available in Text mode.
       if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
-      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
+      if(!lines.slice(end+1).length)lines.push("Tap a tile or swipe to step. Bump a foe to attack. Reach the white stairs.");
     }
     const footerText = end >= 0 && end + 1 < lines.length
       ? lines.slice(end + 1).join("\n")
@@ -748,7 +753,18 @@ export function createGridCanvas(id, send) {
       pre.style.overflowWrap = "anywhere";
       pre.style.textAlign = "center";
     }
-    pre.replaceChildren(title, heading, hidden, canvas, footer);
+    if(id==="abyss-ledger" && records?.class && records.biome && send){
+      const hud=abyssHud(records,send,headingText);
+      const skill=document.querySelector('#keys [data-key="f"]');
+      if(skill)skill.textContent=abyssSkills[records.class.toLowerCase()]||"Skill";
+      if(footer)footer.setAttribute("role","status");
+      if(records.phase!=="in_progress"){
+        const restart=abyssNode("button","",records.phase==="won"?"Victory · New run":"Run ended · Try again");
+        restart.onclick=()=>send("reset");
+        hud.append(restart);
+      }
+      pre.replaceChildren(hud,hidden,canvas,footer);
+    }else pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };
 }
@@ -811,8 +827,8 @@ export function abyssPanelActions(text) {
   for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
     if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
   }
-  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
-    actions.push(["equip "+idx,"Equip "+name]);
+  for (const {name,command} of abyssItems(text))
+    actions.push([command,(command.startsWith("use ")?"Use ":"Equip ")+name]);
   return actions;
 }
 
@@ -992,5 +1008,658 @@ function drawPuzzle(pre,id,r,send,state,snapshot) {
   };
   stage.append(status,grid,tools,make("p","puzzle-guide",puzzleGuides.get(id)));
   root.replaceChildren(stage);
+  return true;
+}
+
+// Only a pending gesture or incomplete guess lives in the interface. Each
+// completed move goes through the guest so saves, history and replays agree.
+const deckGuides=new Map([
+  ["traffic-jam","Slide the red car to the right exit. Drag a vehicle, or select it and tap a highlighted space. Each slide costs one move."],
+  ["word-search","Drag through the letters or tap the two ends. Words can run backwards and diagonally."],
+  ["prism-match","Swap neighbouring gems to line up three or more of a kind. Chain cascades to reach the stage target."],
+  ["pair-paths","Draw from one letter to its twin. Cover every tile. Crossing another path cuts it short. Trace back to undo a step."],
+  ["hex-minesweeper","Each number counts mines in the six adjoining hexes. Flag mines, then tap a number to open its remaining neighbours."],
+  ["mastermind","Crack the four-colour code in ten guesses. Colours can repeat. A solid dot means exact, a ring means right colour in another position."],
+]);
+export const usesPuzzleDeck=id=>deckGuides.has(id);
+
+const lineIndex=(n,i)=>[Math.floor(i/n),i%n];
+const position=(n,i)=>lineIndex(n,i).map(x=>x+1).join(",");
+const adjacent=(n,a,b)=>Math.abs(a%n-b%n)+Math.abs(Math.floor(a/n)-Math.floor(b/n))===1;
+const bounded=(n,i)=>Number.isInteger(i)&&i>=0&&i<n*n;
+
+export function wordLine(a,b){
+  if(!bounded(10,a)||!bounded(10,b))return [];
+  const dx=b%10-a%10,dy=Math.floor(b/10)-Math.floor(a/10);
+  if(dx&&dy&&Math.abs(dx)!==Math.abs(dy))return [];
+  return Array.from({length:Math.max(Math.abs(dx),Math.abs(dy))+1},(_,i)=>a+i*(Math.sign(dx)+10*Math.sign(dy)));
+}
+
+export function trafficMoves(rows,car){
+  const moves=new Map();
+  if(!car||rows.length!==6)return moves;
+  const {horizontal:h,row,col,length,id}=car;
+  for(const sign of [-1,1]){
+    const direction=h ? sign<0?"l":"r" : sign<0?"u":"d";
+    for(let step=1;step<6;step++){
+      const offset=sign===1?length-1+step:-step;
+      const x=col+(h?offset:0),y=row+(h?0:offset);
+      if(rows[y]?.[x]!==".")break;
+      moves.set(y*6+x,id+direction+step);
+    }
+  }
+  return moves;
+}
+
+// A settled checkpoint has no existing runs. Checking just the swapped
+// squares finds a legal suggestion without modifying the random stream.
+export function prismHints(board){
+  if(!/^[1-6]{36}$/.test(board))return [];
+  const cells=[...board],moves=[];
+  function run(i){
+    const [y,x]=lineIndex(6,i);
+    return [[1,0],[0,1]].some(([dx,dy])=>{
+      let length=1;
+      for(const sign of [-1,1]){
+        for(let s=sign; s>=-2 && s<=2; s+=sign){
+          const u=x+s*dx,v=y+s*dy;
+          if(u<0||u>=6||v<0||v>=6||cells[v*6+u]!==cells[i])break;
+          length++;
+        }
+      }
+      return length>=3;
+    });
+  }
+  for(let i=0;i<36;i++)for(const j of [i+1,i+6]){
+    if(j>=36||!adjacent(6,i,j)||cells[i]===cells[j])continue;
+    [cells[i],cells[j]]=[cells[j],cells[i]];
+    if(run(i)||run(j))moves.push([i,j]);
+    [cells[i],cells[j]]=[cells[j],cells[i]];
+  }
+  return moves;
+}
+
+// Join coalesced pointer samples on a single row or column. Backtracking
+// trims the line, and another pair's endpoint can never be overwritten.
+export function tracePair(rows,trail,to){
+  const n=rows.length,last=trail.at(-1);
+  if(!bounded(n,last)||!bounded(n,to)||!bounded(n,trail[0]))return trail;
+  const mark=i=>rows[Math.floor(i/n)]?.[i%n];
+  const start=mark(trail[0]);
+  if(!/^[A-Z]$/.test(start))return trail;
+  const old=trail.indexOf(to);
+  if(old!==-1)return trail.slice(0,old+1);
+  if(last%n!==to%n && Math.floor(last/n)!==Math.floor(to/n))return trail;
+  const path=trail.slice(),step=last%n===to%n?n:1;
+  for(let i=last;i!==to;){
+    if(i!==path[0]&&mark(i)===start)break;
+    i+=Math.sign(to-last)*step;
+    if(mark(i)!==start&&/[A-Z]/.test(mark(i)))break;
+    if(path.includes(i))path.length=path.indexOf(i)+1;
+    else path.push(i);
+  }
+  return path;
+}
+
+const pegNames={R:"Red",O:"Orange",Y:"Yellow",G:"Green",B:"Blue",P:"Purple"};
+const gemNames=["","Ruby","Amber","Emerald","Cyan","Violet","Pearl"];
+const gemShapes=["","◆","▲","⬟","●","✦","■"];
+const inks=["#fa8081","#ffb459","#8fe7af","#62d8ff","#c9a3ff","#ff9cdd","#ffe271","#8de6dc"];
+const shade=letter=>inks[(letter.toUpperCase().charCodeAt(0)-65)%inks.length];
+
+function drawDeck(pre,id,r,send,state){
+  const root=pre.closest("#surface");
+  if(!root || r?.app_id!==id)return false;
+  const cars=id==="traffic-jam", gems=id==="prism-match", words=id==="word-search",
+    paths=id==="pair-paths", hex=id==="hex-minesweeper", code=id==="mastermind";
+  const n=hex?2*r.radius+1:paths?r.size:words?10:6;
+  const board=gems?r.board_checkpoint?.split(":").at(-1):words?r.board:
+    cars?r.rows?.join(""):paths?r.grid?.join(""):hex?r.board?.join(""):"";
+  if(!Number.isInteger(n)||n<5||n>11||typeof board!=="string"||
+    (!code && board.length!==(hex?1+3*r.radius*(r.radius+1):n*n))||
+    (gems&&!/^[1-6]{36}$/.test(board))||(code&&!Array.isArray(r.guesses)))return false;
+  const key=[r.seed,r.episode,r.code,r.guesses?.length,r.moves,board,r.found?.length,r.status].join("/");
+  if(key!==state.key){
+    state.key=key;
+    state.anchor=null;
+    state.draft="";
+    state.hint=[];
+    if(!r.moves){state.flag=false;state.car=null}
+    if(paths && state.path && !r.paths.includes(pairText(state.path)))state.path=null;
+  }
+  function make(tag,cls,text=""){
+    const node=document.createElement(tag);
+    node.className=cls;node.textContent=text;
+    return node;
+  }
+  const stage=make("div","touch-puzzle puzzle-deck");
+  stage.dataset.puzzle=id;
+  const summary=make("strong","puzzle-status");
+  const tools=make("div","puzzle-actions");
+  const group=make("div","deck-tools");
+  const grid=make("div","puzzle-grid deck-grid");
+  const message=make("div","deck-note");
+  const guide=make("p","puzzle-guide",deckGuides.get(id));
+  message.setAttribute("role","status");
+  grid.style.setProperty("--side",n);
+  group.append(summary,message,tools,guide);
+  stage.append(grid,group);
+  const won=r.won||r.status==="won"||r.app_result?.outcome==="won";
+  const stopped=won||r.status==="lost"||r.phase==="out_of_moves"||r.app_result?.outcome==="lost";
+  function action(title,fn,where=tools){
+    const button=make("button","",title);
+    button.type="button";button.onclick=fn;where.append(button);
+    return button;
+  }
+  const note=text=>{message.textContent=text};
+  function move(cmd,index){
+    // Also clear an unsubmitted selection when restarting a fresh board.
+    if(["restart","reset","new","seed","episode"].includes(cmd.split(" ")[0])){
+      state.key=null;
+      state.path=null;
+    }
+    send(cmd);
+    const after=root.querySelector(".puzzle-deck");
+    if(!after)return;
+    if(code)after.focus({preventScroll:true});
+    if(index!=null)after.querySelector('[data-cell="'+index+'"]')?.focus({preventScroll:true});
+  }
+  const play=(label,command)=>action(label,()=>move(command));
+  function pairText(path){
+    const letter=board[path[0]]?.toLowerCase();
+    return letter+": "+path.map(i=>position(n,i)).join(" ");
+  }
+  const freshSeed=(Number(r.seed)%1000000+1)%1000000;
+  if(code){
+    grid.classList.add("deck-guesses");
+    function pegs(text,line,label){
+      for(const c of text){
+        const peg=make("span","deck-peg",c==="."?"·":c);
+        peg.dataset.peg=c;
+        peg.setAttribute("aria-label",pegNames[c]||"Empty");
+        line.append(peg);
+      }
+      if(label)line.setAttribute("aria-label",label);
+    }
+    summary.textContent=won?"Solved in "+r.guesses.length+" guesses":stopped?"Code revealed":r.rows_left+" guesses left";
+    const rows=make("div","deck-history");
+    r.guesses.forEach((guess,k)=>{
+      const line=make("div","deck-row");
+      const [exact,other]=r.scores[k];
+      line.append(make("small","",k+1));
+      pegs(guess,line,guess+" · "+exact+" exact, "+other+" misplaced");
+      line.append(make("strong","deck-rating","●".repeat(exact)+"○".repeat(other)+"·".repeat(4-exact-other)));
+      rows.append(line);
+    });
+    const draft=make("div","deck-row current");
+    grid.append(rows,draft);
+    if(stopped){
+      pegs(r.secret,draft,"Code "+r.secret);
+      note(won?"All four positions correct.":"The answer is "+r.secret+".");
+    }else{
+      const palette=make("div","deck-palette");
+      grid.append(palette);
+      const update=()=>{
+        draft.replaceChildren();
+        pegs(state.draft.padEnd(4,"."),draft,"Guess "+state.draft);
+        submit.disabled=state.draft.length!==4;
+        remove.disabled=!state.draft;
+        for(const button of palette.children)button.disabled=!submit.disabled;
+      };
+      const add=letter=>{if(state.draft.length<4){state.draft+=letter;update()}};
+      for(const [letter,name] of Object.entries(pegNames)){
+        const btn=action(letter,()=>add(letter),palette);
+        btn.dataset.peg=letter;btn.setAttribute("aria-label",name);
+        btn.className="deck-peg";
+      }
+      const remove=action("Erase",()=>{state.draft=state.draft.slice(0,-1);update()});
+      const submit=action("Check guess",()=>move("guess "+state.draft));
+      submit.classList.add("primary");
+      update();
+      const score=r.scores.at(-1);
+      note(score?score[0]+" exact · "+score[1]+" misplaced":"Choose four colours. Press Enter to check.");
+      stage.onkeydown=e=>{
+        if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+        const letter=e.key.toUpperCase();
+        if(Object.hasOwn(pegNames,letter))add(letter);
+        else if(e.key==="Backspace")remove.click();
+        else if(e.key==="Enter" && (e.target===stage||e.target===root||e.target.dataset.peg))submit.click();
+        else return;
+        e.preventDefault();
+      };
+    }
+    play(stopped?"Try again":"Restart","restart");play("New code","new");
+    stage.tabIndex=0;
+    root.replaceChildren(stage);
+    rows.scrollTop=rows.scrollHeight;
+    return true;
+  }
+
+  const nodes=[],coords=[],visited=new Set();
+  const hints=gems?prismHints(board):[];
+  const carList=cars?r.cars:[];
+  const activeCar=()=>carList.find(c=>c.id===state.car);
+  const pathSets=paths?r.paths.map(raw=>raw.slice(2).trim().split(" ").filter(Boolean).map(token=>{
+    const [row,col]=token.split(",").map(Number);
+    return (row-1)*n+col-1;
+  })):[];
+  function decoratePath(path){
+    const ink=shade(board[path[0]]);
+    path.forEach((i,k)=>{
+      const node=nodes[i];
+      node.style.setProperty("--ink",ink);
+      node.dataset.path="1";
+      for(const j of [path[k-1],path[k+1]]){
+        if(j==null)continue;
+        const side=j===i-1?"w":j===i+1?"e":j<i?"n":"s";
+        node.append(make("i","deck-join "+side));
+      }
+    });
+  }
+  if(cars){
+    summary.textContent=r.name+" · "+r.moves+" moves · Par "+r.par;
+    grid.classList.add("deck-street");
+    note(won ? (r.moves===r.par?"Perfect! ":"")+"Exit clear.": "Free the red car →");
+    play("Undo","undo");play("Restart","restart");
+    play("Next lot","episode "+(r.episode%r.episodes+1));
+  }else if(words){
+    summary.textContent=r.found.length+" / "+r.words.length+" found";
+    const targets=make("div","deck-targets");
+    for(const word of r.words){
+      const found=r.found.includes(word);
+      if(found)r.placements.find(p=>p.word===word)?.cells.forEach(i=>visited.add(i));
+      targets.append(make("span",found?"found":"",word));
+    }
+    note(won?"You found the whole constellation!":"Find the hidden space words");
+    group.insertBefore(targets,tools);
+    play("Restart","reset");
+  }else if(gems){
+    summary.textContent="Stage "+r.stage+" · "+r.score+" points · "+r.moves_left+" moves left";
+    const meter=make("progress","deck-progress");
+    meter.max=r.stage_target;meter.value=r.stage_score;meter.setAttribute("aria-label","Stage progress");
+    group.insertBefore(meter,message);
+    note(stopped?"Out of moves":r.stage_score+" / "+r.stage_target+" · Best combo ×"+r.best_combo);
+    if(!stopped){
+      if(r.pending)play("Continue cascade","resolve");
+      else if(!r.legal_moves)play("Shuffle","shuffle");
+      else action("Hint",()=>{
+        state.hint=hints[0]??[];state.anchor=null;
+        mark(state.hint);note("Swap the two outlined gems");
+      });
+    }
+    play("Undo","undo");play("Restart","reset");play("New gems","seed "+freshSeed);
+  }else if(paths){
+    summary.textContent=r.joined+" / "+r.pairs+" connected · "+r.filled+" / "+n*n+" tiles";
+    note(won?"Perfect coverage!":"Start at a letter");
+    grid.classList.add("deck-paths");
+    action("Clear path",()=>{
+      if(!state.path?.length){note("Select a path to clear it");return}
+      const letter=board[state.path[0]];
+      state.path=null;
+      move("clear "+letter.toLowerCase());
+    });
+    play("Restart","reset");play("New board","new "+freshSeed+" "+n);
+  }else if(hex){
+    summary.textContent=r.mines+" mines · "+(board.match(/F/g)||[]).length+" flags · "+r.revealed+" clear";
+    note(won?"All safe cells cleared!":stopped?"Mine hit. Try another route.":state.flag?"Flag mode · tap a covered cell":r.revealed?"Reveal or press F to flag":"Your first reveal is safe");
+    grid.classList.add("deck-honeycomb");
+    const flag=action("Flag",()=>{
+      state.flag=!state.flag;
+      flag.setAttribute("aria-pressed",String(state.flag));
+      note(state.flag?"Flag mode · tap a covered cell":"Tap to reveal");
+    });
+    flag.setAttribute("aria-pressed",String(!!state.flag));
+    flag.disabled=stopped;
+    play("Restart","reset");play("New field","new "+freshSeed+" "+r.radius);
+  }
+  function mark(list=[]){
+    nodes.forEach((node,i)=>node.classList.toggle("deck-picked",list.includes(i)));
+  }
+  function pickCar(id){
+    state.car=id;
+    const moves=trafficMoves(r.rows,activeCar());
+    nodes.forEach((node,i)=>{
+      node.classList.toggle("deck-destination",moves.has(i));
+      node.classList.toggle("deck-picked",board[i]===id);
+    });
+    note(moves.size?"Car "+id+" · slide along the lit lane":"Car "+id+" is blocked");
+  }
+  function startPath(i){
+    const existing=pathSets.find(path=>path.includes(i));
+    if(existing)return existing.slice(0,existing.indexOf(i)+1);
+    return /[A-Z]/.test(board[i])?[i]:[];
+  }
+  function trace(path,i){
+    return tracePair(r.grid,path,i);
+  }
+  function commitPath(path){
+    if(!path?.length){note("Start on a letter or an existing line");return}
+    state.path=path;
+    move("draw "+pairText(path).replace(":",""),path.at(-1));
+  }
+  function choose(i,right=false){
+    if(stopped||!nodes[i])return;
+    if(hex){
+      const tile=board[i];
+      if(tile==="." || (right && tile!=="F"&&tile!=="#"))return;
+      const cmd=tile==="F"||tile==="#"&&(right||state.flag)?"flag":tile==="#"?"reveal":"chord";
+      move(cmd+" "+coords[i].join(" "),i);
+      return;
+    }
+    if(cars){
+      if(board[i]!=="."){pickCar(board[i]);return}
+      const cmd=trafficMoves(r.rows,activeCar()).get(i);
+      if(cmd)move(cmd,i);
+      else note("Select a vehicle, then move it along its lane");
+      return;
+    }
+    if(paths){
+      const extended=state.path?.length?trace(state.path,i):[];
+      if(extended.length && extended.at(-1)===i)commitPath(extended);
+      else commitPath(startPath(i));
+      return;
+    }
+    const a=state.anchor;
+    if(a===null||i===a){
+      state.anchor=a===i?null:i;state.hint=[];
+      mark([state.anchor]);
+      return;
+    }
+    if(words){
+      const line=wordLine(a,i);
+      const token=line.map(j=>board[j]).join("");
+      if(!r.words.includes(token)&&!r.words.includes([...token].reverse().join(""))){
+        note(line.length?"Try a different word":"Choose a straight line");
+        state.anchor=null;mark();return;
+      }
+      state.anchor=null;
+      move("select "+a+" "+i,i);
+    }else if(gems){
+      if(!adjacent(6,a,i)){state.anchor=i;mark([i]);return}
+      if(!hints.some(pair=>pair.includes(a)&&pair.includes(i))){
+        note("That swap won’t make a match");state.anchor=null;mark();return;
+      }
+      state.anchor=null;
+      move("swap "+[...lineIndex(6,a),...lineIndex(6,i)].join(" "),i);
+    }
+  }
+  const rows=hex?r.board:Array.from({length:n},(_,i)=>board.slice(i*n,(i+1)*n));
+  for(const [y,row] of rows.entries()){
+    const line=hex?make("div","deck-hex-row"):grid;
+    if(hex)grid.append(line);
+    for(const [x,c] of [...row].entries()){
+      const i=nodes.length;
+      const node=action("",()=>choose(i),line);
+      node.className="puzzle-cell";node.dataset.cell=i;
+      node.tabIndex=i===0?0:-1;
+      let label=c;
+      if(cars){
+        const car=carList.find(a=>a.id===c);
+        label=car?"Car "+c:"Lane";
+        if(car){
+          const head=x===car.col&&y===car.row;
+          node.style.setProperty("--ink",c==="X"?"#ff675f":shade(c));
+          node.dataset.vehicle=car.horizontal?"across":"down";
+          node.dataset.part=head?"front":x-car.col+y-car.row===car.length-1?"rear":"middle";
+          if(head)node.textContent=c;
+        }else if(y===r.exit_row && x===5)node.textContent="→";
+      }else if(hex){
+        label=c==="#"?"Covered":c==="F"?"Flagged":c==="X"||c==="*"?"Mine":c==="."?"Empty":c+" adjacent";
+        node.dataset.hex=c;node.textContent=c==="#"||c==="."?"":c==="F"?"⚑":c==="*"?"✹":c;
+        node.oncontextmenu=e=>{e.preventDefault();choose(i,true)};
+      }else if(paths){
+        if(/[A-Z]/.test(c)){
+          node.style.setProperty("--ink",shade(c));
+          node.append(make("b","deck-end",c));
+        }
+        label=c==="."?"Space":/[A-Z]/.test(c)?"Endpoint "+c:"Path "+c;
+      }else if(words){
+        node.textContent=c;
+        if(visited.has(i))node.classList.add("target");
+      }else if(gems){
+        const gem=make("span","deck-gem",gemShapes[c]);
+        gem.dataset.gem=c;node.append(gem);
+        label=gemNames[c];
+      }
+      node.setAttribute("aria-label","Row "+(y+1)+", column "+(x+1)+" · "+label);
+      nodes.push(node);
+      coords.push([y+1,x+1]);
+    }
+  }
+  if(paths){
+    pathSets.filter(path=>path.length).forEach(decoratePath);
+    if(state.path?.length)mark([state.path.at(-1)]);
+  }else if(cars&&state.car&&!stopped)pickCar(state.car);
+  else if(state.anchor!=null)mark([state.anchor]);
+  else if(state.hint?.length)mark(state.hint);
+  if(!hex && !stopped) {
+    // Commit a swipe once on release. Touch capture lets a fast gesture span
+    // several cells without re-rendering the board under the moving finger.
+    let drag;
+    const cellAt=e=>Number(document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-cell]")?.dataset.cell);
+    grid.onpointerdown=e=>{
+      if(!e.isPrimary || e.button!==0)return;
+      const start=cellAt(e);
+      if(!nodes[start])return;
+      grid.setPointerCapture(e.pointerId);
+      drag={start,at:start,id:e.pointerId,path:paths?startPath(start):null};
+    };
+    grid.onpointermove=e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const i=cellAt(e);
+      if(!nodes[i]||drag.at===i)return;
+      drag.at=i;
+      if(paths){
+        drag.path=trace(drag.path,i);mark(drag.path);
+      }else if(cars){
+        if(board[drag.start]!==".")pickCar(board[drag.start]);
+      }else mark(words?wordLine(drag.start,i):[drag.start,i]);
+    };
+    grid.onpointercancel=()=>{drag=null;mark()};
+    grid.onpointerup=e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const {start,path}=drag,i=cellAt(e);
+      drag=null;
+      if(!nodes[i]){mark();return}
+      if(start===i)choose(i);
+      else if(paths)commitPath(trace(path,i));
+      else if(cars){
+        const car=carList.find(c=>c.id===board[start]);
+        if(!car)return;
+        pickCar(car.id);
+        const step=car.horizontal?i%n-start%n:Math.floor(i/n)-Math.floor(start/n);
+        const moves=trafficMoves(r.rows,car);
+        const stride=car.horizontal?1:n,first=car.row*n+car.col;
+        for(let d=Math.abs(step);d;d--){
+          const cmd=moves.get(first+(step<0?-d:car.length-1+d)*stride);
+          if(cmd){move(cmd,i);break}
+        }
+      }else {state.anchor=start;choose(i)}
+    };
+    // Pointer capture retargets native clicks to the grid. Keep keyboard
+    // activation and screen reader synthesized clicks on the buttons.
+    grid.addEventListener("click",e=>{if(e.detail>0)e.stopPropagation()},true);
+  }
+  grid.onfocusin=e=>{
+    if(!e.target.hasAttribute("data-cell"))return;
+    for(const node of nodes)node.tabIndex=node===e.target?0:-1;
+  };
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+    const i=e.target===root?0:Number(e.target.dataset.cell);
+    if(!nodes[i])return;
+    if(e.target===root && (e.key==="Enter"||e.key===" ")){
+      e.preventDefault();
+      nodes[i].focus({preventScroll:true});
+      choose(i);
+      return;
+    }
+    if(hex&&e.key.toLowerCase()==="f"){e.preventDefault();choose(i,true);return}
+    const delta={ArrowRight:[0,1],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowUp:[-1,0]}[e.key];
+    if(!delta)return;
+    e.preventDefault();
+    const [y,x]=coords[i],row=y+delta[0],col=Math.min(rows[row-1]?.length??0,x+delta[1]);
+    const next=coords.findIndex(([a,b])=>a===row&&b===col);
+    nodes[next]?.focus({preventScroll:true});
+  };
+  root.replaceChildren(stage);
+  return true;
+}
+
+// Gestures resolve to one command on release. Consume the compatibility
+// click following a swipe so it cannot spend a second turn or move back.
+export function abyssSwipe(dx,dy){
+  if(Math.max(Math.abs(dx),Math.abs(dy))<22)return "";
+  return Math.abs(dx)>Math.abs(dy)?(dx<0?"a":"d"):(dy<0?"w":"s");
+}
+function abyssGestures(canvas,send){
+  let origin=null,swiped=false;
+  canvas.addEventListener("pointerdown",e=>{
+    if(e.button!==0||!e.isPrimary)return;
+    swiped=false;
+    origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
+  canvas.addEventListener("pointerup",e=>{
+    if(!origin||origin.id!==e.pointerId)return;
+    const key=abyssSwipe(e.clientX-origin.x,e.clientY-origin.y);
+    origin=null;
+    swiped=!!key;
+    if(key)send(key);
+  });
+  canvas.addEventListener("click",e=>{
+    if(swiped&&e.detail){swiped=false;e.stopImmediatePropagation()}
+  },true);
+}
+
+const abyssSkills={warden:"Aegis Bash",arcanist:"Void Bolt",scout:"Shadow Step",artificer:"Turret Pulse"};
+const prettify=s=>s.replaceAll("_"," ").replace(/(^| )\w/g,c=>c.toUpperCase());
+const slotKeys={Wpn:"weapon",Arm:"armor",Hlm:"helm",Rng:"ring",Trk:"trinket",Tol:"tool"};
+function abyssNode(tag,cls,text=""){
+  const el=document.createElement(tag);
+  el.className=cls;el.textContent=text;
+  return el;
+}
+function abyssHud(r,send,vitals){
+  const hud=abyssNode("div","abyss-hud");
+  const hero=abyssNode("div","abyss-hero");
+  hero.append(abyssNode("strong","","F"+r.floor+" · "+prettify(r.biome)));
+  const current=r.class.toLowerCase();
+  if(r.turns===0 || r.phase!=="in_progress"){
+    const pick=abyssNode("select","abyss-class");
+    pick.setAttribute("aria-label","Choose class");
+    for(const [id,skill] of Object.entries(abyssSkills)){
+      const option=abyssNode("option","",prettify(id)+" · "+skill);
+      option.value=id;option.selected=id===current;
+      pick.append(option);
+    }
+    pick.onchange=()=>send("class "+pick.value);
+    hero.append(pick);
+  }else hero.append(abyssNode("span","",prettify(current)+" · Turn "+r.turns));
+  const health=abyssNode("div","abyss-health");
+  const bar=abyssNode("progress","");
+  bar.max=r.max_hp;bar.value=r.hp;bar.setAttribute("aria-label","Health");
+  health.append(bar,abyssNode("strong","",r.hp+" / "+r.max_hp+" HP"));
+  const stats=abyssNode("div","abyss-stats");
+  for(const text of [r.shield+" shield",r.mana+" mana",r.stamina+" stamina",r.gold+" gold"])stats.append(abyssNode("span","",text));
+  const rating=abyssNode("small","abyss-rating",vitals.match(/ATK \d+\s+DEF \d+/)?.[0]+" · "+r.score+" pts · Heat "+r.heat);
+  hud.append(hero,health,stats,rating);
+  return hud;
+}
+
+export function abyssItems(text){
+  const items=[];
+  for(const [,index,name,count,weight] of text.matchAll(/^(\d+): (.+?) x(\d+) \(wt (\d+)\)$/gm)){
+    const use=/tonic/i.test(name)?"tonic":/ether/i.test(name)?"ether":name==="Ward Scroll"?"ward":"";
+    items.push({index,name,count,weight,command:use?"use "+use:"equip "+index});
+  }
+  return items;
+}
+
+// Guest panels carry stock and slot indices which can change after every
+// action. Rebuild from the current frame instead of caching inventory.
+export function abyssPanel(surface,text,r,send){
+  if(!r?.class||!r.biome)return false;
+  const lines=text.trim().split(/\r?\n/);
+  const body=lines.slice(2,-2);
+  const first=body[0]??"";
+  const bag=first.startsWith("EQUIPPED:"),shop=first.startsWith("VESPERA"),
+    quests=first.startsWith("QUESTS"),history=first.startsWith("RUN HISTORY:");
+  if(!bag&&!shop&&!quests&&!history)return false;
+  const panel=abyssNode("section","abyss-panel");
+  const top=abyssNode("div","abyss-hero");
+  top.append(abyssNode("strong","",bag?"Equipment & bag":shop?"Vespera · "+r.gold+" gold":quests?"Quests":"Run history"));
+  const action=(parent,label,cmd,disabled=false)=>{
+    const button=abyssNode("button","",label);
+    button.type="button";button.dataset.action=cmd;
+    button.disabled=disabled;
+    button.onclick=()=>send(cmd);
+    parent.append(button);
+    return button;
+  };
+  action(top,"Return to map","map");
+  const notice=abyssNode("p","abyss-notice",lines.at(-2));
+  notice.setAttribute("role","status");
+  panel.append(top,notice);
+  function row(name,detail){
+    const entry=abyssNode("div","abyss-entry");
+    const title=abyssNode("div","");
+    title.append(abyssNode("strong","",name),abyssNode("small","",detail));
+    entry.append(title);panel.append(entry);
+    return entry;
+  }
+  const ended=r.phase!=="in_progress";
+  if(bag){
+    for(const [,slot,name] of first.matchAll(/(Wpn|Arm|Hlm|Rng|Trk|Tol): ([^|]+)/g)){
+      if(name.trim()==="-")continue;
+      const entry=row(name.trim(),prettify(slotKeys[slot]));
+      action(entry,"Remove","unequip "+slotKeys[slot],ended);
+    }
+    const items=abyssItems(text);
+    panel.append(abyssNode("strong","abyss-section",items.length?"Bag · "+items.length+" / 12 slots":"Empty bag"));
+    for(const {index,name,count,weight,command} of items){
+      const entry=row(name+" ×"+count,weight+" wt each");
+      action(entry,command.startsWith("use ")?"Use":"Equip",command,ended);
+      const drop=action(entry,"Drop","drop "+index,ended);
+      drop.onclick=()=>{
+        if(drop.dataset.armed)return send("drop "+index);
+        drop.dataset.armed="1";drop.textContent="Confirm";
+      };
+      drop.onblur=()=>{delete drop.dataset.armed;drop.textContent="Drop"};
+    }
+  }else if(shop){
+    panel.append(abyssNode("small","",first.slice(8)));
+    for(const line of body.slice(1)){
+      const match=/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/.exec(line);
+      if(!match)continue;
+      const [,name,price,count]=match;
+      const entry=row(prettify(name),count+" left");
+      action(entry,"Buy · "+price+"g","buy "+name,ended||!Number(count)||Number(price)>r.gold);
+    }
+    if(body.includes("(no stock)"))row("Sold out","Return later");
+    action(panel,"Talk to Vespera","talk",ended);
+  }else if(quests){
+    const objectives=body.slice(1).map(line=>line.trim()).filter(Boolean);
+    panel.append(abyssNode("small","",first.slice(7).trim()));
+    for(const line of objectives){
+      const match=/^\[(\w+)\]\s*(.+)/.exec(line);
+      if(match)row(match[2],prettify(match[1]));
+      else row(line,"");
+    }
+    if(!objectives.length){
+      const entry=row("No quests available","Talk to Vespera or explore the next floor.");
+      action(entry,"Talk","talk",ended);
+    }
+  }else{
+    panel.append(abyssNode("p","",first.slice(13)),abyssNode("p","",body[1]));
+    for(const [,perk,cost] of (body[2]??"").matchAll(/([a-z_]+)\((\d+)\)/g)){
+      const unlocked=body[1].includes(perk);
+      const entry=row(prettify(perk),unlocked?"Unlocked":cost+" shards");
+      if(!unlocked)action(entry,"Unlock","unlock "+perk,Number(cost)>r.shards);
+    }
+    action(panel,"Fallen adventurers","ghosts");
+  }
+  surface.replaceChildren(panel);
   return true;
 }

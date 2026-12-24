@@ -2,6 +2,7 @@
 # combo hazards, exact milestones, Golden Acorn shields, and AI rivals.
 # Only packed treats are safe; hazards raid your active basket and streak.
 import lib.RocText
+import kit.Tape
 
 
 Rival : [Hotseat, Cautious, Greedy, Adaptive]
@@ -741,8 +742,7 @@ parse_seed_4 = |bytes|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 snapshot : Model -> Str
 snapshot = |m| "P2${(m.seed + 1000).to_str()}${m.path}"

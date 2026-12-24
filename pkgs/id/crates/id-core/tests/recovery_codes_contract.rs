@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::recovery_codes::{
     GeneratedRecoveryCodes, RECOVERY_CODE_LEN, RECOVERY_SEED_LEN, RECOVERY_SLOT_COUNT,
@@ -28,8 +23,9 @@ fn recovery_codes_deterministic_generation_parse_and_commitment_match() {
     let identity = [0xABu8; 32];
     let entropies = [[0x11u8; RECOVERY_SEED_LEN]; RECOVERY_SLOT_COUNT];
 
-    let generated =
-        GeneratedRecoveryCodes::from_entropy(&identity, |slot| entropies[usize::from(slot.index())]);
+    let generated = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
+        entropies[usize::from(slot.index())]
+    });
     let slot0 = RecoverySlot::new(0).expect("slot 0");
     let code = generated.code(slot0);
 
