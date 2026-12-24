@@ -2790,7 +2790,7 @@ mod proptests {
                 let hw = JournalHighWater {
                     seq,
                     entry_id: genesis.id,
-                    chain_acc_hash: raw_content_id(&seq.to_le_bytes()),
+                    chain_acc_hash: *raw_content_id(&seq.to_le_bytes()).digest(),
                 };
                 match max_pinned {
                     None => {
@@ -2810,7 +2810,7 @@ mod proptests {
                             err,
                             GraphJournalStoreError::Journal(JournalError::RollbackDetected { pinned_seq, .. })
                                 if pinned_seq == cur.seq
-                        ));
+                        ), "expected RollbackDetected");
                     }
                 }
                 prop_assert_eq!(store.get_high_water(&genesis.id).unwrap(), max_pinned);
@@ -2829,7 +2829,6 @@ mod proptests {
             let genesis = make_genesis(&writer, "w".to_owned(), "bisect".to_owned(), 64);
             store.put_genesis(&genesis).unwrap();
 
-            let mut acc = genesis_chain_acc(&genesis.id);
             let mut prev_id = genesis.id;
             let mut by_seq: BTreeMap<u64, EnvelopeId> = BTreeMap::new();
 
@@ -2846,11 +2845,9 @@ mod proptests {
                     skip_prev,
                     writer_set_epoch: 0,
                     payload,
-                    chain_acc_hash: advance_chain_acc(&acc, seq, &prev_id),
                 }
                 .sign(graph, "ctx", "w", &writer)
                 .unwrap();
-                acc = entry.entry.chain_acc_hash;
                 prev_id = entry.id;
                 by_seq.insert(seq, entry.id);
                 prop_assert_eq!(store.ingest_entry(&entry).unwrap(), IngestOutcome::Inserted);

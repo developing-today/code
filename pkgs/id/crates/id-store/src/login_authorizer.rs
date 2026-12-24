@@ -1601,7 +1601,7 @@ mod proptests {
 
     fn arb_purpose() -> impl Strategy<Value = ChallengePurpose> {
         prop_oneof![
-            Just(ChallengePurpose::SignIn),
+            Just(ChallengePurpose::LoginAcceptance),
             Just(ChallengePurpose::PasswordReplacement),
         ]
     }
@@ -1722,7 +1722,7 @@ mod proptests {
                 return Ok(());
             };
 
-            let response = ChallengeResponse::sign(&challenge, &key);
+            let response = challenge.sign(&key).unwrap();
             let verified = auth
                 .dispatch(
                     LoginRequest::VerifyChallenge {
@@ -1758,7 +1758,8 @@ mod proptests {
 
             prop_assert!(
                 auth.dispatch(LoginRequest::EnrolWithSession { session, signed }, now)
-                    .is_err()
+                    .is_err(),
+                "enrol with unknown session must fail"
             );
             prop_assert!(
                 auth.dispatch(
@@ -1768,12 +1769,14 @@ mod proptests {
                     },
                     now,
                 )
-                .is_err()
+                .is_err(),
+                "opaque finish with unknown handle must fail"
             );
             prop_assert!(auth.dispatch(LoginRequest::OidcLoginStart, now).is_err());
             prop_assert!(
                 auth.dispatch(LoginRequest::OidcLoginFinish { state, code }, now)
-                    .is_err()
+                    .is_err(),
+                "oidc finish with unknown state must fail"
             );
         }
     }

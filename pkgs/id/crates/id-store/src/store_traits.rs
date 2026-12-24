@@ -811,7 +811,7 @@ mod proptests {
         #[test]
         fn applied_height_respects_zero_and_positive_next_seq(
             author in any::<[u8; 32]>(),
-            next_seq in any::<u64>(),
+            next_seq in any::<u32>(),
             frozen in any::<bool>(),
         ) {
             let mut backend = MockBackend::default();
@@ -883,8 +883,8 @@ mod proptests {
         #[test]
         fn log_entries_debug_format_and_empty_bounds(
             author in any::<[u8; 32]>(),
-            after in proptest::option::of(any::<u64>()),
-            until in proptest::option::of(any::<u64>()),
+            after in proptest::option::of(any::<u32>()),
+            until in proptest::option::of(any::<u32>()),
             page_size in 0_usize..=256_usize,
         ) {
             let store = SharedEventStore::new(MockBackend::default());

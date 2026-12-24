@@ -1912,7 +1912,7 @@ mod proptests {
 
             let bytes = mat.canonical_bytes().unwrap();
             let decoded = BodyMaterial::from_canonical_bytes(&bytes).unwrap();
-            prop_assert_eq!(decoded, mat);
+            prop_assert_eq!(&decoded, &mat);
             prop_assert_eq!(decoded.commitment().unwrap(), c1);
         }
 
@@ -2061,7 +2061,7 @@ mod proptests {
             prop_assert!(matches!(
                 verify_chain(&foreign_id, None, &entries),
                 Err(ChainError::ForeignEntry { seq: 0 })
-            ));
+            ), "expected ForeignEntry");
         }
     }
 }
