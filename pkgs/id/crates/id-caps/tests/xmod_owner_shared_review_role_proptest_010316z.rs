@@ -109,11 +109,10 @@ proptest! {
 fn review_constants_and_spend_charger_defaults_are_well_formed() {
     assert!(DEFAULT_REVIEW_TTL_SECS > 0);
     assert!(!NOT_PERMITTED.is_empty());
-    assert!(
-        SURFACE_ACT_CHARGE.frames > 0
-            || SURFACE_ACT_CHARGE.tool_calls > 0
-            || SURFACE_ACT_CHARGE.program_invocations > 0
-    );
+    // A default surface act costs exactly one tool call.
+    assert_eq!(SURFACE_ACT_CHARGE.frames, 0);
+    assert_eq!(SURFACE_ACT_CHARGE.tool_calls, 1);
+    assert_eq!(SURFACE_ACT_CHARGE.program_invocations, 0);
     let charger = SpendCharger::new();
     assert_eq!(charger.cursor(), 0);
 }
