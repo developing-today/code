@@ -1,5 +1,5 @@
 ## The text commands that utility apps built on `Workspace` share: `export`,
-## `history`, `presets`, `undo` and `redo`, with one wording for each outcome.
+## `history`, `preset`, `presets`, `undo` and `redo`, with one wording for each outcome.
 ##
 ## Each function takes the app's own model and returns it updated. The model
 ## only needs the fields these commands touch: `workspace : Workspace.State`,
@@ -60,6 +60,45 @@ WorkspaceCommands := {}.{
                 rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
                 { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
             }
+        }
+    }
+
+    ## `preset save <name>`, `preset load <name>` and `preset del <name>`.
+    ## `current` and `summary` are the calculation to save, `current` empty
+    ## when there is none; `restore` is the app's step that re-runs the
+    ## loaded input, as for `undo`.
+    preset = |model, words, current, summary, restore| {
+        sub = word(words, 1)
+        name = Str.join_with(List.drop_first(words, 2), " ")
+        if sub == "save" {
+            if current == "" {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
+            } else {
+                match Workspace.save_preset(model.workspace, name, current, summary) {
+                    Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
+                    Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
+                }
+            }
+        } else if sub == "load" {
+            if List.len(words) < 3 {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
+            } else {
+                match Workspace.load_preset(model.workspace, name) {
+                    Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
+                    Ok(workspace) => restore(model, workspace, "Loaded preset ${Str.trim(name)}.")
+                }
+            }
+        } else if sub == "del" {
+            if List.len(words) < 3 {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
+            } else {
+                match Workspace.delete_preset(model.workspace, name) {
+                    Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
+                    Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
+                }
+            }
+        } else {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
         }
     }
 
