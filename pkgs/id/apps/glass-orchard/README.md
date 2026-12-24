@@ -21,12 +21,12 @@ A version 1 checkpoint holds both seat IDs, the cursor and up to twelve placemen
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `glass-orchard` (web adapter route `/glass-orchard`):
+`app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, web adapter route `/glass-orchard`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/glass-orchard-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}`.
+- **Host capability subscription (`wants`) & tests:** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and defines 18 `expect` checks.
 
 Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh`, `bash apps/glass-orchard/web/build.sh`, and `bash apps/glass-orchard/stdio/build.sh`.
