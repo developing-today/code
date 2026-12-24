@@ -479,17 +479,24 @@ export function stepScene(flocks) {
         // the preferred lane is occupied, then brake without teleporting.
         const along = (dy*nx - dx*ny) / length;
         const speed = Math.sqrt(dx*dx + dy*dy);
-        // Spend the remaining gap moving forward before sliding. The small
-        // margin absorbs rounding when the candidate is stored as Float32.
-        const advance = Math.min(Math.max(0, length - d - .0002), speed);
+        // Use most of the safe forward gap while leaving a little room to
+        // turn next tick. Round and check each candidate as it will be saved.
+        const advance = Math.min(Math.max(0, (length - d)*.8 - .0002), speed);
         const lateral = Math.sqrt(Math.max(0, speed*speed - advance*advance));
         const slide = (along <= 0 ? -1 : 1) * Math.min(lateral, Math.max(Math.abs(along), lateral*.65));
         let accepted = false;
-        for (let trial = 0; trial < 3; trial++) {
-          const t = (trial === 0 ? slide : trial === 1 ? -slide : slide*.35) / length;
-          const inward = trial === 2 ? 0 : advance / length;
-          u = Math.fround(x[i] - nx*inward - ny*t);
-          v = Math.fround(y[i] - ny*inward + nx*t);
+        // Try both sides while advancing, then a tangent at full and
+        // reduced speed. A half step can still fit in a narrow queue.
+        for (let trial = 0; trial < 7; trial++) {
+          if (trial === 6) {
+            u = Math.fround(x[i] + dx*.5);
+            v = Math.fround(y[i] + dy*.5);
+          } else {
+            const t = (trial % 2 ? -slide : slide) * (trial < 4 ? 1 : .45) / length;
+            const inward = trial < 2 ? advance / length : 0;
+            u = Math.fround(x[i] - nx*inward - ny*t);
+            v = Math.fround(y[i] - ny*inward + nx*t);
+          }
           if (u >= 0 && u <= WIDTH && v >= 0 && v <= HEIGHT && !blocker(i,u,v)) {
             accepted = true;
             break;

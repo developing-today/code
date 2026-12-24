@@ -325,7 +325,7 @@ test("default flight oracle: two crossing flocks stay separated and mobile throu
     })
   }
   console.log({stops,snaps,samples:720*288})
-  assert.ok(stops<720*288*.01 && snaps<720*288*.025)
+  assert.ok(stops<720*288*.003 && snaps<720*288*.007)
 })
 
 test("formation oracle: leaders vacate their old positions without forcing followers to turn", () => {
