@@ -23,12 +23,14 @@ db.transactionSync(() => db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION 
 // once and older records can be recycled, as on a busy day.
 const STEP_MS = 100;
 let now = 1_000;
-const visit = i => {
+const visit = (i, session = "burst-session") => {
   const { id } = actor(i);
   const title = titles[i % titleCount].id;
   const start = performance.now();
-  db.transactionSync(() => c.write(actor(i), { op: "ping", id: title, shard: 1, owner: id, lease: { session: "burst-session", started: now, revision: 1 } }, now));
-  return performance.now() - start;
+  const result = db.transactionSync(() => c.write(actor(i), { op: "ping", id: title, shard: 1, owner: id, lease: { session, started: now, revision: 1 } }, now));
+  const ms = performance.now() - start;
+  if (!result?.applied) throw Error(`visit ${i} was not applied`);
+  return ms;
 };
 const project = () => {
   const start = performance.now();
@@ -58,7 +60,8 @@ const retiredActors = db.sql.exec(`SELECT actor FROM visit_retired ORDER BY seq 
 const returning = retiredActors.map(id => {
   now += STEP_MS;
   const i = parseInt(id.slice(2), 16);
-  return visit(i);
+  // A new tab opens a new session; the old session's row is still in visit_order.
+  return visit(i, "return-session");
 });
 const usersAfter = users();
 const pragma = name => db.sql.exec(`PRAGMA ${name}`).toArray()[0][name];
