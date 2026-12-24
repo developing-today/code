@@ -1610,7 +1610,7 @@ mod tests {
                     .evaluate(due_at_ms.saturating_sub(1), &worlds, &mut channel, None)
                     .unwrap();
                 prop_assert!(before.is_empty());
-                prop_assert_eq!(log.get(&id).unwrap().state, AnnouncementState::Scheduled);
+                prop_assert_eq!(log.get(&id).unwrap().state.clone(), AnnouncementState::Scheduled);
 
                 let fire_at = due_at_ms.saturating_add(lateness_ms);
                 let outcomes = log.evaluate(fire_at, &worlds, &mut channel, None).unwrap();
@@ -1622,7 +1622,7 @@ mod tests {
                     }]
                 );
                 prop_assert_eq!(
-                    log.get(&id).unwrap().state,
+                    log.get(&id).unwrap().state.clone(),
                     AnnouncementState::Fired {
                         fired_at_ms: fire_at,
                         late_by_ms: lateness_ms,
