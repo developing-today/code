@@ -13,7 +13,7 @@ The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crate
 
 Serving defaults, from the CLI: `--web` is off by default, `--port` defaults to `3000`, `--bind` defaults to `127.0.0.1`. The repeatable `--web-listen <IP:PORT>` flag replaces the `web_bindings` list from the embedded `defaults.json`; see [Configuration and environment](configuration.md). Multiple listeners can each be an Explorer listener, a program listener (`program:<world>`), or a document target.
 
-## Authentication and the security layer (WEB-15)
+## Authentication and the security layer
 
 Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs`. Four controls apply to every route, in this order:
 
@@ -22,7 +22,7 @@ Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs
 3. **Origin check.** Any request carrying an `Origin` header must be same-origin: scheme, host and port must match, with no default-port expansion. The scheme counts as `https` only when the operator declared a TLS-terminating proxy via `--web-cookie-secure`.
 4. **Token gate.** When a token is configured (`--web-token`, or the environment variable `ID_WEB_TOKEN`), it is accepted in three forms: the cookie `id_token`, an `Authorization: Bearer` header, or a `?token=` query parameter. The query form sets the cookie and then redirects to the clean path with the parameter removed. When no token is configured, this gate is open; `id serve` prints a warning at startup when a web listener is bound without `--web-token`.
 
-Older documentation presents the web UI as an unauthenticated local tool and never mentions this layer. That is disagreement WEB-15: the Host allow-list, the Origin check and the token gate apply to every route in the code, and this chapter documents the code.
+`WEB.md` now documents this security layer (`security.rs`: Host allow-list, Origin check, and token gate), resolving former disagreement WEB-15.
 
 Body limits: a router-wide default body limit applies. `/api/talk/discussions` caps request bodies at 16 KiB (`DefaultBodyLimit::max(16 * 1024)`), `/api/upload` overrides the default with a route-scoped limit sized so that a file of exactly the maximum image size plus its multipart envelope fits, and `POST /api/blobs/upload` disables the router body limit (`DefaultBodyLimit::disable()`) so raw or `multipart/form-data` payloads stream into the store in bounded memory.
 
@@ -47,7 +47,7 @@ Full HTML pages in the main router:
 | GET       | `/view/{*name}`                           | Read-only view of a file by name.                                                                                                                                                                                                                                                                                                                                  |
 | GET, HEAD | `/blob/{hash}`                            | Streaming blob bytes with safe `Content-Type`, `ETag`, `If-None-Match` (`304`), `If-Range`, and single/multi-part RFC 9110 `Range: bytes=...` (`206 Partial Content`, `multipart/byteranges`, `416 Range Not Satisfiable`; `HEAD` omits the body).                                                                                                                 |
 
-### Correct route spellings (WEB-1)
+### Route spellings
 
 The editor and view routes take a **name**, not a hash, and the name is a wildcard segment:
 
@@ -55,7 +55,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 - View: `/view/{*name}`
 - Hash entry point: `/hash/{hash}`
 
-`WEB.md` documents `GET /edit/{hash}` and `GET /file/{name}`. Neither route exists in the code. That is disagreement WEB-1; the spellings above are the routes `routes.rs` registers.
+`WEB.md` now matches these `routes.rs` spellings (resolving former disagreement WEB-1, when `WEB.md` listed `GET /edit/{hash}` and `GET /file/{name}`).
 
 ## HTTP API and partials
 
@@ -234,7 +234,7 @@ CSS is built with the Tailwind v4 CLI from `src/input.css` to `dist/styles.css`.
 
 Serving: `web/dist` is embedded into the binary at compile time with `rust-embed` (`#[folder = "../../web/dist"]`, struct `Assets`) and served at `/assets/{*path}`. The checkout's `web/dist` contains only a tracked `.gitkeep`; the assets are a build product, not source.
 
-### Asset naming and cache contract (WEB-4)
+### Asset naming and cache contract
 
 The cache contract is derived from the emitted file name:
 
@@ -244,7 +244,7 @@ The cache contract is derived from the emitted file name:
 | `styles.<8 lower-hex>.css`             | `public, max-age=31536000, immutable` |
 | Everything else                        | `no-cache`                            |
 
-`WEB.md` names the assets `main.css` and `main.js`. The build never emits either name. That is disagreement WEB-4; the hashed names above are what `assets.rs` recognises.
+`WEB.md` now matches these hashed `assets.rs` names (resolving former disagreement WEB-4, when `WEB.md` named `main.css` and `main.js`).
 
 ## Worked example
 

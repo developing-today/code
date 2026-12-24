@@ -297,12 +297,20 @@ proptest! {
             prop_assert!(matches!(decision, Decision::Deny(_)));
         }
 
-        // SendOnly forbids inbound; AcceptSignedFrom forbids outbound.
-        if class == PeerClass::SendOnly && dir == Direction::Inbound {
-            prop_assert!(matches!(decision, Decision::Deny(_)));
+        // Peer classes constrain data transfer. Relay has its own explicit grant.
+        if class == PeerClass::SendOnly && op == Operation::AcceptData {
+            prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
         }
-        if class == PeerClass::AcceptSignedFrom && dir == Direction::Outbound {
-            prop_assert!(matches!(decision, Decision::Deny(_)));
+        if class == PeerClass::AcceptSignedFrom && op == Operation::SendData {
+            prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
+        }
+        if op == Operation::QueryRelay {
+            let expected = if relay_granted {
+                Decision::Allow
+            } else {
+                Decision::Deny(DenyReason::NotGrantedByClass)
+            };
+            prop_assert_eq!(decision, expected);
         }
     }
 }

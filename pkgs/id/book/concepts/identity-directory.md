@@ -117,7 +117,7 @@ Group creation takes a template. `id group create --template <normal|friendship>
 
 Membership commands are `id group add <GROUP> <MEMBER>` with `--role` defaulting to `read`, `id group role <GROUP> <MEMBER> <ROLE>`, `id group remove <GROUP> <MEMBER>`, `id group policy <GROUP>` and `id group list`. Removal takes `--mode` from `server-default`, `revoke`, `transfer`, `keep-prior`, `reassign-to-group`; the successor flags `--successor-kind` and `--successor <ACCOUNT>` require `--mode transfer`.
 
-One command is a stub, and the book states it plainly. `id group join <INVITE>` parses the invitation ticket, then always fails: `group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet; no group membership was recorded`. No group membership is recorded by that command. Disagreement CLI-9: the top-level help text lists join among the group verbs, while the verb's own help and handler record it as unavailable. The handler is the correct side.
+One command is a stub, and the book states it plainly. `id group join <INVITE>` parses the invitation ticket, then always fails: `group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet; no group membership was recorded`. No group membership is recorded by that command. The top-level clap help (`crates/id-cli/src/cli/mod.rs`) once listed `join` among the `group` verbs (disagreement CLI-9, resolved — it now lists only `create`, `policy`, `add`, `remove`, `set roles`, and `list`), while the verb's own help and handler record it as unavailable.
 
 ## Delegation and revocation
 
