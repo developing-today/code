@@ -38,6 +38,7 @@ SUPPORTED_RESOURCE_TYPES = {
     "cloudflare_r2_custom_domain",
     "cloudflare_certificate_pack",
     "cloudflare_origin_ca_certificate",
+    "cloudflare_workers_custom_domain",
 }
 
 MULTI_RECORD_DNS_TYPES = {"A", "AAAA", "MX", "TXT", "NS", "SRV", "CAA", "PTR"}
@@ -457,6 +458,11 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
 
 
 def _substitute_each(value: Any, key: str, each_value: Any | None = None) -> Any:
+    if isinstance(value, str):
+        replacement = each_value if each_value is not None else key
+        return value.replace("${each.key}", key).replace(
+            "${each.value}", str(replacement)
+        )
     if isinstance(value, dict):
         if value.get("__ref__") == "each.key":
             return key
@@ -1192,6 +1198,15 @@ def reconcile(
                     "declared-missing-live",
                     reason=f"no live origin CA certificate for hostnames {hosts}",
                 )
+
+        elif res.resource_type == "cloudflare_workers_custom_domain":
+            # The read-only snapshot does not collect Worker custom domains, so
+            # these cannot be matched safely for import or marked ambiguous.
+            record_entry(
+                res,
+                "declared-missing-live",
+                reason="live Worker custom domains are not collected by this inventory",
+            )
 
         else:
             record_entry(

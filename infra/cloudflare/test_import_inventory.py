@@ -323,7 +323,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 38)
+            self.assertEqual(report["counts"]["declared-missing-live"], 61)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -363,7 +363,7 @@ class TestImportInventory(unittest.TestCase):
             self.assertEqual(report["counts"]["matched-import"], 38)
             self.assertEqual(report["counts"]["existing_import_blocks"], 8)
             self.assertEqual(report["counts"]["emitted_import_blocks"], 30)
-            self.assertEqual(report["counts"]["declared-missing-live"], 0)
+            self.assertEqual(report["counts"]["declared-missing-live"], 23)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
 
