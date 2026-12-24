@@ -42,6 +42,7 @@ bash apps/set-daily/stdio/build.sh
 ```
 
 The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+
 ## Manifest contract (`app.toml`)
 
 - **Identity:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
