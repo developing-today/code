@@ -538,7 +538,7 @@ snapshot = |model| {
             { key: "version", value: RocJson.Number(U64.to_str(e.version)) },
             { key: "inputs_ref", value: RocJson.String(e.inputs_ref) },
             { key: "source_kind", value: RocJson.String(e.source_kind) },
-            { key: "readable_by", value: RocJson.Array(List.map(e.readable_by, |u| RocJson.String(u))) },
+            { key: "readable_by", value: RocJson.from_strings(e.readable_by) },
             { key: "reason", value: RocJson.String(e.reason) },
             { key: "score", value: RocJson.String(e.score) },
         ])

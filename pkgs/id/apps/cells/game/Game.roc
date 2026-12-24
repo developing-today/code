@@ -140,7 +140,7 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Step" {
         cnt = clamp(opt_u64_field(cmd, "count") ?? 1, 1, 100)
         step_n(model, cnt)
@@ -171,15 +171,15 @@ apply_json = |model, cmd| {
         h = clamp(opt_u64_field(cmd, "height") ?? lab_height, min_grid, max_height)
         resize_model(model, w, h)
     } else if kind == "SetBoundary" {
-        tor = match RocJson.as_bool(field(cmd, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(cmd, "toroidal")) {
             Ok(b) => b
             Err(_) => !model.toroidal
         }
         { ..model, toroidal: tor, outcome: if tor { "wrap-on" } else { "wrap-off" } }
     } else if kind == "SetRule" {
-        set_rule(model, string_field(cmd, "rule"))
+        set_rule(model, RocJson.get_string_or(cmd, "rule", ""))
     } else if kind == "Stamp" {
-        pat = string_field(cmd, "pattern")
+        pat = RocJson.get_string_or(cmd, "pattern", "")
         ox = opt_u64_field(cmd, "x") ?? 1
         oy = opt_u64_field(cmd, "y") ?? 1
         stamp_pattern(model, pat, ox, oy)
@@ -775,7 +775,7 @@ snapshot = |model| encode_or_crash(
         { key: "peak_population", value: RocJson.Number(model.peak_population.to_str()) },
         { key: "births", value: RocJson.Number(model.births.to_str()) },
         { key: "deaths", value: RocJson.Number(model.deaths.to_str()) },
-        { key: "recent_hashes", value: RocJson.Array(List.map(model.recent_hashes, |h| RocJson.String(h))) },
+        { key: "recent_hashes", value: RocJson.from_strings(model.recent_hashes) },
         { key: "dynamics", value: RocJson.String(model.dynamics) },
         { key: "cells", value: RocJson.String(cells_to_str(model.cells, model.width, model.height)) },
         { key: "outcome", value: RocJson.String(model.outcome) },
@@ -806,7 +806,7 @@ restore = |text|
 
 restore_v1 : RocJson -> Model
 restore_v1 = |doc| {
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == 25 and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
@@ -822,7 +822,7 @@ restore_v1 = |doc| {
             peak_population: pop,
             recent_hashes: [grid_hash_hex(cells, 5, 5)],
             dynamics: if pop == 0 { "extinct" } else { "evolving" },
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
         }
     }
 }
@@ -831,22 +831,22 @@ restore_v2 : RocJson -> Model
 restore_v2 = |doc| {
     w = clamp(opt_u64_field(doc, "width") ?? 5, min_grid, max_width)
     h = clamp(opt_u64_field(doc, "height") ?? 5, min_grid, max_height)
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == w * h and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
         initial
     } else {
         cells = List.map(bytes, |b| if b == 35 { 1 } else { 0 })
-        raw_rule = string_field(doc, "rule")
+        raw_rule = RocJson.get_string_or(doc, "rule", "")
         rule = if raw_rule == "highlife" or raw_rule == "seeds" or raw_rule == "daynight" { raw_rule } else { "life" }
-        tor = match RocJson.as_bool(field(doc, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(doc, "toroidal")) {
             Ok(b) => b
             Err(_) => Bool.False
         }
         hashes = List.take_first(
             List.keep_if(
-                List.map(array_field(doc, "recent_hashes"), |item|
+                List.map(RocJson.get_array_or(doc, "recent_hashes", []), |item|
                     match RocJson.as_string(item) {
                         Ok(s) => s
                         Err(_) => ""
@@ -855,7 +855,7 @@ restore_v2 = |doc| {
             ),
             max_hashes,
         )
-        raw_dyn = string_field(doc, "dynamics")
+        raw_dyn = RocJson.get_string_or(doc, "dynamics", "")
         dyn = if raw_dyn == "" { "evolving" } else { raw_dyn }
         {
             cells: cells,
@@ -872,7 +872,7 @@ restore_v2 = |doc| {
             deaths: opt_u64_field(doc, "deaths") ?? 0,
             recent_hashes: if List.is_empty(hashes) { [grid_hash_hex(cells, w, h)] } else { hashes },
             dynamics: dyn,
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
         }
     }
 }
@@ -914,24 +914,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "cells attempted to encode an invalid JSON value"
-    }
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 opt_u64_field : RocJson, Str -> Try(U64, {})

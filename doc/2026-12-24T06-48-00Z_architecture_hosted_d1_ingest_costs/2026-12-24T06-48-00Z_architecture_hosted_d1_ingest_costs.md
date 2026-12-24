@@ -114,3 +114,10 @@ Production binds neither the tenant D1 store nor tenant Workers, so live tenants
 - A batch push that asks for its own heads gets only its own fork reports, and custody checks for an applied chain with one row (#30233).
 
 Measured locally on node:sqlite, the same engine. One accepted event costs about 15 statements, about 0.4 ms in all, and the `bridge_events` insert with its triggers is the largest share. That is roughly 2,500 events a second through one tenant's object. The WebSocket HELLO frame still carries every author's head both ways, and each WebSocket batch ack still lists every fork. Both are protocol shapes, left for a design that changes the protocol.
+
+## 2026-12-24T17-50-00Z Update: WebSocket sessions at scale
+
+- Named authors' heads are read by key (#30248), so a batch push asking for its own heads, or a RESUME, no longer scans every chain. Locally, two named authors over 20,000 chains took 38 ms before and 0.05 ms after.
+- A WebSocket session used to rewrite its sync watermark after every message, with every author in it: 83 ms and a 3.3 MB row per message at 20,000 authors. It now rewrites only when the heads changed, using a trigger-kept heads version, and otherwise only refreshes its timestamp (#30570). The watermark is stored one row per author, and a persist writes only the authors that changed (#30594), so the 8 MB row limit, which would have stopped sync at about 48,000 authors, no longer applies.
+- The server refused a HELLO or RESUME naming more than 256 heads, so a device holding more authors could not sync over WebSocket at all. The 1 MiB message cap is now the bound, and the peer's announced heads, which nothing read, are no longer stored in the session state (#30580).
+- Still open: the server's own HELLO frame lists every author. At about 165 bytes a head it reaches the native client's 16 MiB frame limit near 100,000 authors. Each WebSocket batch ack also still lists every fork.

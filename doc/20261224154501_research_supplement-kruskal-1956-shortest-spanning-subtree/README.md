@@ -1,7 +1,7 @@
 # Research Supplement: Kruskal (1956) -- Shortest Spanning Subtree of a Graph
 
 - **Batch / Cells**: `21513-b638` (Track A: `A844-A846`)
-- **Primary Source**: Joseph B. Kruskal, Jr., *On the Shortest Spanning Subtree of a Graph and the Traveling Salesman Problem*, Proceedings of the American Mathematical Society, Vol. 7, No. 1 (1956), pp. 48-50 (DOI `10.1090/S0002-9939-1956-0078686-7`) -- http://www.cs.yale.edu/homes/lans/readings/routing/kruskal-1956.pdf
+- **Primary Source**: Joseph B. Kruskal, Jr., _On the Shortest Spanning Subtree of a Graph and the Traveling Salesman Problem_, Proceedings of the American Mathematical Society, Vol. 7, No. 1 (1956), pp. 48-50 (DOI `10.1090/S0002-9939-1956-0078686-7`) -- http://www.cs.yale.edu/homes/lans/readings/routing/kruskal-1956.pdf
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Problem Formulation and Equivalent Tree Characterizations
@@ -9,6 +9,7 @@
 Kruskal considers a connected weighted graph $G$ with $n$ vertices (without loss of generality treated as complete by assigning missing edges infinite length) and seeks a spanning subtree of minimum total edge length.
 
 The paper's **Preliminary Theorem** establishes five equivalent conditions for a subgraph $T$ of a connected $n$-vertex graph $G$:
+
 1. $T$ is a spanning tree of $G$.
 2. $T$ is a maximal forest (acyclic subgraph) in $G$.
 3. $T$ is a minimal connected spanning graph of $G$.

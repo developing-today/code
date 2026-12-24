@@ -390,9 +390,6 @@ solution = List.map(Str.split_on("4,2-4,4 2,3-4,3 3,5-3,3 1,5-3,5 4,5-2,5 3,2-3,
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## The board has 33 holes and starts with 32 pegs; the seed picks the
 ## empty hole.
 expect List.len(holes) == 33 and List.len(List.keep_if(RocList.range(0, 49), on_board)) == 33
@@ -449,19 +446,19 @@ expect {
 ## target, deselect, and undo with a secondary click.
 expect {
     g = init(0)
-    a = update(g, 0, click("primary", 1, 3))
-    b = update(a, 0, click("primary", 3, 3))
-    c = update(a, 0, click("primary", 1, 3))
-    d = update(b, 0, click("secondary", 0, 0))
+    a = update(g, 0, Pointer.click("primary", 1, 3))
+    b = update(a, 0, Pointer.click("primary", 3, 3))
+    c = update(a, 0, Pointer.click("primary", 1, 3))
+    d = update(b, 0, Pointer.click("secondary", 0, 0))
     a.selected == 22
     and List.get(board_rows(a), 3) == Ok("o@o+ooo")
     and b == update(g, 0, "jump 4,2 4,4")
     and c.selected == none
     and d == g
-    and update(g, 0, click("primary", 0, 0)) == g
-    and update(g, 0, click("primary", 3, 0)) == g
-    and update(g, 0, click("primary", 7, 3)) == g
-    and update(a, 0, click("primary", 3, 3)).selected == none
+    and update(g, 0, Pointer.click("primary", 0, 0)) == g
+    and update(g, 0, Pointer.click("primary", 3, 0)) == g
+    and update(g, 0, Pointer.click("primary", 7, 3)) == g
+    and update(a, 0, Pointer.click("primary", 3, 3)).selected == none
 }
 
 ## Mid-game: jumps remain, so the game is not over.
@@ -475,7 +472,7 @@ expect {
 expect {
     g = init(0)
     steps = List.fold(solution, [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    picked = update(g, 0, click("primary", 1, 3))
+    picked = update(g, 0, Pointer.click("primary", 1, 3))
     List.all(steps, |s| restore(snapshot(s)) == s) and restore(snapshot(picked)) == picked
 }
 expect {

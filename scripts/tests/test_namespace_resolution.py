@@ -12,10 +12,12 @@ class NamespaceResolutionTest(unittest.TestCase):
             refresh = ns.jittered_refresh(100.0, f"hub-{i}")
             self.assertGreaterEqual(refresh, 64.0)
             self.assertLessEqual(refresh, 96.0)
-        self.assertEqual(ns.jittered_refresh(100.0, "hub-a"),
-                         ns.jittered_refresh(100.0, "hub-a"))
-        self.assertNotEqual(ns.jittered_refresh(100.0, "hub-a"),
-                            ns.jittered_refresh(100.0, "hub-b"))
+        self.assertEqual(
+            ns.jittered_refresh(100.0, "hub-a"), ns.jittered_refresh(100.0, "hub-a")
+        )
+        self.assertNotEqual(
+            ns.jittered_refresh(100.0, "hub-a"), ns.jittered_refresh(100.0, "hub-b")
+        )
 
     def test_jitter_rejects_bad_lease(self):
         with self.assertRaises(ValueError):
@@ -41,32 +43,32 @@ class NamespaceResolutionTest(unittest.TestCase):
         self.assertFalse(cache.put("x" * 500, now=0.0, ttl=10.0))
 
     def test_coalesce_singleflight(self):
-        plan = ns.coalesce([("alice", "r1"), ("bob", "r2"),
-                            ("alice", "r3"), ("alice", "r1")])
+        plan = ns.coalesce(
+            [("alice", "r1"), ("bob", "r2"), ("alice", "r3"), ("alice", "r1")]
+        )
         self.assertEqual(plan, {"alice": ["r1", "r3"], "bob": ["r2"]})
 
     def test_snapshot_digest_verification(self):
         snap = {"alice": "id:1", "bob": "id:2"}
         digest = ns.snapshot_digest(snap)
-        self.assertTrue(ns.verify_snapshot(
-            {"bob": "id:2", "alice": "id:1"}, digest))
-        self.assertFalse(ns.verify_snapshot(
-            {"alice": "id:9", "bob": "id:2"}, digest))
+        self.assertTrue(ns.verify_snapshot({"bob": "id:2", "alice": "id:1"}, digest))
+        self.assertFalse(ns.verify_snapshot({"alice": "id:9", "bob": "id:2"}, digest))
 
     def test_offline_fallback_and_staleness(self):
         petnames = {"mom": "id:7"}
         snap = {"mom": "id:8", "alice": "id:1"}
-        fresh = ns.resolve_offline("mom", petnames, snap,
-                                   snapshot_age=10, max_stale=60)
+        fresh = ns.resolve_offline("mom", petnames, snap, snapshot_age=10, max_stale=60)
         self.assertEqual(fresh["target"], "id:7")
         self.assertEqual(fresh["source"], "petname")
         self.assertFalse(fresh["stale"])
-        stale = ns.resolve_offline("alice", petnames, snap,
-                                   snapshot_age=3600, max_stale=60)
+        stale = ns.resolve_offline(
+            "alice", petnames, snap, snapshot_age=3600, max_stale=60
+        )
         self.assertEqual(stale["source"], "snapshot")
         self.assertTrue(stale["stale"])
-        self.assertIsNone(ns.resolve_offline(
-            "nobody", petnames, snap, snapshot_age=0, max_stale=60))
+        self.assertIsNone(
+            ns.resolve_offline("nobody", petnames, snap, snapshot_age=0, max_stale=60)
+        )
 
 
 if __name__ == "__main__":

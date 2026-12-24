@@ -177,17 +177,145 @@ final class HostedLinks {
         return url != null && url.startsWith(prefix) && HEX_64.matcher(url.substring(prefix.length())).matches();
     }
 
+    static String handoffTicket(String url) {
+        if (!handoff(url)) return null;
+        return url.substring((Catalog.STORE + "?android=").length());
+    }
+
+    static boolean hasApproveLinkParam(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String rawQuery = queryOfRaw(url);
+        if (rawQuery == null || rawQuery.isEmpty()) return false;
+        for (String item : rawQuery.split("&", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (key != null && "approve-link".equalsIgnoreCase(key)) return true;
+            try {
+                String fallback = URLDecoder.decode(pair[0], "UTF-8");
+                if ("approve-link".equalsIgnoreCase(fallback)) return true;
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore malformed sibling keys while continuing to scan the rest of the query.
+            }
+        }
+        return false;
+    }
+
+    static boolean hasStoreAuthParam(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String rawQuery = queryOfRaw(url);
+        if (rawQuery == null || rawQuery.isEmpty()) return false;
+        for (String item : rawQuery.split("[&;]", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (isStoreAuthKey(key)) return true;
+            try {
+                String fallback = URLDecoder.decode(pair[0], "UTF-8");
+                if (isStoreAuthKey(fallback)) return true;
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore malformed sibling keys while scanning the rest of the query.
+            }
+        }
+        return false;
+    }
+
+    private static boolean isStoreAuthKey(String key) {
+        if (key == null) return false;
+        String trimmed = key.trim();
+        return "android".equalsIgnoreCase(trimmed)
+                || "pair".equalsIgnoreCase(trimmed)
+                || "native-google".equalsIgnoreCase(trimmed);
+    }
+
+    static String sameDeviceApproveTicket(String url) {
+        if (url == null || url.isEmpty() || CONTROL_OR_UNSAFE_URL.matcher(url).find()) return null;
+        String canon = canonical(url);
+        if (canon == null) return null;
+        URI uri = URI.create(canon);
+        if (!"/try/store/".equals(uri.getRawPath())) return null;
+        String rawQuery = uri.getRawQuery();
+        if (rawQuery == null || rawQuery.isEmpty()) return null;
+        String ticket = null;
+        for (String item : rawQuery.split("&", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (key == null || key.isEmpty()) return null;
+            String value = pair.length == 2 ? decodeQueryComponentStrict(pair[1]) : "";
+            if (value == null) return null;
+            String lowerKey = key.toLowerCase(Locale.ROOT);
+            if ("android".equals(lowerKey) || "pair".equals(lowerKey) || "native-google".equals(lowerKey)) {
+                return null;
+            }
+            if ("approve-link".equalsIgnoreCase(key)) {
+                if (ticket != null || !"approve-link".equals(key) || !HEX_64.matcher(value).matches()) {
+                    return null;
+                }
+                ticket = value;
+            }
+        }
+        return ticket;
+    }
+
+    private static String decodeQueryComponentStrict(String raw) {
+        if (raw == null) return null;
+        int len = raw.length();
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(len);
+        for (int i = 0; i < len; ) {
+            char c = raw.charAt(i);
+            if (c == '+') {
+                return null;
+            }
+            if (c == '%') {
+                if (i + 2 >= len) return null;
+                int hi = Character.digit(raw.charAt(i + 1), 16);
+                int lo = Character.digit(raw.charAt(i + 2), 16);
+                if (hi < 0 || lo < 0) return null;
+                bytes.write((hi << 4) | lo);
+                i += 3;
+            } else if (c < 0x80) {
+                bytes.write(c);
+                i++;
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                bytes.write(utf8, 0, utf8.length);
+                i++;
+            }
+        }
+        try {
+            java.nio.charset.CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            return decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
+        } catch (java.nio.charset.CharacterCodingException invalidUtf8) {
+            return null;
+        }
+    }
+
+    static boolean isApproveSourcePage(String url) {
+        String canon = canonical(url);
+        if (canon == null || handoff(url) || handoff(canon) || hasApproveLinkParam(url)) return false;
+        String path = URI.create(canon).getRawPath();
+        return "/try/store/".equals(path) || "/try/community/".equals(path);
+    }
+
+    static boolean isSameDeviceApproveUrl(String url) {
+        return sameDeviceApproveTicket(url) != null;
+    }
+
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
     // Always rebuild from public coordinates before giving the app session a destination.
     static String incoming(String value) {
         if (value != null && value.startsWith("id:")) return compact(value);
+        String raw = value;
         value = canonical(value);
-        if (value == null) return null;
+        if (value == null || hasApproveLinkParam(value) || hasApproveLinkParam(raw)) return null;
         URI uri = URI.create(value);
         try {
             Map<String, String> query = Catalog.parameters(uri);
             if (query == null || query.containsKey("android") || query.containsKey("native-google")
-                    || query.containsKey("pair")) return null;
+                    || query.containsKey("pair") || query.containsKey("approve-link")) return null;
             String safe = share(value);
             // A mistyped profile or page ID should never open the viewer’s own profile or list.
             if (query.containsKey("id") && (PROFILE.equals(safe) || PAGES.equals(safe))) return null;
@@ -503,6 +631,9 @@ final class HostedLinks {
         if (canon == null) {
             return invalidPreview(raw, "Unsupported Launchpad destination");
         }
+        if (hasApproveLinkParam(canon) || hasApproveLinkParam(raw)) {
+            return invalidPreview(raw, "Open approval links directly from your Launchpad account or profile");
+        }
         URI canonUri = URI.create(canon);
         String path = canonUri.getRawPath();
         Map<String, String> query = null;
@@ -587,12 +718,13 @@ final class HostedLinks {
      */
     static String safeHandoffRetryUrl(String candidate) {
         if (candidate == null || candidate.trim().isEmpty()
-                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()) {
+                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()
+                || hasApproveLinkParam(candidate)) {
             return null;
         }
         if (handoff(candidate)) return candidate;
         String canon = canonical(candidate);
-        if (canon == null) return null;
+        if (canon == null || hasApproveLinkParam(canon)) return null;
         URI uri = URI.create(canon);
         String rawQuery = uri.getRawQuery();
         if (hasNonGetMarker(rawQuery) || hasCrossOriginRedirect(rawQuery)) return null;

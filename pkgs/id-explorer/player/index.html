@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
@@ -66,8 +69,8 @@
           <button id="auto-forget" disabled>Clear on device</button>
         </div>
         <p id="auto-description">
-          Changes save on this device. Open checkpoint restores committed
-          changes.
+          Runs and checkpoints sync automatically to Cloudflare and cache
+          locally. Open checkpoint restores committed changes.
         </p>
         <div id="auto-private" hidden>
           <label
@@ -179,7 +182,7 @@
             <button id="forget-local" disabled>Forget save</button>
           </div>
           <p id="progress-note" role="status">
-            Keep a separate checkpoint on this device.
+            Cached locally and synced to Cloudflare when signed in.
           </p>
           <small
             >Shared by anyone using this browser profile. Each save replaces the

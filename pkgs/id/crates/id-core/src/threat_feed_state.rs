@@ -293,11 +293,10 @@ impl FeedState {
         let result = self.apply_inner(update);
         match &result {
             Ok(Applied::Advanced(_) | Applied::Rotated | Applied::Revoked) => self.failures = 0,
-            Ok(_) => {}
             Err(error) if error.counts_against_feed() => {
                 self.failures = self.failures.saturating_add(1)
             }
-            Err(_) => {}
+            Ok(_) | Err(_) => {}
         }
         result
     }

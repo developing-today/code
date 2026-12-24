@@ -181,12 +181,12 @@ update = |model, pid, ev| {
         bytes = Str.to_utf8(ev)
         match RocJson.decode(Str.from_utf8_lossy(bytes)) {
             Ok(event) =>
-                if string_field(event, "v") == "IDSP1" {
+                if RocJson.get_string_or(event, "v", "") == "IDSP1" {
                     install_skin(model, Str.from_utf8_lossy(bytes))
                 } else if pid == 1 and start_action(event) {
                     # A rule change always begins a run. Never change collision
                     # behaviour under a pilot with points already on the board.
-                    rule = string_field(event, "walls")
+                    rule = RocJson.get_string_or(event, "walls", "")
                     curve = match RocJson.get(event, "curve") {
                         Err(_) => "legacy"
                         Ok(RocJson.String(name)) => name
@@ -196,9 +196,9 @@ update = |model, pid, ev| {
                         fresh = restart(model)
                         { ..fresh, walls: rule, curve: curve }
                     } else { model }
-                } else if pid == 0 and string_field(event, "cap") == "time.tick" {
+                } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
                     tick(model)
-                } else if pid == 1 and string_field(event, "cap") == "steer" {
+                } else if pid == 1 and RocJson.get_string_or(event, "cap", "") == "steer" {
                     steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
                 } else {
                     model
@@ -572,18 +572,18 @@ restore = |text|
                 init(0)
             } else {
                 fresh = init(0)
-                pilot_name = string_field(doc, "pilot")
-                palette_name = string_field(doc, "theme")
-                raw_mode = string_field(doc, "mode")
+                pilot_name = RocJson.get_string_or(doc, "pilot", "")
+                palette_name = RocJson.get_string_or(doc, "theme", "")
+                raw_mode = RocJson.get_string_or(doc, "mode", "")
                 mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
-                raw_phase = string_field(doc, "phase")
+                raw_phase = RocJson.get_string_or(doc, "phase", "")
                 phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                gates = List.fold(array_field(doc, "gates"), [], |acc, item|
+                gates = List.fold(RocJson.get_array_or(doc, "gates", []), [], |acc, item|
                     match parse_gate(item) {
                         Ok(g) => List.append(acc, g)
                         Err(_) => acc
                     })
-                chasers = List.fold(array_field(doc, "chasers"), [], |acc, item|
+                chasers = List.fold(RocJson.get_array_or(doc, "chasers", []), [], |acc, item|
                     match parse_chaser(item) {
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
@@ -597,8 +597,8 @@ restore = |text|
                     gates: gates,
                     chasers: chasers,
                     mode: mode,
-                    walls: if string_field(doc, "walls") == "safe" { "safe" } else { "classic" },
-                    curve: if string_field(doc, "curve") == "ramp-v1" { "ramp-v1" } else { "legacy" },
+                    walls: if RocJson.get_string_or(doc, "walls", "") == "safe" { "safe" } else { "classic" },
+                    curve: if RocJson.get_string_or(doc, "curve", "") == "ramp-v1" { "ramp-v1" } else { "legacy" },
                     phase: phase,
                     score: u64_field(doc, "score", 0),
                     multiplier: u64_field(doc, "multiplier", 1),
@@ -607,7 +607,7 @@ restore = |text|
                     pilot: restored_pilot(fresh.pilot, pilot_name),
                     theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
                 }
-                install_skin(restored, string_field(doc, "skin_patch"))
+                install_skin(restored, RocJson.get_string_or(doc, "skin_patch", ""))
             }
     }
 
@@ -651,24 +651,6 @@ encode_or_crash = |value|
         Err(_) => crash "pacifism attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -694,10 +676,10 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 
@@ -784,7 +766,7 @@ expect {
 start_action = |event| match RocJson.get(event, "action") {
     Ok(RocJson.String(action)) => action == "pacifism.start"
     Ok(_) => Bool.False
-    Err(_) => string_field(event, "cap") == "pacifism.start"
+    Err(_) => RocJson.get_string_or(event, "cap", "") == "pacifism.start"
 }
 
 expect {

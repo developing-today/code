@@ -7,6 +7,7 @@ coalescing, signed-snapshot digest verification, and offline
 local-petname fallback with explicit staleness badges. Distribution
 (R2/CDN/iroh-blobs) and hub wiring stay with the umbrella.
 """
+
 import hashlib
 import json
 from collections import OrderedDict
@@ -108,11 +109,19 @@ def resolve_offline(name, petnames, snapshot, snapshot_age, max_stale):
     Returns None when neither source knows the name."""
     stale = snapshot_age > max_stale
     if name in petnames:
-        return {"name": name, "target": petnames[name],
-                "source": "petname", "stale": stale}
+        return {
+            "name": name,
+            "target": petnames[name],
+            "source": "petname",
+            "stale": stale,
+        }
     if name in snapshot:
-        return {"name": name, "target": snapshot[name],
-                "source": "snapshot", "stale": stale}
+        return {
+            "name": name,
+            "target": snapshot[name],
+            "source": "snapshot",
+            "stale": stale,
+        }
     return None
 
 

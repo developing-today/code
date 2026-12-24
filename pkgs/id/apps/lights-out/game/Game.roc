@@ -336,9 +336,6 @@ solving_moves = |model| List.map(model.solution, |i| "press ${(i / 5 + 1).to_str
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Pressing toggles the cell and its neighbours: five in the middle, four
 ## on an edge and three in a corner.
 expect lit_count(press(List.repeat(Bool.False, 25), 12)) == 5 and lit_count(press(List.repeat(Bool.False, 25), 2)) == 4 and lit_count(press(List.repeat(Bool.False, 25), 24)) == 3
@@ -360,14 +357,14 @@ expect List.all(RocList.range(0, 16), |s| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(1, 5)
-    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", click("secondary", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", Pointer.click("secondary", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
 }
 
 ## Presses by text and pointer, the par toggle and the counter.
 expect {
     g = deal(4, 7)
     a = update(g, 0, "press 2 3")
-    b = update(g, 0, click("primary", 2, 1))
+    b = update(g, 0, Pointer.click("primary", 2, 1))
     c = update(a, 0, "par")
     d = update(c, 0, "PAR")
     a.lights == press(g.lights, 7) and a == b and a.moves == 1 and c.moves == 1 and c.show_par and !d.show_par and Str.contains(view(c), "Par ${g.par.to_str()} presses") and !(Str.contains(view(a), "Par "))

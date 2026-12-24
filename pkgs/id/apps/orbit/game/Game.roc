@@ -83,7 +83,7 @@ update = |model, pid, ev|
         match RocJson.decode(ev) {
             Err(_) => { ..model, outcome: "refused" }
             Ok(cmd) => {
-                kind = string_field(cmd, "kind")
+                kind = RocJson.get_string_or(cmd, "kind", "")
                 if kind == "QueueControls" {
                     queue_controls(model, cmd)
                 } else if kind == "Redeliver" {
@@ -127,7 +127,7 @@ queue_controls = |model, cmd|
 
 redeliver : Model, RocJson -> Model
 redeliver = |model, cmd| {
-    ref_id = string_field(cmd, "ref")
+    ref_id = RocJson.get_string_or(cmd, "ref", "")
     if ref_id == "" {
         { ..model, outcome: "refused" }
     } else if knows(model, ref_id) {
@@ -301,7 +301,7 @@ append_folded = |folded, id| {
 
 parse_order : RocJson -> Try(Order, {})
 parse_order = |cmd| {
-    id = string_field(cmd, "id")
+    id = RocJson.get_string_or(cmd, "id", "")
     if id == "" {
         Err({})
     } else {
@@ -403,7 +403,7 @@ snapshot = |model| encode_or_crash(
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "outcome", value: RocJson.String(model.outcome) },
-        { key: "folded", value: RocJson.Array(List.map(model.folded, |id| RocJson.String(id))) },
+        { key: "folded", value: RocJson.from_strings(model.folded) },
     ]),
 )
 
@@ -422,7 +422,7 @@ restore = |text|
                             Ok(n) => n
                             Err(_) => 0
                         }
-                        cannon = match RocJson.as_array(field(doc, "cannon")) {
+                        cannon = match RocJson.as_array(RocJson.get_or_null(doc, "cannon")) {
                             Ok(items) =>
                                 match List.get(items, 0) {
                                     Ok(c0) => clamp_i64(parse_i64(c0, 2), 0, board_w - 1)
@@ -431,31 +431,31 @@ restore = |text|
 
                             Err(_) => 2
                         }
-                        heading = if string_field(doc, "formation_direction") == "W" { -1 } else { 1 }
-                        raw_phase = string_field(doc, "phase")
+                        heading = if RocJson.get_string_or(doc, "formation_direction", "") == "W" { -1 } else { 1 }
+                        raw_phase = RocJson.get_string_or(doc, "phase", "")
                         phase = if raw_phase == "wave-clear" or raw_phase == "overrun" { raw_phase } else { "active" }
                         score = match opt_u64_field(doc, "score") {
                             Ok(s) => s
                             Err(_) => 0
                         }
-                        enemies = List.fold(array_field(doc, "targets"), [], |acc, item|
+                        enemies = List.fold(RocJson.get_array_or(doc, "targets", []), [], |acc, item|
                             match parse_piece(item) {
                                 Ok(p) => List.append(acc, p)
                                 Err(_) => acc
                             })
-                        shots = List.fold(array_field(doc, "shots"), [], |acc, item|
+                        shots = List.fold(RocJson.get_array_or(doc, "shots", []), [], |acc, item|
                             match parse_piece(item) {
                                 Ok(p) => List.append(acc, p)
                                 Err(_) => acc
                             })
-                        pending = List.fold(array_field(doc, "pending"), [], |acc, item|
+                        pending = List.fold(RocJson.get_array_or(doc, "pending", []), [], |acc, item|
                             match parse_order(item) {
                                 Ok(o) => List.append(acc, o)
                                 Err(_) => acc
                             })
                         folded = List.take_first(
                             List.keep_if(
-                                List.map(array_field(doc, "folded"), |item|
+                                List.map(RocJson.get_array_or(doc, "folded", []), |item|
                                     match RocJson.as_string(item) {
                                         Ok(s) => s
                                         Err(_) => ""
@@ -473,7 +473,7 @@ restore = |text|
                             pending: pending,
                             score: score,
                             phase: phase,
-                            outcome: string_field(doc, "outcome"),
+                            outcome: RocJson.get_string_or(doc, "outcome", ""),
                             folded: folded,
                         }
                     }
@@ -501,11 +501,11 @@ order_json = |o| RocJson.Object([
 
 parse_piece : RocJson -> Try(Piece, {})
 parse_piece = |item| {
-    id = string_field(item, "id")
+    id = RocJson.get_string_or(item, "id", "")
     if id == "" {
         Err({})
     } else {
-        match RocJson.as_array(field(item, "at")) {
+        match RocJson.as_array(RocJson.get_or_null(item, "at")) {
             Ok(at) => {
                 x = match List.get(at, 0) {
                     Ok(v) => clamp_i64(parse_i64(v, 0), 0, board_w - 1)
@@ -527,24 +527,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "orbit attempted to encode an invalid JSON value"
-    }
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 opt_u64_field : RocJson, Str -> Try(U64, {})

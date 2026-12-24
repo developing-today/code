@@ -17,11 +17,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/quiet-march/game/main.roc
 node pkgs/id/apps/quiet-march/test-web.mjs   # after bash pkgs/id/apps/quiet-march/web/build.sh
 ```
 
-Manifest metadata (`app.toml`): `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`.
-
 ## Manifest & Platforms
 
 - **Manifest:** `pkgs/id/apps/quiet-march/app.toml` (`id = "quiet-march"`, `version = "0.1.0"`, `route = "/quiet-march"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/quiet-march-web.wasm"`)
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/quiet-march-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants = |_m| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (10 `expect` checks via `roc test pkgs/id/apps/quiet-march/game/main.roc`)

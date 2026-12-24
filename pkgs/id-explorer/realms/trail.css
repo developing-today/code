@@ -3,18 +3,16 @@
 }
 :root {
   color-scheme: dark;
-  --gold: #ffcf80;
-  --mint: #8fe7c5;
-  --blue: #94c9fb;
-  --muted: #abbed2;
-  --line: #2d4157;
-  --surface: #142334;
-  --mono: ui-monospace, "Cascadia Code", monospace;
-  font:
-    16px / 1.45 system-ui,
-    sans-serif;
-  background: #0a131e;
-  color: #f2f5fc;
+  --gold: var(--id-warm, #ffcf80);
+  --mint: var(--id-accent, #8fe7c5);
+  --blue: var(--id-link, #94c9fb);
+  --muted: var(--id-muted, #abbed2);
+  --line: var(--id-border, #2d4157);
+  --surface: var(--id-panel, #142334);
+  --mono: var(--id-code-font, ui-monospace, "Cascadia Code", monospace);
+  font: 16px / 1.45 var(--id-font, system-ui, sans-serif);
+  background: var(--id-bg, #0a131e);
+  color: var(--id-text, #f2f5fc);
 }
 [hidden] {
   display: none !important;
@@ -27,7 +25,10 @@ p {
   margin: 0;
 }
 body {
+  min-height: 100vh;
   min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse 80% 52% at 30% 0%, #142f37, transparent);
 }
 header {
@@ -399,7 +400,7 @@ li {
 }
 .tools button {
   font-size: 0.87rem;
-  min-height: 40px;
+  min-height: 44px;
   flex: 1;
 }
 #sequence {
@@ -609,7 +610,7 @@ dialog ul {
   .bar button,
   #menu {
     padding: 7px 9px;
-    min-height: 40px;
+    min-height: 44px;
     font-size: 0.82rem;
   }
   .scene,

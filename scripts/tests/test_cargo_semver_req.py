@@ -1,4 +1,5 @@
 """Cargo requirement expansion tests (#27145). Oracle: The Cargo Book."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -52,12 +53,14 @@ class TildeWildcardExactTest(unittest.TestCase):
 
 class DependencyTableTest(unittest.TestCase):
     def test_strict_separation(self):
-        tables = mod.dependency_tables({
-            "dependencies": {"serde": "1"},
-            "build-dependencies": {"cc": "1"},
-            "dev-dependencies": {"criterion": "0.5"},
-            "package": {"name": "x"},
-        })
+        tables = mod.dependency_tables(
+            {
+                "dependencies": {"serde": "1"},
+                "build-dependencies": {"cc": "1"},
+                "dev-dependencies": {"criterion": "0.5"},
+                "package": {"name": "x"},
+            }
+        )
         self.assertEqual(tables["dependencies"], frozenset({"serde"}))
         self.assertNotIn("criterion", tables["dependencies"])
         self.assertNotIn("serde", tables["dev-dependencies"])

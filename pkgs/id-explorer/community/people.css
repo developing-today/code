@@ -14,7 +14,7 @@
 button.id-person {
   display: inline-flex;
   padding: 0.38rem 0.55rem;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
   border: 1px solid currentColor;
   border-color: color-mix(in srgb, currentColor 24%, transparent);
   color: inherit;
@@ -72,7 +72,8 @@ i.id-swatch {
   max-width: 94vw;
   max-height: 90dvh;
   border: 1px solid var(--id-border, #405267);
-  padding: 0 1.05rem 1.2rem;
+  padding: env(safe-area-inset-top) max(1.05rem, env(safe-area-inset-right)) max(1.2rem, env(safe-area-inset-bottom))
+    max(1.05rem, env(safe-area-inset-left));
   margin: auto;
   border-radius: 1.25rem;
   overscroll-behavior: contain;
@@ -115,7 +116,7 @@ i.id-swatch {
   display: flex;
   flex-wrap: nowrap;
   gap: 0.6rem;
-  min-height: 2.6rem;
+  min-height: 2.75rem;
 }
 .id-inspector input,
 .id-inspector textarea,
@@ -339,7 +340,8 @@ i.id-swatch.id-avatar {
   color: var(--id-text, #f2f6fc);
   font: 1rem / 1.45 var(--id-font, system-ui, sans-serif);
   margin: 0;
-  padding: 1rem 0.75rem 6rem;
+  padding: max(1rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+    max(6rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
 }
 .id-profile-page > nav,
 .id-profile-page > main {
@@ -525,7 +527,7 @@ i.id-swatch.id-avatar {
   padding: 0;
   width: 100%;
   min-width: 0;
-  min-height: 2.25rem;
+  min-height: 2.75rem;
   border: 1px solid transparent;
 }
 .id-inspector .id-quick-hues button[aria-pressed="true"]::after {
@@ -591,4 +593,89 @@ i.id-swatch.id-avatar {
 }
 .id-social :is(button, input, textarea):disabled {
   opacity: 0.55;
+}
+.id-full-description {
+  white-space: pre-wrap;
+  flex-basis: 100%;
+}
+.id-linked-accounts {
+  display: grid;
+  gap: 0.7rem;
+  padding-block: 0.9rem;
+  border-top: 1px solid var(--id-border, #384c62);
+}
+.id-linked-accounts h3 {
+  font: 700 1.1rem / 1.4 var(--id-title-font, system-ui, sans-serif);
+  margin: 0;
+}
+.id-linked-list {
+  display: grid;
+  gap: 0.7rem;
+}
+.id-linked-card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.85rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--id-border, #344864);
+  background: var(--id-raised, #17283d);
+  min-width: 0;
+}
+.id-linked-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.id-linked-head > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.id-linked-edges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.id-edge-pill {
+  font-size: 0.8rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--id-border, #40536c);
+  background: color-mix(in srgb, var(--id-accent, #82ebcb) 12%, transparent);
+}
+.id-linked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.id-linked-actions button,
+.id-link-more {
+  min-height: 2.75rem;
+}
+.id-link-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--id-accent, #82ebcb);
+  text-decoration: none;
+  font-weight: 650;
+}
+.id-readonly-note {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--id-border, #40536c);
+  background: color-mix(in srgb, var(--id-warm, #ffd58a) 12%, transparent);
+}
+@media (max-width: 480px) {
+  .id-linked-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .id-linked-actions button,
+  .id-link-more {
+    width: 100%;
+  }
 }
