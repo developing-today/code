@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run sim-sdk/graph-pipeline/idcap-chain/offline-working-set tests (#21989 #21521 #21527 #21852 lane-GE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_sim_sdk_core.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_creation_pipeline.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_idcap_chain.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_offline_working_set.py' -v
+          python3 scripts/sim_sdk_core.py
+          python3 scripts/graph_creation_pipeline.py
+          python3 scripts/idcap_chain.py
+          python3 scripts/offline_working_set.py
       - name: Run btree-gist/cddl/dctcp/exported-authenticator tests (#25954 #25948 #25946 #25934 lane-FZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_btree_gist_lint.py' -v
