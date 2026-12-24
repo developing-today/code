@@ -222,6 +222,16 @@ describe("decodeTaggedViewPatchAsync (Screen v2 compressed parity)", () => {
 
   const PLAIN_TAGGED = packr.pack({ version: SCREEN_CODEC_VERSION, frame: TAGGED_FRAME });
 
+  it("rejects invalid heights in both ordinary and tagged patches", () => {
+    for (const height of ["1", null, -1, 1.5, MAX_SCREEN_HEIGHT + 1]) {
+      const patch = { ...TAGGED_FRAME.patch, height, runs: [] };
+      const frame = { ...TAGGED_FRAME, patch };
+      expect(decodeTaggedViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame }))).toBeNull();
+      const ordinary = { ...frame, patch: { ...patch, version: 1 } };
+      expect(decodeViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame: ordinary }))).toBeNull();
+    }
+  });
+
   it("decodes plain version-1 and compressed version-2 tagged frames", async () => {
     expect(decodeTaggedViewPatch(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);
     expect(await decodeTaggedViewPatchAsync(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);

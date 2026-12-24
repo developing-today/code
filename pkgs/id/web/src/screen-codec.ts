@@ -49,12 +49,11 @@ export const MAX_SCREEN_HEIGHT = 512;
 export const MAX_SCREEN_CELLS = 262144;
 export const MAX_SCREEN_RUNS = 16384;
 
-function validDimensions(width: unknown, height: unknown): width is number {
-  return (
-    isUint(width, MAX_SCREEN_WIDTH) &&
-    isUint(height, MAX_SCREEN_HEIGHT) &&
-    (width as number) * (height as number) <= MAX_SCREEN_CELLS
-  );
+function validDimensions(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & { width: number; height: number } {
+  const { width, height } = value;
+  return isUint(width, MAX_SCREEN_WIDTH) && isUint(height, MAX_SCREEN_HEIGHT) && width * height <= MAX_SCREEN_CELLS;
 }
 /** StyleToken's serialized names (id-core world_presentation). */
 const STYLE_TOKENS = new Set(["emphasis", "muted", "heading", "code", "warning", "success", "link"]);
@@ -132,11 +131,11 @@ function decodePatch(value: unknown): ScreenPatch | null {
   if (!isRecord(value) || !hasExactlyKeys(value, ["version", "width", "height", "runs"])) {
     return null;
   }
-  if (!isUint(value.version, 0xff) || !validDimensions(value.width, value.height)) {
+  if (!validDimensions(value) || !isUint(value.version, 0xff)) {
     return null;
   }
   if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
-  const area = (value.width as number) * (value.height as number);
+  const area = value.width * value.height;
   let cellCount = 0;
   const runs: ScreenPatch["runs"] = [];
   for (const runValue of value.runs) {
@@ -333,11 +332,11 @@ function decodeTaggedPatch(value: unknown): ScreenPatchV2 | null {
     return null;
   }
   if (value.version !== 2) return null;
-  if (!validDimensions(value.width, value.height)) {
+  if (!validDimensions(value)) {
     return null;
   }
   if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
-  const area = (value.width as number) * (value.height as number);
+  const area = value.width * value.height;
   let cellCount = 0;
   const runs: ScreenPatchV2["runs"] = [];
   for (const runValue of value.runs) {
