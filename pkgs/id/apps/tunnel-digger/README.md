@@ -65,3 +65,17 @@ score, so an edited snapshot restores a fresh game instead.
 `roc test game/main.roc` checks the layouts, pumping, deflating, an apple
 drop, a death, three full winning runs, snapshots and input. `test-web.mjs`
 runs the web build against an independent model and bot.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/tunnel-digger-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

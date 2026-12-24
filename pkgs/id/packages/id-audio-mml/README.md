@@ -29,8 +29,9 @@ whole source and report zero-based byte offsets for bad symbols or
 lengths. A note may have one immediate sharp (# or +) or flat (-) before
 its length; the pitch is normalized into the adjacent octave where needed
 without changing the running octave. Out-of-range pitches fail at the
-accidental byte. Inputs are capped at 512 bytes and 128 tokens. Tempo
-controls, ties, and playback are not implemented.
+accidental byte. Inputs are capped at 512 bytes and 128 tokens. This
+constant-tempo parser rejects tempo controls and ties; use the score parser
+below for those. Neither parser schedules playback.
 
 Midi.encode returns Standard MIDI File format 0 bytes for one monophonic Track.Timeline. It preserves leading and trailing silence, sets constant tempo, and rejects invalid or overlapping events. Reference: https://midi.org/standard-midi-files .
 
@@ -56,6 +57,10 @@ beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
 (case insensitive). A directive applies at the current tick, after preceding notes
 and rests; the last directive at a tick wins. It returns both timeline and tempo
 map for `Midi.encode_with_tempos`; `Source.parse` keeps the older grammar.
+The score parser also joins adjacent notes of the same normalized pitch
+with `&`. For example, `c8&t60 c8 r8` at 120 BPM is one held note with
+a tempo change at its midpoint, followed by a rest. A tie across a rest
+or a different pitch is rejected with the tie's byte offset.
 
 Arrangement.repeat copies a normalized, monophonic timeline from one to
 128 times. It keeps the original phrase's leading/trailing silence and
@@ -82,3 +87,78 @@ be passed through unchanged to the exporter.
 factor from 1 through 128. It scales note starts, durations, and all
 silence exactly without changing pitch. A result exceeding 12,288 ticks is
 rejected. This does not rewrite a separate tempo map or schedule playback.
+
+`Arrangement.stretch_with_tempos` also scales existing tempo-change tick
+positions with the phrase. BPM values stay the same; the performance
+becomes longer instead of playing faster at a changed tempo. The map must
+start at tick zero and may have a final change at, but not after, the end.
+
+`Arrangement.concat_with_tempos(left, right, gap)` joins two scores while
+preserving silence. The first score's tempo stays active through the
+gap; at a shared tick the second opening tempo wins. Each tempo map must
+stay inside its own phrase, and the combined map has at most 128 entries.
+
+`Arrangement.clip(phrase, start, stop)` extracts a half-open tick
+window and rebases its start to zero. Notes crossing either boundary
+are shortened, edge and inner silence are kept, and invalid ranges or
+malformed input are refused. It clips a monophonic note timeline only;
+it does not transform a tempo map or play audio.
+
+`Arrangement.clip_with_tempos(score, start, stop)` applies the same
+clipping to the note timeline and seeds output tick zero with the BPM
+active at the source start tick. Strictly interior changes are rebased;
+the stop boundary is excluded. Empty clips keep their opening tempo.
+Invalid or out-of-source tempo markers are rejected before returning a
+score. This preserves tempo directions and exact tick positions.
+
+`Arrangement.retrograde(timeline)` mirrors note intervals around the
+timeline duration, swapping leading and trailing silence. Note pitches and
+durations are unchanged, and running it twice restores the original
+validated timeline. This does not transform a separate tempo map.
+
+`Arrangement.retrograde_with_tempos(score)` mirrors the intervals during
+which each BPM is active as well as the notes. Elapsed time for the whole
+score is preserved. A terminal marker has no interval and is dropped on
+nonempty scores; a zero-length score retains its opening tempo.
+
+`TempoMap.bpm_at(changes, tick)` returns the BPM in effect at the tick.
+A tempo change is active at its exact tick and stays active until the next
+change. The independent `TempoMap.at` API returns elapsed microseconds,
+not BPM; both validate the full map.
+
+`TempoMap.tick_at(changes, microseconds, end_tick)` returns the greatest
+tick whose rounded elapsed time is no greater than the requested time.
+The end boundary is inclusive; requests past it return `Outside`.
+The timing and rounding convention is the same as `TempoMap.at`.
+
+`TempoMap.spans(changes, start, stop)` returns tempo intervals clipped to
+the half-open tick range, keeping absolute tick positions. It retains
+explicit equal-tempo boundaries, rejects malformed maps even for an
+empty range, and does not play or rewrite the score.
+
+### Time a selection without editing the score
+
+Use `TempoMap.spans` to draw the tempo boundaries in a selection, and
+`TempoMap.span(changes, start, stop)` for its duration in microseconds.
+For a relative playhead, subtract the selection's absolute start time
+from each absolute tick boundary, or call `span` from the selection
+start to that tick. This uses the same rounding for every boundary.
+
+For example, with 120 BPM starting at tick 0 and 60 BPM starting at
+tick 16, the selection [8, 24) lasts 750,000 microseconds. Its tempo
+changes at tick 16, which is 250,000 microseconds into the selection.
+The reported spans still use absolute ticks: [8, 16) and [16, 24).
+
+Use `Arrangement.clip_with_tempos` instead when exporting a stand-alone
+selection that starts at tick zero. Its rebased timing may differ by one
+microsecond from a span measured on the original score because absolute
+boundaries are rounded before subtraction.
+
+## Exported Module Surface
+
+- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
+- **`Tempo`** (type: `Failure`): `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`.
+- **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
+- **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
+- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`.
+- **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.

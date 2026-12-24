@@ -5,8 +5,52 @@ Blake3 := {}.{
     hash : U64, (U64 -> U8) -> Str
     hash = |len, byte_at| hex(root_words(len, byte_at))
 
+    ## Default BLAKE3 digest length in bytes.
+    digest_len : U64
+    digest_len = 32
+
     hash_bytes : List(U8) -> Str
     hash_bytes = |bytes| hash(List.len(bytes), |i| List.get(bytes, i) ?? 0)
+
+    ## The 64-character lowercase hex digest of a UTF-8 string.
+    hash_str : Str -> Str
+    hash_str = |text| hash_bytes(Str.to_utf8(text))
+
+    ## The 32-byte raw BLAKE3 digest of `len` bytes read via `byte_at`.
+    digest : U64, (U64 -> U8) -> List(U8)
+    digest = |len, byte_at| words_to_bytes_le(root_words(len, byte_at))
+
+    ## The 32-byte raw BLAKE3 digest of a byte list.
+    digest_bytes : List(U8) -> List(U8)
+    digest_bytes = |bytes| digest(List.len(bytes), |i| List.get(bytes, i) ?? 0)
+
+    ## The 32-byte raw BLAKE3 digest of a UTF-8 string.
+    digest_str : Str -> List(U8)
+    digest_str = |text| digest_bytes(Str.to_utf8(text))
+
+    ## BLAKE3 compression block length in bytes.
+    block_len : U64
+    block_len = 64
+
+    ## BLAKE3 Merkle tree chunk length in bytes.
+    chunk_len : U64
+    chunk_len = 1024
+
+    ## Number of 1024-byte Merkle chunks required to hash `len` bytes (at least 1).
+    chunks_for_len : U64 -> U64
+    chunks_for_len = |len| chunk_count(len)
+
+    ## The 64-character lowercase hex digest of segmented byte chunks.
+    hash_chunks : List(List(U8)) -> Str
+    hash_chunks = |chunks| hash_bytes(List.fold(chunks, [], |acc, chunk| List.concat(acc, chunk)))
+
+    ## Full-length XOR verification of a 64-char lowercase hex BLAKE3 digest.
+    verify_hex : List(U8), Str -> Bool
+    verify_hex = |bytes, expected_hex| constant_time_eq(Str.to_utf8(hash_bytes(bytes)), Str.to_utf8(expected_hex))
+
+    ## Full-length XOR verification of a UTF-8 string against an expected hex BLAKE3 digest.
+    verify_str_hex : Str, Str -> Bool
+    verify_str_hex = |text, expected_hex| verify_hex(Str.to_utf8(text), expected_hex)
 }
 
 chunk_start : U32
@@ -143,6 +187,21 @@ word_hex = |w| List.fold([0, 8, 16, 24], [], |acc, shift| {
 
 nibble : U8 -> U8
 nibble = |n| if n < 10 { 48 + n } else { 87 + n }
+
+words_to_bytes_le : List(U32) -> List(U8)
+words_to_bytes_le = |words| List.fold(words, [], |acc, w| List.fold([0, 8, 16, 24], acc, |out, shift|
+    List.append(out, U32.to_u64(U32.shr_zf_wrap(w, shift)).to_u8_wrap())
+))
+
+constant_time_eq : List(U8), List(U8) -> Bool
+constant_time_eq = |left, right| {
+    if List.len(left) != List.len(right) {
+        Bool.False
+    } else {
+        xors = List.map_with_index(left, |a, i| U32.bitwise_xor(U8.to_u32(a), U8.to_u32(List.get(right, i) ?? 0)))
+        List.fold(xors, 0, |acc, x| U32.bitwise_or(acc, x)) == 0
+    }
+}
 
 ## The compression function, unrolled by a generator into seven rounds of
 ## eight quarter-rounds with the message schedule applied at each round.
@@ -665,3 +724,19 @@ expect Blake3.hash(31744, pattern) == "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e
 expect Blake3.hash(102400, pattern) == "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"
 # The digest of "abc" that BLAKE3 implementations publish as a smoke test.
 expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.digest_len == 32
+expect Blake3.hash_str("") == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect Blake3.hash_str("abc") == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect List.len(Blake3.digest_str("")) == 32
+expect List.take_first(Blake3.digest_str(""), 4) == [175, 19, 73, 185]
+expect List.last(Blake3.digest_str("")) == Ok(98)
+expect List.len(Blake3.digest_str("abc")) == 32
+expect List.take_first(Blake3.digest_str("abc"), 4) == [100, 55, 179, 172]
+expect List.last(Blake3.digest_str("abc")) == Ok(133)
+expect Blake3.block_len == 64 and Blake3.chunk_len == 1024
+expect Blake3.chunks_for_len(0) == 1 and Blake3.chunks_for_len(1024) == 1 and Blake3.chunks_for_len(1025) == 2
+expect Blake3.hash_chunks([Str.to_utf8("a"), Str.to_utf8("bc")]) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_chunks([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect Blake3.verify_str_hex("abc", "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+expect !Blake3.verify_str_hex("abc", "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d86")
+expect !Blake3.verify_hex(Str.to_utf8("abc"), "")

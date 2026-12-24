@@ -120,15 +120,19 @@ fn standing(report: &AuditReport) -> AuditStanding {
     }
 }
 
-/// The single outcome the claims a report names agree on, if any.
-fn confirmed_outcome(report: &AuditReport, claims: &HashMap<Hash, &ResultClaim>) -> Option<String> {
+/// The single `(outcome, final_state_hash)` pair the claims a report names
+/// agree on, if any.
+fn confirmed_outcome(
+    report: &AuditReport,
+    claims: &HashMap<Hash, &ResultClaim>,
+) -> Option<(String, Hash)> {
     let mut named = report.evidence.iter().filter_map(|id| claims.get(id));
     let first = named.next()?;
     named
         .all(|claim| {
             claim.outcome == first.outcome && claim.final_state_hash == first.final_state_hash
         })
-        .then(|| first.outcome.clone())
+        .then(|| (first.outcome.clone(), first.final_state_hash))
 }
 
 /// Reads `reduction` and the live audit reports in `evidence` under
@@ -212,21 +216,25 @@ fn audit_resolution(
         })
         .map(|object| (object.id, &object.body))
         .collect();
-    let mut resolved: Option<(Hash, String)> = None;
+    let mut resolved: Option<(Hash, String, Hash)> = None;
     for (standing, report) in relied {
         if standing.standing != AuditStanding::Confirmed {
             continue;
         }
-        let Some(outcome) = confirmed_outcome(report, &claims) else {
+        let Some((outcome, final_state_hash)) = confirmed_outcome(report, &claims) else {
             return CountingBasis::None;
         };
         match &resolved {
-            None => resolved = Some((standing.report, outcome)),
-            Some((_, seen)) if *seen != outcome => return CountingBasis::None,
+            None => resolved = Some((standing.report, outcome, final_state_hash)),
+            Some((_, seen_outcome, seen_state))
+                if *seen_outcome != outcome || *seen_state != final_state_hash =>
+            {
+                return CountingBasis::None;
+            }
             Some(_) => {}
         }
     }
-    resolved.map_or(CountingBasis::None, |(report, outcome)| {
+    resolved.map_or(CountingBasis::None, |(report, outcome, _)| {
         CountingBasis::AuditResolved { report, outcome }
     })
 }
@@ -690,5 +698,27 @@ mod tests {
             sign(7, &other_logic),
             Err(V1SignError::WrongLogic)
         ));
+    }
+
+    #[test]
+    fn confirmations_with_divergent_final_state_hashes_resolve_nothing() {
+        let mut world = World::disputed();
+        // Both claims agree on the winner label but diverge on final_state_hash.
+        world.claims[1].body.outcome = hex(id(1));
+        world.confirm("audit a", 7);
+        world.confirm("audit b", 8);
+        world.audits[1].body.evidence = vec![h("claim b")];
+
+        let mut pol = policy();
+        pol.accepted_auditors.push(id(8));
+        let split = world.handoff(&pol);
+        assert_eq!(split.state, V1MatchState::Disputed);
+        assert_eq!(split.basis, CountingBasis::None);
+
+        // When both auditors confirm the same claim (and thus the same
+        // final_state_hash), resolution succeeds.
+        world.audits[1].body.evidence = vec![h("claim a")];
+        let agreed = world.handoff(&pol);
+        assert_eq!(agreed.basis, resolved("audit a"));
     }
 }

@@ -85,3 +85,24 @@ expect match Arithmetic.eval(divide, 7, 3) {
     Ok(2) => fraction_is(Arithmetic.divide_exact(7, 3), 7, 3)
     _ => Bool.False
 }
+
+expect Arithmetic.max_magnitude == 1000000000 and
+    Arithmetic.min_value == (0 - 1000000000) and
+    Arithmetic.is_within_range(0) and
+    !Arithmetic.is_within_range(0 - 1000000001)
+
+expect match (Arithmetic.negate(15), Arithmetic.negate(1000000001), Arithmetic.abs(0 - 15), Arithmetic.abs(1000000001)) {
+    (Ok(n), Err(Arithmetic.ArithmeticError.OutOfRange), Ok(15), Err(Arithmetic.ArithmeticError.OutOfRange)) => n == (0 - 15)
+    _ => Bool.False
+}
+
+expect match Arithmetic.div_rem(7, 0 - 3) {
+    Ok({ quotient, remainder }) => quotient == (0 - 2) and remainder == 1 and (quotient * (0 - 3) + remainder) == 7
+    _ => Bool.False
+}
+
+expect match (Arithmetic.div_rem(0 - 7, 0 - 3), Arithmetic.div_rem(5, 0), Arithmetic.div_rem(1000000001, 2)) {
+    (Ok({ quotient: 2, remainder }), Err(Arithmetic.ArithmeticError.DivisionByZero), Err(Arithmetic.ArithmeticError.OutOfRange)) =>
+        remainder == (0 - 1)
+    _ => Bool.False
+}

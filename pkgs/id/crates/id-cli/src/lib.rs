@@ -21,7 +21,9 @@ pub mod aliases;
 pub mod blob_gate {
     pub use id_groups::blob_gate::{
         BlobPolicy, Request, blob_events, blob_events_with_blocks,
-        blob_events_with_blocks_and_range_budgets, decide, decide_with_blocks, decide_with_local,
+        blob_events_with_blocks_and_range_budgets,
+        blob_events_with_blocks_and_range_budgets_and_activity, decide, decide_with_blocks,
+        decide_with_local,
     };
     pub use id_worlds::blob_gate::{
         FoldedWorlds, RefreshingWorlds, build_reference_index, fold_group_events, hashseq_children,

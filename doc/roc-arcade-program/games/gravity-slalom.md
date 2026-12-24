@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `gravity-slalom` |
-| **Title** | Gravity Slalom |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Orbital physics puzzle / slingshot; integer physics, gravity wells, deterministic; modern-arcade |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28446 (physics contraptions) |
-| **Program Issue(s)** | #28315 |
-| **Code Location** | `pkgs/id/apps/gravity-slalom/` |
-| **Drive Provenance** | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`) — exemplar for integer-deterministic replayable physics. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `gravity-slalom`                                                                                                                   |
+| **Title**              | Gravity Slalom                                                                                                                     |
+| **Status**             | `implemented-on-main`                                                                                                              |
+| **Type**               | `game`                                                                                                                             |
+| **Genre / Tags / Era** | Orbital physics puzzle / slingshot; integer physics, gravity wells, deterministic; modern-arcade                                   |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28446 (physics contraptions)                                                                              |
+| **Program Issue(s)**   | #28315                                                                                                                             |
+| **Code Location**      | `pkgs/id/apps/gravity-slalom/`                                                                                                     |
+| **Drive Provenance**   | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`) — exemplar for integer-deterministic replayable physics. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                       |
 
 ## Core Concept
 
@@ -47,12 +47,12 @@ Slingshot a space probe through a sequence of course gates using planetary gravi
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Max thrust pulses | `3` per run |
-| Math contract | Integer-only, fixed well evaluation order |
-| Purity / perms | `impure` (`time.tick`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Field             | Value / Target                            |
+| ----------------- | ----------------------------------------- |
+| Max thrust pulses | `3` per run                               |
+| Math contract     | Integer-only, fixed well evaluation order |
+| Purity / perms    | `impure` (`time.tick`)                    |
+| Targets           | `roc-world`, `roc-web-wasm`, `roc-stdio`  |
 
 ## UX & Accessibility Rules
 

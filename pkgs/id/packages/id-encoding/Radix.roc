@@ -44,6 +44,37 @@ Radix := {}.{
     ## Reverse a list.
     backwards : List(a) -> List(a)
     backwards = |items| List.fold(items, [], |acc, item| List.prepend(acc, item))
+
+    ## Number of trailing `=` padding characters needed to round `unpadded_len`
+    ## up to a multiple of `block` (0 when `block == 0`).
+    padding_len : U64, U64 -> U64
+    padding_len = |unpadded_len, block| {
+        if block == 0 { 0 } else { (block - unpadded_len % block) % block }
+    }
+
+    ## Exact encoded character length for `byte_count` bytes at `width` bits per
+    ## character, padded to a multiple of `block` (0 for no padding).
+    encoded_len : U64, U8, U64 -> U64
+    encoded_len = |byte_count, width, block| {
+        if width == 0 or byte_count == 0 {
+            0
+        } else {
+            w = width.to_u64()
+            unpadded = (byte_count * 8 + w - 1) // w
+            unpadded + padding_len(unpadded, block)
+        }
+    }
+
+    ## Return Bool.True when `c` is present in `alphabet`.
+    contains : List(U8), U8 -> Bool
+    contains = |alphabet, c| index_of(alphabet, c) < List.len(alphabet)
+
+    ## Return Bool.True when `text` decodes cleanly under `(value, width, block)`.
+    is_valid : Str, (U8 -> U64), U8, U64 -> Bool
+    is_valid = |text, value, width, block| match decode(text, value, width, block) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 symbol : List(U8), U64 -> U8
@@ -106,3 +137,20 @@ expect Radix.index_of(Str.to_utf8("abc"), 99) == 2
 expect Radix.index_of(Str.to_utf8("abc"), 100) == 3
 expect Radix.backwards([1, 2, 3]) == [3, 2, 1]
 expect Radix.digits([0, 1, 9], |c| c.to_u64(), 4) == Err(InvalidChar(2))
+expect Radix.padding_len(0, 4) == 0
+expect Radix.padding_len(2, 4) == 2
+expect Radix.padding_len(3, 0) == 0
+expect Radix.encoded_len(0, 6, 4) == 0
+expect Radix.encoded_len(1, 6, 4) == 4
+expect Radix.encoded_len(1, 6, 0) == 2
+expect Radix.encoded_len(3, 4, 0) == 6
+expect Radix.encoded_len(1, 5, 8) == 8
+expect Radix.contains(Str.to_utf8("0123456789abcdef"), 102) == Bool.True
+expect Radix.contains(Str.to_utf8("0123456789abcdef"), 122) == Bool.False
+expect {
+    hex_alpha = Str.to_utf8("0123456789abcdef")
+    encoded = Radix.encode([0xde, 0xad], hex_alpha, 4, 0)
+    encoded == "dead"
+        and Radix.is_valid(encoded, |c| Radix.index_of(hex_alpha, c), 4, 0) == Bool.True
+        and Radix.is_valid("dezz", |c| Radix.index_of(hex_alpha, c), 4, 0) == Bool.False
+}
