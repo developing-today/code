@@ -838,7 +838,7 @@ impl<'a> FileOps<'a> {
                 0
             });
 
-        let mut archives_removed = 0;
+        let mut archives_removed: usize = 0;
         for tag in archives {
             match self.store.tags().delete(&tag).await {
                 Ok(_) => archives_removed = archives_removed.saturating_add(1),
