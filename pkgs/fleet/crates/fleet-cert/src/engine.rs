@@ -392,6 +392,7 @@ impl CaHandle {
 /// Load a CA (cert + key) from a bundle record through an explicit
 /// signer source. The record supplies the cert path and the key file
 /// name; the key bytes come only from `signer`.
+#[allow(clippy::too_many_arguments)]
 fn load_ca(
     bundle: &Bundle,
     record: &CertRecord,
@@ -494,6 +495,7 @@ fn record_from_der(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn base_manifest(
     bundle_type: BundleType,
     name: &str,

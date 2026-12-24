@@ -110,8 +110,8 @@ fn tbs_bytes(der: &[u8]) -> Result<Vec<u8>> {
     Ok(der[content_start..tbs_end].to_vec())
 }
 
-/// Classify a subject key from its SPKI OID (+ curve OID for EC,
-/// + size for RSA). `spki_bytes` is the raw subjectPublicKey BIT
+/// Classify a subject key from its SPKI OID (plus curve OID for EC,
+/// plus size for RSA). `spki_bytes` is the raw subjectPublicKey BIT
 /// STRING payload; the curve distinction needs the algorithm
 /// parameters, so classification scans the full SPKI when the
 /// caller passes it via [`classify_spki`]. This entry point keeps

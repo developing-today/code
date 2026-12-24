@@ -425,7 +425,8 @@ pub enum OcspSigner {
     /// A delegated responder certificate (profile
     /// `ocsp-responder`) signs; its key comes from `source`.
     Delegated {
-        cert: CertInfo,
+        // Boxed: CertInfo is large; unboxed the enum is >=424 bytes.
+        cert: Box<CertInfo>,
         key_file: String,
         source: SignerSource,
     },
@@ -437,7 +438,7 @@ impl OcspSigner {
     pub fn cert<'i>(&'i self, issuer: &'i CertInfo) -> &'i CertInfo {
         match self {
             OcspSigner::Direct { .. } => issuer,
-            OcspSigner::Delegated { cert, .. } => cert,
+            OcspSigner::Delegated { cert, .. } => cert.as_ref(),
         }
     }
     fn key_algorithm(&self, issuer: &CertInfo) -> AlgorithmId {
@@ -1236,7 +1237,7 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
     );
 
     let delegated = OcspSigner::Delegated {
-        cert: responder.clone(),
+        cert: Box::new(responder.clone()),
         key_file: "leaf.pk8".to_string(),
         source: SignerSource {
             key_dir: responder_dir.join("private/keys"),

@@ -451,8 +451,10 @@ pub fn audit(req: &InventoryRequest) -> crate::Result<InventoryReport> {
         bundles.push(audit_one(&dir, &manifest, req.at, ca_horizon, leaf_horizon));
     }
     bundles.sort_by(|a, b| a.dir.cmp(&b.dir));
-    let mut totals = InventoryTotals::default();
-    totals.bundles = bundles.len();
+    let mut totals = InventoryTotals {
+        bundles: bundles.len(),
+        ..InventoryTotals::default()
+    };
     for b in &bundles {
         if b.verified {
             totals.bundles_verified += 1;

@@ -209,7 +209,7 @@ pub(crate) fn ocsp_sign_cmd(rest: &[String], json_out: bool) -> Result<i32> {
                 )));
             }
             crate::ocsp::OcspSigner::Delegated {
-                cert,
+                cert: Box::new(cert),
                 key_file: "leaf.pk8".to_string(),
                 source: SignerSource {
                     key_dir: PathBuf::from(key_dir),
