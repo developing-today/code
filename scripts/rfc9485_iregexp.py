@@ -145,7 +145,7 @@ def to_python_pattern(pattern: str) -> str:
             in_class = False
         out.append(r"[^\n\r]" if ch == "." and not in_class else ch)
         i += 1
-    return r"\A(?:" + "".join(out) + r")\z"
+    return r"\A(?:" + "".join(out) + r")\Z"
 
 
 def full_match(pattern: str, value: str) -> bool:

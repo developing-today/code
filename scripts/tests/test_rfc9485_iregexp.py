@@ -25,7 +25,7 @@ class IRegexpTest(unittest.TestCase):
         self.assertTrue(mod.full_match(r"a.c", "abc"))
         self.assertFalse(mod.full_match(r"a.c", "a\nc"))  # dot excludes LF
         self.assertFalse(mod.full_match(r"a.c", "xabcx"))  # anchored
-        self.assertEqual(mod.to_python_pattern(r"a[.]c"), r"\A(?:a[.]c)\z")
+        self.assertEqual(mod.to_python_pattern(r"a[.]c"), r"\A(?:a[.]c)\Z")
 
 
 if __name__ == "__main__":
