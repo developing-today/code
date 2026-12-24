@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cargo cross-target/build-rs/cooldown/profile tests (#26558 #26536 #26528 #26502 lane-FC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cross_target_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_build_rs_rerun_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cooldown_lint_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_template.py' -v
+          python3 scripts/cargo_cross_target_policy.py
+          python3 scripts/cargo_build_rs_rerun_audit.py
+          python3 scripts/cargo_cooldown_lint_policy.py
+          python3 scripts/cargo_profile_template.py
       - name: Run owner-report/l10n-bundle/keri-prerotation/quota-cap tests (#22039 #22030 #22025 #22027 lane-EJ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_owner_report_v2.py' -v
