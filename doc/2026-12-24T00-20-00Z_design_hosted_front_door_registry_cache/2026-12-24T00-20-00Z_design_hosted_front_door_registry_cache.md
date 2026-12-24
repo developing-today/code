@@ -84,3 +84,9 @@ This replaces slices 1 to 3 above:
 3. Front door cache, as slice 4 above.
 
 The windows table is unchanged. Tenant Worker scripts have no `TENANCY_DB` binding, so D1 tenants that use one stay on the fresh read until slice 5.
+
+## 2026-12-24T01:40:00Z Update: verify age and the cache
+
+- The UserDO trusts a verified stamp for at most 10 seconds (`REGISTRY_VERIFY_MAX_AGE_MS`), then reads its row again. That bounds the window when no writer drops the stamp, so writer drops shorten the window but are no longer needed for correctness.
+- The front door cache has landed, off by default. Setting `REGISTRY_CACHE_TTL_MS` turns it on for bodyless data-plane requests only, and only when `HOSTED_DIRECTORY` is not bound. A request with a body is never replayed, so it always reads fresh. On `409 registry_stale` the front door drops its entry and retries once on a fresh read.
+- Before the cache is turned on in production, the rebind route should drop the stamp. The ID key is the one fact where a 10-second window matters to a caller whose old key leaked.
