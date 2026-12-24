@@ -4182,7 +4182,13 @@
     },
     {
       "id": "deploy.flake-checks",
-      "paths": ["pkgs/deploy/**", "lib/default.nix", ".github/workflows/deploy-flake-checks.yml"],
+      "paths": [
+        "pkgs/deploy/**",
+        "lib/default.nix",
+        "pkgs/pm-aggregator/package.nix",
+        "pkgs/pm-projector/package.nix",
+        ".github/workflows/deploy-flake-checks.yml"
+      ],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",
       "venue": {
         "workflow": ".github/workflows/deploy-flake-checks.yml",
@@ -4192,7 +4198,7 @@
       },
       "status": "mapped",
       "related_issues": [7322],
-      "notes": "Basic-tier PR gate for the deploy registry checks (#7322); before this workflow the two checks ran only in the full flake check on main / the nix-ci schedule."
+      "notes": "Narrow basic-tier PR signal for deploy registry checks and the pm-aggregator package hash (#7322, #29500); the workflow runs only for its registered paths and remains optional for merge."
     },
     {
       "id": "pkgs.deploy.drift-census-target",
