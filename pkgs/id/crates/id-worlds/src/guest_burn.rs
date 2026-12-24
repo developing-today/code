@@ -1790,7 +1790,7 @@ mod tests {
 
     #[test]
     fn guest_burn_snapshot_telemetry_helpers_aggregate_and_bound_values() {
-        let budget = GuestBurnBudget::new(2);
+        let budget = Arc::new(GuestBurnBudget::new(2));
         let idle = budget.snapshot();
         assert!(!idle.is_saturated());
         assert_eq!(idle.available_slots(), 2);

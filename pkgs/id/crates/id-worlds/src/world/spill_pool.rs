@@ -1332,7 +1332,10 @@ mod tests {
         let mut pool = SpillPool::default();
         eligible_member(&mut pool, "node-b", 12, 0);
 
-        let lease = WriteLease::bootstrap("node-a", 1, 10_000, Some(30_000));
+        let mut lease = WriteLease::bootstrap();
+        lease
+            .apply_handoff(DO_WRITE_LEASE_HOLDER, "node-a", 1, Some(30_000), 0)
+            .unwrap();
         let plan = pool.plan_failover(&lease, 40_000, 12, 0).unwrap();
         assert!(plan.requires_revoke());
         assert_eq!(plan.successor(), Some("node-b"));

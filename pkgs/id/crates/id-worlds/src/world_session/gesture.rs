@@ -1318,7 +1318,7 @@ mod proptests {
                     gesture: "press",
                     reason: InputRefusalReason::MultiTouchDeferred,
                 }
-            ));
+            ), "expected MultiTouchDeferred refusal"));
             let cancel = tr.disconnect();
             prop_assert_eq!(cancel.len(), 1);
             match &cancel[0] {

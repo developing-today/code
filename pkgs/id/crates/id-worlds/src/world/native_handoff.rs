@@ -906,12 +906,15 @@ mod proptests {
     fn arb_refusal() -> impl Strategy<Value = HandoffRefusal> {
         prop_oneof![
             any::<u64>().prop_map(|current_epoch| HandoffRefusal::StaleEpoch { current_epoch }),
-            (any::<u64>(), any::<u64>()).prop_map(|(required_position, confirmed_position)| {
-                HandoffRefusal::BarrierPending {
-                    required_position,
-                    confirmed_position,
-                }
-            }),
+            (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
+                |(replayed_position, target_position, outgoing_epoch)| {
+                    HandoffRefusal::BarrierPending {
+                        replayed_position,
+                        target_position,
+                        outgoing_epoch,
+                    }
+                },
+            ),
             "[a-zA-Z0-9 _:-]{0,64}".prop_map(|error| HandoffRefusal::BadPrefix { error }),
         ]
     }
@@ -1007,7 +1010,7 @@ mod proptests {
                     epoch: 0,
                     reason: HandoffRefusal::BadPrefix { .. }
                 }
-            ));
+            ), "expected BadPrefix refusal"));
         }
 
         #[test]

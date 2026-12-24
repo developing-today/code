@@ -819,7 +819,7 @@ mod tests {
 
         #[test]
         fn prop_decode_never_panics_and_sign_resolve_round_trips(
-            raw in "\PC{0,256}",
+            raw in r"\PC{0,256}",
             seed in any::<[u8; 32]>(),
             timestamp_us in any::<u64>(),
             name in "[a-z0-9-]{1,24}",

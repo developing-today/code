@@ -771,8 +771,10 @@ mod tests {
                 let expected_b64 = base64::engine::general_purpose::STANDARD.encode(name.as_bytes());
                 prop_assert_eq!(transfer.name, name);
                 prop_assert!(transfer.sequence.starts_with("\x1b_Ga=t,"));
-                prop_assert!(transfer.sequence.ends_with(&format!(";{expected_b64}\x1b\\")));
-                prop_assert!(transfer.sequence.contains(&format!("s={width},v={height},i={image_id}")));
+                let expected_suffix = format!(";{expected_b64}\x1b\\");
+                prop_assert!(transfer.sequence.ends_with(&expected_suffix));
+                let expected_dims = format!("s={width},v={height},i={image_id}");
+                prop_assert!(transfer.sequence.contains(&expected_dims));
             }
 
             #[test]

@@ -878,7 +878,10 @@ mod proptests {
             let rec_a = registry.publish(&a.to_bytes()).unwrap();
             let err = registry.publish(&b.to_bytes()).unwrap_err();
             prop_assert_eq!(err.code(), "provenance_violation");
-            prop_assert!(matches!(err, RegistryError::ProvenanceViolation { .. }));
+            prop_assert!(
+                matches!(err, RegistryError::ProvenanceViolation { .. }),
+                "expected ProvenanceViolation"
+            );
 
             let conflicts = provenance_conflicts(&[rec_a, b.record()]);
             prop_assert_eq!(conflicts.len(), 1);

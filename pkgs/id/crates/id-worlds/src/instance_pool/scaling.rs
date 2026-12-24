@@ -903,7 +903,7 @@ mod proptests {
             orch.set_next_instance_seq(second);
             let expected = first.max(second).max(1);
             let spawned = orch
-                .spawn_local_instance("chess", None, HostingShape::LanHost, None, 1_000)
+                .spawn_local_instance("chess", None, HostingShape::SoloLan, None, 1_000)
                 .unwrap();
             prop_assert_eq!(parse_instance_seq_suffix(&spawned.instance_id), Some(expected));
         }
@@ -927,7 +927,7 @@ mod proptests {
                 let res = orch.spawn_local_instance(
                     "arcade",
                     None,
-                    HostingShape::LanHost,
+                    HostingShape::SoloLan,
                     None,
                     step as u64 * 100,
                 );
@@ -939,7 +939,10 @@ mod proptests {
                     last_seq = seq;
                     spawned_count += 1;
                 } else {
-                    prop_assert!(matches!(res, Err(PoolError::PoolSaturated { .. })));
+                    prop_assert!(
+                        matches!(res, Err(PoolError::PoolSaturated { .. })),
+                        "expected PoolSaturated"
+                    );
                 }
             }
             prop_assert_eq!(orch.instances_for_app("arcade").len(), cap.min(attempts));
@@ -957,7 +960,7 @@ mod proptests {
                 app_id: "chess".to_owned(),
                 title: "Chess".to_owned(),
                 host_node: "node-a".to_owned(),
-                hosting_shape: HostingShape::LanHost,
+                hosting_shape: HostingShape::SoloLan,
                 persistence: InstancePersistenceClass::Ephemeral,
                 active_players: 0,
                 max_players: 4,
@@ -977,7 +980,7 @@ mod proptests {
             ));
 
             let next = orch
-                .spawn_local_instance("chess", None, HostingShape::LanHost, None, now_ms)
+                .spawn_local_instance("chess", None, HostingShape::SoloLan, None, now_ms)
                 .unwrap();
             let next_seq = parse_instance_seq_suffix(&next.instance_id).unwrap();
             prop_assert!(next_seq > suffix_seq);
@@ -1001,7 +1004,7 @@ mod proptests {
                 .spawn_local_instance(
                     "world",
                     None,
-                    HostingShape::LanHost,
+                    HostingShape::SoloLan,
                     Some(InstancePersistenceClass::PinnedPermanent {
                         gc_pin_id: "pin-1".to_owned(),
                         lease_id: None,
@@ -1013,7 +1016,7 @@ mod proptests {
                 .spawn_local_instance(
                     "world",
                     None,
-                    HostingShape::LanHost,
+                    HostingShape::SoloLan,
                     Some(InstancePersistenceClass::AutoSaved {
                         checkpoint_interval_secs,
                     }),
@@ -1037,7 +1040,7 @@ mod proptests {
             holder in "[a-z0-9-]{1,16}",
             epoch in any::<u64>(),
             replayed_position in any::<u64>(),
-            proof in "[0-9a-f]{8,32}",
+            proof in proptest::collection::vec(any::<u8>(), 0..64),
         ) {
             let item = SpillCursorProof {
                 holder,

@@ -73,7 +73,7 @@ mod tests {
                 subject: subject.clone(),
                 by: by.clone(),
                 at_ms,
-            }).is_err());
+            }).is_err(), "expected restore to fail");
 
             // Expulsion marks the subject expelled.
             core.restore_governance_entry(JournalEntry::Expelled {
@@ -88,7 +88,7 @@ mod tests {
                 subject: subject.clone(),
                 by: by.clone(),
                 at_ms,
-            }).is_err());
+            }).is_err(), "expected restore to fail");
 
             // Admission clears the expulsion cleanly.
             core.restore_governance_entry(JournalEntry::Admitted {
@@ -115,7 +115,7 @@ mod tests {
                 tag: tag.clone(),
                 by: by.clone(),
                 at_ms,
-            }).is_err());
+            }).is_err(), "expected restore to fail");
 
             // Adding a new tag succeeds and is visible in tags_of.
             core.restore_governance_entry(JournalEntry::TagAdded {
@@ -132,7 +132,7 @@ mod tests {
                 tag: tag.clone(),
                 by: by.clone(),
                 at_ms,
-            }).is_err());
+            }).is_err(), "expected restore to fail");
 
             // Removing the tag clears it cleanly.
             core.restore_governance_entry(JournalEntry::TagRemoved {

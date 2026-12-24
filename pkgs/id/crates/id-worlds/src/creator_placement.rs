@@ -630,9 +630,9 @@ mod tests {
                 prop_assert_eq!(result, Ok(()));
             } else {
                 let err = result.unwrap_err();
-                prop_assert_eq!(err.mismatched, expected);
-                prop_assert_eq!(err.recomputed, exact);
-                prop_assert_eq!(err.served, served);
+                prop_assert_eq!(&err.mismatched, &expected);
+                prop_assert_eq!(&err.recomputed, &exact);
+                prop_assert_eq!(&err.served, &served);
                 let json = serde_json::to_string(&err).unwrap();
                 let round: Discrepancy = serde_json::from_str(&json).unwrap();
                 prop_assert_eq!(round, err);

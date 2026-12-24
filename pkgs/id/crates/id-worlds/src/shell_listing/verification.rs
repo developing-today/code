@@ -301,7 +301,7 @@ mod proptests {
         #[test]
         fn verification_json_round_trip_and_strict_checks(
             name in "[a-z][a-z0-9-]{0,24}",
-            version in "[0-9]+\.[0-9]+\.[0-9]+",
+            version in r"[0-9]+\.[0-9]+\.[0-9]+",
             artifact_bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..32),
             contract_version in 1u32..100u32,
             contract_revision in 0u32..100u32,
@@ -370,7 +370,7 @@ mod proptests {
             );
             let bundle = publish_verification(&v, bundle_version, &key)
                 .expect("valid verification publishes");
-            let encoded = bundle.encode();
+            let encoded = bundle.to_bytes();
             let read = read_verification(&encoded).expect("signed verification reads back");
             proptest::prop_assert_eq!(read.verification, v);
 

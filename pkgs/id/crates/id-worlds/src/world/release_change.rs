@@ -304,7 +304,7 @@ mod tests {
         (
             "[a-z0-9_-]{1,16}",
             "[0-9a-f]{4,16}",
-            "[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}",
+            r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}",
         )
             .prop_map(|(publisher, content_hash, display_version)| ReleaseId {
                 publisher,

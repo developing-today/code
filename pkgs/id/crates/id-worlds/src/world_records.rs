@@ -768,7 +768,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn prop_doc_key_and_record_key_round_trip(key in "\PC{0,256}") {
+        fn prop_doc_key_and_record_key_round_trip(key in r"\PC{0,256}") {
             let encoded = doc_key(&key);
             prop_assert_eq!(encoded.len(), key.len() + 1);
             prop_assert_eq!(encoded.last().copied(), Some(0_u8));

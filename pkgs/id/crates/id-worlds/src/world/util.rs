@@ -357,8 +357,8 @@ mod tests {
 
         #[test]
         fn prop_token_digest_and_constant_time_eq_laws(
-            a in "\PC{0,64}",
-            b in "\PC{0,64}",
+            a in r"\PC{0,64}",
+            b in r"\PC{0,64}",
         ) {
             let da = token_digest(&a);
             let db = token_digest(&b);
@@ -371,7 +371,7 @@ mod tests {
 
         #[test]
         fn prop_sanitize_display_name_is_idempotent_bounded_and_clean(
-            raw in "\PC{0,128}",
+            raw in r"\PC{0,128}",
         ) {
             let sanitized = sanitize_display_name(&raw);
             prop_assert!(sanitized.chars().count() <= 48);
@@ -389,7 +389,7 @@ mod tests {
 
         #[test]
         fn prop_pre_fix_and_legacy_display_name_sanitizers_preserve_invariants(
-            raw in "\PC{0,128}",
+            raw in r"\PC{0,128}",
         ) {
             let pre_fix = pre_fix_sanitize_display_name(&raw);
             prop_assert!(pre_fix.chars().count() <= 48);
@@ -405,7 +405,7 @@ mod tests {
         }
 
         #[test]
-        fn prop_sanitize_chat_is_idempotent(raw in "\PC{0,128}") {
+        fn prop_sanitize_chat_is_idempotent(raw in r"\PC{0,128}") {
             let cleaned = sanitize_chat(&raw);
             prop_assert_eq!(sanitize_chat(&cleaned), cleaned);
         }

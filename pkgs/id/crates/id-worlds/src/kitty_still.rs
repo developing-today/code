@@ -754,7 +754,7 @@ mod proptests {
             box_w in 1_u32..=4096,
             box_h in 1_u32..=4096,
         ) {
-            let (w, h) = fit(src_w, src_h, box_w, box_h);
+            let (w, h) = fit(src_w, src_h, (box_w, box_h));
             prop_assert!(w >= 1);
             prop_assert!(h >= 1);
             prop_assert!(w <= src_w);
@@ -799,7 +799,7 @@ mod proptests {
             other in 0_u16..=200,
         ) {
             let mut gate = GraphicsGate::new(true);
-            gate.record_answer(PayloadClass::PngDirect, true);
+            gate.record_answer(PayloadClass::Png, true);
             let budget = if zero_cols {
                 CellBudget { columns: 0, rows: other, cell_px: None }
             } else {
@@ -807,7 +807,7 @@ mod proptests {
             };
             prop_assert_eq!(
                 prepare_still(&[], budget, &gate),
-                Err(StillError::EmptyBudget)
+                Err(StillPrepError::EmptyBudget)
             );
         }
 

@@ -507,7 +507,8 @@ mod property_tests {
 
             // Truncated or extended digests are always rejected.
             prop_assert!(!is_blake3_digest(&digest[..digest.len() - 1]));
-            prop_assert!(!is_blake3_digest(&format!("{digest}0")));
+            let extended = format!("{digest}0");
+            prop_assert!(!is_blake3_digest(&extended));
 
             // Any uppercase hex letter in the digest is rejected.
             let upper = format!("blake3:{}", digest["blake3:".len()..].to_ascii_uppercase());

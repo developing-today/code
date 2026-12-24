@@ -465,7 +465,7 @@ mod tests {
         #[test]
         fn prop_unauthorized_actor_and_above_ceiling_cap_fail_closed(
             stranger in "stranger-[a-z0-9]{1,12}",
-            extra_cap in "forbidden\.[a-z]{1,8}",
+            extra_cap in r"forbidden\.[a-z]{1,8}",
             library_id in "[a-z0-9-]{1,16}",
         ) {
             let mut attach_capable = BTreeMap::new();

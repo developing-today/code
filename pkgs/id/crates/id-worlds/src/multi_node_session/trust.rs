@@ -798,14 +798,14 @@ mod proptests {
             prop_assert!(matches!(
                 store.verify_attestation(&att_low, now_ms),
                 Err(CrossHostTrustError::EpochRegression { .. })
-            ));
+            ), "expected EpochRegression"));
             prop_assert_eq!(store.highest_epoch(&vk_bytes, &world_id), Some(epoch_high));
 
             // Expired at or past expires_at_ms fails closed.
             prop_assert!(matches!(
                 store.verify_attestation(&att_high, att_high.expires_at_ms()),
                 Err(CrossHostTrustError::Expired { .. })
-            ));
+            ), "expected Expired"));
 
             // Future issued_at_ms beyond skew fails closed.
             let too_future = now_ms
@@ -824,7 +824,7 @@ mod proptests {
             prop_assert!(matches!(
                 store.verify_attestation(&att_future, now_ms),
                 Err(CrossHostTrustError::IssuedInFuture { .. })
-            ));
+            ), "expected IssuedInFuture"));
         }
 
         #[test]
@@ -870,7 +870,7 @@ mod proptests {
             prop_assert!(matches!(
                 store.verify_cross_world_frame(&zero_frame, true, CarrierKind::Https, &route_policy, now_ms),
                 Err(CrossHostTrustError::ReplayNonce { nonce: 0, last_seen: 0 })
-            ));
+            ), "expected ReplayNonce"));
             prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), None);
             prop_assert_eq!(store.last_nonce(&vk_bytes, &src_world, &dst_world), None);
 
@@ -894,7 +894,7 @@ mod proptests {
             prop_assert!(matches!(
                 store.verify_cross_world_frame(&frame1, false, CarrierKind::Https, &route_policy, now_ms),
                 Err(CrossHostTrustError::CrossWorldWriteForbidden { .. })
-            ));
+            ), "expected CrossWorldWriteForbidden"));
             prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), None);
 
             // Valid frame1 commits both epoch and nonce atomically.
@@ -909,7 +909,7 @@ mod proptests {
             prop_assert!(matches!(
                 store.verify_cross_world_frame(&frame1, true, CarrierKind::Https, &route_policy, now_ms),
                 Err(CrossHostTrustError::ReplayNonce { .. })
-            ));
+            ), "expected ReplayNonce"));
 
             // Strictly higher nonce n2 succeeds and updates watermark.
             let frame2 = CrossWorldFrame::sign(

@@ -586,7 +586,8 @@ mod proptests {
             let auth = SignedCursorAuthenticator::new()
                 .with_pinned(holder.clone(), key.verifying_key());
             let controller = SpillController::new(&auth);
-            prop_assert!(format!("{controller:?}").contains("SpillController"));
+            let controller_debug = format!("{controller:?}");
+            prop_assert!(controller_debug.contains("SpillController"));
 
             let proof = sign_cursor_proof(&key, &holder, epoch, replayed_position);
             prop_assert_eq!(proof.len(), 64);
