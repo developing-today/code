@@ -12,3 +12,14 @@ Commands work the same on every host:
 Dates run from 1900-01-01 to 9999-12-31 on the Gregorian calendar. A move is at most 100000 calendar days or 10000 business days. All arithmetic uses whole numbers, invalid input leaves the previous result in place, and the app makes no network requests.
 
 Worked example: from Tue 2026-12-01 up to Tue 2026-12-15 the weekdays are the 1st to the 4th, the 7th to the 11th and the 14th, so 10 business days in 14 days. Five business days after Fri 2026-12-11 are the 14th to the 18th, so the result is Fri 2026-12-18.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` (`id = "date-business-days"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `core/App.roc`:
+
+- **Route:** `/date-business-days` (`[interfaces.web]`, `mode = "adapter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web WASM bundle:** `web/date-business-days-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
+- **Build & test scripts:** `roc test core/main.roc` (51 inline `expect` checks in `core/App.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`

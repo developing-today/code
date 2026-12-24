@@ -5,7 +5,7 @@
 - **Registry:** `deploy/units.json` (schema `deploy-units/v1`, `map_version=2`)
 - **Evidence input:** `none` (no unit can be marked `verified` without concrete `fleet.delivery-evidence/v1` proof)
 - **Total deployable units:** `62`
-- **Declared exclusions:** `6`
+- **Declared exclusions:** `10`
 - **Verify command:** `python3 -I scripts/delivery_checklist.py --check doc/fleet/migration-checklist.md --registry deploy/units.json`
 - **Architecture & ops:** [`doc/fleet/delivery-system.md`](delivery-system.md)
 
@@ -43,7 +43,7 @@
 | `atlas-search-worker`      | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
 | `bedside-and-away-backend` | `worker`         | `cloudflare-worker` / `production`      | `apps`     | —                                               | `not-started`      | [#28195](https://github.com/developing-today/code/issues/28195) | `pending`       | —              |
 | `cf-container-hello`       | `worker`         | `cloudflare-worker` / `production`      | `lab`      | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
-| `cloudflare-dns`           | `iac`            | `iac` / `production`                    | `infra`    | —                                               | `not-started`      | [#28198](https://github.com/developing-today/code/issues/28198) | `pending`       | —              |
+| `cloudflare-dns`           | `iac`            | `iac` / `production`                    | `infra`    | —                                               | `in-progress`      | [#28198](https://github.com/developing-today/code/issues/28198) | `pending`       | —              |
 | `cold-store-rehydrator`    | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
 | `d1-gateway`               | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
 | `decision-events`          | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | `d1-gateway`                                    | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
@@ -105,14 +105,18 @@
 
 ## Declared Exclusions (Non-Deployable)
 
-| Exclusion ID                            | Review By    | Reason                                                                                                                                    |
-| --------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `id-roc-kit-room-poc`                   | `2027-03-01` | Example wrangler project; not deployed.                                                                                                   |
-| `id-worker-poc`                         | `2027-03-01` | Proof of concept worker; not deployed.                                                                                                    |
-| `message-bridge-cf11-drill-20261125-a1` | `2027-03-01` | CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service. |
-| `pm-console-edge-init`                  | `2027-03-01` | Initialization helper wrangler config; not a standalone deployed Worker.                                                                  |
-| `private-laptop-bridge-smoke`           | `2027-03-01` | Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.           |
-| `talos-basement-cluster`                | `2027-03-01` | Manual Talos/basement cluster configs; outside Fleet release pipeline.                                                                    |
+| Exclusion ID                            | Review By    | Reason                                                                                                                                                                     |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cold-store-reaper`                     | `2027-03-01` | Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196).        |
+| `fleet-gh-cache`                        | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196). |
+| `id-roc-kit-room-poc`                   | `2027-03-01` | Example wrangler project; not deployed.                                                                                                                                    |
+| `id-worker-poc`                         | `2027-03-01` | Proof of concept worker; not deployed.                                                                                                                                     |
+| `message-bridge-cf11-drill-20261125-a1` | `2027-03-01` | CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service.                                  |
+| `nix-cache`                             | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196).                                   |
+| `pm-console-edge-init`                  | `2027-03-01` | Initialization helper wrangler config; not a standalone deployed Worker.                                                                                                   |
+| `private-laptop-bridge-smoke`           | `2027-03-01` | Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.                                            |
+| `queue-transport-alert`                 | `2027-03-01` | Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196).                   |
+| `talos-basement-cluster`                | `2027-03-01` | Manual Talos/basement cluster configs; outside Fleet release pipeline.                                                                                                     |
 
 ## Regeneration
 

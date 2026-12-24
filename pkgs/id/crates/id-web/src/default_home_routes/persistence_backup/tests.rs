@@ -599,3 +599,231 @@ async fn ephemeral_default_home_keeps_persistence_routes_isolated_in_memory() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list["count"], 0);
 }
+
+#[tokio::test]
+async fn replay_initial_state_instances_summary_and_backup_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let deleted_backup_id: String;
+    let kept_backup_id: String;
+
+    {
+        let state = build_state_at(dir.path()).await;
+        let router = create_router(state, WebSecurity::default());
+
+        let (st, _) = send_json(
+            &router,
+            "POST",
+            "/api/instances",
+            Some(json!({
+                "instance_id": "replay-init-1",
+                "app_id": "chess",
+                "policy": "autosaved",
+                "write_lease_epoch": 1
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+
+        // Invalid initial_state_blake3 hex -> 400 invalid_digest.
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/instances/replay-init-1/replay/frame",
+            Some(json!({
+                "tick": 1,
+                "actor": "p1",
+                "action": {"move": "e2e4"},
+                "keyframe_state": "{\"board\":\"after-e4\"}",
+                "initial_state_blake3": "not-hex"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "invalid_digest");
+
+        // Mismatched initial_state + initial_state_blake3 -> 400 initial_state_mismatch.
+        let (st, err) = send_json(
+            &router,
+            "POST",
+            "/api/instances/replay-init-1/replay/frame",
+            Some(json!({
+                "tick": 1,
+                "actor": "p1",
+                "action": {"move": "e2e4"},
+                "keyframe_state": "{\"board\":\"after-e4\"}",
+                "initial_state": "{\"board\":\"start\"}",
+                "initial_state_blake3": "0000000000000000000000000000000000000000000000000000000000000000"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "initial_state_mismatch");
+
+        // Matching initial_state + initial_state_blake3 succeeds and anchors ReplayHeader.
+        let init_json = "{\"board\":\"start\"}";
+        let init_digest =
+            crate::default_home_routes::apps_common::blake3_bytes(init_json.as_bytes());
+        let init_hex = crate::default_home_routes::apps_common::hex_encode(&init_digest);
+        let (st, f0) = send_json(
+            &router,
+            "POST",
+            "/api/instances/replay-init-1/replay/frame",
+            Some(json!({
+                "tick": 1,
+                "actor": "p1",
+                "action": {"move": "e2e4"},
+                "keyframe_state": "{\"board\":\"after-e4\"}",
+                "initial_state": init_json,
+                "initial_state_blake3": init_hex,
+                "seal_segment": true
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(f0["frame_seq"], 0);
+
+        let (st, replay) =
+            send_json(&router, "GET", "/api/instances/replay-init-1/replay", None).await;
+        assert_eq!(st, StatusCode::OK);
+        let expected_bytes: Vec<u8> = init_digest.to_vec();
+        let hdr_bytes: Vec<u8> = replay["header"]["initial_state_blake3"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| u8::try_from(v.as_u64().unwrap()).unwrap())
+            .collect();
+        assert_eq!(hdr_bytes, expected_bytes);
+
+        let (st, verify) = send_json(
+            &router,
+            "GET",
+            "/api/instances/replay-init-1/replay/verify",
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(verify["valid"], true);
+
+        // Save 2 autosaves and check default vs ?summary=1 listing.
+        for (seq, tick) in [(1, 10), (2, 20)] {
+            let (st, _) = send_json(
+                &router,
+                "POST",
+                "/api/instances/replay-init-1/autosave",
+                Some(json!({
+                    "seq": seq,
+                    "tick": tick,
+                    "write_lease_epoch": 1,
+                    "state": format!("{{\"tick\":{tick}}}")
+                })),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+
+        let (st, plain_list) = send_json(&router, "GET", "/api/instances", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(plain_list["instances"][0].get("autosave_count").is_none());
+
+        let (st, sum_list) = send_json(&router, "GET", "/api/instances?summary=1", None).await;
+        assert_eq!(st, StatusCode::OK);
+        let row = &sum_list["instances"][0];
+        assert_eq!(row["autosave_count"], 2);
+        assert_eq!(row["replay_frame_count"], 1);
+        assert_eq!(row["replay_segment_count"], 1);
+        assert_eq!(row["latest_checkpoint_seq"], 2);
+
+        // Digest-only initial_state_blake3 (without initial_state) on a second instance.
+        let (st, _) = send_json(
+            &router,
+            "POST",
+            "/api/instances",
+            Some(json!({ "instance_id": "replay-digest-only", "app_id": "checkers" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let digest_only_hex = "ab".repeat(32);
+        let (st, _) = send_json(
+            &router,
+            "POST",
+            "/api/instances/replay-digest-only/replay/frame",
+            Some(json!({
+                "tick": 0,
+                "actor": "p1",
+                "action": {"op": "init"},
+                "keyframe_state": "{}",
+                "initial_state_blake3": digest_only_hex
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, v2) = send_json(
+            &router,
+            "GET",
+            "/api/instances/replay-digest-only/replay/verify",
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v2["valid"], true);
+
+        // Create two backups and exercise DELETE /api/backup/{id}.
+        let (st, b1) = send_json(
+            &router,
+            "POST",
+            "/api/backup/create",
+            Some(json!({ "backup_id": "bk-del-1" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        deleted_backup_id = b1["backup_id"].as_str().unwrap().to_owned();
+
+        let (st, b2) = send_json(
+            &router,
+            "POST",
+            "/api/backup/create",
+            Some(json!({ "backup_id": "bk-keep-2" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        kept_backup_id = b2["backup_id"].as_str().unwrap().to_owned();
+
+        let (st, err) = send_json(&router, "DELETE", "/api/backup/..bad", None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error"], "invalid_backup_id");
+
+        let (st, err) = send_json(&router, "DELETE", "/api/backup/does-not-exist", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(err["error"], "backup_not_found");
+
+        let (st, del) = send_json(
+            &router,
+            "DELETE",
+            &format!("/api/backup/{deleted_backup_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(del["deleted"], true);
+        assert_eq!(del["backup_id"], deleted_backup_id);
+
+        // Deleting twice returns 404.
+        let (st, err) = send_json(
+            &router,
+            "DELETE",
+            &format!("/api/backup/{deleted_backup_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert_eq!(err["error"], "backup_not_found");
+    }
+
+    // Cold restart check: deleted backup stays deleted, kept backup remains.
+    let state = build_state_at(dir.path()).await;
+    let router = create_router(state, WebSecurity::default());
+    let (st, list) = send_json(&router, "GET", "/api/backup/list", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["count"], 1);
+    assert_eq!(list["backups"][0]["backup_id"], kept_backup_id);
+}
