@@ -1324,3 +1324,122 @@ mod view {
         assert!(view.request(&"0".repeat(64)).is_none());
     }
 }
+
+#[test]
+fn recovery_rejects_reused_device_key_and_identical_successor_keys() {
+    let head = owner_head();
+    let folds = guardian_folds();
+
+    // Reusing OWNER_DEVICE as successor_device_key must be rejected.
+    let reused_dev_req = AnnexRecord::sign(
+        &key(SUCCESSOR),
+        head.head_hash.clone(),
+        AnnexEntry::RecoveryRequest {
+            identity_id: head.identity_id.clone(),
+            keyset_head_hash: head.head_hash.clone(),
+            successor_admin_key: public(SUCCESSOR),
+            successor_device_key: public(OWNER_DEVICE),
+            created_at: CREATED_AT,
+            reason: "reused device key".to_owned(),
+        },
+    )
+    .unwrap();
+    let a1 = approval(&head, &reused_dev_req, GUARDIANS[0], GUARDIANS[0]);
+    let a2 = approval(&head, &reused_dev_req, GUARDIANS[1], GUARDIANS[1]);
+    let mut hashes = vec![a1.hash.clone(), a2.hash.clone()];
+    hashes.sort();
+    let reused_dev_rot = KeysetRecord::sign(
+        &key(SUCCESSOR),
+        head.records_folded + 10,
+        head.head_hash.clone(),
+        KeysetEntry::RecoveryRotation {
+            request_id: reused_dev_req.hash.clone(),
+            approval_hashes: hashes,
+            successor_admin_key: public(SUCCESSOR),
+            successor_device_key: public(OWNER_DEVICE),
+        },
+        None,
+    )
+    .unwrap();
+    assert!(
+        check_rotation(&RotationCheck {
+            head: &head,
+            request: Seen {
+                record: &reused_dev_req,
+                first_seen: CREATED_AT,
+            },
+            approvals: &[a1, a2],
+            guardian_folds: &folds,
+            cancellations: &[],
+            consumed: &BTreeSet::new(),
+            rotation: &reused_dev_rot,
+            rotation_first_seen: CREATED_AT + RECOVERY_DELAY_SECONDS,
+        })
+        .is_err()
+    );
+
+    // Collapsing successor_admin_key and successor_device_key to the same key must be rejected.
+    let same_key_req = AnnexRecord::sign(
+        &key(SUCCESSOR),
+        head.head_hash.clone(),
+        AnnexEntry::RecoveryRequest {
+            identity_id: head.identity_id.clone(),
+            keyset_head_hash: head.head_hash.clone(),
+            successor_admin_key: public(SUCCESSOR),
+            successor_device_key: public(SUCCESSOR),
+            created_at: CREATED_AT,
+            reason: "colliding successor keys".to_owned(),
+        },
+    )
+    .unwrap();
+    let b1 = approval(&head, &same_key_req, GUARDIANS[0], GUARDIANS[0]);
+    let b2 = approval(&head, &same_key_req, GUARDIANS[1], GUARDIANS[1]);
+    let mut b_hashes = vec![b1.hash.clone(), b2.hash.clone()];
+    b_hashes.sort();
+    let same_key_rot = KeysetRecord::sign(
+        &key(SUCCESSOR),
+        head.records_folded + 10,
+        head.head_hash.clone(),
+        KeysetEntry::RecoveryRotation {
+            request_id: same_key_req.hash.clone(),
+            approval_hashes: b_hashes,
+            successor_admin_key: public(SUCCESSOR),
+            successor_device_key: public(SUCCESSOR),
+        },
+        None,
+    )
+    .unwrap();
+    assert!(
+        check_rotation(&RotationCheck {
+            head: &head,
+            request: Seen {
+                record: &same_key_req,
+                first_seen: CREATED_AT,
+            },
+            approvals: &[b1, b2],
+            guardian_folds: &folds,
+            cancellations: &[],
+            consumed: &BTreeSet::new(),
+            rotation: &same_key_rot,
+            rotation_first_seen: CREATED_AT + RECOVERY_DELAY_SECONDS,
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn cancellation_pinning_another_head_does_not_cancel_request() {
+    let head = owner_head();
+    let req = request(&head, "lost devices");
+    let wrong_head_cancel = AnnexRecord::sign(
+        &key(OWNER),
+        "f".repeat(64),
+        AnnexEntry::RecoveryCancellation {
+            identity_id: head.identity_id.clone(),
+            request_id: req.hash.clone(),
+            basis: CANCELLED_BY_SURVIVING_KEY.to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(!cancels(&wrong_head_cancel, &head, &req.hash));
+}

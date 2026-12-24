@@ -29,3 +29,7 @@
 
 - Confirm this file is pure ASCII, additive, and contains no code changes.
 - Verify the PostgreSQL documentation URL resolves and matches the `pg_resetwal` flags and hex multipliers cited above.
+
+## Follow-up
+
+- [RUNBOOK.md](RUNBOOK.md) — dry-run and dump/reload runbook (#27185).

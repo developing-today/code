@@ -4,8 +4,8 @@
 # Command line: no arguments.
 set -euo pipefail
 if (($# != 0)); then
-    echo "usage: verify_hosts.sh" >&2
-    exit 2
+  echo "usage: verify_hosts.sh" >&2
+  exit 2
 fi
 repo=$(git rev-parse --show-toplevel)
 app_dir="$repo/pkgs/id/apps/atlas-notes"
@@ -22,12 +22,12 @@ mkdir -p "$receipt_dir"
 server_pid=""
 log=""
 cleanup() {
-    if [[ -n "$server_pid" ]]; then
-        kill "$server_pid" 2>/dev/null || true
-        wait "$server_pid" 2>/dev/null || true
-    fi
-    if [[ -n "$log" ]]; then rm -f "$log"; fi
-    rm -rf "$runtime"
+  if [[ -n $server_pid ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  if [[ -n $log ]]; then rm -f "$log"; fi
+  rm -rf "$runtime"
 }
 trap cleanup EXIT
 python3 "$app_dir/verify_citation.py"
@@ -50,10 +50,13 @@ python3 "$app_dir/verify_grant.py" --binary "$id_binary" --access-binary "$id_ta
 log=$(mktemp)
 "$id_binary" --port 0 --session-atlas-binary "$atlas_binary" --access-binary "$id_target/debug/id-atlas-notes-access" --state "$runtime/host-grants.json" >"$log" &
 server_pid=$!
-for ((i=0; i<200; i++)); do
-    if ! kill -0 "$server_pid" 2>/dev/null; then cat "$log"; exit 1; fi
-    if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
-    sleep 0.1
+for ((i = 0; i < 200; i++)); do
+  if ! kill -0 "$server_pid" 2>/dev/null; then
+    cat "$log"
+    exit 1
+  fi
+  if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
+  sleep 0.1
 done
 cat "$log"
 base_url=$(sed -nE 's|.*(http://127\.0\.0\.1:[0-9]+)/atlas-notes.*|\1|p' "$log" | head -n 1)
@@ -62,7 +65,8 @@ python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_
 cd "$id_workspace/e2e"
 python3 -I atlas-notes/test_basic_html.py
 bun install --frozen-lockfile
-bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+# Keep Playwright's CDN download on Node's TLS implementation.
+node ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
 export ATLAS_NOTES_BROWSER_RECEIPT="$receipt_dir/browser-receipt.json"
 export ATLAS_NOTES_SESSION_ATLAS="$atlas_binary"

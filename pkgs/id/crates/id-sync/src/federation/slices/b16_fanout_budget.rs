@@ -326,6 +326,39 @@ impl ScopedLedger {
     pub fn is_open(&self, id: &ReservationId) -> bool {
         self.reservations.get(id).is_some_and(|r| !r.closed)
     }
+
+    /// Remaining unallocated headroom (`limit - (held + spent)`, saturating at zero),
+    /// or `None` if no cap is configured for `(scope, dim)`.
+    #[must_use]
+    pub fn available(&self, scope: &Scope, dim: Dimension) -> Option<u64> {
+        self.limit(scope, dim).map(|cap| {
+            cap.saturating_sub(self.held(scope, dim).saturating_add(self.spent(scope, dim)))
+        })
+    }
+
+    /// Number of currently open reservations in the ledger.
+    #[must_use]
+    pub fn open_reservation_count(&self) -> usize {
+        self.reservations.values().filter(|r| !r.closed).count()
+    }
+
+    /// Number of closed reservation tombstones awaiting pruning.
+    #[must_use]
+    pub fn tombstone_count(&self) -> usize {
+        self.reservations.values().filter(|r| r.closed).count()
+    }
+
+    /// Total number of reservation entries (open plus tombstones) tracked by the ledger.
+    #[must_use]
+    pub fn reservation_count(&self) -> usize {
+        self.reservations.len()
+    }
+
+    /// Configured tombstone retention grace window past reservation expiry.
+    #[must_use]
+    pub const fn grace(&self) -> u64 {
+        self.grace
+    }
 }
 
 /// The budget a node received for one request: its relay grant's.
@@ -479,5 +512,100 @@ impl ChildAllocator {
     /// The children allocated so far.
     pub const fn children(&self) -> &BTreeMap<String, Vector> {
         &self.children
+    }
+
+    /// Remaining relay hop depth carried by this allocator's grant.
+    #[must_use]
+    pub fn remaining_hops(&self) -> u64 {
+        self.grant
+            .vector
+            .get(&Dimension::Hops)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether this allocator can still forward to at least one child at `now`
+    /// (deadline not passed, hops remaining, and at least one peer slot left).
+    #[must_use]
+    pub fn can_forward(&self, now: u64) -> bool {
+        now < self.grant.deadline
+            && self.remaining_hops() > 0
+            && self
+                .remaining()
+                .get(&Dimension::PeerSlots)
+                .copied()
+                .unwrap_or(0)
+                > 0
+    }
+
+    /// The underlying grant this allocator partitions.
+    #[must_use]
+    pub const fn grant(&self) -> &Grant {
+        &self.grant
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_ledger_observability_tracks_headroom_and_tombstones() {
+        let mut limits = BTreeMap::new();
+        limits.insert((Scope::Node, Dimension::PeerSlots), 10);
+        let mut ledger = ScopedLedger::new(limits, 30);
+        assert_eq!(ledger.grace(), 30);
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(10)
+        );
+        assert_eq!(ledger.available(&Scope::Node, Dimension::Bytes), None);
+        assert_eq!(ledger.reservation_count(), 0);
+
+        let mut vec = Vector::new();
+        vec.insert(Dimension::PeerSlots, 4);
+        let id = [7u8; 32];
+        ledger
+            .reserve(id, vec, vec![Scope::Node], 100, 10)
+            .expect("reserve within cap");
+        assert_eq!(ledger.open_reservation_count(), 1);
+        assert_eq!(ledger.tombstone_count(), 0);
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(6)
+        );
+
+        ledger.close(&id).expect("close open reservation");
+        assert_eq!(ledger.open_reservation_count(), 0);
+        assert_eq!(ledger.tombstone_count(), 1);
+        assert_eq!(ledger.reservation_count(), 1);
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(10)
+        );
+    }
+
+    #[test]
+    fn child_allocator_can_forward_checks_deadline_hops_and_slots() {
+        let mut vec = Vector::new();
+        vec.insert(Dimension::Hops, 2);
+        vec.insert(Dimension::PeerSlots, 1);
+        let grant = Grant {
+            request_id: RequestId([1u8; 32]),
+            vector: vec,
+            deadline: 50,
+        };
+        let mut alloc = ChildAllocator::new(grant);
+        assert_eq!(alloc.remaining_hops(), 2);
+        assert_eq!(alloc.grant().deadline, 50);
+        assert!(alloc.can_forward(49));
+        assert!(!alloc.can_forward(50));
+
+        let mut child_vec = Vector::new();
+        child_vec.insert(Dimension::Hops, 1);
+        alloc
+            .allocate("peer-a", child_vec, 10)
+            .expect("allocate sole peer slot");
+        assert!(!alloc.can_forward(10));
     }
 }

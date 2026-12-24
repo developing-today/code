@@ -345,6 +345,8 @@ jobs:
           BATCH_SHA: ${{ needs.gate.outputs.batch_sha }}
           UNITS_FILTER: ${{ needs.gate.outputs.units }}
           FLEET_VERSION: ${{ needs.bootstrap-fleet.outputs.fleet_version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           chmod +x "fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
@@ -354,8 +356,21 @@ jobs:
           # Fetch deploy records via M2 (`fleet release records --format json` emits deploy-records/v1).
           # Missing ledger or older bootstrap binary falls back to an empty deploy-records/v1 document.
           RECORDS_ARGS=(--records "deploy-records.json")
-          if ! "$FLEET_BIN" release records --format json --repo-dir "." >deploy-records.json 2>/dev/null; then
-            echo '{"schema":"deploy-records/v1","units":{}}' >deploy-records.json
+          if ! "$FLEET_BIN" release records --format json --repo-dir "." >ledger-records.json 2>/dev/null; then
+            echo '{"schema":"deploy-records/v1","units":{}}' >ledger-records.json
+          fi
+
+          # Seed missing baselines from workers.json and GitHub Releases (#28197).
+          # Existing ledger entries always win untouched; fall back safely on seeder failure.
+          gh api "repos/${REPO}/releases?per_page=100" >releases.json 2>/dev/null || echo '[]' >releases.json
+          if ! python3 -I scripts/seed_delivery_baselines.py \
+            --registry deploy/units.json \
+            --workers-json pm-stack/platform/workers.json \
+            --ledger-records ledger-records.json \
+            --releases-json releases.json \
+            --out deploy-records.json; then
+            echo "::warning::seed_delivery_baselines.py failed; falling back to unseeded ledger records"
+            cp ledger-records.json deploy-records.json
           fi
 
           PLAN_ARGS=(
@@ -522,10 +537,20 @@ jobs:
                 go)
                   if command -v go >/dev/null 2>&1; then
                     build_mode="go-build"
-                    if go build -o "out/${UNIT}/${artifact_name}" "$build_target" >"out/${UNIT}/build.log" 2>&1; then
+                    out_bin="${PWD}/out/${UNIT}/${artifact_name}"
+                    if [[ -f "${build_target}/go.mod" && -d "${build_target}/cmd/${artifact_name}" ]]; then
+                      if GOTOOLCHAIN=auto go -C "$build_target" build -o "$out_bin" "./cmd/${artifact_name}" >"out/${UNIT}/build.log" 2>&1; then
+                        build_conclusion="success"
+                        built_file="out/${UNIT}/${artifact_name}"
+                      else
+                        cat "out/${UNIT}/build.log" >&2 || true
+                        build_conclusion="failure"
+                      fi
+                    elif GOTOOLCHAIN=auto go build -o "$out_bin" "$build_target" >"out/${UNIT}/build.log" 2>&1; then
                       build_conclusion="success"
                       built_file="out/${UNIT}/${artifact_name}"
                     else
+                      cat "out/${UNIT}/build.log" >&2 || true
                       build_conclusion="failure"
                     fi
                   else
@@ -756,6 +781,46 @@ jobs:
           pattern: unit-build-*
           merge-multiple: true
           path: build-results
+      - name: Install SHA-256 pinned bws/op when bootstrap secrets are present
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BWS_ACCESS_TOKEN:-}" && -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]]; then
+            echo "No BWS/OP secrets set; skipping bws/op install."
+            exit 0
+          fi
+          bin_dir="${RUNNER_TEMP}/delivery-bins"
+          mkdir -p "$bin_dir"
+          tsv="scripts/muse/pinned-binaries.tsv"
+          install_from_tsv() {
+            local name="$1"
+            local row url sha fmt tmp found
+            row="$(awk -F'\t' -v n="$name" '!/^#/ && $1 == n {print $0; exit}' "$tsv")"
+            if [[ -z "$row" ]]; then
+              echo "::warning::${name} missing from ${tsv}"
+              return 0
+            fi
+            url="$(printf '%s\n' "$row" | awk -F'\t' '{print $3}')"
+            sha="$(printf '%s\n' "$row" | awk -F'\t' '{print $4}')"
+            fmt="$(printf '%s\n' "$row" | awk -F'\t' '{print $5}')"
+            tmp="$(mktemp)"
+            curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url"
+            printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c --quiet -
+            if [[ "$fmt" == "zip" ]]; then
+              unzip -qo "$tmp" -d "${bin_dir}/${name}-unpack"
+              found="$(find "${bin_dir}/${name}-unpack" -type f -name "$name" | head -n 1)"
+              mv "$found" "${bin_dir}/${name}"
+              rm -rf "${bin_dir}/${name}-unpack"
+            fi
+            rm -f "$tmp"
+            chmod +x "${bin_dir}/${name}"
+          }
+          if [[ -n "${BWS_ACCESS_TOKEN:-}" ]]; then install_from_tsv bws; fi
+          if [[ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]]; then install_from_tsv op; fi
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
       - name: Promote unit with guards, artifact reuse, and live verification
         env:
           UNIT: ${{ matrix.unit }}

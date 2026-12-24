@@ -156,6 +156,7 @@ impl FeedError {
     }
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! hash_id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*

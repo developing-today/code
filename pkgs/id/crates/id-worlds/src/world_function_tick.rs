@@ -219,7 +219,12 @@ pub enum FunctionTickDriverCheckpointError {
     ZeroStrikeLimit,
     /// A checkpoint listed one (user, binding) record more than once.
     #[error("function tick checkpoint repeats binding {user}/{name}")]
-    DuplicateBinding { user: String, name: String },
+    DuplicateBinding {
+        /// The user owning the repeated binding.
+        user: String,
+        /// The repeated binding name.
+        name: String,
+    },
 }
 
 impl FunctionTickDriver {
@@ -646,5 +651,140 @@ mod tests {
         assert_eq!(alice.strikes, 0);
         assert!(driver.unbind("nobody", NAME));
         assert!(!driver.unbind("nobody", NAME));
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use crate::sandbox::SandboxLimits;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_binding_record_json_roundtrip(
+            strikes in any::<u32>(),
+            suspended in any::<bool>(),
+        ) {
+            let record = BindingRecord { strikes, suspended };
+            let encoded = serde_json::to_string(&record).unwrap();
+            let decoded: BindingRecord = serde_json::from_str(&encoded).unwrap();
+            prop_assert_eq!(decoded, record);
+        }
+
+        #[test]
+        fn prop_bind_unbind_resume_invariants(
+            user in "[a-z]{1,10}",
+            name in "[a-z_]{1,10}",
+            limit in any::<u32>(),
+        ) {
+            let mut drv = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            drv.set_strike_limit(limit);
+            prop_assert_eq!(drv.record(&user, &name), None);
+            prop_assert!(!drv.resume(&user, &name));
+            prop_assert!(!drv.unbind(&user, &name));
+
+            drv.bind(&user, &name);
+            prop_assert_eq!(drv.record(&user, &name), Some(BindingRecord::default()));
+            // Re-binding is idempotent and preserves the existing record.
+            drv.bind(&user, &name);
+            prop_assert_eq!(drv.record(&user, &name), Some(BindingRecord::default()));
+            prop_assert!(drv.resume(&user, &name));
+            prop_assert!(drv.unbind(&user, &name));
+            prop_assert!(!drv.unbind(&user, &name));
+            prop_assert_eq!(drv.record(&user, &name), None);
+        }
+
+        #[test]
+        fn prop_step_rotation_order_is_deterministic_for_unpublished_bindings(
+            pairs in prop::collection::btree_set(("[a-z]{1,6}", "[a-z]{1,6}"), 1..10),
+            tick in any::<u64>(),
+        ) {
+            let mut drv = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            for (u, n) in &pairs {
+                drv.bind(u, n);
+            }
+            let log = drv.step(tick, |_, _| Vec::new());
+            prop_assert_eq!(log.tick, tick);
+            prop_assert_eq!(log.bindings.len(), pairs.len());
+
+            let mut expected: Vec<(String, String)> = pairs.into_iter().collect();
+            let start = rotation_start(tick, expected.len());
+            expected.rotate_left(start);
+
+            let observed: Vec<(String, String)> = log
+                .bindings
+                .iter()
+                .map(|b| (b.user.clone(), b.name.clone()))
+                .collect();
+            prop_assert_eq!(observed, expected);
+
+            for entry in &log.bindings {
+                prop_assert_eq!(&entry.row, &OutcomeRow::NotPublished);
+                prop_assert_eq!(&entry.intent, &TickIntent::Default);
+                prop_assert_eq!(entry.strikes, 0);
+                prop_assert!(!entry.suspended);
+            }
+        }
+
+        #[test]
+        fn prop_checkpoint_roundtrip_and_zero_strike_limit_rejection(
+            pairs in prop::collection::btree_set(("[a-z]{1,6}", "[a-z]{1,6}"), 0..8),
+            limit in 0u32..50u32,
+        ) {
+            let mut drv = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            drv.set_strike_limit(limit);
+            for (u, n) in &pairs {
+                drv.bind(u, n);
+            }
+            let cp = drv.checkpoint();
+            let encoded = serde_json::to_vec(&cp).unwrap();
+            let decoded: FunctionTickDriverCheckpoint = serde_json::from_slice(&encoded).unwrap();
+            prop_assert_eq!(&decoded, &cp);
+
+            let restored = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                decoded,
+                |_| None,
+            )
+            .unwrap();
+            prop_assert_eq!(restored.checkpoint(), cp);
+
+            // Mutate serialized strike_limit to 0 and verify fail-closed rejection.
+            let mut bad_json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+            bad_json["strike_limit"] = serde_json::json!(0);
+            let bad_cp: FunctionTickDriverCheckpoint = serde_json::from_value(bad_json).unwrap();
+            let err = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                bad_cp,
+                |_| None,
+            )
+            .unwrap_err();
+            prop_assert!(matches!(err, FunctionTickDriverCheckpointError::ZeroStrikeLimit));
+        }
+
+        #[test]
+        fn prop_checkpoint_rejects_duplicate_binding(
+            user in "[a-z]{1,8}",
+            name in "[a-z]{1,8}",
+        ) {
+            let mut drv = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            drv.bind(&user, &name);
+            let cp = drv.checkpoint();
+            let mut val = serde_json::to_value(&cp).unwrap();
+            let first = val["bindings"][0].clone();
+            val["bindings"].as_array_mut().unwrap().push(first);
+            let bad_cp: FunctionTickDriverCheckpoint = serde_json::from_value(val).unwrap();
+            let err = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                bad_cp,
+                |_| None,
+            )
+            .unwrap_err();
+            prop_assert!(matches!(
+                err,
+                FunctionTickDriverCheckpointError::DuplicateBinding { .. }
+            ), "expected duplicate binding refusal");
+        }
     }
 }

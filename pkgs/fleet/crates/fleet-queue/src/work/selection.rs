@@ -1265,6 +1265,10 @@ pub fn run_shadow(
     }
     // The reference program runs isolated: a panic or an error
     // ends this report, never the pick (design §5.3.4).
+    // UnwindSafe justification (#25959): the reference selection is
+    // a pure computation over borrowed candidates; on panic its
+    // outcome is discarded and the shadow report degrades to
+    // ShadowIncomplete, so no mutated state survives the unwind.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         program.reference_selection(candidates, caller, filter)
     }));
