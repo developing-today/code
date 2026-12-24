@@ -25,6 +25,12 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run bmc-bios/cluster-program/orchestration-retirement/egress-budget tests (#1811 #1817 #2155 #5203 lane-KQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bmc_bios_audit_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_program_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_orchestration_retirement_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_egress_budget_guard.py' -v
       - name: Run CI-track contract tests (#30376 #28781 #30093 #28813 lane-KM)
         run: |
           bash .github/scripts/pm-scheduled-self-pin.test.sh
