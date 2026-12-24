@@ -271,37 +271,66 @@ export function cabinetPreviewMeta(game={}){
   }
 }
 
+const runKey=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(id)
 const nameOf=row=>{
-  if(typeof row?.name==='string'&&row.name.trim())return row.name.slice(0,32)
-  const owner=row?.playerId??row?.owner
+  for(const name of [row?.displayName,row?.name]){
+    if(typeof name==='string'&&name.trim()&&!/^u-[a-f0-9]+$/.test(name))return name.trim().slice(0,32)
+  }
   return 'Player'
 }
 
-export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal}={}){
+// Merge local replays with the account archive before ranking. Server
+// replication of the same run must never increment a player's play count.
+export function personalPlays(id,owner,local=[],remote=[]){
+  const rows=new Map()
+  const signed=/^u-[a-f0-9]{64}$/.test(owner)
+  if(!signed&&owner!=='local')return []
+  for(const r of [...(signed?remote:[]),...local]){
+    if(!r||r.appId!==id||!runKey(r.runId)||r.frameCount<2)continue
+    if(r.owner!==owner)continue
+    const prior=rows.get(r.runId)
+    const localCopy=r.local===true&&r.replayable===true
+    const replay=localCopy?'local':prior?.replay??(r.local?'':'server')
+    const points=r.endedAt!=null&&Number.isFinite(r.score)?r.score:prior?.score??null
+    rows.set(r.runId,{id:r.runId,player:'You',at:r.startedAt,score:points,replay,
+      finished:r.endedAt!=null||!!prior?.finished,offline:!!r.offline})
+  }
+  return [...rows.values()].sort((a,b)=>b.at-a.at)
+}
+
+export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal,owner=null,readLocal=null}={}){
   const id=String(game?.id||'').trim()
   const cached=id&&typeof local==='function'?local('cabinet.scores.'+id,null):null
   const size=Math.max(1,Math.min(25,Math.floor(Number(limit)||10)))
-  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)
-  async function read(url,field) {
+  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)&&!REPLAY_EXCLUDED_IDS.has(id)
+  async function read(url,field,personal=false) {
     if(!valid||typeof fetchImpl!=='function')throw Error('Unavailable')
-    const response=await fetchImpl(url,{credentials:'omit',cache:'no-store',mode:'same-origin',redirect:'error',signal})
+    const response=await fetchImpl(url,{credentials:personal?'same-origin':'omit',cache:'no-store',mode:'same-origin',redirect:'error',signal})
     if(!response.ok)throw Error('HTTP '+response.status)
     const body=await response.json()
     if(!Array.isArray(body?.[field])||body.disabled||body.scope&&body.scope!==id)throw Error('Unavailable')
-    return body[field]
+    return body
   }
-  // Scores have their own verified rankings. The public runs index contains
-  // the corresponding replay links. Neither endpoint is a graph feed.
-  const [board,runs]=await Promise.allSettled([
-    read('/try/league/api?scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=verified_tier','rows'),
-    read('/try/runs?appId='+encodeURIComponent(id)+'&limit='+size,'items'),
+  const runsURL='/try/runs?appId='+encodeURIComponent(id)+'&limit=50'
+  const [board,runs,mine,device]=await Promise.allSettled([
+    read('/try/league/api?scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=verified_tier&includeOffline=1','rows'),
+    read(runsURL,'items'),
+    /^u-[a-f0-9]{64}$/.test(owner)?read(runsURL+'&mine=1','items',true):null,
+    valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],
   ])
-  const scores=board.status==='fulfilled'?board.value.filter(r=>Number.isFinite(r?.score)).slice(0,size)
-    .map(r=>({player:nameOf(r),score:r.score,rank:r.rank})):cached?.scores??[]
-  const replays=runs.status==='fulfilled'?runs.value.filter(r=>r?.appId===id&&r.endedAt&&/^[A-Za-z0-9_-]{8,128}$/.test(r.runId))
-    .slice(0,size).map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score})):cached?.replays??[]
-  const errors={leaderboard:board.reason?.message,replays:runs.reason?.message}
-  return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,errors,error:errors.leaderboard||errors.replays||null}
+  const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
+  const sections=[['rows','Verified'],['selfReportedRows','Self-reported'],['stepAssistedRows','Step-assisted'],['offlineRows','Offline']]
+  const scores=board.status==='fulfilled'?sections.flatMap(([field,tier])=>
+    (Array.isArray(board.value[field])?board.value[field]:[]).filter(r=>Number.isFinite(r?.score)).slice(0,size)
+      .map(r=>({player:nameOf(r),score:r.score,rank:r.rank,tier,
+        id:runKey(r.receipt?.runId)?r.receipt.runId:null}))):cached?.scores??[]
+  const plays=(runs.value?.items??[]).filter(r=>r?.appId===id&&runKey(r.runId))
+  const replays=runs.status==='fulfilled'?plays.filter(r=>r.endedAt!=null)
+    .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,replay:'server'})):cached?.replays??[]
+  const errors={leaderboard:board.reason?.message,replays:runs.reason?.message,personal:mine.reason?.message||device.reason?.message}
+  return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,personal,
+    publicPlays:plays.length,more:!!runs.value?.nextCursor,moreMine:!!mine.value?.nextCursor,
+    errors,error:errors.leaderboard||errors.replays||null}
 }
 const REPLAY_EXCLUDED_IDS=new Set([
   'pool','super-backroom-pool','backroom-pool','super-pool',
@@ -442,8 +471,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(!drawer)return
     drawer.replaceChildren?.()
     const tabs=document.createElement('div')
-    tabs.style.cssText='display:flex;gap:6px;margin-bottom:8px'
-    for(const [id,label] of [['leaderboard','Leaderboard'],['replays','Replays']]){
+    tabs.className='cabinet-score-tabs'
+    for(const [id,label] of [['leaderboard','Leaderboard'],['personal','My plays'],['replays','Replays']]){
       const b=document.createElement('button')
       b.type='button'
       b.textContent=label
@@ -468,53 +497,88 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       drawer.append(status)
       return
     }
-    const privateRows=(api.results?.rows?.()??[]).filter(row=>row.game===activeGame?.id)
-    if(drawerTab==='leaderboard'&&privateRows.length){
-      const mine=document.createElement('strong')
-      mine.textContent='Your best · '+Math.max(...privateRows.map(r=>r.score))+' pts'
-      drawer.append(mine)
-    }
+    const mine=loaded.personal
+    const top=mine.filter(row=>Number.isFinite(row.score)).sort((a,b)=>b.score-a.score).slice(0,10)
+    const count=document.createElement('strong')
+    count.textContent=mine.length+(loaded.moreMine?'+':'')+' of your recent plays'+
+      (top.length?' · Best '+top[0].score:'')+
+      (loaded.errors.replays?'':' · '+loaded.publicPlays+(loaded.more?'+':'')+' public')
+    drawer.append(count)
     const failure=loaded.errors[drawerTab]
-    status.textContent=failure
-      ? (navigator.onLine===false?'Offline. Showing saved results.':'Could not load '+drawerTab+' ('+failure+').')
-      : drawerTab==='replays'?'Public replays':'Verified high scores'
-    drawer.append(status)
     if(failure){
+      status.textContent=navigator.onLine===false?'Offline. Showing saved results.':'Could not load '+drawerTab+' ('+failure+').'
+      drawer.append(status)
       const retry=document.createElement('button')
       retry.textContent='Retry'
       retry.onclick=refresh
       drawer.append(retry)
     }
-    const list=drawerTab==='replays'?loaded.replays:loaded.scores
-    if(!list.length&&!failure){
-      const empty=document.createElement('small')
-      empty.textContent=drawerTab==='replays'?'No public replays yet.':'No verified scores yet. Private results stay in your records.'
-      drawer.append(empty)
-    }
-    for(const [index,row] of list.entries()){
-      const link=drawerTab==='replays'&&/^[A-Za-z0-9_-]{8,128}$/.test(row.id)
-      const item=document.createElement(link?'a':'div')
-      if(link){
-        item.href='/try/runs/'+row.id+'?format=html'
-        item.target='_blank'
-        item.rel='noopener noreferrer'
+    function group(label,rows,ranked=false){
+      if(!rows.length)return
+      const title=document.createElement('h3')
+      title.textContent=label
+      drawer.append(title)
+      for(const [index,row] of rows.entries()){
+        const watch=row.replay&&runKey(row.id)
+        const item=document.createElement(!watch?'div':row.replay==='local'?'button':'a')
+        if(watch&&row.replay==='local'){
+          item.type='button'
+          item.onclick=async()=>{
+            try{
+              const opened=await frame?.contentWindow?.idCabinetHistory?.watch(activeGame.id,currentOwner(),row.id)
+              if(opened){tools(false);return}
+            }catch{}
+            if(drawer){status.textContent='Recording unavailable. Refresh your plays.';drawer.append(status)}
+          }
+        }else if(watch){
+          item.href='/try/runs/'+row.id+'?format=html'
+          item.target='_blank'
+          item.rel='noopener noreferrer'
+        }
+        item.className='cabinet-score-row'
+        const date=row.at?new Date(row.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''
+        item.textContent=(ranked?(row.rank??index+1)+'. ':'')+row.player+
+          (Number.isFinite(row.score)?' · '+row.score:'')+
+          (date?' · '+date:'')+(row.finished===false?' · Partial':'')+(watch?' · Watch':'')
+        drawer.append(item)
       }
-      item.className='cabinet-score-row'
-      item.textContent=(link?'Watch · ':(row.rank??index+1)+'. ')+row.player+(Number.isFinite(row.score)?' · '+row.score:'')
-      drawer.append(item)
+    }
+    if(drawerTab==='leaderboard'){
+      for(const tier of ['Verified','Self-reported','Step-assisted','Offline']){
+        group(tier+' scores',loaded.scores.filter(r=>(r.tier||'Verified')===tier)
+          .map(row=>({...row,replay:row.id?'server':''})),true)
+      }
+      group('Your top scores · Private',top,true)
+      if(!loaded.scores.length&&!failure){
+        const empty=document.createElement('p')
+        empty.textContent='No public scores yet. Personal plays stay private unless you publish.'
+        drawer.append(empty)
+      }
+      if(!top.length)group('Your recent plays',mine.slice(0,3))
+    }else if(drawerTab==='personal'){
+      group('Your plays · Private',mine)
+      if(!mine.length&&!failure){status.textContent='Play a round to start your history.';drawer.append(status)}
+    }else{
+      const own=mine.filter(r=>r.replay)
+      group('Your recordings · Private',own)
+      group('Public replays',loaded.replays)
+      if(!own.length&&!loaded.replays.length&&!failure){status.textContent='No recordings yet.';drawer.append(status)}
     }
   }
+  const currentOwner=()=>api.owner?.()==='guest'?'local':api.owner?.()
   let request
   async function refresh(){
     if(disposed||!drawer)return
     request?.abort()
     const current=request=new AbortController()
+    const owner=currentOwner()
+    const readLocal=(app,who)=>frame?.contentWindow?.idCabinetHistory?.recent(app,who)??[]
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
-    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal})
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal})
     clearTimeout(stop)
-    if(disposed||!drawer||request!==current)return
+    if(disposed||!drawer||request!==current||owner!==currentOwner())return
     loaded=data
     renderDrawer()
   }
@@ -564,6 +628,19 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       if(disposed)return
       try{
         const win=frame.contentWindow
+        const finished=()=>{
+          if(disposed)return
+          // Surface scores once a round ends, without interrupting a new game.
+          scoresBtn.classList.add('cabinet-finished')
+          scoresBtn.textContent='Results'
+          refresh()
+        }
+        win.addEventListener('id-cabinet-finished',finished)
+        win.addEventListener('id-cabinet-ready',refresh)
+        api.onClose(()=>{
+          win.removeEventListener('id-cabinet-finished',finished)
+          win.removeEventListener('id-cabinet-ready',refresh)
+        })
         win.addEventListener('keydown',e=>{
           if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
             e.preventDefault();api.close()
