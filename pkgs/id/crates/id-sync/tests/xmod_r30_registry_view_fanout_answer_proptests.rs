@@ -1,8 +1,6 @@
 //! Property-based tests for `registry_view` and `fanout_answer` (Run 30).
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use id_sync::registry_view::{RegistryFilter, SHORT_ID_CHARS, normalized_name, query};
 use proptest::prelude::*;
 
@@ -29,8 +27,8 @@ proptest! {
             + usize::from(status.leaves_partial());
         prop_assert_eq!(count, 1);
 
-        let encoded = serde_json::to_string(&status).expect("serialize HopStatus");
-        let decoded: HopStatus = serde_json::from_str(&encoded).expect("deserialize HopStatus");
+        let encoded = serde_json::to_string(&status)?;
+        let decoded: HopStatus = serde_json::from_str(&encoded)?;
         prop_assert_eq!(decoded, status);
     }
 
@@ -47,7 +45,7 @@ proptest! {
             10,
             deadline,
         );
-        collector.plan("peer-a", vec!["peer-a".to_owned()]).expect("plan peer-a");
+        collector.plan("peer-a", vec!["peer-a".to_owned()]).map_err(|err| TestCaseError::fail(format!("plan peer-a: {err:?}")))?;
         prop_assert_eq!(
             collector.plan("peer-a", vec!["peer-a".to_owned()]),
             Err(FanoutError::DuplicatePeer("peer-a".to_owned()))
@@ -64,7 +62,7 @@ proptest! {
         let arrival = deadline.saturating_sub(50).saturating_add(delta);
         collector
             .record_answer("peer-a", remote_items.clone(), "sig-a".to_owned(), None, arrival)
-            .expect("record answer");
+            .map_err(|err| TestCaseError::fail(format!("record answer: {err:?}")))?;
         prop_assert_eq!(
             collector.record_status("peer-a", HopStatus::Unavailable, arrival),
             Err(FanoutError::AlreadyRecorded("peer-a".to_owned()))
@@ -81,8 +79,8 @@ proptest! {
             prop_assert!(answer.unanswered_peers.is_empty());
         }
 
-        let json = serde_json::to_string(&answer).expect("serialize FanoutAnswer");
-        let parsed: FanoutAnswer<u32> = serde_json::from_str(&json).expect("deserialize FanoutAnswer");
+        let json = serde_json::to_string(&answer)?;
+        let parsed: FanoutAnswer<u32> = serde_json::from_str(&json)?;
         prop_assert_eq!(parsed, answer);
     }
 
@@ -116,9 +114,9 @@ proptest! {
         prop_assert!(view.rows.is_empty());
         prop_assert!(view.list("missing").is_none());
 
-        let json = serde_json::to_string(&view).expect("serialize RegistryView");
+        let json = serde_json::to_string(&view)?;
         let back: id_sync::registry_view::RegistryView =
-            serde_json::from_str(&json).expect("deserialize RegistryView");
+            serde_json::from_str(&json)?;
         prop_assert_eq!(back, view);
     }
 }

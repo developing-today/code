@@ -54,7 +54,10 @@ fn negotiate_pair(
     responder_id: [u8; 32],
     nonce: [u8; 16],
     ts: u64,
-) -> (id_sync::profile_negotiation::NegotiatedSession, id_sync::profile_negotiation::NegotiatedSession) {
+) -> (
+    id_sync::profile_negotiation::NegotiatedSession,
+    id_sync::profile_negotiation::NegotiatedSession,
+) {
     let client_cfg = NegotiationConfig::for_profile(client_profile);
     let server_cfg = NegotiationConfig::server_all_profiles();
     let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false).unwrap();
@@ -66,7 +69,12 @@ fn negotiate_pair(
     let hello_bytes = hello.encode().unwrap();
 
     let (server_session, accept) = responder
-        .accept_hello_bytes(&hello_bytes, responder_id, Some(sender), ts.saturating_add(1))
+        .accept_hello_bytes(
+            &hello_bytes,
+            responder_id,
+            Some(sender),
+            ts.saturating_add(1),
+        )
         .unwrap();
     let accept_bytes = accept.encode().unwrap();
 

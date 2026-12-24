@@ -21,9 +21,8 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
     prop_oneof![
         Just(RejectReason::Unsigned),
         Just(RejectReason::UnknownSigner),
-        ("[a-z]{1,12}", "[a-z]{1,12}").prop_map(|(claimed, bound_to)| {
-            RejectReason::SignerMismatch { claimed, bound_to }
-        }),
+        ("[a-z]{1,12}", "[a-z]{1,12}")
+            .prop_map(|(claimed, bound_to)| { RejectReason::SignerMismatch { claimed, bound_to } }),
         Just(RejectReason::InvalidSignature),
         Just(RejectReason::SemanticInvalid),
         "[a-z0-9._-]{1,16}".prop_map(|scope| RejectReason::NotAuthorized { scope }),
@@ -89,7 +88,7 @@ proptest! {
         prop_assert!(Cause::Indeterminate.server_hostile());
 
         let mut responder = TakeoverResponder::new();
-        responder.enroll_server(&server, key, enroll_at).expect("enroll");
+        responder.enroll_server(&server, key, enroll_at).map_err(|err| TestCaseError::fail(format!("enroll: {err:?}")))?;
         prop_assert_eq!(
             responder.enroll_server(&server, other_key, enroll_at + 1),
             Err(TakeoverError::DuplicateServer(server.clone()))
@@ -143,7 +142,7 @@ proptest! {
         undetermined in any::<bool>()
     ) {
         let mut responder = TakeoverResponder::new();
-        responder.enroll_server(&server, key, 1).expect("enroll");
+        responder.enroll_server(&server, key, 1).map_err(|err| TestCaseError::fail(format!("enroll: {err:?}")))?;
 
         let t_prior = suspected_from - delta_before;
         let t_suspect = suspected_from + delta_after;
@@ -151,10 +150,10 @@ proptest! {
 
         responder
             .admit("rec-prior", obj_prior, key, &server, t_prior, None, b"p".to_vec())
-            .expect("admit prior");
+            .map_err(|err| TestCaseError::fail(format!("admit prior: {err:?}")))?;
         responder
             .admit("rec-suspect", obj_suspect, key, &server, t_suspect, None, b"s".to_vec())
-            .expect("admit suspect");
+            .map_err(|err| TestCaseError::fail(format!("admit suspect: {err:?}")))?;
 
         let kind = if undetermined {
             IncidentKind::Undetermined
@@ -171,7 +170,7 @@ proptest! {
                 },
                 detect_at,
             )
-            .expect("declare takeover");
+            .map_err(|err| TestCaseError::fail(format!("declare takeover: {err:?}")))?;
 
         prop_assert!(blast.cause.server_hostile());
         prop_assert!(blast.in_window(Window::Prior).contains("rec-prior"));
@@ -199,16 +198,16 @@ proptest! {
     ) {
         let ok_res: Result<IngestOutcome, IngestError> = Ok(outcome.clone());
         let wire_ok = to_wire_outcome(&ok_res);
-        let json_ok = serde_json::to_string(&wire_ok).expect("serialize wire ok");
+        let json_ok = serde_json::to_string(&wire_ok)?;
         let back_ok: Result<WireOutcome, WireError> =
-            serde_json::from_str(&json_ok).expect("deserialize wire ok");
+            serde_json::from_str(&json_ok)?;
         prop_assert_eq!(from_wire_outcome(back_ok), ok_res);
 
         let err_res: Result<IngestOutcome, IngestError> = Err(error.clone());
         let wire_err = to_wire_outcome(&err_res);
-        let json_err = serde_json::to_string(&wire_err).expect("serialize wire err");
+        let json_err = serde_json::to_string(&wire_err)?;
         let back_err: Result<WireOutcome, WireError> =
-            serde_json::from_str(&json_err).expect("deserialize wire err");
+            serde_json::from_str(&json_err)?;
         prop_assert_eq!(from_wire_outcome(back_err), err_res);
 
         prop_assert_eq!(EXCHANGE_ALPN, b"/id-fed-exchange/1");
@@ -242,9 +241,9 @@ proptest! {
             issued_at,
         };
         let wire_env = WireEnvelope::from(&env);
-        let env_json = serde_json::to_string(&wire_env).expect("serialize WireEnvelope");
+        let env_json = serde_json::to_string(&wire_env)?;
         let wire_env_back: WireEnvelope =
-            serde_json::from_str(&env_json).expect("deserialize WireEnvelope");
+            serde_json::from_str(&env_json)?;
         prop_assert_eq!(Envelope::from(wire_env_back), env);
 
         let offer = Offer {
@@ -253,9 +252,9 @@ proptest! {
             refused_by_remote: vec![verifying_key],
         };
         let wire_offer = WireOffer::from(&offer);
-        let offer_json = serde_json::to_string(&wire_offer).expect("serialize WireOffer");
+        let offer_json = serde_json::to_string(&wire_offer)?;
         let wire_offer_back: WireOffer =
-            serde_json::from_str(&offer_json).expect("deserialize WireOffer");
+            serde_json::from_str(&offer_json)?;
         prop_assert_eq!(Offer::from(wire_offer_back), offer);
 
         let hello = Hello {
@@ -268,8 +267,8 @@ proptest! {
             summary: vec![(event_id, payload_digest)],
             refused: vec![verifying_key],
         };
-        let hello_json = serde_json::to_string(&hello).expect("serialize Hello");
-        let hello_back: Hello = serde_json::from_str(&hello_json).expect("deserialize Hello");
+        let hello_json = serde_json::to_string(&hello)?;
+        let hello_back: Hello = serde_json::from_str(&hello_json)?;
         prop_assert_eq!(hello_back, hello);
 
         let reply = HelloReply {
@@ -278,9 +277,9 @@ proptest! {
             refused: vec![verifying_key],
             ids: vec![(event_id, vec![payload_digest])],
         };
-        let reply_json = serde_json::to_string(&reply).expect("serialize HelloReply");
+        let reply_json = serde_json::to_string(&reply)?;
         let reply_back: HelloReply =
-            serde_json::from_str(&reply_json).expect("deserialize HelloReply");
+            serde_json::from_str(&reply_json)?;
         prop_assert_eq!(reply_back, reply);
 
         // Sanity-check individual WireRejectReason / WireJoinRefusal / WireExclusion conversions.
@@ -312,7 +311,7 @@ proptest! {
             copied,
             quarantined,
         };
-        let json = serde_json::to_string(&progress).expect("serialize Progress");
+        let json = serde_json::to_string(&progress)?;
         prop_assert!(json.contains(&hex_id));
         prop_assert_eq!(REPLAY_ALPN, b"/id/replay/1");
         prop_assert!(MAX_BYTES > 0);

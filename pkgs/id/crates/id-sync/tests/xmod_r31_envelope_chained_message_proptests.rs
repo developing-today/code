@@ -2,9 +2,9 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
-    CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, DedupeSet,
-    MAX_HOPS, MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayRefusal,
-    RelayedMessage, check_hop_chain, relay_refusal,
+    CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, DedupeSet, MAX_HOPS,
+    MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayRefusal, RelayedMessage,
+    check_hop_chain, relay_refusal,
 };
 use id_sync::envelope::{Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN};
 use proptest::prelude::*;
@@ -35,12 +35,12 @@ proptest! {
         };
         let req = if is_accept { Some("req-001") } else { None };
         let env = Envelope::signed(&key, kind, &from, &to, &audience, req, at)
-            .expect("sign valid friend envelope");
+            .map_err(|err| TestCaseError::fail(format!("sign valid friend envelope: {err:?}")))?;
         prop_assert!(env.verify().is_ok());
 
         // JSON round-trip preserves exact struct and verification.
-        let json = serde_json::to_string(&env).expect("serialize Envelope");
-        let parsed: Envelope = serde_json::from_str(&json).expect("deserialize Envelope");
+        let json = serde_json::to_string(&env)?;
+        let parsed: Envelope = serde_json::from_str(&json)?;
         prop_assert_eq!(&parsed, &env);
         prop_assert!(parsed.verify().is_ok());
 
@@ -76,17 +76,19 @@ proptest! {
             ChainedContent::Inline { bytes: payload },
             at,
         )
-        .expect("sign chained envelope");
+        .map_err(|err| TestCaseError::fail(format!("sign chained envelope: {err:?}")))?;
         prop_assert!(env.verify().is_ok());
 
-        let msg_id = env.message_id().expect("message_id");
+        let msg_id = env.message_id().map_err(|err| TestCaseError::fail(format!("message_id: {err:?}")))?;
         let mut relayed = RelayedMessage::new(env.clone());
-        prop_assert_eq!(relayed.message_id().expect("relayed message_id"), msg_id.clone());
+        let initial_id = relayed.message_id().map_err(|err| TestCaseError::fail(format!("relayed message_id: {err:?}")))?;
+        prop_assert_eq!(&initial_id, &msg_id);
 
         // Appending valid hops preserves message_id and passes check_hop_chain.
-        relayed.append_hop(&relay1, at + 1).expect("append hop 1");
-        relayed.append_hop(&relay2, at + 2).expect("append hop 2");
-        prop_assert_eq!(relayed.message_id().expect("id unchanged"), msg_id.clone());
+        relayed.append_hop(&relay1, at + 1).map_err(|err| TestCaseError::fail(format!("append hop 1: {err:?}")))?;
+        relayed.append_hop(&relay2, at + 2).map_err(|err| TestCaseError::fail(format!("append hop 2: {err:?}")))?;
+        let after_hops = relayed.message_id().map_err(|err| TestCaseError::fail(format!("id unchanged: {err:?}")))?;
+        prop_assert_eq!(&after_hops, &msg_id);
         prop_assert!(relayed.check_hops().is_ok());
         prop_assert!(check_hop_chain(&msg_id, &relayed.hops, DEFAULT_MAX_HOPS).is_ok());
 
@@ -105,8 +107,10 @@ proptest! {
 
         // DedupeSet observes fresh once, then marks duplicate.
         let mut dedupe = DedupeSet::with_capacity(4);
-        prop_assert!(dedupe.observe(&env).expect("first observe"));
-        prop_assert!(!dedupe.observe(&env).expect("second observe is duplicate"));
+        let first = dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("first observe: {err:?}")))?;
+        prop_assert!(first);
+        let accepted_again = dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("second observe is duplicate: {err:?}")))?;
+        prop_assert!(!accepted_again);
         prop_assert!(dedupe.contains(&msg_id));
         prop_assert_eq!(dedupe.len(), 1);
 
