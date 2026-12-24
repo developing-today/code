@@ -31,14 +31,14 @@ Late 2026 brought two concrete operational milestones across Zanzibar-inspired R
 
 ### 2. OpenFGA AuthZEN 1.0 Interoperability Trade-Offs
 
-| AuthZEN 1.0 Capability | OpenFGA Status (`--experimentals=authzen`) | Production Impact for Fleet / Super |
-| --- | --- | --- |
-| **Single & Batch Evaluation + Resource Search** | Implemented (`POST /stores/{store_id}/access/v1/search/resource` -> `ListObjects`) | Enables PEP-to-PDP portability across standard gateways |
-| **Search Pagination (`next_token` / `page`)** | **Not supported** (`page` accepted and ignored; returns all results in one response) | Unsafe for large multi-tenant resource lists without native API fallback |
-| **Contextual Tuples** | **Not supported** in AuthZEN spec | Dynamic request-time tuples still require native OpenFGA gRPC/HTTP calls |
-| **Model Pinning** | Non-standard `Openfga-Authorization-Model-Id` header extension | Breaks pure vendor-neutral PEP abstraction if pinning is required |
-| **Action Search (`search/actions`)** | Returns **all relations** (e.g., `department_member`, `owner`), not strictly actions | Requires filtering or schema convention alignment for AuthZEN interop |
-| **PDP Metadata** | Returns endpoint URLs, but omits `signed_metadata` and capability URNs | Limited automated trust-chain discovery |
+| AuthZEN 1.0 Capability                          | OpenFGA Status (`--experimentals=authzen`)                                           | Production Impact for Fleet / Super                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| **Single & Batch Evaluation + Resource Search** | Implemented (`POST /stores/{store_id}/access/v1/search/resource` -> `ListObjects`)   | Enables PEP-to-PDP portability across standard gateways                  |
+| **Search Pagination (`next_token` / `page`)**   | **Not supported** (`page` accepted and ignored; returns all results in one response) | Unsafe for large multi-tenant resource lists without native API fallback |
+| **Contextual Tuples**                           | **Not supported** in AuthZEN spec                                                    | Dynamic request-time tuples still require native OpenFGA gRPC/HTTP calls |
+| **Model Pinning**                               | Non-standard `Openfga-Authorization-Model-Id` header extension                       | Breaks pure vendor-neutral PEP abstraction if pinning is required        |
+| **Action Search (`search/actions`)**            | Returns **all relations** (e.g., `department_member`, `owner`), not strictly actions | Requires filtering or schema convention alignment for AuthZEN interop    |
+| **PDP Metadata**                                | Returns endpoint URLs, but omits `signed_metadata` and capability URNs               | Limited automated trust-chain discovery                                  |
 
 ## Relevance to `developing-today/code` (Fleet, Super, AuthZ)
 

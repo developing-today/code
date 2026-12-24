@@ -1,6 +1,6 @@
 # Ukkonen (1995): On-line Construction of Suffix Trees
 
-- **Primary Source**: Esko Ukkonen (1995), *On-line construction of suffix trees*, Algorithmica, Vol. 14, No. 3, pp. 249-260, DOI `10.1007/BF01206331` ([Author PDF](https://www.cs.helsinki.fi/u/ukkonen/SuffixT1withFigs.pdf), [DBLP](https://dblp.org/rec/journals/algorithmica/Ukkonen95))
+- **Primary Source**: Esko Ukkonen (1995), _On-line construction of suffix trees_, Algorithmica, Vol. 14, No. 3, pp. 249-260, DOI `10.1007/BF01206331` ([Author PDF](https://www.cs.helsinki.fi/u/ukkonen/SuffixT1withFigs.pdf), [DBLP](https://dblp.org/rec/journals/algorithmica/Ukkonen95))
 - **Batch / Track**: `21513-b622` / Track A (`A823-A825`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

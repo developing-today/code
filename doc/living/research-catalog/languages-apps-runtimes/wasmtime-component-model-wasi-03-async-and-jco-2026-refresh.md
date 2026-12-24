@@ -27,14 +27,14 @@ By December 2026, the full toolchain is now usable without Nightly hacks: **Wasm
 - **Completion-Based Model**: Mirrors Linux `io_uring` and Windows IOCP/IoRing rather than `epoll`/`kqueue` readiness polling; the **host runtime** drives task scheduling across arbitrarily many composed component boundaries, eliminating the WASI 0.2 "async sandwich problem" ([WASI 0.3 Launched](https://bytecodealliance.org/articles/WASI-0.3)).
 - **Independent Stream Status**: Reads return `tuple<stream<u8>, future<result<_, error-code>>>`, so callers learn whether a stream completed cleanly even without draining every byte.
 
-| WASI 0.2 (`wasi:io`) | WASI 0.3 (Component Model Native Async) | Impact |
-| --- | --- | --- |
-| `resource pollable` + `poll(list<pollable>)` | `future<T>` + runtime `await` | **`wasi:io` package removed entirely** |
-| `resource input-stream` / `output-stream` | `stream<u8>` (read or write end) | Zero boilerplate `subscribe()` loops |
-| `start-foo` / `finish-foo` | `foo: async func(...)` | Direct idiomatic `async fn` in Rust/JS/Go |
+| WASI 0.2 (`wasi:io`)                                                                   | WASI 0.3 (Component Model Native Async)                                            | Impact                                         |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `resource pollable` + `poll(list<pollable>)`                                           | `future<T>` + runtime `await`                                                      | **`wasi:io` package removed entirely**         |
+| `resource input-stream` / `output-stream`                                              | `stream<u8>` (read or write end)                                                   | Zero boilerplate `subscribe()` loops           |
+| `start-foo` / `finish-foo`                                                             | `foo: async func(...)`                                                             | Direct idiomatic `async fn` in Rust/JS/Go      |
 | `wasi:http` (9 resources: incoming/outgoing request/response/body, trailers, outparam) | **2 resources (`request`, `response`)** with `stream<u8>` bodies + trailers future | Dramatic reduction in WIT & adapter complexity |
-| `wasi:sockets` (`network` resource + 7 interfaces + accept loop) | Consolidated `types` + `ip-name-lookup`; TCP listen returns `stream<tcp-socket>` | Cleaner composable networking |
-| `wasi:clocks` (`wall-clock`, `datetime`) | Renamed to `system-clock`, `instant` | Minor mechanical rename |
+| `wasi:sockets` (`network` resource + 7 interfaces + accept loop)                       | Consolidated `types` + `ip-name-lookup`; TCP listen returns `stream<tcp-socket>`   | Cleaner composable networking                  |
+| `wasi:clocks` (`wall-clock`, `datetime`)                                               | Renamed to `system-clock`, `instant`                                               | Minor mechanical rename                        |
 
 ## Design Trade-Offs & Relevance to `developing-today/code` (`id`, Fleet, ROC Arcade)
 

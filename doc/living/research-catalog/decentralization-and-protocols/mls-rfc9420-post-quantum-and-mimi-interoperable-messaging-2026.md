@@ -19,12 +19,14 @@ Late 2026 brought major standardization milestones across both **IETF MIMI** (Mo
 ## 2. Architecture & Standards Breakdown
 
 ### 2.1 IETF MIMI Suite (Hub-and-Follower over HTTPS + MLS)
+
 - **Separation of Room vs. MLS Group** ([`draft-ietf-mimi-arch-03`](https://datatracker.ietf.org/doc/draft-ietf-mimi-arch/)): A **Room** is the user-facing space (participants, roles, moderation policy), whereas an **MLS Group** manages the cryptographic ratchet tree and client device keys.
 - **Hub-and-Follower Federation** ([`draft-ietf-mimi-protocol-07`](https://datatracker.ietf.org/doc/draft-ietf-mimi-protocol/)): Each room has exactly one authoritative **hub server**; all other participating providers act as **follower servers** communicating directly with the hub over **HTTPS with mutually-authenticated TLS (mTLS)** using `application/mimi-protocol` (TLS presentation language syntax).
 - **Key Material & Consent**: Providers fetch single-room, non-reusable initial keying material via `POST /keyMaterial/{targetUser}`, carrying the target room ID and acceptable MLS cipher suites so providers can enforce per-room user consent.
 - **Declarative Room Policy** ([`draft-ietf-mimi-room-policy-04`](https://datatracker.ietf.org/doc/html/draft-ietf-mimi-room-policy-04)): Each participant holds exactly one role at a time with explicit capabilities (`canReceiveMessage`, `canCopyMessage`, `canReportAbuse`, `canReplyToMessage`, moderation actions `Knock`/`Ban`/`Kick`/`Voice`) and explicit allowed role transitions, plus `LoggingPolicy` (`forbidden`, `optional`, `required`) and `parent_dependent` sub-rooms (e.g., multimedia calls bound to a Group DM). Because all clients and servers share the same room policy view, non-compliant events are deterministically discarded.
 
 ### 2.2 Post-Quantum MLS (`draft-ietf-mls-pq-ciphersuites-09`, Dec 23, 2026)
+
 - **11 Standardized PQ/Hybrid Cipher Suites** ([`draft-ietf-mls-pq-ciphersuites-09`](https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-09.html)):
   - **Hybrid KEM + Traditional Sig**: e.g., `0x0011` (`MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519`), `0x0012`/`0x0013` (`MLKEM768P256` with `AES128GCM`/`AES256GCM` + `P-256`).
   - **Pure-PQ KEM + Traditional Sig**: `0x0016` (`ML-KEM-768` + `P-256`), `0x0017` (`ML-KEM-1024` + `P-384`).

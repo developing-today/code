@@ -29,7 +29,7 @@ proptest! {
         authorized_actor in any::<bool>(),
     ) {
         let formatted = format!("{major}.{minor}.{patch}");
-        let parsed = LibraryVersion::parse(&formatted).expect("valid semver parses");
+        let parsed = LibraryVersion::parse(&formatted).map_err(|err| TestCaseError::fail(format!("expected: valid semver parses, got {err:?}")))?;
         prop_assert_eq!(parsed.to_string(), formatted);
         prop_assert!(LibraryVersion::parse("not-a-version").is_err());
 
