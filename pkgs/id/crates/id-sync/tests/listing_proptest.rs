@@ -26,7 +26,11 @@ use id_sync::listing::{
 };
 use proptest::prelude::*;
 
-fn make_facts(operator_seed: [u8; 32], epoch: u64, issued_at: u64) -> (SigningKey, SignedWorldFacts) {
+fn make_facts(
+    operator_seed: [u8; 32],
+    epoch: u64,
+    issued_at: u64,
+) -> (SigningKey, SignedWorldFacts) {
     let operator = SigningKey::from_bytes(&operator_seed);
     let record = SignedWorldFacts::sign(
         WorldFacts {

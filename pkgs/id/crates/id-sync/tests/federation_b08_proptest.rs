@@ -13,8 +13,8 @@ mod b08;
 use std::collections::{BTreeMap, BTreeSet};
 
 use b08::{
-    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion,
-    plan_exchange, within_capacity,
+    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange,
+    within_capacity,
 };
 use b31_peer_classes::{GateEvidence, Operation, PeerClass, PeerPolicy};
 use proptest::prelude::*;

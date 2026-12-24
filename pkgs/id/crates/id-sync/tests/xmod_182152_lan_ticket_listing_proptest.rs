@@ -32,7 +32,10 @@ use proptest::prelude::*;
 
 fn sample_endpoint_ticket(seed: u8, port: u16) -> String {
     let secret = SecretKey::from_bytes(&[seed; 32]);
-    let sock = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, seed.max(1))), port.max(1024));
+    let sock = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, seed.max(1))),
+        port.max(1024),
+    );
     let addr = EndpointAddr::from_parts(secret.public(), [TransportAddr::Ip(sock)]);
     endpoint_ticket_for_addr(addr)
 }

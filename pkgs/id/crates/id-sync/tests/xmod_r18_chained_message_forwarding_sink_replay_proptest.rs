@@ -3,8 +3,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
-    CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, HopRecord,
-    MAX_HOPS, MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayedMessage,
+    CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, HopRecord, MAX_HOPS,
+    MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayedMessage,
 };
 use id_sync::forwarding_sink::{DropLocal, LocalSink};
 use id_sync::replay::ALPN as REPLAY_ALPN;

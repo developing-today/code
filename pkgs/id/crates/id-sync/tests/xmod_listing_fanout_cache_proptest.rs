@@ -15,9 +15,7 @@ use id_caps::world_facts::{
     WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use id_sync::listing::{
     ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
 };

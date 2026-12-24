@@ -37,9 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use b15_peer_priority::{RemoteEntry, RoutingAdvice, SkipReason, plan};
 use b20_request_identity::RequestId;
-use b23_routing_state::{
-    LinkStatus, RouteObservation, RoutingMode, RoutingPolicy, RoutingState,
-};
+use b23_routing_state::{LinkStatus, RouteObservation, RoutingMode, RoutingPolicy, RoutingState};
 use b24_topology_probe::{ProbeConfig, Prober, respond};
 use b31_peer_classes::{Operation, PeerClass, PeerPolicy};
 use b32_ingest_gate::{
