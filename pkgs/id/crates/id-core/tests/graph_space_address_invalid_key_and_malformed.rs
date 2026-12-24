@@ -2,6 +2,9 @@
 
 use ed25519_dalek::VerifyingKey;
 use id_core::graph::space_binding::{ED25519_PUBLIC_KEY_TAG, SpaceAddress, SpaceError};
+
+#[path = "../src/test_forgeries.rs"]
+mod test_forgeries;
 use id_core::graph::term::{ObjectRef, Term};
 use id_core::id_shape::{ArrayId, ContentId, HashProfile, Id};
 
@@ -65,7 +68,7 @@ fn non_term_slot_object_ref_slot_and_content_id_fail_as_malformed() {
 
 #[test]
 fn weak_small_order_identity_key_fails_as_invalid_key() {
-    let weak_key = id_core::test_forgeries::IDENTITY_KEY;
+    let weak_key = test_forgeries::IDENTITY_KEY;
     assert!(
         VerifyingKey::from_bytes(&weak_key).is_ok_and(|vk| vk.is_weak()),
         "IDENTITY_KEY must be a weak Ed25519 point"
