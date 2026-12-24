@@ -114,6 +114,17 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2136_dns_update.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1995_ixfr.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2231_8187_params.py' -v
+      - name: Run Rust audit checker tests (#27331 #27319 #27287 #27241)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_check_overflow_profiles.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_pub_api_hygiene.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_deref_shadowing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_rust_api_style.py' -v
+          RC=0; python3 scripts/check_overflow_profiles.py . || RC=1
+          python3 scripts/check_pub_api_hygiene.py . || RC=1
+          python3 scripts/check_deref_shadowing.py . || RC=1
+          python3 scripts/check_rust_api_style.py . || RC=1
+          exit $RC
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
