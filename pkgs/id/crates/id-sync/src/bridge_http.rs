@@ -2326,7 +2326,7 @@ mod tests {
     const GROUP: &str = "peer:laptop";
     const MEMBER: &str = "laptop-1";
 
-    fn local_store() -> (EventStore, tempfile::TempDir) {
+    fn empty_store() -> (EventStore, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
         (store, dir)
@@ -2368,7 +2368,7 @@ mod tests {
             .create_log_group(&mut mirror, GROUP, 0)
             .await
             .unwrap();
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let first = pull_from_offset(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
@@ -2410,7 +2410,7 @@ mod tests {
         let events = make_events(7, 7);
         mirror.seed(&events[..5]);
         let client = client(1);
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let first = pull_hosted(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
@@ -2450,7 +2450,7 @@ mod tests {
             .await
             .unwrap();
         mirror.lose_next_commit = true;
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let pulled = pull_from_offset(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
@@ -2475,7 +2475,7 @@ mod tests {
         let mut mirror = MirrorDo::new(1);
         mirror.seed(&make_events(7, 3));
         mirror.log_ready = false;
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let pulled = pull_hosted(&client(1), &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
@@ -2505,7 +2505,7 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(held, LogPoll::Leased { from: 1, to: 1, .. }));
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let pulled = pull_hosted(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
@@ -2528,7 +2528,7 @@ mod tests {
         let mut mirror = MirrorDo::new(1);
         mirror.seed(&make_events(7, 2));
         mirror.log_routes = false;
-        let (mut store, _dir) = local_store();
+        let (mut store, _dir) = empty_store();
 
         let pulled = pull_hosted(&client(1), &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
             .await
