@@ -214,3 +214,9 @@ again under a fresh token keeps what was typed.
 The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
+
+## Scheduled release & nightly CI
+
+- **Auto-publish timer (Surface 2b)**: `pkgs/id/android/launchpad/id-launchpad-release.timer` runs `id-launchpad-release.service` (`pkgs/id/android/launchpad/publish.py`) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see `pkgs/id/android/launchpad/RELEASE.md` for install and verification details.
+- **Nightly Android tests (Surface 4)**: `.github/workflows/id-launchpad-android-tests.yml` runs on a daily `29 7 * * *` (07:29 UTC) schedule and manual `workflow_dispatch` (no `push` or `pull_request` trigger; see `.github/ci-policy.md`).
+- **Registry**: Both schedules are tracked in `doc/fleet-schedule-registry.md` (Surfaces 2b and 4).
