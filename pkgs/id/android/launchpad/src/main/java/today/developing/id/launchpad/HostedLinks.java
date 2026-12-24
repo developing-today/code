@@ -203,13 +203,9 @@ final class HostedLinks {
 
     static boolean hasStoreAuthParam(String url) {
         if (url == null || url.isEmpty()) return false;
-        String canon = canonical(url);
-        if (canon == null) return false;
-        URI uri = URI.create(canon);
-        if (!"/try/store/".equals(uri.getRawPath())) return false;
         String rawQuery = queryOfRaw(url);
         if (rawQuery == null || rawQuery.isEmpty()) return false;
-        for (String item : rawQuery.split("&", -1)) {
+        for (String item : rawQuery.split("[&;]", -1)) {
             if (item.isEmpty()) continue;
             String[] pair = item.split("=", 2);
             String key = decodeQueryComponentStrict(pair[0]);
@@ -225,9 +221,11 @@ final class HostedLinks {
     }
 
     private static boolean isStoreAuthKey(String key) {
-        return key != null && ("android".equalsIgnoreCase(key)
-                || "pair".equalsIgnoreCase(key)
-                || "native-google".equalsIgnoreCase(key));
+        if (key == null) return false;
+        String trimmed = key.trim();
+        return "android".equalsIgnoreCase(trimmed)
+                || "pair".equalsIgnoreCase(trimmed)
+                || "native-google".equalsIgnoreCase(trimmed);
     }
 
     static String sameDeviceApproveTicket(String url) {

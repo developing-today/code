@@ -204,6 +204,7 @@ final class DownloadBridgeProtocol {
         while (i < len) {
             char c = raw.charAt(i++);
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            if (c == '/' || c == '#' || c == '\'') return false;
             if (depth == 1 && expectKey && c != '"' && c != '}') {
                 return false;
             }

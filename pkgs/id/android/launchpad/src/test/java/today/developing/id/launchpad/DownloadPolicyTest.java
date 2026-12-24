@@ -109,6 +109,24 @@ public final class DownloadPolicyTest {
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?%61ndroid=123"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/store?pair=1"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/store/index.html?native-google=1"));
+        String[] nonCanonicalAuthUrls = {
+                Catalog.ORIGIN + "/try/store//?android=123",
+                Catalog.ORIGIN + "/try/store/./?pair=1",
+                Catalog.ORIGIN + "/try/store/%69ndex.html?native-google=1",
+                Catalog.ORIGIN + "/try/store/../store/?android=123",
+                Catalog.ORIGIN + "/try/STORE/?android=123",
+                Catalog.ORIGIN + "/try/store;x=1?android=123",
+                Catalog.ORIGIN + "/try/store/auth?pair=1",
+                Catalog.ORIGIN + "/try/pages/?android=123",
+                Catalog.ORIGIN + "/try/store/?x=1;pair=1",
+                Catalog.ORIGIN + "/try/store/?%20ANDROID=123",
+                Catalog.ORIGIN + "/try/store/?+pair=1"
+        };
+        for (String authUrl : nonCanonicalAuthUrls) {
+            assertTrue("Expected hasStoreAuthParam true for " + authUrl, HostedLinks.hasStoreAuthParam(authUrl));
+            assertFalse("Expected isAllowedHttpDownload false for " + authUrl,
+                    DownloadPolicy.isAllowedHttpDownload(authUrl));
+        }
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?approve-link=" + "b".repeat(64)));
         assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/pages/?%61pprove-link=1"));
         assertFalse(DownloadPolicy.isAllowedHttpDownload("blob:https://example.com/123"));
@@ -240,6 +258,14 @@ public final class DownloadPolicyTest {
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(escapedKey).kind);
         String semiSep = "{\"op\":\"saveDataUrl\";\"id\":13;\"dataUrl\":\"data:text/plain," + pad + "\"}";
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(semiSep).kind);
+        String blockCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":14,\"x\":/* \" */\"data:text/plain," + pad + "\",\"op\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(blockCommentDesync).kind);
+        String lineCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":15,\"x\":// \"\n\"data:text/plain," + pad + "\",\"op\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(lineCommentDesync).kind);
+        String hashCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":16,\"x\":# \"\n\"data:text/plain," + pad + "\",\"op\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(hashCommentDesync).kind);
+        String singleQuoteDesync = "{\"op\":\"saveDataUrl\",\"id\":17,\"x\":'a\"b',\"dataUrl\":\"data:text/plain," + pad + "\",\"op\":\"start\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(singleQuoteDesync).kind);
 
         // Valid oversize saveDataUrl with leading header still parses.
         String bigDataUrl = "{\"op\":\"saveDataUrl\",\"id\":9,\"name\":\"big.txt\",\"dataUrl\":\"data:text/plain,"

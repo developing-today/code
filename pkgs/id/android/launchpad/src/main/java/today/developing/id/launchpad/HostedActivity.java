@@ -229,7 +229,8 @@ public final class HostedActivity extends Activity {
             if (web == null) return;
             if (badge != null && badge.isSignedIn()) {
                 web.loadUrl(HostedLinks.PROFILE);
-            } else if (badge != null && !AccountBadge.isSettled(badge.current())) {
+            } else if (badge != null && (!AccountBadge.isSettled(badge.current())
+                    || (badge.current() != null && badge.current().isUnverified()))) {
                 if (AccountBadge.wasSignedInForCookie(safeSessionCookie())) {
                     web.loadUrl(HostedLinks.PROFILE);
                 } else {
@@ -536,7 +537,7 @@ public final class HostedActivity extends Activity {
                     if (preview != null) {
                         showSameDeviceConfirmDialog(ticket, preview, cookieHeader, fallbackBrowserUrl);
                     } else if (res.isStepUpRequired()) {
-                        showStepUpRequiredDialog("Verify your account before approving this link.");
+                        showStepUpRequiredDialog(res.errorMessage);
                     } else if (SameDeviceLink.isCrossMachineOrFallbackStatus(res.status) || res.status == 200) {
                         showSameDeviceFallbackDialog(
                                 "This link isn’t available for same-device approval. "
@@ -647,9 +648,9 @@ public final class HostedActivity extends Activity {
                 .setTitle("Verify your account first")
                 .setMessage(fullMessage)
                 .setPositiveButton("Open verification", (d, w) -> {
-                    if (web != null) {
+                    if (!isFinishing() && !isDestroyed() && web != null) {
                         leavePage(() -> {
-                            if (web != null) web.loadUrl(ACCOUNT);
+                            if (!isFinishing() && !isDestroyed() && web != null) web.loadUrl(ACCOUNT);
                         });
                     }
                 })

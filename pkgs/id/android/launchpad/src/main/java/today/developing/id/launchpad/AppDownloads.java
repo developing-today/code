@@ -65,6 +65,7 @@ final class AppDownloads {
     private static final int MAX_QUEUED_JOBS = 8;
     private static final int MAX_ACTIVE_DATA_URL_JOBS = 1;
     private static final long STREAM_IDLE_TTL_MS = 5 * 60 * 1000L;
+    private static final long ORPHAN_SWEEP_AGE_MS = 10 * 60 * 1000L;
     private static final long ERROR_TOAST_COOLDOWN_MS = 2_000L;
 
     private static final String JS_SHIM_TEMPLATE =
@@ -112,28 +113,31 @@ final class AppDownloads {
             + " const trackBlob = (blobUrl) => {"
             + "   let entry = inFlightBlobs.get(blobUrl);"
             + "   if (!entry) {"
-            + "     entry = { count: 0, revoked: false, timer: null };"
+            + "     entry = { count: 0, revoked: false, released: false, timer: null };"
             + "     inFlightBlobs.set(blobUrl, entry);"
             + "   }"
             + "   entry.count++;"
             + "   if (entry.timer) clearTimeout(entry.timer);"
             + "   entry.timer = setTimeout(() => {"
-            + "     const cur = inFlightBlobs.get(blobUrl);"
-            + "     if (cur) {"
+            + "     if (!entry.released && inFlightBlobs.get(blobUrl) === entry) {"
+            + "       entry.released = true;"
             + "       inFlightBlobs.delete(blobUrl);"
-            + "       if (cur.revoked && origRevokeObjectURL) {"
+            + "       if (entry.revoked && origRevokeObjectURL) {"
             + "         try { origRevokeObjectURL(blobUrl); } catch (_) {}"
             + "       }"
             + "     }"
             + "   }, 15000);"
+            + "   let released = false;"
             + "   return () => {"
-            + "     const cur = inFlightBlobs.get(blobUrl);"
-            + "     if (!cur) return;"
-            + "     cur.count--;"
-            + "     if (cur.count <= 0) {"
-            + "       if (cur.timer) clearTimeout(cur.timer);"
+            + "     if (released) return;"
+            + "     released = true;"
+            + "     if (entry.released || inFlightBlobs.get(blobUrl) !== entry) return;"
+            + "     entry.count--;"
+            + "     if (entry.count <= 0) {"
+            + "       entry.released = true;"
+            + "       if (entry.timer) clearTimeout(entry.timer);"
             + "       inFlightBlobs.delete(blobUrl);"
-            + "       if (cur.revoked && origRevokeObjectURL) {"
+            + "       if (entry.revoked && origRevokeObjectURL) {"
             + "         try { origRevokeObjectURL(blobUrl); } catch (_) {}"
             + "       }"
             + "     }"
@@ -377,7 +381,7 @@ final class AppDownloads {
         this.workerThread.start();
         this.workerHandler = new Handler(this.workerThread.getLooper());
         final long initTimeMs = System.currentTimeMillis();
-        this.workerHandler.post(() -> sweepOrphanTempFiles(initTimeMs));
+        this.workerHandler.post(() -> sweepOrphanTempFiles(initTimeMs - ORPHAN_SWEEP_AGE_MS));
     }
 
     boolean accepts(String url) {
@@ -477,8 +481,8 @@ final class AppDownloads {
     private void replacePort(WebMessagePort next, String origin) {
         abortAllStreams();
         WebMessagePort old = port;
-        port = next;
         boundOrigin = origin;
+        port = next;
         if (old != null && old != next) {
             try { old.close(); } catch (RuntimeException ignored) {}
         }
@@ -840,7 +844,9 @@ final class AppDownloads {
         }
         if (oversize) {
             cleanupStream(stream);
-            replyStreamError(msg.id, "Download exceeds the 64 MiB limit.");
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Download exceeds the 64 MiB limit.");
+            }
             return;
         }
         boolean writeFailed = false;
@@ -871,7 +877,9 @@ final class AppDownloads {
                 }
             }
             cleanupStream(removed != null ? removed : stream);
-            replyStreamError(msg.id, "Invalid download chunk.");
+            if (isPortCurrent(gen, sender)) {
+                replyStreamError(msg.id, "Invalid download chunk.");
+            }
             return;
         }
         sendReply(msg.id, "ack", stream.name, null);
@@ -1030,8 +1038,9 @@ final class AppDownloads {
     }
 
     private void postSaved(int portId, Uri uri, String name, String mime, long bytes) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (destroyed || activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         activity.runOnUiThread(() -> {
+            if (destroyed) return;
             if (portId > 0) sendReply(portId, "ok", name, null);
             if (activity.isFinishing() || activity.isDestroyed()) return;
             dismissDialog();
