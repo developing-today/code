@@ -66,6 +66,10 @@ which answers over-long lines, multi-line pastes and `help` itself.
 `extra_lines`. A host-driven app's whole `update` is
 `Commands.route_event(model, pid, event, { json, line })`, which counts the
 event, ignores the host and routes JSON and text to the app's handlers.
+A seated table game's whole `layout` is
+`Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`,
+which shows the viewer's table, the last 12 journal lines and the viewport
+size, with New match and Help actions.
 
 ## Utility workspaces (`util`)
 
@@ -78,6 +82,7 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 | `preset save`, `load` and `del`                                             | `WorkspaceCommands.preset(model, words, current, summary, restore)`                                |
 | The same commands, plus `pin` and `compare`, answered in one `message` line | `WorkspaceLine.apply(model, words, app_id, hooks)`                                                 |
 | The same commands for apps that switch a view `mode`                        | `WorkspaceModes.apply(model, words, hooks)`                                                        |
+| `preset` and `pin` alone, for apps that switch a view `mode`                | `WorkspaceModes.preset(model, words, first, restore)`, `WorkspaceModes.pin(model, words, first)`   |
 | The same commands for apps that show a `workspace_view`                     | `WorkspaceView.apply(model, words, hooks)`                                                         |
 | `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
 | A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
@@ -87,7 +92,9 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 and `extra_lines` fields. Undo and redo take the app's own
 `restore(model, workspace, message)` step. `WorkspaceLine` needs only
 `workspace`, `ok` and `message`, and takes the app's `snapshot`, `summary`,
-`active`, `replay` and `compare` functions as hooks.
+`active`, `replay` and `compare` functions as hooks. In `WorkspaceModes.preset`
+and `pin`, `first` names the step to take before saving or pinning, such as
+"Run a rent calculation".
 
 ## Graph proposals (`graph`)
 
