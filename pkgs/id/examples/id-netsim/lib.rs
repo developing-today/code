@@ -3,6 +3,9 @@
 //! seeded jitter and explicit duplicate delivery. Clock offsets project local
 //! receiver readings; the journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
+//!
+//! Pure native Rust network-simulation library; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 pub mod clock;
 pub mod journal;
