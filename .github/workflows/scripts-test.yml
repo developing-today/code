@@ -158,6 +158,11 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run nop-exporter/namespace/SRV guardrail tests (#27419 #27417 #27407 lane-DC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_nop_exporter_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_namespace_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_srv_resolver.py' -v
       - name: Run FFI/sys-crate/condvar/toleration audit tests (#26942 #26939 #24736 #27321 lane-CZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_ffi_unwind_audit.py' -v
