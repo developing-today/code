@@ -389,7 +389,11 @@ fn explicit_zero_native_budgets_preserve_nonbudget_statuses() {
     let selection: Vec<_> = ids
         .iter()
         .cloned()
-        .zip([SelectedStatus::Granted, SelectedStatus::Missing, SelectedStatus::Denied])
+        .zip([
+            SelectedStatus::Granted,
+            SelectedStatus::Missing,
+            SelectedStatus::Denied,
+        ])
         .map(|(id, status)| SelectedOutcome { id, status })
         .collect();
     let live = BTreeMap::from([("saved".to_owned(), serde_json::json!("é"))]);
@@ -402,12 +406,20 @@ fn explicit_zero_native_budgets_preserve_nonbudget_statuses() {
         (0, 0, Status::OverBudget, (0, 0)),
         (1, 4, Status::Ready, (1, 4)),
     ] {
-        let request = Request { ids: ids.clone(), max_objects, max_bytes };
+        let request = Request {
+            ids: ids.clone(),
+            max_objects,
+            max_bytes,
+        };
         let observations =
             observations_from_selected_response(&request, &selection, &live, &saved).unwrap();
         let result = plan(&request, &observations, false).unwrap();
         assert_eq!((result.ready_objects, result.ready_bytes), totals);
-        let statuses: Vec<_> = result.items.iter().map(|item| item.status.clone()).collect();
+        let statuses: Vec<_> = result
+            .items
+            .iter()
+            .map(|item| item.status.clone())
+            .collect();
         assert_eq!(statuses, [first, Status::Missing, Status::Denied]);
     }
 }
@@ -436,7 +448,10 @@ fn native_byte_count_matches_compact_json_for_all_value_kinds() {
         let observations =
             observations_from_selected_response(&request, &selected, &records, &records).unwrap();
         assert_eq!(observations[0].bytes, expected);
-        assert_eq!(plan(&request, &observations, false).unwrap().ready_bytes, expected);
+        assert_eq!(
+            plan(&request, &observations, false).unwrap().ready_bytes,
+            expected
+        );
         let below = Request {
             max_bytes: expected - 1,
             ..request

@@ -2,6 +2,10 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="$SCRIPT_DIR/abi-diagnostics-test.sh"
+# ABI reference: verifies `./abi-diagnostics-test.sh` against the `roc-world`
+# host FFI contract (`./src/host.zig` vs `./src/roc_platform_abi.zig`, e.g.
+# `roc_dbg` and `roc_init` calling conventions and ownership) implementing
+# `../ABI.md` (16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`).
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

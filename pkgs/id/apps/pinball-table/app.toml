@@ -3,6 +3,8 @@ id = "pinball-table"
 name = "Pinball Table"
 version = "0.1.0"
 description = "One pinball table in fixed-point physics: flippers, bumpers, a ramp, rollover lanes and a two-ball lock for multiball. Four integer substeps a tick with gravity and circle-against-segment bounces, so every game replays exactly; flip with words or clicks while the host clock runs."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

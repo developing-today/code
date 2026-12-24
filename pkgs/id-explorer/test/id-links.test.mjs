@@ -104,3 +104,23 @@ test("oracle: reader shortcuts and future modifiers cannot leak into generated r
     {kind:"page",target:"abc"}, {kind:"content",target:rev.slice(0,-1)}, {kind:"user",target:uid,ns:""},
   ]) assert.throws(() => formatIdLink(link), SyntaxError);
 });
+
+test("oracle: only registered user profile views can bind a local app, and identity stays independent", () => {
+  const profileApps=new Set(["checkers"]);
+  const lookup=input=>resolveIdLink(input,records,{prefer:"app",profileApps});
+  const reference={kind:"user",target:uid,app:"checkers",view:"profile"};
+  const uri=formatIdLink(reference);
+  assert.equal(uri,"id:user/"+uid+"?app=checkers&view=profile");
+  assert.deepEqual(parseIdLink(uri),reference);
+  assert.deepEqual(lookup(uri).matches,[user]);
+  assert.equal(resolve(uri).status,"unsupported");
+  assert.equal(lookup("id:u/Checkers?app=checkers&view=profile").status,"ambiguous");
+  assert.deepEqual(lookup("id:u/Checkers?ns=work&app=checkers&view=profile").matches,[namesake]);
+  assert.equal(lookup("id:app/checkers?app=checkers&view=profile").status,"unsupported");
+  assert.equal(lookup("id:user/"+uid+"?app=chess&view=profile").status,"unsupported");
+  for (const patch of [{app:"a".repeat(49)},{view:"replay"},{rel:"quote"},{rev}]) {
+    assert.throws(()=>formatIdLink({...reference,...patch}),SyntaxError);
+    const params=new URLSearchParams({app:"checkers",view:"profile",...patch});
+    assert.equal(lookup("id:user/"+uid+"?"+params).status,"unsupported");
+  }
+});

@@ -16,3 +16,5 @@ mv ev-charging-planner-web.wasm.opt ev-charging-planner-web.wasm
 $WASM_TOOLS strip ev-charging-planner-web.wasm -o ev-charging-planner-web.wasm.stripped
 mv ev-charging-planner-web.wasm.stripped ev-charging-planner-web.wasm
 $WASM_TOOLS validate ev-charging-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget ev-charging-planner ev-charging-planner-web.wasm

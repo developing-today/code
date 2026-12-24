@@ -16,3 +16,5 @@ mv epoch-time-convert-web.wasm.opt epoch-time-convert-web.wasm
 $WASM_TOOLS strip epoch-time-convert-web.wasm -o epoch-time-convert-web.wasm.stripped
 mv epoch-time-convert-web.wasm.stripped epoch-time-convert-web.wasm
 $WASM_TOOLS validate epoch-time-convert-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget epoch-time-convert epoch-time-convert-web.wasm

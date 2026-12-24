@@ -63,7 +63,12 @@ fn temp_path_is_in_same_dir_and_unique() {
     let b = temp_path_for(&target);
     assert_ne!(a, b);
     assert_eq!(a.parent(), target.parent());
-    assert!(a.file_name().unwrap().to_string_lossy().contains("state.bin"));
+    assert!(
+        a.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("state.bin")
+    );
 }
 
 #[test]

@@ -16,3 +16,5 @@ mv chmod-bitmask-web.wasm.opt chmod-bitmask-web.wasm
 $WASM_TOOLS strip chmod-bitmask-web.wasm -o chmod-bitmask-web.wasm.stripped
 mv chmod-bitmask-web.wasm.stripped chmod-bitmask-web.wasm
 $WASM_TOOLS validate chmod-bitmask-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget chmod-bitmask chmod-bitmask-web.wasm

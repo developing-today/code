@@ -33,3 +33,13 @@ slow-timeout = { period = "60s" }
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The WebSocket loadgen tests share a CPU- and scheduler-sensitive local
+# service. Keep them concurrent with the rest of the suite, but serialize
+# cases within this integration-test binary.
+[test-groups]
+loadgen-websocket = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(loadgen_websocket)"
+test-group = "loadgen-websocket"

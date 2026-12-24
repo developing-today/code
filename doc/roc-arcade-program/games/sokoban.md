@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `sokoban` |
-| **Title** | Sokoban Episodes |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Warehouse box-pushing puzzle; turn-based, undo, deadlock-detection, pure; classic-arcade |
-| **Catalog Issue(s)** | #28437, #28449 (Set 4), #28438 |
-| **Program Issue(s)** | #28315 |
-| **Code Location** | `pkgs/id/apps/sokoban/` |
-| **Drive Provenance** | Raw games & genres essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`) — foundational warehouse/grid puzzle lineage. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `sokoban`                                                                                                               |
+| **Title**              | Sokoban Episodes                                                                                                        |
+| **Status**             | `implemented-on-main`                                                                                                   |
+| **Type**               | `game`                                                                                                                  |
+| **Genre / Tags / Era** | Warehouse box-pushing puzzle; turn-based, undo, deadlock-detection, pure; classic-arcade                                |
+| **Catalog Issue(s)**   | #28437, #28449 (Set 4), #28438                                                                                          |
+| **Program Issue(s)**   | #28315                                                                                                                  |
+| **Code Location**      | `pkgs/id/apps/sokoban/`                                                                                                 |
+| **Drive Provenance**   | Raw games & genres essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`) — foundational warehouse/grid puzzle lineage. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                            |
 
 ## Core Concept
 
@@ -48,10 +48,10 @@ Pure warehouse box-pushing puzzle spanning seven handcrafted episodes. Push ever
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Episodes | `7` handcrafted levels |
-| Permissions | `[]` (100% pure) |
+| Field           | Value / Target                   |
+| --------------- | -------------------------------- |
+| Episodes        | `7` handcrafted levels           |
+| Permissions     | `[]` (100% pure)                 |
 | Tracked metrics | Moves, pushes, per-episode bests |
 
 ## UX & Accessibility Rules

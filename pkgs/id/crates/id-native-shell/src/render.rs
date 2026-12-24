@@ -46,7 +46,8 @@ use crate::session::SessionView;
 /// a platform adapter or an incremental update, and root focus means no
 /// observed focused control.
 pub fn screen_semantic_snapshot(world: &mut World) -> Option<TreeUpdate> {
-    let mut roots = world.query_filtered::<(Entity, &AccessibilityNode, Option<&Children>), With<ScreenRoot>>();
+    let mut roots =
+        world.query_filtered::<(Entity, &AccessibilityNode, Option<&Children>), With<ScreenRoot>>();
     let (entity, root, children) = roots.single(world).ok()?;
     let root_id = NodeId(entity.to_bits());
     let mut root = (**root).clone();
@@ -854,7 +855,11 @@ mod tests {
         let mut present = |sequence, data: &str| {
             present_in_world(
                 app.world_mut(),
-                SessionView { sequence, data: data.to_owned(), surface: None },
+                SessionView {
+                    sequence,
+                    data: data.to_owned(),
+                    surface: None,
+                },
             );
             app.update();
             screen_semantic_snapshot(app.world_mut()).unwrap()

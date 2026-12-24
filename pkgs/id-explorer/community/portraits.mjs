@@ -22,10 +22,16 @@ for (const choices of Object.values(catalog)) Object.freeze(choices);
 export const portraitTraits = Object.freeze(catalog);
 const keys = Object.keys(catalog);
 
-function mix(id, channel, seed) {
+export const edition3 = Object.freeze({...catalog,
+  frame: Object.freeze(["Halo","Pearls","Sun rays","Mosaic","Orbit","Laurel"]),
+  crest: Object.freeze(["Star","Moon","Heart","Leaf","Gem","Bolt","Anchor","Flower"]),
+});
+const keys3 = Object.keys(edition3);
+
+function mix(id, channel, seed, edition=2) {
   // Independent channels use the full public ID, including digits omitted
   // from the short ID. These visual cues never authenticate an account.
-  const input = "portrait/2/" + id + "/" + seed + "/" + channel;
+  const input = "portrait/" + edition + "/" + id + "/" + seed + "/" + channel;
   let h = 2166136261;
   for (let i=0; i<input.length; i++) h = Math.imul(h ^ input.charCodeAt(i),16777619);
   h = Math.imul(h ^ (h >>> 16),0x7feb352d);
@@ -37,20 +43,39 @@ export function portraitFor(id, seed=0) {
   return Object.fromEntries(keys.map(key => [key,catalog[key][mix(id,key,seed) % catalog[key].length]]));
 }
 
+// Only inherit catalog values explicitly selected by the owner. The frozen
+// English tokens are stable keys shared by both editions, never UI translations.
+export function portraitV3(id, seed=0, source={}, retain=[]) {
+  const result = Object.fromEntries(keys3.map(key => {
+    const choices = edition3[key];
+    return [key, choices[mix(id,key,seed,3) % choices.length]];
+  }));
+  for (const key of retain) {
+    if (!keys3.includes(key) || !edition3[key].includes(source[key]))
+      throw new RangeError("Cannot inherit portrait trait.");
+    result[key] = source[key];
+  }
+  return result;
+}
+
 export function encodePortrait(traits) {
-  const digits = keys.map(key => catalog[key].indexOf(traits?.[key]));
+  const modern = traits && ("frame" in Object(traits) || "crest" in Object(traits));
+  const digits = (modern ? keys3 : keys).map(key => edition3[key].indexOf(traits?.[key]));
   if (digits.includes(-1)) throw new RangeError("Unknown portrait trait.");
-  return "p2:" + digits.map(n => n.toString(36)).join("");
+  return (modern ? "p3:" : "p2:") + digits.map(n => n.toString(36)).join("");
 }
 
 export function validPortrait(value) {
-  return typeof value === "string" && /^p2:[0-9a-z]{8}$/.test(value) &&
-    keys.every((key,i) => parseInt(value[i+3],36) < catalog[key].length);
+  if (typeof value !== "string") return false;
+  const slots = /^p2:[0-9a-z]{8}$/.test(value) ? keys :
+    /^p3:[0-9a-z]{10}$/.test(value) ? keys3 : null;
+  return !!slots && slots.every((key,i) => parseInt(value[i+3],36) < edition3[key].length);
 }
 
 export function decodePortrait(value) {
   if (!validPortrait(value)) return null;
-  return Object.fromEntries(keys.map((key,i) => [key,catalog[key][parseInt(value[i+3],36)]]));
+  const slots = value.startsWith("p3:") ? keys3 : keys;
+  return Object.fromEntries(slots.map((key,i) => [key,edition3[key][parseInt(value[i+3],36)]]));
 }
 
 const shade = (h,s,l) => "hsl(" + ((h % 360 + 360) % 360) + "," + s + "%," + l + "%)";
@@ -335,6 +360,31 @@ function animal(base,pose,[p,s,a,b,d]) {
   return back+(outline||oval(60,61,36,31,coatColor,4))+marks+eyes+mouth;
 }
 
+function trim({frame,crest},[p,s,a,b,d]) {
+  if (!frame) return "";
+  const spoke = {
+    Halo: path("M-8 4H8L6 7H-6Z",gold,1),
+    Pearls: dot(0,5,3,a,1),
+    "Sun rays": path("M-4 2L0 10L4 2Z",gold,1),
+    Mosaic: path("M-6 5L0 1L6 5L0 9Z",s,1),
+    Orbit: star(0,6,6,white),
+    Laurel: path("M-6 3Q4 0 6 8Q-2 10-6 3Z",b,1),
+  }[frame];
+  const badge = {
+    Star: star(0,0,10,gold),
+    Moon: path("M3 -7A7 7 0 1 0 7 3Q-3 4 3 -7Z",white,0),
+    Heart: path("M0 7Q-12 -2-6 -6Q-3 -8 0 -4Q3 -8 6 -6Q12 -2 0 7Z",pink,0),
+    Leaf: path("M-6 6Q-8 -7 7 -7Q8 7-6 6Z",b,0)+path("M-6 6L2 -2","none",1),
+    Gem: path("M-8 -2L-4 -6H4L8 -2L0 7Z",a,0)+path("M-7 -2H7","none",1),
+    Bolt: path("M0 -8L-6 1H0L-2 8L7 -2H2L5 -8Z",gold,0),
+    Anchor: dot(0,-5,2,white)+path("M0 -3V6M-6 1Q0 11 6 1M-4 -1H4","none",2).replace("<path ",'<path stroke="'+white+'" '),
+    Flower: pair(dot(4,0,4,pink))+dot(0,-4,4,pink)+dot(0,4,4,pink)+dot(0,0,3,gold),
+  }[crest];
+  return '<g class="id-portrait-trim">'+
+    Array.from({length:24},(_,i)=>move("rotate("+i*15+" 60 60) translate(60 0)",spoke)).join("")+
+    move("translate(31 96)",dot(0,0,12,p,2)+dot(0,0,10,d)+badge)+'</g>';
+}
+
 export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
   const colors=portraitColors(id,traits,hue,mode);
   const {base,hat,outfit,gear,pose,effect,background}=traits;
@@ -345,7 +395,7 @@ export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
     'stroke="'+ink+'" stroke-linecap="round" stroke-linejoin="round">'+
     scenery(background,colors)+coat(outfit,colors)+
     move("translate(0 "+lift+") rotate("+tilt+" 60 68)",face)+
-    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+'</svg>';
+    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+trim(traits,colors)+'</svg>';
 }
 
 // Only the fixed shapes and computed numbers above reach the SVG parser.

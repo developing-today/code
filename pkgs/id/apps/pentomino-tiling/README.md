@@ -1,6 +1,6 @@
 # Pentomino Tiling (pentomino-tiling)
 
-Pentomino tiling on `roc-world`, `roc-web-wasm` and `roc-stdio`. Cover a rectangle of sixty cells with all twelve pentominoes, each used exactly once. Pieces may be turned and flipped.
+Pentomino tiling on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`). Cover a rectangle of sixty cells with all twelve pentominoes, each used exactly once. Pieces may be turned and flipped.
 
 The app is pure: it reads no clock and no random source. Each puzzle's rectangle comes from the match seed and the puzzle number, so the same commands give the same puzzles on every platform. The seed is the world seed, or the number given to `new <seed>`.
 

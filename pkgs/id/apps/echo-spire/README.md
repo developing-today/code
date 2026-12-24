@@ -90,3 +90,14 @@ roc check web/main.roc
 roc check stdio/main.roc
 roc test game/main.roc
 ```
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Route:** `/echo-spire`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/echo-spire-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Build script:** `web/build.sh`

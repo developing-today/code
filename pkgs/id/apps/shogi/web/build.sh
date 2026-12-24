@@ -17,3 +17,5 @@ $WASM_TOOLS strip shogi-web.wasm -o shogi-web.wasm.stripped
 mv shogi-web.wasm.stripped shogi-web.wasm
 $WASM_TOOLS validate shogi-web.wasm
 echo "Built shogi-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget shogi shogi-web.wasm

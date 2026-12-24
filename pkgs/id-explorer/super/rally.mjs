@@ -1,6 +1,6 @@
 // Rally • fixed-step simulation shared by the cabinet, run inspector and tests.
 import * as sdk from './sdk.mjs'
-import {boards,record as savePersonal} from './boards.mjs'
+import {boards,personal,record as savePersonal} from './boards.mjs'
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
 import {line,arc,duration,speed,advance,serve,over,half,hoop,snapshot,idle,streamTurn} from './scores.mjs'
 export {advance,serve,over,half,hoop,snapshot,idle}
@@ -178,42 +178,28 @@ function interpolate(prev,current,k) {
   return p
 }
 
+export function courtExplanation({team,signed,shared,paused,offline}){
+  if(!team)return 'Practice turns do not enter the public list.'
+  if(!signed)return 'Guest turn. Sign in and enable sharing before a turn to enter the public list.'
+  if(!shared)return 'Sharing was off for this turn.'
+  if(paused)return 'Paused and single-step turns do not qualify.'
+  if(offline)return 'Disconnected turns do not qualify.'
+  return 'Only your best eligible turn can appear. The server checks timing and completion.'
+}
+
 export function rally(api,watch=false,deal) {
   const panel=api.panel(deal?'Rally · Practice serve '+deal:'Rally')
   const root=document.createElement('div')
   root.className='rally'
-  root.innerHTML=`<style>
-    .rally{color:#fff4d5;max-width:640px;margin:auto;text-align:center}
-    .rally [hidden]{display:none!important}
-    .rally canvas{position:static;display:block;touch-action:none;width:min(100%,74dvh);height:auto;aspect-ratio:4/3;margin:auto;border-radius:16px}
-    .rally .r-status{display:flex;justify-content:space-between;align-items:center;gap:5px;margin:0 0 8px;flex-wrap:wrap}
-    .rally strong{color:#70f8d9;letter-spacing:.04em;font:700 15px monospace}
-    .rally output{font-size:14px;max-width:100%;overflow-wrap:anywhere}
-    .rally .r-tools{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:10px auto}
-    .rally button{font:600 14px system-ui;min-height:42px;padding:8px 14px;border:1px solid #735f9f;background:#2b2546;color:#fff4d5;border-radius:12px;touch-action:manipulation}
-    .rally button[data-play]{background:#70f8d9;color:#16172f;border-color:transparent}
-    .rally button:disabled{opacity:.55}
-    .rally input[type=range]{width:min(100%,370px);accent-color:#70f8d9}
-    .rally details{font-size:14px;margin-top:10px}
-    .rally summary{cursor:pointer}
-    .rally details label{display:block;padding:8px 0}
-    .rally details input{accent-color:#70f8d9}
-    .rally p{margin:0;font-size:13px;color:#dbd5fe}
-    @media(orientation:landscape) and (max-height:540px){
-      .rally{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,32%);column-gap:8px;align-items:center}
-      .rally canvas{width:min(100%,calc((95dvh - 92px) * 1.333));grid-column:1;grid-row:1/5}
-      .rally .r-status,.rally .r-tools,.rally p,.rally details{grid-column:2;justify-content:center}
-      .rally .r-tools{gap:4px;margin:3px}
-      .rally button{font-size:13px;padding:6px 10px}
-      .rally details[open]{grid-column:1/-1}
-    }
-  </style>
+  root.innerHTML=`
   <div class="r-status"><strong></strong><output aria-live="polite"></output></div>
   <canvas width="960" height="720" tabindex="0" aria-label="Rally court. Drag or use left and right arrows. Space pauses and resumes."></canvas>
   <div class="r-tools"><button data-play>Take turn</button><button data-practice>Practice</button>
     <button data-pause>Pause</button><button data-tick>Next tick</button><button data-end>Pass</button>
     <button data-replay>Replay</button><input type="range" min="0" value="0" aria-label="Replay position" hidden></div>
-  <p>Drag or use ← → to return the ball. Aim through the mint hoop for +4.</p>
+  <p data-result aria-live="polite" hidden></p>
+  <p>Jade and Rose are team totals. The sides alternate for six turns. You can play both sides.</p>
+  <p>Drag or use ← → to return the ball. Each return earns 1–5 points. Aim through the moving mint hoop for +4. Each turn ends after 24 seconds or three misses.</p>
   <details><summary>Recordings</summary>
   <button data-personal>Personal records</button>
   <button data-clear>Clear local replay</button>
@@ -222,11 +208,13 @@ export function rally(api,watch=false,deal) {
   <button data-restore>Restore latest</button> <button data-delete>Delete latest backup</button></div>
   <small aria-live="polite">Full replay saved on this device after a run.</small></details>
   <details data-ranks><summary>Court top ten</summary>
-  <p>Best completed online turn per account. Paused, stepped and late runs stay off this list.</p>
+  <p data-own></p>
+  <p data-eligibility></p>
+  <p>Public scores · Best completed online turn per account. Paused, stepped and late runs stay off this list.</p>
   <label><input type="checkbox" data-share> Share my next best turn with my name and ID suffix</label>
   <button data-withdraw hidden>Remove my public score</button>
   <small data-withdraw-note aria-live="polite"></small>
-  <ol style="text-align:left;max-width:28em;margin:auto;overflow-wrap:anywhere"></ol></details>`
+  <ol></ol></details>`
   panel.appendChild(root)
   const get=q=>root.querySelector(q)
   const canvas=get('canvas'),c=canvas.getContext('2d')
@@ -244,9 +232,17 @@ export function rally(api,watch=false,deal) {
     share.checked=false
     note.textContent=api.withdrawScore?.()?'Removal requested. Prior activity stays in the room log.':'Connect to remove your score.'
   }
-  let controls=null,shownRows=null,wasOnline
+  const own=get('[data-own]'),eligibility=get('[data-eligibility]'),resultLine=get('[data-result]')
+  const previous=watch||!api.local?null:(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally').sort((a,b)=>b.started-a.started)[0]
+  own.hidden=watch||!previous
+  if(previous)own.textContent='Last saved turn · '+previous.score+' pts · Personal'
+  let controls=null,shownRows=null,wasOnline,playedTeam='',signedAtStart=false,sharedAtStart=false,lastExplanation=''
+
   function updateRanks(online) {
     const signed=online&&/^u-[a-f0-9]{32}$/.test(p.id)
+    eligibility.hidden=watch
+    eligibility.textContent=lastExplanation||(!online?'Reconnect to play a public turn.':signed?
+      'Enable sharing before your turn to enter the public list.':'Sign in to compete publicly. Guest results stay on this device.')
     share.parentElement.hidden=watch||!signed
     share.disabled=playing()
     withdraw.hidden=watch||!signed||playing()
@@ -327,7 +323,7 @@ export function rally(api,watch=false,deal) {
     ranks.hidden=playing()||!!viewer
     if(!ranks.hidden)updateRanks(connected)
     const team=room.side==='a' ? 'Jade' : 'Rose'
-    score.textContent='Jade '+room.a+' · Rose '+room.b
+    score.textContent='Teams · Jade '+room.a+' · Rose '+room.b
     const seconds=Math.max(0,Math.ceil((room.until-Date.now())/1000))
     let text
     if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
@@ -369,7 +365,7 @@ export function rally(api,watch=false,deal) {
     write('end')
     run.end()
     record=run.export()
-    savePersonal(api,rallyGame,record)
+    const personalResult=savePersonal(api,rallyGame,record)
     try { api.save?.(slot,record) } catch { api.say('Replay available until you leave') }
     if (archive && consent.checked && api.local(preference(),false)===true) {
       const completed=record
@@ -380,6 +376,17 @@ export function rally(api,watch=false,deal) {
       })
     }
     summary='Score '+s.score+(offline ? ' *' : '')
+    if(over(s)){
+      const text=(playedTeam?'Your '+playedTeam+' turn':'Your practice turn')+' · '+s.score+' pts'
+      resultLine.hidden=own.hidden=false
+      resultLine.textContent=text+(personalResult.ok?' · Saved locally':' · '+personalResult.reason)
+      own.textContent=text+' · Personal'
+      lastExplanation=courtExplanation({team:playedTeam,signed:signedAtStart,shared:sharedAtStart,
+        paused:record.frames.some(f=>f.type==='pause'),offline})
+    }else{
+      resultLine.hidden=false
+      resultLine.textContent='Turn ended early. Only completed turns count toward personal records.'
+    }
     mode='done'
     paused=false
     p.view=''
@@ -395,7 +402,11 @@ export function rally(api,watch=false,deal) {
       if (!api.online()||!next||api.write('rally',next)===false) return
       room=next
     }
-    controls=shared ? streamTurn(api,room,share.checked) : null
+    resultLine.hidden=true
+    playedTeam=shared?(room.side==='a'?'Jade':'Rose'):''
+    signedAtStart=/^u-[a-f0-9]{32}$/.test(p.id)
+    sharedAtStart=signedAtStart&&share.checked
+    controls=shared ? streamTurn(api,room,sharedAtStart) : null
     mode=shared ? 'shared' : 'practice'
     offline=!api.online()||(restarting&&offline)
     paused=false
@@ -462,6 +473,7 @@ export function rally(api,watch=false,deal) {
     if (mode==='shared' && (!online||!active()||room.turn!==p.id)) {
       controls=null
       mode='practice'
+      playedTeam=''
       run.settings({hz:60,duration,mode})
       p.view=''
       write('lease-lost')

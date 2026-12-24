@@ -25,7 +25,7 @@ python3 -I matched.py > /tmp/flock.ndjson
 
 [The measured commit](https://github.com/developing-today/code/commit/3a69c012d429b8c0e088cc76104f75af687bfa33) generated its lock on Fleet. To reproduce the source with that exact dependency set use this directory's committed lock. The [raw data](evidence/2026-12-12-matched.ndjson) starts with the compiler, lock and policy digests, CPU, OS and affinity. All 324 fresh processes compared every serialized component byte with the serial oracle. Six reference outputs cover two scenes and three populations. Each six-run group rotates the starting store twice through all three positions. The harness reverses the CPU budget order every other repetition. It requires four logical CPUs in the Linux affinity mask.
 
-Use one CPU for serial execution. With two or four CPUs all paths share a Rayon field pass over independent cells. Bevy uses a cached pair of [world-specific queries](https://docs.rs/bevy_ecs/latest/bevy_ecs/query/struct.QueryState.html) with its own compute pool for movement. The hecs write traversal uses [batches](https://docs.rs/hecs/0.11.2/hecs/struct.QueryBorrow.html#method.iter_batched) of 1,024 with Rayon. Packed movement uses separate position and velocity slices. Pools are warmed on a throwaway host. The CPU allowance constrains the entire child including any waiting threads. It does not reserve physical cores.
+Use one CPU for serial execution. With two or four CPUs all paths share a Rayon field pass over independent cells. Bevy uses a cached pair of [world-specific queries](https://docs.rs/bevy_ecs/latest/bevy_ecs/query/struct.QueryState.html) with its own compute pool for movement. The hecs write traversal uses [batches](https://docs.rs/hecs/0.11.2/hecs/struct.QueryBorrow.html#method.iter_batched) of 1,024 with Rayon. Packed movement uses separate position and velocity slices (parallelized with Rayon `.with_min_len(1024)`). Pools are warmed on a throwaway host. The CPU allowance constrains the entire child including any waiting threads. It does not reserve physical cores.
 
 ## Results from the four-CPU Fleet runner
 
@@ -45,3 +45,23 @@ Use one CPU for serial execution. With two or four CPUs all paths share a Rayon 
 ## Reading the data
 
 Each `sum_ns` array contains cumulative nanoseconds for accumulation (including clear), resolution, movement, and the total. Divide by ticks for per-tick means. For four CPUs on the uniform packed case, the medians were 1.91, 2.38 and 7.79 ms. Timed movement includes query traversal and any per-pass hecs borrow. `cache_ns` is the one-time trial setup including binding Bevy queries. `switch_ns` covers exporting the packed source, constructing the target and dropping the source. `switch_to_first_ns` adds setup and the first tick. `peak_kib` is Linux process high-water RSS before verification export, including warmup and migration. Each process records nearest-rank p50, p95 and p99 tick times in nanoseconds. At 48 ticks p99 is the maximum. These short runs cannot establish sustained tail latency or certify a device.
+
+## `--sample` CLI and `id.flock.cpu/1` NDJSON schema
+
+Verified against `src/hosts/matched.rs` and `matched.py`:
+
+- **Worker invocation (`src/hosts/matched.rs`)**:
+  `id-flock --sample <oracle|bevy|hecs|packed> <1|2|4> <uniform|cluster> <BIRDS> <TICKS> <NEW_FILE>`
+  (requires `--features cpu`). Validates `1 <= BIRDS <= 1_000_000`, `1 <= TICKS <= 256`,
+  rejects `parallel` and `oracle` with `workers != 1`, creates `NEW_FILE` exclusively
+  (`File::create_new`, writing `BIRDS * 16` little-endian `i32` bytes for `[x, y, vx, vy]`),
+  and prints `{"switch_ns":...,"cache_ns":...,"peak_kib":...,"ticks_ns":[...]}` to stdout.
+- **Header line (`matched.py`)**: JSON object with `schema` (`"id.flock.cpu/1"`), `source`,
+  `compiler`, `os`, `cpu`, `affinity` (first 4 logical CPUs), `cpu_max` (contents of
+  `/sys/fs/cgroup/cpu.max` or `null`), `repeats` (`6`), `seed` (`7`), `policy_sha256`,
+  `lock_sha256`, and `executable_sha256`.
+- **Sample rows (`matched.py`)**: 324 rows (3 `(birds, ticks)` cases `(10_000, 120)`,
+  `(100_000, 120)`, `(1_000_000, 48)` × 2 scenes × 6 repeats × 3 CPU budgets × 3 stores).
+  Each row strips raw `ticks_ns` and records `scene`, `birds`, `ticks`, `cpus`, `store`,
+  `repeat`, `state_sha256`, `switch_ns`, `cache_ns`, `peak_kib`, `first_ns`,
+  `switch_to_first_ns`, `p50_ns`, `p95_ns`, `p99_ns`, `sum_ns`, and `updates_s`.

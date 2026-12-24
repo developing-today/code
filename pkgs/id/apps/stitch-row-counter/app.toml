@@ -1,0 +1,23 @@
+[app]
+id = "stitch-row-counter"
+name = "Stitch & Row Counter"
+version = "0.1.0"
+description = "Count knitting rows and stitches with repeat reminders, and estimate panel counts from gauge."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/stitch-row-counter"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/stitch-row-counter-web.wasm"
+purity = "pure"
+permissions = []

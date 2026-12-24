@@ -89,7 +89,9 @@ fn publish_refuses_empty_scope_and_ceiling_violations() {
     };
     assert_eq!(
         pubs.publish(&mut grants, ShareId::mint([4u8; 32]), item_above_ceiling),
-        Err(PublishError::AboveCeiling(Scope::Object("secret".to_owned())))
+        Err(PublishError::AboveCeiling(Scope::Object(
+            "secret".to_owned()
+        )))
     );
 }
 
@@ -110,7 +112,8 @@ fn share_id_cannot_be_reused_after_unpublish() {
         description: String::new(),
         now: 50,
     };
-    pubs.publish(&mut grants, share.clone(), make_req()).unwrap();
+    pubs.publish(&mut grants, share.clone(), make_req())
+        .unwrap();
     assert!(pubs.listing(&grants, 50).is_empty());
     assert!(pubs.unpublish(&mut grants, &share, 60));
     assert_eq!(

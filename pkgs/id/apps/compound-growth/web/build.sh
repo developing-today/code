@@ -16,3 +16,5 @@ mv compound-growth-web.wasm.opt compound-growth-web.wasm
 $WASM_TOOLS strip compound-growth-web.wasm -o compound-growth-web.wasm.stripped
 mv compound-growth-web.wasm.stripped compound-growth-web.wasm
 $WASM_TOOLS validate compound-growth-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget compound-growth compound-growth-web.wasm
