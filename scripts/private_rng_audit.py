@@ -7,7 +7,11 @@ xorshift transition. A private copy is recognised by either:
 
   - a definition named `xorshift`, or
   - the xorshift64 shift triple (13/7/17) applied with bitwise_xor
-    on nearby lines (the transition itself, whatever it is named).
+    on nearby lines (the transition itself, whatever it is named), or
+  - a well-known LCG multiplier (1103515245, 6364136223846793005,
+    214013, or their hex spellings), or
+  - a splitmix64 constant (the golden-gamma increment or either
+    Stafford mix multiplier, decimal or hex).
 
 Ordinary bitwise_xor hashing (commitments, checksums) without the
 shift triple is not counted. Scans .roc files under the given root
@@ -30,6 +34,17 @@ SHIFTS = [
     re.compile(r"shift_left\([^)]*,\s*17\)|<<\s*17\b"),
 ]
 SHARED_IMPORT = re.compile(r"^\s*import\s+rng\.Rng\b", re.MULTILINE)
+LCG_CONSTANTS = re.compile(
+    r"\b(?:1103515245|6364136223846793005|214013"
+    r"|0[xX]41[cC]64[eE]6[dD]|0[xX]5851[fF]42[dD]4[cC]957[fF]2[dD]"
+    r"|0[xX]343[fF][dD])\b"
+)
+SPLITMIX_CONSTANTS = re.compile(
+    r"\b(?:11400714819323198485|13787848793156543929|10723151780598845931"
+    r"|0[xX]9[eE]3779[bB]97[fF]4[aA]7[cC]15"
+    r"|0[xX][bB][fF]58476[dD]1[cC][eE]4[eE]5[bB]9"
+    r"|0[xX]94[dD]049[bB][bB]133111[eE][bB])\b"
+)
 SKIP_DIRS = {".git", "target", "node_modules"}
 
 
@@ -40,6 +55,13 @@ def scan_text(text):
     for match in NAMED.finditer(text):
         lineno = text.count("\n", 0, match.start()) + 1
         hits.append(("named_xorshift", lineno, lines[lineno - 1].strip()))
+    for category, pattern in (
+        ("private_lcg", LCG_CONSTANTS),
+        ("private_splitmix", SPLITMIX_CONSTANTS),
+    ):
+        for match in pattern.finditer(text):
+            lineno = text.count("\n", 0, match.start()) + 1
+            hits.append((category, lineno, lines[lineno - 1].strip()))
     if "bitwise_xor" in text and all(p.search(text) for p in SHIFTS):
         for lineno, line in enumerate(lines, 1):
             if "bitwise_xor" in line and (
@@ -73,7 +95,12 @@ def scan_tree(root):
 def main(argv):
     root = argv[1] if len(argv) > 1 else "pkgs/id/apps"
     results, shared = scan_tree(root)
-    counts = {"named_xorshift": 0, "xorshift_transition": 0}
+    counts = {
+        "named_xorshift": 0,
+        "xorshift_transition": 0,
+        "private_lcg": 0,
+        "private_splitmix": 0,
+    }
     for name, path, lineno, line in results:
         counts[name] += 1
         print(f"{name} {path}:{lineno}: {line}")
