@@ -38,6 +38,19 @@ jobs:
           python3 scripts/rfc4648_canonical_decode.py
           python3 scripts/k8s_supplemental_groups_policy.py
           python3 scripts/k8s_pod_ready_diagnostics.py
+      - name: Run datalog/cap-expr/rest-list/moderation-queue tests (#21524 #21539 #21544 #21550 lane-DY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_stratified_datalog.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cap_requirement_expr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rest_list_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_moderation_review_queue.py' -v
+          python3 scripts/stratified_datalog.py
+          python3 scripts/cap_requirement_expr.py
+          python3 scripts/rest_list_contract.py
+          python3 scripts/moderation_review_queue.py
+      - name: Run lane DV helper tests (#1047 #1091 #1672 #1891)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dv_helpers.py' -v
       - name: Run 408-retry/Maglev/414/501-505 tests (#25960 #25956 #25951 #25893 lane-DS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_http_408_retry.py' -v

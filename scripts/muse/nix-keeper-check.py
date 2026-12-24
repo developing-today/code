@@ -148,8 +148,12 @@ def check_store(db, watermark):
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
+        # More than 12 digits is likewise not a ValidPaths count: it
+        # would read as a permanent store collapse (and very long
+        # digit strings trip int()'s conversion limit instead).
         if (
             not raw
+            or len(raw) > 12
             or not all("0" <= ch <= "9" for ch in raw)
             or (len(raw) > 1 and raw.startswith("0"))
         ):
