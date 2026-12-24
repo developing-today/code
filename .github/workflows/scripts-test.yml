@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OI kind/feature tranche 47 guards (#23196 #21857 #22017 #21481)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_grant_cost_audience_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_checklist_locale_overlay_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_friend_ticket_hosting_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_performance_rank_shield_guard.py' -v
+          python3 scripts/grant_cost_audience_guard.py
+          python3 scripts/checklist_locale_overlay_guard.py
+          python3 scripts/friend_ticket_hosting_guard.py
+          python3 scripts/performance_rank_shield_guard.py
+          echo LANE-OI-VERIFY-PASS
       - name: lane-OH oldest normal tranche 22 guards (#9162 #9165 #9430 #9474)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_generator_adapter_guard.py' -v
