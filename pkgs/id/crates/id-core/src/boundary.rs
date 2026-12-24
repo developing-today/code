@@ -81,7 +81,7 @@ impl ScopeRef {
     /// The identifier inside the reference, whatever its kind.
     pub fn id(&self) -> &str {
         match self {
-            ScopeRef::Server(id) | ScopeRef::World(id) | ScopeRef::Account(id) => id,
+            Self::Server(id) | Self::World(id) | Self::Account(id) => id,
         }
     }
 }
@@ -137,10 +137,10 @@ impl FailureBehaviour {
     /// the strongest action): higher wins in an intersection.
     pub const fn severity(self) -> u8 {
         match self {
-            FailureBehaviour::Warn => 0,
-            FailureBehaviour::StepUp => 1,
-            FailureBehaviour::Quarantine => 2,
-            FailureBehaviour::Deny => 3,
+            Self::Warn => 0,
+            Self::StepUp => 1,
+            Self::Quarantine => 2,
+            Self::Deny => 3,
         }
     }
 }

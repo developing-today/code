@@ -95,7 +95,7 @@ pub enum MigrationPhase {
 impl MigrationPhase {
     /// Terminal phases admit no further transitions.
     pub fn is_terminal(self) -> bool {
-        matches!(self, MigrationPhase::Switched | MigrationPhase::Aborted)
+        matches!(self, Self::Switched | Self::Aborted)
     }
 }
 
@@ -171,7 +171,7 @@ pub enum WriteDecision {
 impl WriteDecision {
     /// Whether the write may proceed.
     pub fn is_allowed(&self) -> bool {
-        matches!(self, WriteDecision::Allowed)
+        matches!(self, Self::Allowed)
     }
 }
 

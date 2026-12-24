@@ -56,6 +56,15 @@ test('compare-and-swap and shutter oracle • every occupant protects a room, on
   assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
   assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
   assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+  // Ball fixture oracle (#30256 M3-NEG-13): the mask carries eleven
+  // barrier bits, so 1024 (breakroom) and 2047 are valid shapes and
+  // only 2048+ is an invalid fixture; out-of-bounds coordinates,
+  // z-height, velocity and stale timestamps are invalid too.
+  const ball={x:1450,y:1830,z:0,vx:620,vy:0,vz:54,t:Date.now(),mask:0}
+  assert.equal(allowedEdit('ball0',{...ball,mask:1024},0,0,p),'')
+  assert.equal(allowedEdit('ball0',{...ball,mask:2047},0,0,p),'')
+  for(const bad of [{mask:2048},{x:-9999},{z:221},{vx:801},{t:ball.t-130000}])
+    assert.equal(allowedEdit('ball0',{...ball,...bad},0,0,p),'Invalid fixture',JSON.stringify(bad))
 })
 
 test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
