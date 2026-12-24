@@ -36,6 +36,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run openclaw-activation-proof/atlas-filter-manifest/fleet-ca-reconcile/priority-model tests (#6167 #6228 #9159 #9199 lane-LH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_activation_proof_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_filter_manifest_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_reconcile_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_priority_model_guard.py' -v
+          python3 scripts/openclaw_activation_proof_guard.py
+          python3 scripts/atlas_filter_manifest_guard.py
+          python3 scripts/fleet_ca_reconcile_guard.py
+          python3 scripts/priority_model_guard.py
       - name: Run free-provider-wiring/mcpx-public-endpoint/bedside-identity-authorization/bedside-item-graph tests (#13677 #13657 #9365 #9366 lane-LM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_free_provider_wiring_guard.py' -v
