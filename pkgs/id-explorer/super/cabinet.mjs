@@ -275,7 +275,7 @@ export function cabinetPreviewMeta(game={}){
 const runKey=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(id)
 const nameOf=row=>{
   for(const name of [row?.displayName,row?.name]){
-    if(typeof name==='string'&&name.trim()&&!/^u-[a-f0-9]+$/.test(name))return name.trim().slice(0,32)
+    if(typeof name==='string'&&name.trim()&&!/^(?:[ug]-[a-f0-9]+|[a-f0-9]{64})$/i.test(name.trim()))return name.trim().slice(0,32)
   }
   return 'Player'
 }
@@ -294,7 +294,7 @@ export function personalPlays(id,owner,local=[],remote=[]){
     const replay=localCopy?'local':prior?.replay??(r.local?'':'server')
     const points=r.endedAt!=null&&Number.isFinite(r.score)?r.score:prior?.score??null
     rows.set(r.runId,{id:r.runId,player:'You',at:r.startedAt,score:points,replay,
-      finished:r.endedAt!=null||!!prior?.finished,offline:!!r.offline})
+      finished:r.endedAt!=null||!!prior?.finished,offline:!!r.offline||!!prior?.offline})
   }
   return [...rows.values()].sort((a,b)=>b.at-a.at)
 }
@@ -444,7 +444,7 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   const resolvedOffset=Number.isSafeInteger(boardValue?.offset)?boardValue.offset:startOffset
   const plays=(runs.value?.items??[]).filter(r=>r?.appId===id&&runKey(r.runId))
   const replays=runs.status==='fulfilled'?plays.filter(r=>r.endedAt!=null)
-    .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,replay:'server'})):cached?.replays??[]
+    .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,offline:!!r.offline,replay:'server'})):cached?.replays??[]
   const errors={leaderboard:board.reason?.message,replays:runs.reason?.message,personal:mine.reason?.message||device.reason?.message}
   return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,personal,
     totalPlayers,viewerRank,viewerWindow,offset:resolvedOffset,rawCount,hasMore,nextCursor,
@@ -754,8 +754,12 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     const count=document.createElement('strong')
     count.textContent=mine.length+(loaded.moreMine?'+':'')+' of your recent plays'+
       (top.length?' · Best '+top[0].score:'')+
-      (loaded.errors.replays?'':' · '+loaded.publicPlays+(loaded.more?'+':'')+' public')
+      (loaded.loading||loaded.errors.replays?'':' · '+loaded.publicPlays+(loaded.more?'+':'')+' public')
     drawer.append(count)
+    if(loaded.loading){
+      status.textContent='Checking online results…'
+      drawer.append(status)
+    }
     const failure=loaded.errors[drawerTab]
     if(failure){
       status.textContent=navigator.onLine===false?'Offline. Showing saved results.':'Could not load '+drawerTab+' ('+failure+').'
@@ -795,6 +799,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         item.textContent=(ranked?(row.rank??index+1)+'. ':'')+row.player+
           (Number.isFinite(row.score)?' · '+row.score:'')+
           (row.tier?' · '+row.tier:'')+
+          (row.offline?' · Offline *':'')+
           (date?' · '+date:'')+(row.finished===false?' · Partial':'')+(watch?' · Watch':'')
         drawer.append(item)
       }
@@ -836,7 +841,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         drawer.append(moreBtn)
       }
       group('Your best scores',top,true)
-      if(!loaded.scores.length&&!loaded.viewerRank&&!failure){
+      if(!loaded.scores.length&&!loaded.viewerRank&&!failure&&!loaded.loading&&!top.length){
         const empty=document.createElement('p')
         empty.textContent='No scores yet. Play a round to get ranked automatically.'
         drawer.append(empty)
@@ -863,7 +868,19 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     loadingMore=false
     const current=request=new AbortController()
     const owner=currentOwner()
-    const readLocal=(app,who)=>historyClient()?.recent(app,who)??[]
+    // The network may be down or verification may still be running.
+    // Show device records immediately, without treating them as league rows.
+    const readLocal=async(app,who)=>{
+      const rows=await historyClient()?.recent(app,who)??[]
+      if(!disposed&&drawer&&request===current&&owner===currentOwner()){
+        const personal=personalPlays(app,who,rows)
+        if(personal.length){
+          loaded={loading:true,personal,scores:[],replays:[],errors:{}}
+          renderDrawer()
+        }
+      }
+      return rows
+    }
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
@@ -976,17 +993,30 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       if(disposed)return
       try{
         const win=frame.contentWindow
+        let awaitingRank=false
         const finished=()=>{
           if(disposed)return
           // Surface scores once a round ends, without interrupting a new game.
+          awaitingRank=true
           scoresBtn.classList.add('cabinet-finished')
           scoresBtn.textContent='Results'
           refresh()
         }
+        // The local finish notification precedes upload. Refresh once more
+        // when this frame confirms sync, including a queued offline upload.
+        const synced=event=>{
+          const state=event.detail?.state
+          if(state==='queued')awaitingRank=true
+          if(state!=='synced'||!awaitingRank)return
+          awaitingRank=false
+          refresh()
+        }
         if(!hideScores){
+          win.addEventListener('id-sync-state',synced)
           win.addEventListener('id-cabinet-finished',finished)
           win.addEventListener('id-cabinet-ready',refresh)
           api.onClose(()=>{
+            win.removeEventListener('id-sync-state',synced)
             win.removeEventListener('id-cabinet-finished',finished)
             win.removeEventListener('id-cabinet-ready',refresh)
           })

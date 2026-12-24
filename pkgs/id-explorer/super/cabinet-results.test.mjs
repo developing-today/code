@@ -34,10 +34,11 @@ test('Session oracle: use terminal records, never return the frame log, preserve
 
 test('Merge oracle: one play per run, local scores and offline replays survive a duplicate synced summary',()=>{
   const row=cabinetHistoryRow(completed(95),appId,owner)
-  const remote={...row,local:false,score:null}
+  const remote={...row,local:false,score:null,offline:true}
   const plays=personalPlays(appId,owner,[row],[remote,{...remote,runId:'another-id',owner:other}])
   assert.equal(plays.length,1)
   assert.equal(plays[0].score,95)
+  assert.equal(plays[0].offline,true)
   assert.equal(plays[0].replay,'local')
   assert.equal(personalPlays(appId,owner,[],[remote])[0].replay,'server')
   assert.deepEqual(personalPlays(appId,'local',[],[remote]),[])
@@ -66,7 +67,7 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
         selfReportedRows:[{name:other,score:8000,rank:1,trust:'self_reported'}],
         stepAssistedRows:[{score:45,trust:'step_assisted'}],
         offlineRows:[{score:56,trust:'offline'}]}:
-      {items:own?[{...mine,local:false}]:[{appId,runId:'public123',endedAt:35,score:65}]}}
+      {items:own?[{...mine,local:false}]:[{appId,runId:'public123',endedAt:35,score:65,offline:true,displayName:' '+other+' '}]}}
   }})
   assert.equal(calls.length,3)
   assert.deepEqual(response.scores.map(r=>r.tier),['Verified','Self-reported','Step-assisted','Offline'])
@@ -77,6 +78,8 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
   assert.equal(response.viewerWindow.length,1)
   assert.equal(response.publicPlays,1)
   assert.equal(response.replays[0].id,'public123')
+  assert.equal(response.replays[0].offline,true)
+  assert.equal(response.replays[0].player,'Player')
   assert.equal(response.personal[0].score,90)
   assert.ok(!JSON.stringify(response).includes(other))
   const offline=await fetchCabinetScores({id:appId},{owner,fetchImpl:async()=>{throw Error('offline')},readLocal:async()=>[mine]})
