@@ -257,70 +257,105 @@ export function machine(game,p,slot) {
   url.searchParams.set('seed',String(seed))
   return {...game,seed,launch:url.pathname+url.search,title:game.title+' · Deal '+seed}
 }
-// Varied smaller arcade clusters (24 cabinets) spaced across the 2x warehouse floor
-// with wide aisle lanes, zero overlaps, and room for perimeter shelves and crates.
-const CABINET_LAYOUT_SOUTH = [
-  // NW cluster: offset twin-trio
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE cluster: stepped pairs
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // SW cluster: crescent trio × 2
-  [-760,310],[-610,290],[-460,310],
-  [-720,480],[-570,500],[-420,480],
-  // SE cluster: twin islands of 3
-  [380,300],[515,300],[445,455],
-  [680,330],[815,330],[750,485]
-]
-const CABINET_LAYOUT_ROW0 = [
-  // NW lower cluster
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE lower cluster
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // NW upper bay (clear of south wall at y=208)
-  [-790,-680],[-645,-660],[-500,-680],
-  [-355,-640],[-690,-805],[-520,-805],
-  // NE upper bay
-  [360,-670],[505,-650],[650,-670],
-  [795,-650],[440,-800],[620,-800]
-]
-// Keep inner district (r === 0) pinned verbatim so existing cabinet locations never move.
-// Outer rings (r >= 1) progressively spread cabinets further apart while staying clear
-// of perimeter shelves, crates, aisles, and tile boundaries.
-export function layoutForStation(p) {
-  const base = p.y ? CABINET_LAYOUT_SOUTH : CABINET_LAYOUT_ROW0
-  const r = Math.max(Math.floor(p.x / 4), Math.floor(p.y / 4))
-  if (r <= 0 || !p.y) return base
-  const spread = 1 + Math.min(0.18, r * 0.03)
-  return base.map(([x, y]) => {
-    const sx = Math.round(Math.max(-855, Math.min(875, x * spread)))
-    const sy = Math.round(Math.max(-760, Math.min(760, y * spread)))
-    return [sx, sy]
-  })
+// Layout and copies are independent of frame order, visits and the player.
+// Mix both high and low bits so adjacent and very distant stations differ.
+function stationSeed({x,y}) {
+  let n=Math.imul(x,0x9e3779b1)^Math.imul(y,0x85ebca77)^0x243f6a88
+  n=Math.imul(n^(n>>>16),0x7feb352d)
+  n=Math.imul(n^(n>>>15),0x846ca68b)
+  return (n^(n>>>16))>>>0
 }
 
-// Per-walk-in knowledge map: every walk-in knows at most ONE copy per catalog title.
-// Origin (0,0) maps straight to primary directory(i). Other walk-ins deterministically
-// substitute a local district copy for select indices, keeping other physical duplicates
-// unlisted from this walk-in's map.
-export function walkInDirectory(walkIn, catalogue) {
-  const len = catalogue?.length ?? 0
-  const out = new Map()
-  const wx = Math.floor((walkIn?.x ?? 0) / 4) * 4
-  const wy = Math.floor((walkIn?.y ?? 0) / 4) * 4
-  const isOrigin = wx === 0 && wy === 0
-  for (let i = 0; i < len; i++) {
-    const g = catalogue[i]
-    if (!g?.id || out.has(g.id)) continue
-    if (isOrigin) {
-      out.set(g.id, directory(i))
-    } else {
-      const alt = ((Math.imul(wx + 1, 193) + Math.imul(wy + 1, 311) + i * 17) >>> 0) % 15
-      const localStation = { x: wx + (alt % 4), y: wy + Math.floor(alt / 4) }
-      const useLocal = ((i + wx + wy) & 3) === 0 && address(localStation.x, localStation.y)
-      out.set(g.id, useLocal ? localStation : directory(i))
+// Keep every canonical address and slot number. Interleave successive games
+// across opposite aisles instead of lining up runs of adjacent catalog titles.
+export function layoutForStation(p) {
+  let seed=stationSeed(p)
+  const next=n=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    return Math.floor(seed/4294967296*n)
+  }
+  const layout=[]
+  const bays=p.y?4:2, perBay=BANK/bays
+  const ring=Math.min(6,Math.floor(Math.max(p.x,p.y)/4))
+  for(let bay=0;bay<bays;bay++){
+    const points=[]
+    const right=bay%2===1, south=p.y!==0&&(bay===1||bay===2)
+    // The front wall cuts off the southern half of row zero. Alternate
+    // staggered shelves and two concentric islands there. Interior stations
+    // have enough space for a looser crescent or a pair of trios per bay.
+    const stagger=next(2), transpose=next(2), phase=next(360)*Math.PI/180
+    for(let i=0;i<perBay;i++){
+      let dx,dy
+      if(stagger){
+        const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
+        dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
+        dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
+      }else{
+        const radius=p.y?282:i<8?318:133
+        const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
+        dx=radius*Math.cos(angle)
+        dy=radius*Math.sin(angle)
+      }
+      if(transpose)[dx,dy]=[dy,dx]
+      const x=482+Math.round(dx)+next(19)-9+(p.y?ring*6:0)
+      const y=465+Math.round(dy)+next(19)-9+(p.y?ring*6:0)
+      points.push([right?x:-x,south?y:-y])
     }
+    for(let i=0;i<perBay;i++){
+      const index=next(points.length)
+      layout[i*bays+bay]=points.splice(index,1)[0]
+    }
+  }
+  return layout
+}
+
+const districtSize=15*BANK
+function districtOrigin(p){
+  return {x:Math.floor(p.x/4)*4,y:Math.floor(p.y/4)*4}
+}
+
+// A district deals copies without replacement until its inventory is
+// exhausted. A coprime stride visits each possible index once and does
+// not require shuffling or reading a potentially million-title catalog.
+function districtDeal(origin,length){
+  const start=first(origin), pinned=Math.max(0,Math.min(districtSize,length-start))
+  const pool=length-pinned || length
+  const seed=stationSeed(origin)
+  let step=1+((seed>>>8)%pool)
+  while(true){
+    let a=pool,b=step
+    while(b)[a,b]=[b,a%b]
+    if(a===1)break
+    step++
+  }
+  return slot=>{
+    if(slot<pinned)return start+slot
+    // An undersized first district repeats only after all the primaries.
+    if(pinned===length)return slot%length
+    const index=(seed+(slot-pinned)*step)%pool
+    return index<start?index:index+pinned
+  }
+}
+
+// Resolve local copies using exactly the same physical deal as tile().
+// The origin and any game absent from this district use the canonical stop.
+export function walkInDirectory(walkIn,catalogue) {
+  const len=catalogue?.length??0
+  const out=new Map()
+  if(!len)return out
+  const origin=districtOrigin(validPt(walkIn)||{x:0,y:0})
+  const local=new Map()
+  if(origin.x||origin.y){
+    const deal=districtDeal(origin,len)
+    for(let i=0;i<districtSize;i++){
+      const bank=Math.floor(i/BANK)
+      const index=deal(i)
+      if(!local.has(index))local.set(index,{x:origin.x+bank%4,y:origin.y+Math.floor(bank/4)})
+    }
+  }
+  for(let i=0;i<len;i++){
+    const id=catalogue[i]?.id
+    if(id&&!out.has(id))out.set(id,local.get(i)??directory(i))
   }
   return out
 }
@@ -345,10 +380,12 @@ function tile(p, catalog) {
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
     const start=first(p)
+    const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
+    const bank=p.y%4*4+p.x%4
     const layout=layoutForStation(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
-      const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const base=catalog[primary?index:deal(bank*BANK+i)]
       const game=primary?base:machine(base,p,i)
       const [x,y]=layout[i]
       add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
