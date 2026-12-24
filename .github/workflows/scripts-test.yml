@@ -205,6 +205,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-copy-freeze/deny-warnings/deferrable-unique/groupby-batch tests (#25690 #25670 #25669 #25668 lane-KE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_copy_freeze_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_deny_warnings_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_deferrable_unique_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_groupby_batch_lint.py' -v
+          python3 scripts/pg_copy_freeze_guard.py
+          python3 scripts/rust_deny_warnings_audit.py
+          python3 scripts/pg_deferrable_unique_lint.py
+          python3 scripts/otel_groupby_batch_lint.py
       - name: Run dispatch-duplicate-launch/metadata-stamp-durability/ledger-receipt-coverage/push-delivery-ledger guard tests (#19567 #16096 #26732 #14048 lane-JZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dispatch_duplicate_launch_guard.py' -v
