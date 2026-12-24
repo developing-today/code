@@ -221,6 +221,36 @@ Duration := {}.{
             Str.join_with(List.concat(List.concat(d_part, h_part), List.concat(m_part, s_part)), " ")
         }
     }
+
+    ## Convert elapsed milliseconds to whole seconds (floor).
+    from_millis_floor : U64 -> U64
+    from_millis_floor = |millis| millis / 1000
+
+    ## Convert elapsed milliseconds to whole seconds (ceiling).
+    from_millis_ceil : U64 -> U64
+    from_millis_ceil = |millis| if millis == 0 { 0 } else { (millis - 1) / 1000 + 1 }
+
+    ## Convert elapsed seconds to milliseconds, failing on U64 overflow.
+    to_millis : U64 -> Try(U64, [Overflow])
+    to_millis = |seconds| if seconds > 18446744073709551615 / 1000 { Err(Overflow) } else { Ok(seconds * 1000) }
+
+    ## Format elapsed seconds as an ISO-8601 duration string (e.g. `"PT0S"`, `"PT1M5S"`, `"P2DT3H5S"`).
+    format_iso8601 : U64 -> Str
+    format_iso8601 = |seconds| {
+        if seconds == 0 {
+            "PT0S"
+        } else {
+            split = Duration.split_days(seconds)
+            p = Duration.parts(split.remainder)
+            d_str = if split.days > 0 { Str.concat(split.days.to_str(), "D") } else { "" }
+            h_str = if p.hours > 0 { Str.concat(p.hours.to_str(), "H") } else { "" }
+            m_str = if p.minutes > 0 { Str.concat(p.minutes.to_str(), "M") } else { "" }
+            s_str = if p.seconds > 0 { Str.concat(p.seconds.to_str(), "S") } else { "" }
+            t_body = Str.concat(Str.concat(h_str, m_str), s_str)
+            t_str = if Str.count_utf8_bytes(t_body) > 0 { Str.concat("T", t_body) } else { "" }
+            Str.concat("P", Str.concat(d_str, t_str))
+        }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -386,3 +416,18 @@ expect Duration.format_days_human(0) == "0s"
 expect Duration.format_days_human(86400) == "1d"
 expect Duration.format_days_human(183605) == "2d 3h 5s"
 expect Duration.parse_human(Duration.format_days_human(183605)) == Ok(183605)
+expect Duration.from_millis_floor(0) == 0
+expect Duration.from_millis_floor(1999) == 1
+expect Duration.from_millis_ceil(0) == 0
+expect Duration.from_millis_ceil(1) == 1
+expect Duration.from_millis_ceil(1000) == 1
+expect Duration.from_millis_ceil(1001) == 2
+expect Duration.to_millis(0) == Ok(0)
+expect Duration.to_millis(42) == Ok(42000)
+expect Duration.to_millis(18446744073709551615) == Err(Overflow)
+expect Duration.format_iso8601(0) == "PT0S"
+expect Duration.format_iso8601(45) == "PT45S"
+expect Duration.format_iso8601(65) == "PT1M5S"
+expect Duration.format_iso8601(3661) == "PT1H1M1S"
+expect Duration.format_iso8601(86400) == "P1D"
+expect Duration.format_iso8601(183605) == "P2DT3H5S"

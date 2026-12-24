@@ -102,9 +102,8 @@ pub fn escape_free(text: &str) -> String {
 /// explicit directional override controls.
 #[must_use]
 pub fn is_escape_free(text: &str) -> bool {
-    text.chars().all(|c| {
-        !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-    })
+    text.chars()
+        .all(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
 }
 
 /// Split multi-line text into escape-free lines.

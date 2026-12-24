@@ -1005,7 +1005,12 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
 }
 
 fn strip_ctrl(s: &str) -> String {
-    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
+    // Terminal/Gopher/Gemini text goes through here, not escape_html:
+    // BiDi embedding/override/isolate controls are format characters,
+    // not is_control(), so they need the same explicit strip (#22028).
+    s.chars()
+        .filter(|&c| (!c.is_control() || c == ' ') && !is_directional_formatting(c))
+        .collect()
 }
 
 fn flatten_text(node: &SemanticDocNode, out: &mut String) {
@@ -1592,7 +1597,9 @@ mod tests {
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
         assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
-        assert!(full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>"));
+        assert!(
+            full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>")
+        );
         assert!(full.contains("<main id=\"id-main\" tabindex=\"-1\""));
         assert!(full.contains(".id-skip-link:focus-visible"));
         assert!(full.contains("New Topic"));
@@ -1729,10 +1736,13 @@ mod tests {
             '\u{2068}', '\u{2069}',
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            // The terminal/Gopher/Gemini stripper must agree (#22028).
+            assert_eq!(strip_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.
         assert_eq!(escape_html("שלום"), "שלום");
+        assert_eq!(strip_ctrl("שלום"), "שלום");
 
         let doc = SemanticDoc {
             title: "For\u{202E}um".into(),
