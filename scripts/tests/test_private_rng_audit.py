@@ -22,7 +22,7 @@ class ScanTextTests(unittest.TestCase):
 
     def test_detects_named_definition(self):
         hits = scan_text("xorshift : U64 -> U64\nxorshift = |x| x + 1")
-        self.assertEqual([h[0] for h in hits], ["named_xorshift"])
+        self.assertEqual([h[0] for h in hits], ["named_xorshift", "named_xorshift"])  # signature + definition
 
     def test_shared_rng_is_clean(self):
         text = "import rng.Rng\nnext = Rng.step(state)\ndraw = Rng.park_miller_draw(state)"
