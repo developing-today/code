@@ -340,12 +340,16 @@ const fn hex_val(c: u8) -> Option<u8> {
     }
 }
 
+const fn check_stored_name(name: &str) -> Result<(), LockError> {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        return Err(LockError::BadName);
+    }
+    Ok(())
+}
+
 fn check_name(name: &str) -> Result<(), LockError> {
-    if name.is_empty()
-        || name.len() > MAX_NAME_BYTES
-        || name.trim() != name
-        || name.chars().any(char::is_control)
-    {
+    check_stored_name(name)?;
+    if name.trim() != name || name.chars().any(char::is_control) {
         return Err(LockError::BadName);
     }
     Ok(())
@@ -359,34 +363,55 @@ fn check_name(name: &str) -> Result<(), LockError> {
 ///
 /// The first [`LockError`] found.
 pub fn validate_lock(lock: &LockExpr) -> Result<(), LockError> {
+    validate_with(lock, check_name)
+}
+
+/// Validate a lock that was already saved, such as one read from a journal.
+///
+/// This is [`validate_lock`] except that names are checked for length only.
+/// Locks saved before the whitespace and control character rule must still
+/// load, or the world holding them could not open.
+///
+/// # Errors
+///
+/// The first [`LockError`] found.
+pub fn validate_stored_lock(lock: &LockExpr) -> Result<(), LockError> {
+    validate_with(lock, check_stored_name)
+}
+
+type NameCheck = fn(&str) -> Result<(), LockError>;
+
+fn validate_with(lock: &LockExpr, check: NameCheck) -> Result<(), LockError> {
     if lock.depth() > MAX_LOCK_DEPTH {
         return Err(LockError::TooDeep);
     }
     if lock.node_count() > MAX_LOCK_NODES {
         return Err(LockError::TooManyNodes);
     }
-    validate_node(lock)
+    validate_node(lock, check)
 }
 
-fn validate_node(node: &LockExpr) -> Result<(), LockError> {
+fn validate_node(node: &LockExpr, check: NameCheck) -> Result<(), LockError> {
     match node {
-        LockExpr::AllOf(kids) | LockExpr::AnyOf(kids) => kids.iter().try_for_each(validate_node),
+        LockExpr::AllOf(kids) | LockExpr::AnyOf(kids) => {
+            kids.iter().try_for_each(|kid| validate_node(kid, check))
+        }
         LockExpr::Not(kid) => {
             if kid.has_unnegatable_atom() {
                 return Err(LockError::NegatedPresentedFact);
             }
-            validate_node(kid)
+            validate_node(kid, check)
         }
         // Intentionally case-insensitive (`0-9a-fA-F`) for backward
         // compatibility: evaluation compares the decoded `[u8; 32]` bytes.
         LockExpr::Key(k) | LockExpr::Member(k) => decode_key_hex(k)
             .map(|_| ())
             .ok_or_else(|| LockError::BadKey(k.clone())),
-        LockExpr::Role(n) | LockExpr::Tag(n) => check_name(n),
+        LockExpr::Role(n) | LockExpr::Tag(n) => check(n),
         LockExpr::Scope(s) => scope_by_name(s)
             .map(|_| ())
             .ok_or_else(|| LockError::UnknownScope(s.clone())),
-        LockExpr::Lock(r) => check_name(&r.domain),
+        LockExpr::Lock(r) => check(&r.domain),
         LockExpr::Const(_) => Ok(()),
     }
 }
@@ -1070,6 +1095,31 @@ lock = {{ domain = "world", verb = "build" }}
                 "{ok:?}"
             );
         }
+    }
+
+    #[test]
+    fn stored_locks_keep_the_length_only_name_check() {
+        for name in ["   ", " mod", "mod ", "a\nb", "a\0b", "\u{0085}"] {
+            for lock in [
+                role(name),
+                tag(name),
+                LockExpr::Lock(lref(name, Verb::Enter)),
+                LockExpr::AllOf(vec![LockExpr::Not(Box::new(role(name)))]),
+            ] {
+                assert_eq!(validate_lock(&lock), Err(LockError::BadName), "{lock:?}");
+                assert_eq!(validate_stored_lock(&lock), Ok(()), "{lock:?}");
+            }
+        }
+        // Every other rule still applies to a stored lock.
+        assert_eq!(validate_stored_lock(&role("")), Err(LockError::BadName));
+        assert_eq!(
+            validate_stored_lock(&tag(&"t".repeat(MAX_NAME_BYTES + 1))),
+            Err(LockError::BadName)
+        );
+        assert_eq!(
+            validate_stored_lock(&LockExpr::Not(Box::new(LockExpr::Scope("join".into())))),
+            Err(LockError::NegatedPresentedFact)
+        );
     }
 
     #[test]
