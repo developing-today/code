@@ -653,6 +653,7 @@ mod tests {
         let frame = PresentedFrame {
             applied: None,
             entities,
+            stale: false,
         };
         let ids: Vec<_> = (0..10_000)
             .step_by(10)
