@@ -44,6 +44,7 @@ import {
   type WorldCallerContextConfig,
 } from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import { HDR_REGISTRY_STAMP, registryStamp } from "./registry-stamp.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
 import { workerMigrationPorts } from "./migration-coordinator.ts";
@@ -626,6 +627,11 @@ export default {
       headers.set(HDR_ROUTED, "restricted");
       headers.delete(HDR_TENANT_DATABASE_ID);
       if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, tenantDatabaseId);
+      // #29625: the stamp of the registry row this route was chosen
+      // from, for the UserDO to verify. Tenant Worker scripts cannot
+      // read the central registry, so they get none.
+      headers.delete(HDR_REGISTRY_STAMP);
+      if (!useTenantWorker) headers.set(HDR_REGISTRY_STAMP, await registryStamp(binding));
       const forwarded = new Request(req.url, {
         method: req.method,
         headers,

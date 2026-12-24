@@ -35,6 +35,8 @@ import {
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import { HDR_REGISTRY_STAMP, RegistryStampCheck } from "./registry-stamp.ts";
+import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
@@ -218,6 +220,10 @@ interface DOState {
   getWebSockets?(): WsSocketLike[];
 }
 interface Env extends BlobsEnv {
+  /** The central tenancy registry (#29625). The object reads its own
+   * binding's row from it to verify a registry stamp the front door
+   * forwarded; tenant Worker scripts have no such binding. */
+  TENANCY_DB?: TenancyDatabase;
   /** WFP tenant script's immutable D1 identity. Such scripts serve
    * only after migration activation records a verified state digest
    * for this exact database id. */
@@ -406,6 +412,8 @@ export class UserDO {
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
 
   private env: Env;
+  /** The registry stamp this object last verified (#29625). */
+  private registryStamps = new RegistryStampCheck();
   /** Serializes mutating storage writes across async boundaries so concurrent
    * PUTs cannot race past USER_CEILING_BYTES. */
   private writeGate: Promise<void> = Promise.resolve();
@@ -1851,6 +1859,14 @@ export class UserDO {
       // meet the request cap. Only the worker sets their headers; the
       // front door strips both from client requests.
       const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      // #29625: a request routed on a registry row the object has not
+      // verified is checked against the central row before anything
+      // else runs; a stale one is refused for the front door to retry.
+      const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
+      if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
+        const registry = new TenancyRegistry(this.env.TENANCY_DB);
+        await this.registryStamps.check(registryStamp, () => registry.binding(bindingId));
+      }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.state.storage.sql.exec(
           "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
