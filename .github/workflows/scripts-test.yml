@@ -120,6 +120,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run board-theme/embedded-secrets/hidden-info/starter-matrix tests (#13816 #13950 #21455 #21553 lane-MQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_board_theme_publish_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_embedded_secrets_client_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_info_conformance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_starter_matrix_gap_guard.py' -v
+          python3 scripts/board_theme_publish_guard.py
+          python3 scripts/embedded_secrets_client_guard.py
+          python3 scripts/hidden_info_conformance_guard.py
+          python3 scripts/starter_matrix_gap_guard.py
       - name: Run view-rejection/server-file-send/content-auth-position/serve-target-routing tests (#22402 #22391 #22389 #22387 lane-MN)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_view_rejection_reason_guard.py' -v
