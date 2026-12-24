@@ -20,10 +20,14 @@ fn validate_entry_normalizes_host_and_rejects_urls_or_wildcards() {
 
 #[test]
 fn validate_url_and_exact_host_admission() {
-    let url = validate_http_fetch_url("https://api.example.com/v1/items").unwrap();
-    assert!(url.starts_with("https://api.example.com"));
-    assert!(http_fetch_entry_admits("api.example.com", &url));
-    assert!(!http_fetch_entry_admits("other.example.com", &url));
+    // Current contract (#18746): an entry is a host with an optional port,
+    // never a URL; admission is exact-host (any path), with a bare host
+    // admitting only the scheme-default port. validate_http_fetch_url
+    // returns the normalized host, not the URL.
+    let host = validate_http_fetch_url("https://api.example.com/v1/items").unwrap();
+    assert_eq!(host, "api.example.com");
+    assert!(http_fetch_entry_admits("api.example.com", "https://api.example.com/v1/items"));
+    assert!(!http_fetch_entry_admits("other.example.com", "https://api.example.com/v1/items"));
 }
 
 #[test]
