@@ -14,9 +14,16 @@ import re
 
 workflow = Path(".github/workflows/mcpx.yml").read_text()
 docs = Path("pkgs/mcpx/docs/testing.md").read_text()
-triggers = workflow.split("on:\n", 1)[1].split("# Push-to-main runs", 1)[0]
-if "  push:\n" not in triggers or "  pull_request:\n" not in triggers:
-    raise SystemExit("mcpx workflow must run its push and PR jobs")
+triggers = workflow.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+# 12b7929ce0569 retired the automatic PR trigger. Keep the dormant
+# stress job PR-only and enforce the active entry points separately.
+if sorted(re.findall(r"^  ([a-z_]+):", triggers, re.MULTILINE)) != ["push", "schedule", "workflow_dispatch"]:
+    raise SystemExit("expected main push, nightly and manual triggers only")
+if not re.search(r"^  push:\n    branches: \[main\]\n(?=  [a-z]|$)", triggers, re.MULTILINE):
+    raise SystemExit("every main push must run mcpx without path filters")
+basic = workflow.split("\n  test:\n", 1)[1].split("\n      - name:", 1)[0]
+if "ref: ${{ github.event.pull_request.head.sha || github.sha }}" not in basic:
+    raise SystemExit("queued basic tests must check out the event commit")
 try:
     stress_pr = workflow.split("  stress-pr:\n", 1)[1].split("\n  stress-nightly:\n", 1)[0]
 except IndexError as exc:
