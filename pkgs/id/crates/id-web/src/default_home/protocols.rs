@@ -1383,3 +1383,55 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/transport/sign", post(api_transport_sign))
         .route("/api/transport/dispatch", post(api_transport_dispatch))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn protocol_request_payloads_reject_unknown_fields() {
+        assert!(
+            serde_json::from_str::<SshConnectRequest>(
+                r#"{"presentedFingerprint":"fp","requestRawPty":false,"rawPtyCapabilityGranted":false,"bypass":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<TransportSignRequest>(
+                r#"{"payload":{},"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<TransportDispatchRequest>(
+                r#"{"send_adapter":"http","escalate_cap":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<GeminiCheckRequest>(
+                r#"{"host":"example.com","actualFingerprint":"aa","extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<TelnetConnectRequest>(
+                r#"{"host":"127.0.0.1","extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<ValidateMarkupRequest>(
+                r#"{"rawCss":"","extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<QrD1ParseRequest>(
+                r#"{"uri":"d1://x","extra":1}"#
+            )
+            .is_err()
+        );
+    }
+}
