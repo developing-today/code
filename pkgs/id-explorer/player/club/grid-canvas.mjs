@@ -1810,7 +1810,23 @@ function drawTabletop(root,id,r,send,state){
   }
   function action(label,callback,disabled=false){
     const handler=typeof callback==="string"?()=>move(callback):callback;
-    button(actions,label,label,handler).disabled=disabled;
+    const el=button(actions,label,label,handler);
+    el.disabled=disabled;
+    // Completing a board swipe can suppress the next synthesized click.
+    // Handle an in-bounds touch release once and retain native activation
+    // for a mouse, keyboard or assistive technology.
+    let touched=false;
+    el.onpointerdown=()=>{touched=false};
+    el.onpointerup=e=>{
+      if(e.pointerType!=="touch"||!e.isPrimary||el.disabled)return;
+      const rect=el.getBoundingClientRect();
+      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+      touched=true;el.click();
+    };
+    el.onclick=e=>{
+      if(touched&&e.detail){touched=false;return}
+      handler();
+    };
   }
   function cell(i,label,parent=board){
     const el=button(parent,"",label,()=>choose(i));
