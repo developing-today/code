@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NW kind/bug tranche 37 guards (#14048 #26732 #22028 #12752)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_push_subscription_expiry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_audit_ledger_seal_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bidi_control_override_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nix_store_rollback_detection_guard.py' -v
+          python3 scripts/push_subscription_expiry_guard.py
+          python3 scripts/audit_ledger_seal_guard.py
+          python3 scripts/bidi_control_override_guard.py
+          python3 scripts/nix_store_rollback_detection_guard.py
+          echo LANE-NW-VERIFY-PASS
       - name: lane-NU oldest normal tranche 21 guards (#9135 #9164 #9359 #9539)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_atlas_tenant_store_placement_guard.py' -v
