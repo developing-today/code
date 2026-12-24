@@ -488,6 +488,7 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
 }
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
+string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
