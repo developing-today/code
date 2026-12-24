@@ -1,12 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import {
-  BlobHolderLedger,
-  DRY_SWEEPS_BEFORE_LIVE,
-  holderShard,
-  isValidHolderShard,
-} from "../src/blob-holder.ts";
+import { BlobHolderLedger, DRY_SWEEPS_BEFORE_LIVE, holderShard, isValidHolderShard } from "../src/blob-holder.ts";
 
 function makeSql() {
   const db = new DatabaseSync(":memory:");

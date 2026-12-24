@@ -12,14 +12,8 @@ test("AdmissionGate validates maxEnvelopeBytes and tracks rejection classes", as
   const dir = new StaticSignerDirectory();
   const authz = new ScopeBindingAuthorizer();
 
-  assert.throws(
-    () => new AdmissionGate({}, dir, authz, { maxEnvelopeBytes: -1 }),
-    RangeError,
-  );
-  assert.throws(
-    () => new AdmissionGate({}, dir, authz, { maxEnvelopeBytes: 1.5 }),
-    RangeError,
-  );
+  assert.throws(() => new AdmissionGate({}, dir, authz, { maxEnvelopeBytes: -1 }), RangeError);
+  assert.throws(() => new AdmissionGate({}, dir, authz, { maxEnvelopeBytes: 1.5 }), RangeError);
 
   const gate = new AdmissionGate({}, dir, authz, { maxEnvelopeBytes: 16 });
   const ctx = admissionContext("alice", "tenant-a", "write");
