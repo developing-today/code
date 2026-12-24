@@ -17,9 +17,7 @@ use id_store::event_types::{
 use id_store::range::{Id as RangeId, KEY_LEN as RANGE_KEY_LEN, Key as RangeKey};
 
 fn valid_block_kinds() -> Vec<BlockKind> {
-    (0u8..=u8::MAX)
-        .filter_map(BlockKind::from_tag)
-        .collect()
+    (0u8..=u8::MAX).filter_map(BlockKind::from_tag).collect()
 }
 
 fn visible_ascii_label() -> impl Strategy<Value = String> {

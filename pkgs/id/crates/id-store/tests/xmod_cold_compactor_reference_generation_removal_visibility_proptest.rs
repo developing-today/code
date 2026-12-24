@@ -30,20 +30,22 @@ fn arb_cold_events() -> impl Strategy<Value = Vec<ColdEvent>> {
     )
     .prop_map(|rows| {
         rows.into_iter()
-            .map(|(tenant, graph, predicate, subject, seq, encoded_bytes, hbyte)| {
-                let mut hash = [0u8; 32];
-                hash[0] = hbyte;
-                hash[1..9].copy_from_slice(&seq.to_le_bytes());
-                ColdEvent {
-                    tenant,
-                    graph,
-                    predicate,
-                    subject,
-                    seq,
-                    encoded_bytes,
-                    hash,
-                }
-            })
+            .map(
+                |(tenant, graph, predicate, subject, seq, encoded_bytes, hbyte)| {
+                    let mut hash = [0u8; 32];
+                    hash[0] = hbyte;
+                    hash[1..9].copy_from_slice(&seq.to_le_bytes());
+                    ColdEvent {
+                        tenant,
+                        graph,
+                        predicate,
+                        subject,
+                        seq,
+                        encoded_bytes,
+                        hash,
+                    }
+                },
+            )
             .collect()
     })
 }
