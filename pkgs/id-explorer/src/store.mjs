@@ -162,6 +162,7 @@ const seeds = [
   const entry = {
     ...meta,
     ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
+    cabinetIcon: meta.cabinetIcon ?? `/try/store/cabinet-icons/${id}.svg`,
     id, namespace:"id", name:id, title, description, launch, audience, required,
     kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -448,7 +449,7 @@ export const POOL_FIXTURES = [
     programKind: "fixture",
     primaryGenre: "arcade",
     genres: ["arcade", "simulation"],
-    cabinetIcon: genreFallbackIcon("arcade"),
+    cabinetIcon: "/try/store/cabinet-icons/super-backroom-pool.svg",
     worldOnly: false,
     platforms: ["Web"],
     supportedPlatforms: [],
@@ -487,7 +488,7 @@ function isConfinedRelativePath(raw) {
 }
 
 function isSafeWebPath(raw) {
-  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 

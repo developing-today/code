@@ -12,6 +12,7 @@
 // the restricted namespace fails closed before any object is touched.
 
 import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
+import type { TenantWorkerLimits } from "./tenant-worker-limits.ts";
 
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
@@ -105,7 +106,11 @@ export interface ObjectNamespaceLike {
 /** A Workers for Platforms dispatch namespace. Each script carries
  * only its tenant's D1 binding. */
 export interface TenantWorkerNamespaceLike {
-  get(scriptName: string): { fetch(req: Request): Promise<Response> };
+  get(
+    scriptName: string,
+    args?: Record<string, unknown>,
+    options?: { limits?: TenantWorkerLimits },
+  ): { fetch(req: Request): Promise<Response> };
 }
 
 /** Select the tenant User Worker only from the D1 id read from the
@@ -114,6 +119,7 @@ export interface TenantWorkerNamespaceLike {
 export function tenantWorkerStub(
   ns: TenantWorkerNamespaceLike | undefined,
   databaseId: string,
+  limits: TenantWorkerLimits | null = null,
 ): { fetch(req: Request): Promise<Response> } {
   let scriptName: string;
   try {
@@ -129,7 +135,9 @@ export function tenantWorkerStub(
     );
   }
   try {
-    const stub = ns.get(scriptName);
+    // #30975: the deploy's per-request limits, when set, ride every
+    // dispatch as Workers for Platforms custom limits.
+    const stub = limits === null ? ns.get(scriptName) : ns.get(scriptName, {}, { limits: { ...limits } });
     if (!stub || typeof stub.fetch !== "function") throw new Error("missing fetch stub");
     return stub;
   } catch {
