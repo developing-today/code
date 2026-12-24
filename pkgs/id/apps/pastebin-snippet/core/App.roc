@@ -534,16 +534,32 @@ apply = |model, words, raw| {
     }
 }
 
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |model| Str.join_with(model.log, "\n")
+snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+
+restore : Str -> Model
+restore = |snap_text| {
+    snap_parts = Panel.split_status(snap_text)
+    snap_restored = restore_body(snap_parts.body)
+    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
+        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+    } else {
+        snap_restored
+    }
+}
+
+snapshot_body : Model -> Str
+snapshot_body = |model| Str.join_with(model.log, "\n")
 
 known_word : Str -> Bool
 known_word = |word| is_view(word) or word == "line" or word == "paste" or word == "wait" or word == "clear"
 
 ## Replays the logged commands; any refused or unknown command restores the
 ## empty pastebin.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if text == "" {
         init(0)
     } else {
