@@ -1860,8 +1860,12 @@ impl Supervisor {
         let mut failures = Vec::new();
         let mut recovered = supervisor.file.clone();
         for name in &live_names {
-            let torn_tail = journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
-                .is_ok_and(|facts| facts.torn_tail);
+            // Recorded names reach this join straight from the host
+            // file; a non-plain name must not read outside the root
+            // (#25201). `replay_live` refuses it on its own path.
+            let torn_tail = validate_name(name).is_ok()
+                && journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
+                    .is_ok_and(|facts| facts.torn_tail);
             let outcome = supervisor.replay_live(name).await;
             let record = match &outcome {
                 Ok(report) => RecoveryRecord::replayed(now_secs(), torn_tail, report),
@@ -3209,6 +3213,12 @@ mod tests {
         assert!(broken.journal_error.unwrap().contains("empty"));
 
         assert!(inspect_world(root.path(), &file, "nobody").is_err());
+        // #25201: a recorded non-plain name is refused before the
+        // root join, even when the host file carries it.
+        file.worlds
+            .insert("../outside".to_owned(), WorldRecord::default());
+        assert!(inspect_world(root.path(), &file, "../outside").is_err());
+        assert!(inspect_world(root.path(), &file, "/etc").is_err());
         assert!(!HostFile::path_for(root.path()).exists());
     }
 
