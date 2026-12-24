@@ -115,11 +115,11 @@ proptest! {
         match on_missing {
             OnMissing::Repeat => {
                 prop_assert_eq!(eff2.source, IntentSource::FallbackRepeat);
-                prop_assert_eq!(eff2.action, eff.action);
+                prop_assert_eq!(&eff2.action, &eff.action);
             }
             OnMissing::Hold => {
                 prop_assert_eq!(eff2.source, IntentSource::FallbackHold);
-                prop_assert_eq!(eff2.action, None);
+                prop_assert_eq!(&eff2.action, &None);
             }
         }
     }
@@ -256,7 +256,7 @@ proptest! {
             Some(WorldLine::AnchorConfirm { proposal })
         );
         prop_assert!(matches!(
-            parse_line(&format!("/help\t{tab_suffix}")),
+            parse_line(&format!("/help\t{}", tab_suffix)),
             Some(WorldLine::Message(_))
         ));
     }
