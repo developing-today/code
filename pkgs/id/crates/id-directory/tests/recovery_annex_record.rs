@@ -49,7 +49,13 @@ fn annex_records_sign_verify_and_extract_ids() {
     )
     .unwrap();
     appr.verify().unwrap();
-    assert_eq!(appr.request_id(), Some(req.hash.as_str()));
+    // AnnexRecord::request_id is Some only for a RecoveryRequest (recovery.rs:
+    // "A request's content address"); an approval carries the id in its entry.
+    assert_eq!(appr.request_id(), None);
+    assert!(matches!(
+        &appr.entry,
+        AnnexEntry::RecoveryApproval { request_id, .. } if request_id == &req.hash
+    ));
 
     let mut cancel = AnnexRecord::sign(
         &guardian,
@@ -67,7 +73,7 @@ fn annex_records_sign_verify_and_extract_ids() {
 }
 
 #[test]
-fn notify_targets_includes_active_admin_and_device_keys() {
+fn notify_targets_includes_active_device_keys_and_guardians() {
     let admin = SigningKey::from_bytes(&[53u8; 32]);
     let dev = SigningKey::from_bytes(&[54u8; 32]);
     let mut log = Log::default();
@@ -86,6 +92,9 @@ fn notify_targets_includes_active_admin_and_device_keys() {
     log.insert(g.clone()).unwrap();
     let state = fold(&log, &g.hash).unwrap();
     let targets = notify_targets(&state);
-    assert!(targets.contains(&pub_hex(&admin)));
+    // Current contract (recovery::notify_targets, Decision 4): every
+    // unrevoked device and every guardian — an admin key as such is not a
+    // target (this fold names no guardians, so only the device is).
+    assert!(!targets.contains(&pub_hex(&admin)));
     assert!(targets.contains(&pub_hex(&dev)));
 }

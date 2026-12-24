@@ -49,11 +49,15 @@ fn relay_persists_records_and_preserves_first_seen() {
 
     let r2 = relay.relay(RelayedRecord::Annex(req.clone()), 200).unwrap();
     assert!(r2.new);
-    assert_eq!(relay.first_seen(&req.hash), Some(200));
+    // Current contract (recovery_relay::RelayedRecord::floor / relay): a
+    // request is never attested before its own created_at (1_000 here), so
+    // relaying at 200 attests 1_000, not 200.
+    assert_eq!(relay.first_seen(&req.hash), Some(1_000));
 
     let reopened = RecoveryRelay::open(&path).unwrap();
     assert_eq!(reopened.first_seen(&genesis.hash), Some(100));
-    assert_eq!(reopened.annex(&genesis.hash).len(), 1);
+    // annex() is keyed by identity id (the genesis admin key), not hash.
+    assert_eq!(reopened.annex(&pub_hex(&admin)).len(), 1);
     assert!(reopened.annex_record(&req.hash).is_some());
     assert_eq!(reopened.keyset_first_seen().get(&genesis.hash), Some(&100));
     assert_eq!(reopened.keyset_records().count(), 1);

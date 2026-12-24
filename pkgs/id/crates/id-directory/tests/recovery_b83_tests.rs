@@ -29,7 +29,10 @@ fn recovery_request_annex_record_signs_and_verifies() {
         created_at: 10_000,
         reason: "lost primary laptop".to_owned(),
     };
-    let rec = AnnexRecord::sign(&successor_key, "", entry).expect("sign recovery request");
+    // prev_hash must be the keyset head the request pins (recovery.rs
+    // validate_annex: keyset_head_hash == prev_hash, empty not allowed).
+    let rec = AnnexRecord::sign(&successor_key, "a".repeat(64), entry)
+        .expect("sign recovery request");
     assert!(rec.verify().is_ok());
     assert_eq!(rec.identity_id(), identity_id);
     assert_eq!(rec.request_id(), Some(rec.hash.as_str()));
@@ -50,7 +53,7 @@ fn tampered_recovery_annex_record_fails_verification() {
         created_at: 20_000,
         reason: "device damaged".to_owned(),
     };
-    let mut rec = AnnexRecord::sign(&successor_key, "", entry).expect("sign");
+    let mut rec = AnnexRecord::sign(&successor_key, "b".repeat(64), entry).expect("sign");
     rec.hash = "0".repeat(64);
     assert!(rec.verify().is_err());
 }

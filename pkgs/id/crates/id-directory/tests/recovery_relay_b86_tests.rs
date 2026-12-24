@@ -68,7 +68,9 @@ fn relay_persists_keyset_and_annex_records_and_deduplicates_first_seen() {
         .relay(RelayedRecord::Annex(annex.clone()), 200)
         .expect("relay annex");
     assert!(r2.new);
-    assert_eq!(relay.first_seen(&annex.hash), Some(200));
+    // A request is never attested before its own created_at
+    // (recovery_relay floor): created 1_700_000_000, relayed at 200.
+    assert_eq!(relay.first_seen(&annex.hash), Some(1_700_000_000));
     assert_eq!(relay.annex(&hex_pub(&admin)).len(), 1);
     assert_eq!(relay.annex_record(&annex.hash), Some(&annex));
     assert_eq!(relay.keyset_records().count(), 1);

@@ -54,7 +54,8 @@ fn recovery_relay_persists_annex_records_across_reopen() {
 
     let annex = AnnexRecord::sign(
         &succ_key,
-        "",
+        // prev_hash must be the pinned keyset head (see recovery_b83_tests).
+        "c".repeat(64),
         AnnexEntry::RecoveryRequest {
             identity_id: identity_id.clone(),
             keyset_head_hash: "c".repeat(64),

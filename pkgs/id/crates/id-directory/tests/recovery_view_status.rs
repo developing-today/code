@@ -52,7 +52,9 @@ fn relay_view_tracks_open_ready_then_completed_status() {
         2,
         &alice_gen.hash,
         KeysetEntry::GuardianSetUpdated {
-            guardians: vec![g1_gen.hash.clone()],
+            // Guardians are identity ids: the genesis admin key, not the
+            // genesis record hash (recovery_view::geneses keys by admin_key).
+            guardians: vec![pub_hex(&g1_key)],
             threshold: 1,
         },
         None,
@@ -61,19 +63,19 @@ fn relay_view_tracks_open_ready_then_completed_status() {
     relay.relay(RelayedRecord::Keyset(alice_gen.clone()), 20).unwrap();
     relay.relay(RelayedRecord::Keyset(set_g), 30).unwrap();
 
-    let view0 = RelayView::new(&relay, &alice_gen.hash).unwrap();
+    let view0 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
     let head = view0.head().unwrap();
     assert_eq!(view0.next_lamport().unwrap(), 3);
 
     let succ_admin = SigningKey::from_bytes(&[82u8; 32]);
     let succ_dev = SigningKey::from_bytes(&[83u8; 32]);
     let req = request(&succ_admin, &pub_hex(&succ_dev), &head, 1_000, "lost").unwrap();
-    let appr = approve(&g1_key, &g1_gen.hash, &req, 1_100).unwrap();
+    let appr = approve(&g1_key, &pub_hex(&g1_key), &req, 1_100).unwrap();
     relay.relay(RelayedRecord::Annex(req.clone()), 1_000).unwrap();
     relay.relay(RelayedRecord::Annex(appr.clone()), 1_100).unwrap();
 
     let ready_time = 1_000 + RECOVERY_DELAY_SECONDS;
-    let view1 = RelayView::new(&relay, &alice_gen.hash).unwrap();
+    let view1 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
     assert!(view1.request(&req.hash).is_some());
     assert_eq!(
         view1.status(&req.hash, ready_time).unwrap(),
@@ -85,6 +87,6 @@ fn relay_view_tracks_open_ready_then_completed_status() {
     let rot = rotate(&succ_admin, &req, vec![appr.hash], view1.next_lamport().unwrap()).unwrap();
     relay.relay(RelayedRecord::Keyset(rot), ready_time).unwrap();
 
-    let view2 = RelayView::new(&relay, &alice_gen.hash).unwrap();
+    let view2 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
     assert_eq!(view2.status(&req.hash, ready_time + 1).unwrap(), Status::Completed);
 }

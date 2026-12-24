@@ -34,7 +34,11 @@ fn make_identity(seed: u8) -> (SigningKey, String, id_directory::keyset::KeysetS
 
 #[test]
 fn progress_transitions_waiting_to_ready_and_cancelled() {
-    let (g1_key, g1_id, g1_state, _) = make_identity(71);
+    let (g1_key, _, g1_state, _) = make_identity(71);
+    // A guardian is named by identity id, which is the genesis admin key
+    // (keyset fold: identity_id = genesis admin_key), not the genesis hash
+    // make_identity returns for chaining.
+    let g1_id = pub_hex(&g1_key);
     let (alice_key, alice_gen, _, mut alice_log) = make_identity(70);
     let set_g = KeysetRecord::sign(
         &alice_key,

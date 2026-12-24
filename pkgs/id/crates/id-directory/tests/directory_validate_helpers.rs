@@ -1,11 +1,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use ed25519_dalek::SigningKey;
 use id_directory::directory::{hex_to_array, normalize_email, normalize_key};
 
 #[test]
 fn normalize_key_and_hex_to_array() {
-    let upper = "AB".repeat(32);
-    let lower = "ab".repeat(32);
+    // A real Ed25519 public key: normalize_key validates the point via
+    // VerifyingKey::from_bytes (directory/validate.rs), so a repeated-byte
+    // hex pattern like "AB"*32 (not a valid Edwards point) is rejected.
+    let signing = SigningKey::from_bytes(&[7u8; 32]);
+    let lower: String = signing
+        .verifying_key()
+        .to_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let upper = lower.to_uppercase();
     assert_eq!(normalize_key(&upper).unwrap(), lower);
     assert_eq!(normalize_key(&format!("  {upper}  ")).unwrap(), lower);
     assert!(normalize_key("abcd").is_err());

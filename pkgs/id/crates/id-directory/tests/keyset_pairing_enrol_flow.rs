@@ -27,7 +27,9 @@ fn qr_enrolment_offer_accept_and_complete_flow() {
     assert_eq!(parsed_accept, accept);
 
     let rec = kf.complete_enrol(&admin, &parsed_accept).unwrap();
-    assert_eq!(rec.lamport, 2);
+    // KeysetFile genesis is lamport 0 (keyset_file::open_or_migrate signs it
+    // with lamport 0), so the enrolment record minted from the offer is 1.
+    assert_eq!(rec.lamport, 1);
     assert!(kf.state().unwrap().is_device(&new_dev_hex));
 
     // Replaying the same offer against the now-advanced head is rejected as stale.

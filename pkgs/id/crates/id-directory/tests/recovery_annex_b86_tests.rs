@@ -55,7 +55,13 @@ fn recovery_request_and_approval_sign_and_verify() {
     )
     .expect("sign approval");
     assert!(approval.verify().is_ok());
-    assert_eq!(approval.request_id(), Some(req.hash.as_str()));
+    // AnnexRecord::request_id is Some only for a RecoveryRequest; an
+    // approval carries the id in its entry (recovery.rs).
+    assert_eq!(approval.request_id(), None);
+    assert!(matches!(
+        &approval.entry,
+        AnnexEntry::RecoveryApproval { request_id, .. } if request_id == &req.hash
+    ));
 }
 
 #[test]
@@ -81,7 +87,13 @@ fn recovery_cancellation_verifies_and_constants_match() {
     .expect("sign cancellation");
     assert!(cancel.verify().is_ok());
     assert_eq!(cancel.identity_id(), identity);
-    assert_eq!(cancel.request_id(), Some(req_hash.as_str()));
+    // Same request_id contract as approvals: None for a cancellation, the
+    // id lives in the entry.
+    assert_eq!(cancel.request_id(), None);
+    assert!(matches!(
+        &cancel.entry,
+        AnnexEntry::RecoveryCancellation { request_id, .. } if request_id == &req_hash
+    ));
 }
 
 #[test]

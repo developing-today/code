@@ -89,7 +89,11 @@ fn fold_tracks_devices_admin_rotation_and_idp_bindings() {
 }
 
 #[test]
-fn guardian_set_widens_to_detects_new_members_or_lower_threshold() {
+fn guardian_set_widens_to_detects_new_members_or_raised_threshold() {
+    // Current contract (keyset::GuardianSet::widens_to, Decision 6): a
+    // change widens only if it keeps every current guardian and does not
+    // lower the threshold. Lowering the threshold or removing a guardian
+    // is a narrowing change that waits out the recovery delay.
     let base = GuardianSet {
         guardians: vec!["a".repeat(64), "b".repeat(64)],
         threshold: 2,
@@ -102,12 +106,17 @@ fn guardian_set_widens_to_detects_new_members_or_lower_threshold() {
         guardians: vec!["a".repeat(64), "b".repeat(64), "c".repeat(64)],
         threshold: 2,
     };
-    let tighter = GuardianSet {
+    let raised = GuardianSet {
         guardians: vec!["a".repeat(64), "b".repeat(64)],
+        threshold: 3,
+    };
+    let removed = GuardianSet {
+        guardians: vec!["a".repeat(64)],
         threshold: 2,
     };
 
-    assert!(base.widens_to(&lower_thresh));
+    assert!(!base.widens_to(&lower_thresh));
     assert!(base.widens_to(&added));
-    assert!(!base.widens_to(&tighter));
+    assert!(base.widens_to(&raised));
+    assert!(!base.widens_to(&removed));
 }
