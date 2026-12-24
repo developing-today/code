@@ -20,6 +20,7 @@ In 2026, the IETF QUIC Working Group finalized `draft-ietf-quic-multipath` (thro
 ## 2. Protocol Architecture & Wire Mechanics (`RFC 10069`)
 
 Verified directly from [IETF Datatracker (`draft-ietf-quic-multipath-21` → `RFC 10069`)](https://datatracker.ietf.org/doc/html/draft-ietf-quic-multipath-21):
+
 - **Explicit `Path ID`s & Per-Path Packet Number Spaces**:
   - Negotiated via the `initial_max_path_id` transport parameter (`Path ID 0` is the initial path, including `preferred_address`).
   - Path IDs increase monotonically and are **never reused**—preventing stale packet replays across abandoned paths.

@@ -107,6 +107,21 @@ impl InFlight {
     pub fn intent_id(&self) -> Option<u64> {
         self.0.map(|(intent_id, _)| intent_id)
     }
+
+    /// Whether an intent is currently awaiting confirmation or rejection.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The predicted world position for the in-flight intent, if any.
+    #[must_use]
+    pub const fn predicted_position(&self) -> Option<WorldPosition> {
+        match self.0 {
+            Some((_, position)) => Some(position),
+            None => None,
+        }
+    }
 }
 
 /// Something the presenter showed, in order.
@@ -149,6 +164,44 @@ pub struct PresenterLog {
     pub events: Vec<PresenterEvent>,
 }
 
+impl PresenterLog {
+    /// Number of recorded presenter events.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether no presenter events have been recorded yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// The most recently recorded presenter event, if any.
+    #[must_use]
+    pub fn last(&self) -> Option<&PresenterEvent> {
+        self.events.last()
+    }
+
+    /// Count of confirmed moves that reconciled into world state.
+    #[must_use]
+    pub fn count_reconciled(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, PresenterEvent::Reconciled { .. }))
+            .count()
+    }
+
+    /// Count of rejected moves that snapped back to applied world state.
+    #[must_use]
+    pub fn count_snapped_back(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, PresenterEvent::SnappedBack { .. }))
+            .count()
+    }
+}
+
 /// One entity as the presenter draws it this frame.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DrawnEntity {
@@ -188,6 +241,24 @@ impl PresentedFrame {
             Err(_) => self.entities.iter().find(|drawn| drawn.id == id),
         }
     }
+
+    /// Number of drawn entities in this frame.
+    #[must_use]
+    pub fn entity_count(&self) -> usize {
+        self.entities.len()
+    }
+
+    /// Whether this frame contains no drawn entities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    /// Whether any drawn entity in this frame is showing a predicted position.
+    #[must_use]
+    pub fn has_predictions(&self) -> bool {
+        self.entities.iter().any(|drawn| drawn.predicted)
+    }
 }
 
 /// A sprite drawing one ID entity. Presentation only: it is
@@ -215,6 +286,15 @@ impl Cue {
         match self {
             Self::Confirm => 660,
             Self::SnapBack => 220,
+        }
+    }
+
+    /// Stable snake_case label identifying this cue.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Confirm => "confirm",
+            Self::SnapBack => "snap_back",
         }
     }
 }
@@ -639,4 +719,95 @@ pub fn queued_cues(world: &mut World) -> Vec<Cue> {
 #[must_use]
 pub fn lag(world: &World) -> Option<JournalLag> {
     world.get_resource::<JournalLag>().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_queries_reflect_active_prediction() {
+        let idle = InFlight::default();
+        assert!(!idle.is_active());
+        assert_eq!(idle.intent_id(), None);
+        assert_eq!(idle.predicted_position(), None);
+
+        let pos = WorldPosition { x: 2.0, y: -1.0 };
+        let active = InFlight(Some((7, pos)));
+        assert!(active.is_active());
+        assert_eq!(active.intent_id(), Some(7));
+        assert_eq!(active.predicted_position(), Some(pos));
+    }
+
+    #[test]
+    fn presenter_log_queries_count_reconciled_and_snapped_back() {
+        let mut log = PresenterLog::default();
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.last(), None);
+
+        log.events.push(PresenterEvent::Predicted {
+            intent_id: 1,
+            at: [1.0, 0.0],
+        });
+        log.events.push(PresenterEvent::Reconciled {
+            intent_id: 1,
+            position: 4,
+            at: [1.0, 0.0],
+        });
+        log.events.push(PresenterEvent::SnappedBack {
+            intent_id: 2,
+            from: [2.0, 0.0],
+            to: [1.0, 0.0],
+            reason: "denied".to_owned(),
+        });
+
+        assert!(!log.is_empty());
+        assert_eq!(log.len(), 3);
+        assert_eq!(log.count_reconciled(), 1);
+        assert_eq!(log.count_snapped_back(), 1);
+        assert!(matches!(
+            log.last(),
+            Some(PresenterEvent::SnappedBack { intent_id: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn presented_frame_queries_report_counts_and_predictions() {
+        let empty = PresentedFrame::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.entity_count(), 0);
+        assert!(!empty.has_predictions());
+
+        let frame = PresentedFrame {
+            applied: Some(3),
+            entities: vec![
+                DrawnEntity {
+                    id: AVATAR.to_owned(),
+                    name: Some("You".to_owned()),
+                    at: [1.0, 2.0],
+                    predicted: true,
+                },
+                DrawnEntity {
+                    id: "npc-1".to_owned(),
+                    name: None,
+                    at: [0.0, 0.0],
+                    predicted: false,
+                },
+            ],
+            stale: false,
+        };
+        assert!(!frame.is_empty());
+        assert_eq!(frame.entity_count(), 2);
+        assert!(frame.has_predictions());
+        assert!(frame.entity(AVATAR).is_some());
+    }
+
+    #[test]
+    fn cue_label_and_tone_match_variants() {
+        assert_eq!(Cue::Confirm.tone_hz(), 660);
+        assert_eq!(Cue::Confirm.label(), "confirm");
+        assert_eq!(Cue::SnapBack.tone_hz(), 220);
+        assert_eq!(Cue::SnapBack.label(), "snap_back");
+    }
 }

@@ -607,6 +607,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, clippy::unwrap_used)]
     fn parses_all_four_flagship_exports_and_rejects_bad_inputs() {
         let fixtures = [
             (
@@ -702,6 +703,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
     fn live_sub_bridge_receives_delta_and_join_query_spans_flagship_graphs() {
         let path = temp_index();
         let index = GraphIndex::open(&path).expect("open temp index");

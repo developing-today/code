@@ -16,14 +16,14 @@ OpenBao — the Linux Foundation MPL-2.0 fork of HashiCorp Vault — matured rap
 
 ## Release Cadence & Support Lifecycle (`2025`–`2026`)
 
-| Minor Line | Initial Release | Key Patch / EOL Status | Architectural Milestones |
-| :--- | :--- | :--- | :--- |
-| **`2.4.x`** | `2025-08-28` | EOL `2026-02-05` | Declarative self-initialization (`initialize` blocks) and declarative audit devices |
-| **`2.5.x`** | `2026-02-05` | `2.5.5` (`2026-06-17`) | Namespace deadlock/recovery fixes, PostgreSQL `FencingHABackend`, HTTP webhook audit, `database/valkey`, CEL JWT/PKI roles, removed `aead` seal |
-| **`2.6.x`** | `2026-07-14` | `2.6.6` (`2026-11-19`), EOL `2026-10-01` | Continued declarative config & PKI/namespace stabilization |
-| **`2.7.x`** | Late `2026` | **`2.7.3`** (`2026-12-17`) | Current active branch; `2.7.3` ships December 2026 security patches (`#4550`) |
+| Minor Line  | Initial Release | Key Patch / EOL Status                   | Architectural Milestones                                                                                                                        |
+| :---------- | :-------------- | :--------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`2.4.x`** | `2025-08-28`    | EOL `2026-02-05`                         | Declarative self-initialization (`initialize` blocks) and declarative audit devices                                                             |
+| **`2.5.x`** | `2026-02-05`    | `2.5.5` (`2026-06-17`)                   | Namespace deadlock/recovery fixes, PostgreSQL `FencingHABackend`, HTTP webhook audit, `database/valkey`, CEL JWT/PKI roles, removed `aead` seal |
+| **`2.6.x`** | `2026-07-14`    | `2.6.6` (`2026-11-19`), EOL `2026-10-01` | Continued declarative config & PKI/namespace stabilization                                                                                      |
+| **`2.7.x`** | Late `2026`     | **`2.7.3`** (`2026-12-17`)               | Current active branch; `2.7.3` ships December 2026 security patches (`#4550`)                                                                   |
 
-*Sources: [OpenBao on endoflife.date](https://endoflife.date/openbao), [OpenBao GitHub Releases](https://github.com/openbao/openbao/releases), [OpenBao 2.5.x Release Notes](https://openbao.org/community/release-notes/2-5-0/).*
+_Sources: [OpenBao on endoflife.date](https://endoflife.date/openbao), [OpenBao GitHub Releases](https://github.com/openbao/openbao/releases), [OpenBao 2.5.x Release Notes](https://openbao.org/community/release-notes/2-5-0/)._
 
 **Lifecycle takeaway**: OpenBao follows a relatively tight minor-branch EOL window (roughly 3–6 months per minor line). Platform teams running OpenBao on Talos/Kubernetes should automate minor-version upgrades alongside Kubernetes N-2 maintenance rather than treating OpenBao as a set-and-forget appliance.
 

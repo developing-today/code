@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -286,9 +287,10 @@ update_event = |model, raw| match RocJson.decode(raw) {
         if string_field(doc, "cap") == "time.tick" {
             if model.tick < horizon { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y") and (button == "primary" or button == "secondary")
-            k = crossing_at(number_field(doc, "x"), number_field(doc, "y"))
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release and (button == "primary" or button == "secondary")
+            k = crossing_at(tap.x, tap.y)
             if valid and k < 4 and model.tick < horizon {
                 p = plan_of(model.plans, k)
                 ns = if button == "primary" { p.ns % 20 + 1 } else { p.ns }

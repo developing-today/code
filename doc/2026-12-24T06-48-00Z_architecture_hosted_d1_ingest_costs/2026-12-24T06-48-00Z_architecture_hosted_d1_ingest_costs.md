@@ -96,3 +96,11 @@ pattern) so later pages skip that lookup once the first page has learned them.
 The KV key limit also reads the usage meter's count instead of counting every
 key (#29946). The UserDO's own per-request reads (about ten single-row
 `meta` reads a request) are local SQLite and were left as they are.
+
+## 2026-12-24T12-20-00Z Update: forks, runs, readiness and reads
+
+- A fork record reads its state in one query, with the run worked out as one past the highest sequence (#29969), so the fork cliff above is gone.
+- An in-order run may span many authors: the other authors' chain heads are read in one `VALUES` query, and each author gets its own guard in the write (#29979).
+- An ingest batch reads readiness and the expired held ids in one query (#29994).
+- A D1 bridge session reads 33 range buckets a query (#30013), and a pull page reads 49 authors a query instead of 12 (#30048). Both bind each value once as a numbered parameter.
+- Small writes now route on the front door's cached registry row (#30042), so a busy tenant reads the central registry about once a second, not once per write.

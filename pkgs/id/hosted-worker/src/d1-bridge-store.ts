@@ -382,7 +382,9 @@ const RANGE_REBUILD_ROWS = 20_000;
 
 /** Buckets one `bucketKeysMany` query reads: twelve bound values a
  * bucket, under D1's 100. */
-const BUCKETS_PER_QUERY = 8;
+// Each (group, author, bucket) is bound once in a VALUES list the three
+// tables read through (#30012), within D1's 100 bound values.
+const BUCKETS_PER_QUERY = 33;
 
 /** One entry of the log's commit order (#22870). */
 export interface D1LogOffset {
@@ -433,25 +435,27 @@ const RAISE_HEAD = `UPDATE bridge_meta
  WHERE key = 'log_offset'`;
 
 // The sync set for one author beyond a frontier: stored events, fork
-// proof headers and waiting events, keyed once by id. Binds
-// (author, from) three times.
-const SYNC_FROM = `
-  SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
+// proof headers and waiting events, keyed once by id. The author and
+// frontier are the numbered parameters `?a` and `?f`, which all three
+// tables reuse (#30045).
+function syncFrom(a: number, f: number): string {
+  return `
+  SELECT seq, id, bytes FROM bridge_events WHERE author = ?${a} AND seq >= ?${f}
   UNION ALL
   SELECT seq, id, bytes FROM bridge_proof_headers
-   WHERE author = ? AND seq >= ? AND id NOT IN (SELECT id FROM bridge_events)
+   WHERE author = ?${a} AND seq >= ?${f} AND id NOT IN (SELECT id FROM bridge_events)
   UNION ALL
   SELECT seq, id, bytes FROM bridge_waiting
-   WHERE author = ? AND seq >= ?
+   WHERE author = ?${a} AND seq >= ?${f}
      AND id NOT IN (SELECT id FROM bridge_events)
      AND id NOT IN (SELECT id FROM bridge_proof_headers)
   ORDER BY seq, id`;
+}
 
-const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
-
-/** Authors one page query reads: each binds its six frontier values,
- * its group tag and its limit, under D1's 100 bound parameters. */
-const SYNC_AUTHORS_PER_QUERY = 12;
+/** Authors one page query reads: the page limit is bound once as
+ * `?1`, and each author binds only its author and frontier, under
+ * D1's 100 bound parameters (#30045; 12 when every table bound them). */
+export const SYNC_AUTHORS_PER_QUERY = 49;
 
 /** Every author the log knows, sorted. See knownAuthors. */
 const KNOWN_AUTHORS =
@@ -1024,8 +1028,11 @@ export class D1BridgeStore {
         group.push(wanted[next]);
         next += 1;
       }
-      const parts = group.map(() => `SELECT ? AS g, seq, id, bytes FROM (${SYNC_FROM} LIMIT ?)`);
-      const binds = group.flatMap((w, g) => [g, ...syncBinds(w.author, w.from), remaining + 1]);
+      // The group tag is the part's index, written in as a number.
+      const parts = group.map(
+        (_, g) => `SELECT ${g} AS g, seq, id, bytes FROM (${syncFrom(2 + 2 * g, 3 + 2 * g)} LIMIT ?1)`,
+      );
+      const binds = [remaining + 1, ...group.flatMap((w) => [w.author, w.from])];
       const { results } = await this.db
         .prepare(`${parts.join(" UNION ALL ")} ORDER BY g, seq, id`)
         .bind(...binds)
@@ -1274,7 +1281,7 @@ export class D1BridgeStore {
   }
 
   /** The sync-set keys of each `(author, bucket)`, keyed `author/bucket`,
-   * eight buckets a query. Each id once, as `syncEntries` lists it. */
+   * 33 buckets a query. Each id once, as `syncEntries` lists it. */
   async bucketKeysMany(
     pairs: readonly { author: string; bucket: number }[],
   ): Promise<Map<string, { author: string; seq: number; id: string }[]>> {
@@ -1282,16 +1289,18 @@ export class D1BridgeStore {
     const span = 2 ** RANGE_BUCKET_SHIFT;
     for (let i = 0; i < pairs.length; i += BUCKETS_PER_QUERY) {
       const chunk = pairs.slice(i, i + BUCKETS_PER_QUERY);
-      const parts: string[] = [];
-      const binds: (string | number)[] = [];
-      chunk.forEach((p, g) => {
-        for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
-          parts.push(`SELECT ? AS g, seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`);
-          binds.push(g, p.author, p.bucket * span, (p.bucket + 1) * span);
-        }
-      });
+      const values = chunk.map((_, g) => `(?${3 * g + 1}, ?${3 * g + 2}, ?${3 * g + 3})`).join(", ");
+      const binds = chunk.flatMap((p, g) => [g, p.author, p.bucket * span]);
+      // The pairs drive each read (a CROSS JOIN keeps that order), so
+      // every part is a seek on its table's (author, seq) index.
+      const part = (table: string) =>
+        `SELECT p.g AS g, t.seq AS seq, t.id AS id FROM p CROSS JOIN ${table} t
+          WHERE t.author = p.author AND t.seq >= p.lo AND t.seq < p.lo + ${span}`;
       const { results } = await this.db
-        .prepare(parts.join(" UNION ALL "))
+        .prepare(
+          `WITH p(g, author, lo) AS (VALUES ${values})
+           ${["bridge_events", "bridge_proof_headers", "bridge_waiting"].map(part).join(" UNION ALL ")}`,
+        )
         .bind(...binds)
         .all<{ g: unknown; seq: unknown; id: unknown }>();
       const seen = chunk.map(() => new Map<string, { author: string; seq: number; id: string }>());

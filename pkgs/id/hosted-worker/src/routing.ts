@@ -250,6 +250,16 @@ export function isSupportedJurisdiction(raw: string | null | undefined): raw is 
   return typeof raw === "string" && SUPPORTED_JURISDICTION_SET.has(raw);
 }
 
+/** Fast non-throwing predicate for a 2-char lowercase hex blob-holder shard. */
+export function isValidBlobHolderShard(raw: string | null | undefined): boolean {
+  return typeof raw === "string" && BLOB_HOLDER_SHARD_RE.test(raw);
+}
+
+/** Type guard for FailClosed routing errors on hot error-handling paths. */
+export function isFailClosed(err: unknown): err is FailClosed {
+  return err instanceof FailClosed;
+}
+
 export interface RoutingCacheStats {
   namespaceCacheHits: number;
   namespaceCacheMisses: number;
@@ -272,6 +282,37 @@ export class RestrictedNamespaceCache {
       namespaceCacheMisses: this.misses,
       failClosedCount: this.failClosed,
     };
+  }
+
+  /** Reset telemetry counters for a new reporting window without evicting warm handles. */
+  resetStats(): void {
+    this.hits = 0;
+    this.misses = 0;
+    this.failClosed = 0;
+  }
+
+  /** Fraction of namespace lookups served from cache (`0` when no lookups have occurred). */
+  hitRate(): number {
+    const total = this.hits + this.misses;
+    return total === 0 ? 0 : this.hits / total;
+  }
+
+  /** Evict cached jurisdiction handles for a single namespace binding. */
+  invalidateNamespace(ns: ObjectNamespaceLike): boolean {
+    return this.cache.delete(ns);
+  }
+
+  /** Pre-warm jurisdiction-restricted namespace handles on isolate startup. */
+  warmJurisdictions(
+    ns: ObjectNamespaceLike,
+    jurisdictions: readonly Jurisdiction[] = SUPPORTED_JURISDICTIONS,
+  ): Jurisdiction[] {
+    const warmed: Jurisdiction[] = [];
+    for (const j of jurisdictions) {
+      this.resolveRestricted(ns, j, "jurisdiction-restricted namespace unavailable; failing closed");
+      warmed.push(j);
+    }
+    return warmed;
   }
 
   private validateBinding(bindingId: string): string {

@@ -14,14 +14,14 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use ed25519_dalek::SigningKey;
+use id_store::chat::{ChatLink, ChatLinkKind};
+use id_store::chat_anchor::ObjectRef;
 use id_store::fork_recovery::{ApplyDecision, ChainState, ForkProof};
 use id_store::session_checkpoint::{
     CHECKPOINT_KIND, CheckpointError, MAX_PURPOSE_BYTES, MacScope, SegmentCheckpoint,
     SessionCheckpoint, SessionHeader, check_session_checkpoint,
 };
 use id_store::session_replay::{CheckpointEvent, replay_session};
-use id_store::chat::{ChatLink, ChatLinkKind};
-use id_store::chat_anchor::ObjectRef;
 use id_store::thread_resolution::{
     CHAT_PROPOSAL_KIND, CHAT_RESOLUTION_KIND, ChatProposal, ChatResolution, ResolutionKind,
     ThreadEvent, check_thread_event,
