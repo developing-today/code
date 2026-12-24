@@ -98,6 +98,8 @@ def parse_args(argv=None):
                            help="only show packages with no discovered consumer manifest (not a test verdict)")
     consumers.add_argument("--consumer-manifest", type=consumer_manifest_name,
                            help="only show packages referenced by this ID-relative consumer manifest")
+    consumers.add_argument("--require-consumers", action="store_true",
+                           help="exit 1 if a selected package has no discovered consumer manifest; does not compile fixtures")
     inventory.add_argument("--json", action="store_true")
 
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
