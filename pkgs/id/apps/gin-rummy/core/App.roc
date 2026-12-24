@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
 
 ## gin-rummy: two-player Gin Rummy to 100 with per-viewer hands.
 ##
@@ -146,18 +147,7 @@ wants = |_model| "{}"
 # --- Dealing -------------------------------------------------------------------
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 29) }
-    mixed = List.fold(seq(52), start, |acc, _| {
-        roll = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (roll / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: roll }
-    })
-    mixed.out
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 29)).deck
 
 ## Deal the next hand: ten cards to each player, the non-dealer's first,
 ## then the upcard.

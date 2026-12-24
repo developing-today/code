@@ -5,6 +5,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import cards.Cards
 
 ## holdem: Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole
 ## cards, side pots and a committed deck revealed after every hand.
@@ -187,18 +188,7 @@ pot = |model| total(model.contrib)
 
 ## The 52 cards in the seeded order for one hand.
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 13) }
-    done_shuffle = List.fold(seq(52), start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 13)).deck
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
