@@ -324,7 +324,7 @@ snapshot : Model -> Str
 snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, |seed, level| { ..init(seed), difficulty: level }, step_key, snapshot) ?? init(0)
+restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, |seed, picked| { ..init(seed), difficulty: picked }, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
