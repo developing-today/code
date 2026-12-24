@@ -561,8 +561,8 @@ mod port_tests {
             mode: TrustMode::BrokeredUntrusted,
         };
         let mut broker = BucketBroker::new(bucket, MemoryStorage::new()).unwrap();
-        let t1 = TenantId::from_bytes([1; 16]);
-        let t2 = TenantId::from_bytes([2; 16]);
+        let t1: TenantId = 1;
+        let t2: TenantId = 2;
         broker.register_tenant(t1, "prod");
         broker.register_tenant(t2, "staging");
         assert_eq!(broker.tenant_count(), 2);

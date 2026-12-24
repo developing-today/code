@@ -1603,7 +1603,7 @@ mod proptests {
                     .unwrap();
                 prop_assert_eq!(rec.id, note_id);
                 prop_assert_eq!(rec.revisions.len(), idx + 1);
-                prop_assert_eq!(rec.heads, vec![rev_id]);
+                prop_assert_eq!(rec.heads.clone(), vec![rev_id]);
                 prop_assert_eq!(rec.revision(rev_id).unwrap().parents.clone(), vec![last_id]);
                 prop_assert!(rec.revision(rev_id).unwrap().content.verify_content(body).is_ok());
                 last_id = rev_id;
@@ -1652,7 +1652,7 @@ mod proptests {
 
             let merge_id = hash_from_u64(901);
             let merged = log.merge(note_id, merge_id, owner, doc(b"merged")).unwrap();
-            prop_assert_eq!(merged.heads, vec![merge_id]);
+            prop_assert_eq!(merged.heads.clone(), vec![merge_id]);
             prop_assert_eq!(merged.revision(merge_id).unwrap().parents.clone(), expected_heads);
 
             let second_merge = log.merge(note_id, hash_from_u64(902), owner, doc(b"again"));
