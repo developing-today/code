@@ -54,7 +54,7 @@ if [ "$#" -gt 0 ]; then
 fi
 REPO="${PM_GIT_SYNC_REPO:-$HOME/git/code}"
 cd "$REPO" || {
-  echo "pm-git-sync: FAIL cannot cd $REPO"
+  echo "pm-git-sync: ALERT (#12520) FAIL cannot cd $REPO — not pulling; merged changes stop deploying until this is resolved"
   exit 1
 }
 # A second registered worktree on main can hold the shared deploy branch
@@ -97,7 +97,7 @@ fi
 # before and let a human/agent decide what that ignore file is for.
 untracked_ignores="$(git ls-files --others --exclude-standard -- ':(glob)**/.gitignore')"
 if [ -n "$untracked_ignores" ]; then
-  echo "pm-git-sync: FAIL $REPO has untracked .gitignore file(s) — not moving or pulling:"
+  echo "pm-git-sync: ALERT (#12520) FAIL $REPO has untracked .gitignore file(s) — not moving or pulling; merged changes stop deploying until this is resolved:"
   echo "$untracked_ignores"
   exit 1
 fi
@@ -107,8 +107,36 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   moved=0
   while IFS= read -r -d '' path; do
     dest="$qdir/$path"
-    if ! mkdir -p "$(dirname "$dest")" || ! mv -n -- "$path" "$dest" || [ -e "$path" ]; then
-      echo "pm-git-sync: FAIL could not move untracked '$path' to $dest — not pulling"
+    # The quarantine path is predictable (stamp + pid): a pre-planted
+    # symlink at the root, the stamp dir, or any destination directory
+    # component would redirect the move outside the quarantine. Refuse
+    # instead of following it.
+    dest_dir="$(dirname "$dest")"
+    prefix="$QUARANTINE_ROOT"
+    symlink_found=""
+    if [ -L "$prefix" ] || [ -L "$qdir" ]; then
+      symlink_found=1
+    else
+      rel_dir="${dest_dir#"$qdir"}"
+      rel_dir="${rel_dir#/}"
+      if [ -n "$rel_dir" ] && [ "$rel_dir" != "." ]; then
+        prefix="$qdir"
+        IFS='/' read -r -a components <<<"$rel_dir"
+        for component in "${components[@]}"; do
+          prefix="$prefix/$component"
+          if [ -L "$prefix" ]; then
+            symlink_found=1
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -n "$symlink_found" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked '$path' passes through a symlink ($dest_dir) — not moving or pulling; merged changes stop deploying until this is resolved"
+      exit 1
+    fi
+    if ! mkdir -p "$dest_dir" || ! mv -n -- "$path" "$dest" || [ -e "$path" ] || [ -L "$path" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL could not move untracked '$path' to $dest — not pulling; merged changes stop deploying until this is resolved"
       exit 1
     fi
     echo "pm-git-sync: moved untracked '$path' -> $dest"
@@ -116,13 +144,13 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   done < <(git ls-files --others --exclude-standard -z)
   echo "pm-git-sync: moved $moved untracked file(s) out of $REPO into $qdir"
   if [ -n "$(git status --porcelain)" ]; then
-    echo "pm-git-sync: FAIL $REPO still dirty after moving untracked files — not pulling. Dirty paths:"
+    echo "pm-git-sync: ALERT (#12520) FAIL $REPO still dirty after moving untracked files — not pulling; merged changes stop deploying until this is resolved. Dirty paths:"
     git status --porcelain
     exit 1
   fi
 fi
 if ! git fetch origin --quiet; then
-  echo "pm-git-sync: FAIL git fetch origin in $REPO"
+  echo "pm-git-sync: ALERT (#12520) FAIL git fetch origin in $REPO — not pulling; merged changes stop deploying until this is resolved"
   exit 1
 fi
 current="$(git rev-parse HEAD)"
@@ -142,7 +170,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
     if [ "$parents" -ne 2 ] || [ "$(git rev-parse "$commit^{tree}")" != "$(git rev-parse "$commit^^{tree}")" ]; then
       echo "pm-git-sync: ALERT (#12520) $REPO main is diverged: $ahead commit(s) origin does not have, $behind behind origin/main — not pulling; a person or agent must land or move the local commit(s):"
       git log --oneline origin/main..HEAD
-      echo "pm-git-sync: FAIL commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
+      echo "pm-git-sync: ALERT (#12520) FAIL commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
       exit 1
     fi
   done < <(git rev-list origin/main..HEAD)
@@ -153,7 +181,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
       tag="rebuild-marker/$(git rev-parse --short=12 "$commit")"
     fi
     if ! git tag -f "$tag" "$commit" >/dev/null || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
-      echo "pm-git-sync: FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
+      echo "pm-git-sync: ALERT (#12520) FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
       exit 1
     fi
     echo "pm-git-sync: kept empty commit $(git log -1 --format='%h "%s"' "$commit") under tag $tag"
@@ -163,12 +191,12 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   # when its commits were looked at; otherwise nothing is moved and the
   # next run looks again.
   if [ "$(git rev-parse HEAD)" != "$current" ]; then
-    echo "pm-git-sync: FAIL $REPO main moved while this ran (was $current) — main not moved; the next run looks again"
+    echo "pm-git-sync: ALERT (#12520) FAIL $REPO main moved while this ran (was $current) — main not moved; the next run looks again"
     exit 1
   fi
   # --keep refuses to touch a file with local changes; there are none.
   if ! git reset --quiet --keep origin/main || [ "$(git rev-parse HEAD)" != "$remote" ]; then
-    echo "pm-git-sync: FAIL could not move main to origin/main after keeping $ahead empty commit(s) — check $REPO"
+    echo "pm-git-sync: ALERT (#12520) FAIL could not move main to origin/main after keeping $ahead empty commit(s) — check $REPO"
     exit 1
   fi
   # And if a commit landed in the instant between that look and the
@@ -178,7 +206,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   if [ -n "$moved_from" ] && [ "$moved_from" != "$current" ]; then
     tag="rebuild-marker/unexpected-$(git rev-parse --short=12 "$moved_from")"
     git tag -f "$tag" "$moved_from" >/dev/null
-    echo "pm-git-sync: FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
+    echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
     exit 1
   fi
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
@@ -194,7 +222,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -eq 0 ]; then
   exit 0
 fi
 if ! git pull --ff-only origin main; then
-  echo "pm-git-sync: FAIL git pull --ff-only $current -> $remote in $REPO"
+  echo "pm-git-sync: ALERT (#12520) FAIL git pull --ff-only $current -> $remote in $REPO — merged changes stop deploying until this is resolved"
   exit 1
 fi
 echo "pm-git-sync: updated $current -> $(git rev-parse HEAD)"
