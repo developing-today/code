@@ -307,7 +307,7 @@ mod tests {
     };
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -473,7 +473,7 @@ mod tests {
         assert!(
             matches!(run(&e, 50, &OK), Decision::Deny(r) if r == vec![DenyReason::OutOfPolicy(Plane::Metadata)])
         );
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &["other"]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &["other"]);
         let mut p2 = p;
         p2.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn plane_absent_from_policy_denied() {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         p.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn empty_resource_allowlist_denies() {
         let e = vec![ev(Plane::Storage, "r")];
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &[]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &[]);
         let mut p = p;
         p.required = [Plane::Storage].into();
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -740,7 +740,7 @@ mod assurance_tests {
     const OKV: OkVerifier = OkVerifier;
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
