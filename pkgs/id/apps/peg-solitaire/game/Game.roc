@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -233,10 +234,11 @@ spot = |i| "${(i / side + 1).to_str()},${(i % side + 1).to_str()}"
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid {
             model
         } else if button == "secondary" {
@@ -311,12 +313,12 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("peg-solitaire") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "start", value: RocJson.String(spot(model.start)) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "pegs", value: RocJson.Number(peg_count(model).to_str()) },
         { key: "jumps", value: RocJson.Number(List.len(all_jumps(model)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
@@ -334,6 +336,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -341,14 +344,15 @@ records = |model| encode(
 ## Canonical complete state: the seed fixes the start, the history replays
 ## the jumps, and the board and selection are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
-        { key: "board", value: json_strings(board_rows({ ..model, selected: none })) },
+        { key: "board", value: RocJson.from_strings(board_rows({ ..model, selected: none })) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; a jump that does not apply, a board that disagrees,
@@ -357,39 +361,24 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) or !(has_numeric_field(doc, "selected")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) or !(RocJson.has_number_u64(doc, "selected")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            sel = number_field(doc, "selected")
+            sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == none or (sel < 49 and peg_at(m, sel) and !(List.is_empty(jumps_from(m, sel))))
-            if replayed.ok and sel_ok and strings_field(doc, "board") == board_rows(m) { { ..m, selected: sel } } else { init(0) }
+            if replayed.ok and sel_ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) { { ..m, selected: sel } } else { init(0) }
         }
     }
     Err(_) => init(0)
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

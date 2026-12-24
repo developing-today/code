@@ -4,6 +4,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## koi-koi: two-seat Koi-Koi on the 48-card hanafuda deck. Match a card
 ## from the hand, then the top of the draw pile, to a field card of the
@@ -243,18 +245,7 @@ cards_text : List(U64) -> Str
 cards_text = |list| if List.is_empty(list) { "(none)" } else { Str.join_with(List.map(list, shown), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, salt| {
-    start = { left: seq(48), out: [], rng: Rng.step(seed * 2654435761 + salt * 40503 + 17) }
-    done_shuffle = List.fold(seq(48), start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, salt| Cards.draw_order(seq(48), Rng.step(seed * 2654435761 + salt * 40503 + 17)).deck
 
 ## A field holding all four cards of one month.
 has_four : List(U64) -> Bool
@@ -326,7 +317,7 @@ deal = |model, dealer| {
     round = model.round + 1
     order = fresh_order(model.seed, round, 0)
     other = (dealer + 1) % seats
-    hand_lists = put_at(put_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
+    hand_lists = RocList.replace_at(RocList.replace_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
     base_model = {
         ..model,
         round: round,
@@ -479,10 +470,10 @@ do_play = |model, seat, card_text, target_text| {
         after = log(
             {
                 ..model,
-                hands: put_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
+                hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
                 field: second.field,
                 pile: List.drop_first(model.pile, 1),
-                captured: put_at(model.captured, seat, caps),
+                captured: RocList.replace_at(model.captured, seat, caps),
             },
             "${seat_name(seat)} plays and takes ${U64.to_str(taken_count)} cards",
         )
@@ -516,7 +507,7 @@ do_koikoi = |model, seat| {
     } else {
         pts = points_of(list_at(model.captured, seat))
         nxt = (seat + 1) % seats
-        called = log({ ..model, called: put_at(model.called, seat, Bool.True), base: put_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
+        called = log({ ..model, called: RocList.replace_at(model.called, seat, Bool.True), base: RocList.replace_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
         { ..called, last_msg: "KOIKOI ${seat_name(seat)} ${U64.to_str(pts)} TURN ${seat_name(nxt)}" }
     }
 }
@@ -544,7 +535,7 @@ stop_value = |model, seat| {
 end_round : Model, U64, Str -> Model
 end_round = |model, seat, said| {
     gained = if seat < seats { stop_value(model, seat) } else { 0 }
-    scores = if seat < seats { put_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
+    scores = if seat < seats { RocList.replace_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
     line = if seat < seats { "${seat_name(seat)} scores ${U64.to_str(gained)}" } else { "no score" }
     scored = log({ ..model, scores: scores }, "round ${U64.to_str(model.round)}: ${line}; ${scores_text(scores)}")
     next_dealer = if seat < seats { seat } else { model.dealer }
@@ -630,10 +621,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -740,8 +728,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0

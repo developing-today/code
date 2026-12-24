@@ -9,7 +9,7 @@ checked-out fixture and JavaScript host, Python, and Node.
 
 1. In the first Fleet job, use the pinned ID development shell. From the
    repository root, run `python3 -I pkgs/id/scripts/test-preservation-calc-plaza.py
-   --stage-wasm "$FLEET_OUTPUT_DIR/verified-calc.wasm"`. The script verifies the
+--stage-wasm "$FLEET_OUTPUT_DIR/verified-calc.wasm"`. The script verifies the
    fixture, builds and tests the guest (capped at 16 MiB, emitting
    `ARCHIVED_CALC_PLAZA_WASM_RECOVERY_PASSED` from the Node oracle), stages it
    without overwriting an existing destination (`os.link`), and prints
@@ -21,7 +21,7 @@ checked-out fixture and JavaScript host, Python, and Node.
    Wasm against the recorded digest. Restrict the replay process's `PATH` to
    Python and Node, and check that `roc` is not on it.
 3. Run `python3 -I pkgs/id/scripts/test-preservation-calc-plaza.py --staged-wasm
-   "$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" --sha256 "$EXPECTED_SHA256"`
+"$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" --sha256 "$EXPECTED_SHA256"`
    (`--staged-wasm` and 64-hex `--sha256` are required together and mutually
    exclusive with `--stage-wasm`; `--native-host PATH` optionally runs the
    `id-worlds` `archived_calc` binary too). Require both
@@ -80,7 +80,6 @@ used the same staged artifact on source revision
 digest, reopened the saved tape, and checked the next result. Downloading
 the Wasm and obtaining the tools happened before socket denial. Offline
 tool provisioning and recovery of a live service remain unverified.
-
 
 ## Recover the saved tape without the entrypoint
 

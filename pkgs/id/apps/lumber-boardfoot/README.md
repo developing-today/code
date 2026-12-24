@@ -6,11 +6,12 @@ Work out board feet and cost for lumber, and how many deck boards cover a width.
 
 From `app.toml`:
 
-- **App ID / Route:** `lumber-boardfoot` at `/lumber-boardfoot`
+- **Identity:** `id = "lumber-boardfoot"`, `name = "Lumber Board-Foot"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lumber-boardfoot"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web WASM bundle:** `web/lumber-boardfoot-web.wasm`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **Purity / Permissions:** `pure`, `permissions = []` (no network or filesystem access; `wants` returns `"{}"`)
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lumber-boardfoot-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 35 inline `expect` tests)
+- **Build & test:** `roc test apps/lumber-boardfoot/core/main.roc`, `program/build.sh` (`program/lumber-boardfoot.wasm`), `web/build.sh` (`web/lumber-boardfoot-web.wasm`), `stdio/build.sh` (`stdio/lumber-boardfoot-stdio`), and `node apps/lumber-boardfoot/test-web.mjs`
 
 ## Commands & Input Limits
 

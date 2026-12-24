@@ -228,7 +228,7 @@ Dist : { values : List(U64), queue : List(Point) }
 distances : Model -> List(U64)
 distances = |m| {
     start = point(m.px, m.py)
-    values = set_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
+    values = RocList.replace_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
     walk(m, { values, queue: [start] }, 0)
 }
 
@@ -242,7 +242,7 @@ walk = |m, search, cursor| match List.get(search.queue, cursor) {
             Ok(n) => {
                 idx = cell(n.x, n.y)
                 if (List.get(acc.values, idx) ?? 999) == 999 and !soil_solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
-                    { values: set_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
+                    { values: RocList.replace_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
                 } else { acc }
             }
         })
@@ -307,10 +307,10 @@ act = |m, action| {
 
 pointer : Model, RocJson -> Model
 pointer = |m, value| {
-    x = number_field(value, "x")
-    y = number_field(value, "y")
-    button = string_field(value, "button")
-    if string_field(value, "event") != "release" or !has_numeric_field(value, "x") or !has_numeric_field(value, "y") or x >= width or y >= height {
+    x = RocJson.get_number_u64_or(value, "x", 0)
+    y = RocJson.get_number_u64_or(value, "y", 0)
+    button = RocJson.get_string_or(value, "button", "")
+    if RocJson.get_string_or(value, "event", "") != "release" or !RocJson.has_number_u64(value, "x") or !RocJson.has_number_u64(value, "y") or x >= width or y >= height {
         m
     } else if button == "secondary" or (button == "primary" and x == m.px and y == m.py) { act(m, 4) }
     else if button == "primary" {
@@ -340,8 +340,8 @@ update = |m, _seat, raw| {
                     Err(_) => m
                 }
                 _ => match RocJson.decode(text) {
-                    Ok(value) => if string_field(value, "type") == "pointer" { pointer(m, value) }
-                        else if string_field(value, "cap") == "time.tick" { act(m, 5) } else { m }
+                    Ok(value) => if RocJson.get_string_or(value, "type", "") == "pointer" { pointer(m, value) }
+                        else if RocJson.get_string_or(value, "cap", "") == "time.tick" { act(m, 5) } else { m }
                     Err(_) => m
                 }
             }
@@ -369,7 +369,7 @@ numbers : List(U64) -> RocJson
 numbers = |vals| RocJson.Array(List.map(vals, |v| RocJson.Number(v.to_str())))
 
 records : Model -> Str
-records = |m| encode(RocJson.Object([
+records = |m| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("tunnel-digger") },
     { key: "tick", value: RocJson.Number(m.tick.to_str()) },
     { key: "level", value: RocJson.Number(m.level.to_str()) },
@@ -388,28 +388,28 @@ records = |m| encode(RocJson.Object([
         { key: "outcome", value: RocJson.String(if m.phase == "play" { "in_progress" } else if m.phase == "won" { "won" } else { "lost" }) },
         { key: "summary", value: RocJson.String("level ${m.level.to_str()} · tick ${m.tick.to_str()}") },
     ]) },
-]))
+]), "{}")
 
 wants : Model -> Str
 wants = |m| if m.phase == "play" { "{\"subscribe\":[\"time.tick:400\"]}" } else { "{\"subscribe\":[]}" }
 
 snapshot : Model -> Str
-snapshot = |m| encode(RocJson.Object([
+snapshot = |m| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(m.seed.to_str()) },
     { key: "tick", value: RocJson.Number(m.tick.to_str()) },
     { key: "score", value: RocJson.Number(m.score.to_str()) },
     { key: "actions", value: RocJson.String(Str.join_with(List.map(m.log, |a| a.to_str()), "")) },
-]))
+]), "{}")
 
 restore : Str -> Model
 
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
-        replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.get_number_u64_or(doc, "seed", 0) < 1000000
+        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
-            Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
+            Ok(m) => if m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) { m } else { init(0) }
             Err(_) => init(0)
         }
     }
@@ -434,28 +434,12 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 set_str : List(Str), U64, Str -> List(Str)
 set_str = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 

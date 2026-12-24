@@ -105,6 +105,69 @@ Base64 := {}.{
             Err(_) => Bool.False
         }
     }
+
+    ## Validate and canonicalize standard Base64 (padded or unpadded) to padded standard Base64.
+    normalize : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize = |text| match decode(text) {
+        Ok(bytes) => Ok(encode(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Validate and canonicalize URL-safe Base64 (padded or unpadded) to unpadded URL-safe Base64.
+    normalize_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize_url = |text| match decode_url(text) {
+        Ok(bytes) => Ok(encode_url(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Convert standard Base64 (padded or unpadded) into unpadded URL-safe Base64.
+    to_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    to_url = |text| match decode(text) {
+        Ok(bytes) => Ok(encode_url(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Convert URL-safe Base64 (padded or unpadded) into padded standard Base64.
+    from_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    from_url = |text| match decode_url(text) {
+        Ok(bytes) => Ok(encode(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## True when `text` ends with a Base64 `=` padding byte.
+    has_padding : Str -> Bool
+    has_padding = |text| match List.last(Str.to_utf8(text)) {
+        Ok(b) => b == 61
+        Err(_) => Bool.False
+    }
+
+    ## Decode standard Base64 requiring canonical `=` padding (length multiple of 4).
+    decode_padded : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_padded = |text| match decode(text) {
+        Err(reason) => Err(reason)
+        Ok(bytes) => if List.len(Str.to_utf8(text)) % 4 == 0 { Ok(bytes) } else { Err(BadPadding) }
+    }
+
+    ## Decode standard Base64 rejecting any `=` padding characters.
+    decode_unpadded : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_unpadded = |text| match decode(text) {
+        Err(reason) => Err(reason)
+        Ok(bytes) => if has_padding(text) { Err(BadPadding) } else { Ok(bytes) }
+    }
+
+    ## Decode URL-safe Base64 (RFC 7515 / JWT style) rejecting any `=` padding characters.
+    decode_url_unpadded : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_url_unpadded = |text| match decode_url(text) {
+        Err(reason) => Err(reason)
+        Ok(bytes) => if has_padding(text) { Err(BadPadding) } else { Ok(bytes) }
+    }
+
+    ## Validate and canonicalize standard Base64 (padded or unpadded) to unpadded standard Base64.
+    normalize_unpadded : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize_unpadded = |text| match decode(text) {
+        Ok(bytes) => Ok(encode_unpadded(bytes))
+        Err(reason) => Err(reason)
+    }
 }
 
 standard : List(U8)
@@ -170,3 +233,34 @@ expect Base64.decode_url_str("aGVsbG8_") == Ok("hello?")
 expect Base64.decode_url_str("+/9mbw==") == Err(InvalidChar(0))
 expect Base64.decode_url_str("_w") == Err(BadUtf8)
 expect List.map([0, 2, 3, 4, 6, 7, 8], Base64.decoded_max_len) == [0, 1, 2, 3, 4, 5, 6]
+expect Base64.normalize("aGVsbG8") == Ok("aGVsbG8=")
+expect Base64.normalize("aGVsbG8=") == Ok("aGVsbG8=")
+expect Base64.normalize("-_9mbw==") == Err(InvalidChar(0))
+expect Base64.normalize_url("-_9mbw==") == Ok("-_9mbw")
+expect Base64.normalize_url("-_9mbw") == Ok("-_9mbw")
+expect Base64.normalize_url("+/9mbw==") == Err(InvalidChar(0))
+expect Base64.to_url("+/9mbw==") == Ok("-_9mbw")
+expect Base64.to_url("aGVsbG8=") == Ok("aGVsbG8")
+expect Base64.to_url("Zm9vY") == Err(BadLength)
+expect Base64.from_url("-_9mbw") == Ok("+/9mbw==")
+expect Base64.from_url("aGVsbG8") == Ok("aGVsbG8=")
+expect Base64.from_url("+/9mbw==") == Err(InvalidChar(0))
+
+expect Base64.has_padding("aGVsbG8=") == Bool.True
+expect Base64.has_padding("aGVsbG8") == Bool.False
+expect Base64.has_padding("") == Bool.False
+expect Base64.decode_padded("aGVsbG8=") == Ok(Str.to_utf8("hello"))
+expect Base64.decode_padded("Zm9v") == Ok(Str.to_utf8("foo"))
+expect Base64.decode_padded("") == Ok([])
+expect Base64.decode_padded("aGVsbG8") == Err(BadPadding)
+expect Base64.decode_padded("Zm=v") == Err(InvalidChar(2))
+expect Base64.decode_unpadded("aGVsbG8") == Ok(Str.to_utf8("hello"))
+expect Base64.decode_unpadded("Zm9v") == Ok(Str.to_utf8("foo"))
+expect Base64.decode_unpadded("") == Ok([])
+expect Base64.decode_unpadded("aGVsbG8=") == Err(BadPadding)
+expect Base64.decode_url_unpadded("-_9mbw") == Ok([251, 255, 102, 111])
+expect Base64.decode_url_unpadded("-_9mbw==") == Err(BadPadding)
+expect Base64.decode_url_unpadded("+/9mbw") == Err(InvalidChar(0))
+expect Base64.normalize_unpadded("aGVsbG8=") == Ok("aGVsbG8")
+expect Base64.normalize_unpadded("aGVsbG8") == Ok("aGVsbG8")
+expect Base64.normalize_unpadded("-_9mbw==") == Err(InvalidChar(0))

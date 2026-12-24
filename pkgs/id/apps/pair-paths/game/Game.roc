@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import lib.RocText
@@ -78,8 +79,8 @@ deal = |seed, pref| {
     })
     routes = cut(n, shuffled.path, Rng.step(shuffled.rng))
     ends = List.fold(List.map_with_index(routes, |r, i| { r, color: i + 1 }), List.repeat(0, n * n), |grid, e| {
-        a = set_at(grid, List.first(e.r) ?? 0, e.color)
-        set_at(a, List.last(e.r) ?? 0, e.color)
+        a = RocList.replace_at(grid, List.first(e.r) ?? 0, e.color)
+        RocList.replace_at(a, List.last(e.r) ?? 0, e.color)
     })
     {
         seed,
@@ -163,7 +164,7 @@ ends_of = |model, color| List.keep_if(RocList.range(0, model.size * model.size),
 
 ## The colour whose path covers each cell, 0 for none.
 owners : Model -> List(U64)
-owners = |model| List.fold(RocList.range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| set_at(g, i, color)))
+owners = |model| List.fold(RocList.range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| RocList.replace_at(g, i, color)))
 
 ## A path joins its pair when it runs from one endpoint to the other.
 connected : Model, U64 -> Bool
@@ -335,10 +336,11 @@ letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(lette
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        button = press.button
+        valid = press.release and press.is_click and (button == "primary" or button == "secondary")
+        x = press.x
+        y = press.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -388,8 +390,8 @@ view : Model -> Str
 view = |model| {
     n = model.size
     own = owners(model)
-    numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| pad_left((c + 1).to_str(), 2)), "")}"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
+    numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 2)), "")}"
+    row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
     title = "PAIR PATHS ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} pairs=${model.pairs.to_str()}"
     active = if model.active > 0 { " - drawing ${letter(model.active)}" } else { "" }
     status = if model.won { "SOLVED: every pair joined and every cell filled" } else { "Joined ${connected_count(model).to_str()}/${model.pairs.to_str()} - filled ${filled(model).to_str()}/${(n * n).to_str()} - moves ${List.len(model.history).to_str()}${active}" }
@@ -406,14 +408,14 @@ wants = |_model| "{}"
 ## The public projection: endpoints, the player's own paths and progress.
 ## The routes the deal was cut from never appear.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("pair-paths") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
         { key: "pairs", value: RocJson.Number(model.pairs.to_str()) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
-        { key: "paths", value: json_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
+        { key: "paths", value: RocJson.from_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
         { key: "joined", value: RocJson.Number(connected_count(model).to_str()) },
         { key: "filled", value: RocJson.Number(filled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
@@ -429,6 +431,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -436,15 +439,16 @@ records = |model| encode(
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The grid is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a grid or won field
@@ -452,18 +456,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "grid") == grid_rows(m) and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "grid", []) == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -479,38 +483,11 @@ reverse = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 index_in : List(U64), U64 -> U64
 index_in = |list, x| List.fold(RocList.range(0, List.len(list)), List.len(list), |found, k| if found == List.len(list) and List.get(list, k) == Ok(x) { k } else { found })
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 upper : Str -> Str
 upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
 }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

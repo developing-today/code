@@ -847,15 +847,11 @@ parse_moves = |raw| {
 
 tokenize_lower : Str -> List(Str)
 tokenize_lower = |raw| {
-    lower = ascii_lower(Str.trim(raw))
+    lower = RocText.lowercase(Str.trim(raw))
     # Normalize tabs/newlines/CR to spaces before splitting.
     spaced = RocText.text_of(List.map(Str.to_utf8(lower), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b }))
     List.keep_if(Str.split_on(spaced, " "), |tok| tok != "")
 }
-
-ascii_lower : Str -> Str
-ascii_lower = |s|
-    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 parse_u64_strict : Str -> Try(U64, [Invalid])
 parse_u64_strict = |raw| {

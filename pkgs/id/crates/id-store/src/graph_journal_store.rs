@@ -995,7 +995,7 @@ impl GraphJournalStore {
                 return Ok(None);
             }
             cur = next_entry;
-            hops += 1;
+            hops = hops.saturating_add(1);
         }
 
         if cur.entry.seq == target_seq {
@@ -2708,5 +2708,163 @@ mod tests {
             store.put_genesis(&valid_gen).unwrap(),
             IngestOutcome::Inserted
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use id_core::canonical_cbor::{Value, encode_canonical};
+    use id_core::content_id::raw_content_id;
+    use id_core::graph::journal::{
+        JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalPayload, JournalScope,
+        WriterSetSpec, advance_chain_acc, expected_skip_target, genesis_chain_acc,
+    };
+    use id_core::signed_envelope::LogicalGraphId;
+    use proptest::prelude::*;
+    use tempfile::tempdir;
+
+    fn make_genesis(
+        writer: &SigningKey,
+        world_id: String,
+        run_id: String,
+        max_entries: u64,
+    ) -> OpenedJournalGenesis {
+        let graph = LogicalGraphId::new([7u8; 32]);
+        JournalGenesis {
+            scope: JournalScope::WorldRun { world_id, run_id },
+            mode: JournalMode::StrictChain,
+            app_module_hash: raw_content_id(b"proptest-mod"),
+            initial_writer_set: WriterSetSpec {
+                epoch: 0,
+                writers: BTreeSet::from([writer.verifying_key().to_bytes()]),
+            },
+            checkpoint_policy: JournalCheckpointPolicy {
+                max_entries: max_entries.max(1),
+                quorum_m: 0,
+                witness_keys: BTreeSet::new(),
+            },
+        }
+        .sign(graph, "ctx", "w", writer)
+        .unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn put_genesis_is_idempotent_and_round_trips(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z0-9_-]{1,24}",
+            run_id in "[a-z0-9_-]{1,24}",
+            max_entries in 1_u64..=1024_u64,
+        ) {
+            let dir = tempdir().unwrap();
+            let store = GraphJournalStore::open(dir.path().join("gj.redb")).unwrap();
+            let writer = SigningKey::from_bytes(&seed);
+            let genesis = make_genesis(&writer, world_id, run_id, max_entries);
+
+            prop_assert_eq!(store.put_genesis(&genesis).unwrap(), IngestOutcome::Inserted);
+            prop_assert_eq!(store.put_genesis(&genesis).unwrap(), IngestOutcome::AlreadyPresent);
+
+            let loaded = store.get_genesis(&genesis.id).unwrap().unwrap();
+            prop_assert_eq!(loaded.id, genesis.id);
+            prop_assert_eq!(loaded.genesis, genesis.genesis);
+        }
+
+        #[test]
+        fn high_water_pin_is_monotonic_and_rejects_rollback(
+            seed in any::<[u8; 32]>(),
+            seqs in prop::collection::vec(1_u64..=10_000_u64, 1..=12),
+        ) {
+            let dir = tempdir().unwrap();
+            let store = GraphJournalStore::open(dir.path().join("hw.redb")).unwrap();
+            let writer = SigningKey::from_bytes(&seed);
+            let genesis = make_genesis(&writer, "w".to_owned(), "r".to_owned(), 64);
+            store.put_genesis(&genesis).unwrap();
+
+            let mut max_pinned: Option<JournalHighWater> = None;
+            for seq in seqs {
+                let hw = JournalHighWater {
+                    seq,
+                    entry_id: genesis.id,
+                    chain_acc_hash: *raw_content_id(&seq.to_le_bytes()).digest(),
+                };
+                match max_pinned {
+                    None => {
+                        prop_assert!(store.pin_high_water(&genesis.id, hw.clone()).is_ok());
+                        max_pinned = Some(hw);
+                    }
+                    Some(ref cur) if seq > cur.seq => {
+                        prop_assert!(store.pin_high_water(&genesis.id, hw.clone()).is_ok());
+                        max_pinned = Some(hw);
+                    }
+                    Some(ref cur) if seq == cur.seq => {
+                        prop_assert!(store.pin_high_water(&genesis.id, hw).is_ok());
+                    }
+                    Some(ref cur) => {
+                        let err = store.pin_high_water(&genesis.id, hw).unwrap_err();
+                        prop_assert!(matches!(
+                            err,
+                            GraphJournalStoreError::Journal(JournalError::RollbackDetected { pinned_seq, .. })
+                                if pinned_seq == cur.seq
+                        ), "expected RollbackDetected");
+                    }
+                }
+                prop_assert_eq!(store.get_high_water(&genesis.id).unwrap(), max_pinned);
+            }
+        }
+
+        #[test]
+        fn bisect_to_seq_with_hops_finds_exact_entry_or_none(
+            chain_len in 1_u64..=16_u64,
+            target_seq in 0_u64..=20_u64,
+        ) {
+            let dir = tempdir().unwrap();
+            let store = GraphJournalStore::open(dir.path().join("bisect.redb")).unwrap();
+            let writer = SigningKey::from_bytes(&[9u8; 32]);
+            let graph = LogicalGraphId::new([7u8; 32]);
+            let genesis = make_genesis(&writer, "w".to_owned(), "bisect".to_owned(), 64);
+            store.put_genesis(&genesis).unwrap();
+
+            let mut prev_id = genesis.id;
+            let mut by_seq: BTreeMap<u64, EnvelopeId> = BTreeMap::new();
+
+            for seq in 1..=chain_len {
+                let skip_prev = expected_skip_target(seq)
+                    .and_then(|s| by_seq.get(&s).copied().map(|id| (s, id)));
+                let payload = JournalPayload::InlineCbor(
+                    encode_canonical(&Value::UInt(seq)).unwrap(),
+                );
+                let entry = JournalEntry {
+                    journal_id: genesis.id,
+                    seq,
+                    prev: vec![prev_id],
+                    skip_prev,
+                    writer_set_epoch: 0,
+                    payload,
+                }
+                .sign(graph, "ctx", "w", &writer)
+                .unwrap();
+                prev_id = entry.id;
+                by_seq.insert(seq, entry.id);
+                prop_assert_eq!(store.ingest_entry(&entry).unwrap(), IngestOutcome::Inserted);
+            }
+
+            let tip_id = by_seq[&chain_len];
+            let res = store
+                .bisect_to_seq_with_hops(&genesis.id, &tip_id, target_seq)
+                .unwrap();
+            if target_seq == 0 || target_seq > chain_len {
+                prop_assert!(res.is_none());
+            } else {
+                let (found, hops) = res.unwrap();
+                prop_assert_eq!(found.entry.seq, target_seq);
+                prop_assert_eq!(found.id, by_seq[&target_seq]);
+                prop_assert!(hops <= chain_len as usize);
+            }
+        }
     }
 }

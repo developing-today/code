@@ -1,6 +1,7 @@
 import ember.Engine
 import econ.Currency
 import json.JsonText
+import lib.RocText
 
 ## Ember Engine — an unfolding pure-Roc text incremental game inspired by
 ## A Dark Room, Candy Box, and Universal Paperclips.
@@ -124,15 +125,6 @@ step_rng = |seed| {
     a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
     b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
 }
 
 parse_canonical_u64 : Str -> Try(U64, [Invalid])
@@ -360,7 +352,7 @@ sync_phase = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" {
         m
     } else if cmd == "reset" {
@@ -386,7 +378,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1403,7 +1395,7 @@ graph_triples = |m| {
         { s: "id.ember-engine-idle/v1:milestone:beacon_lit", p: "reached", o: lit_s },
     ]
     res_t = List.map(currency_codes, |code| {
-        { s: "id.ember-engine-idle/v1:resource:${ascii_lower(code)}", p: "hearth_balance", o: hearth_bal(m.bank, code).to_str() }
+        { s: "id.ember-engine-idle/v1:resource:${RocText.lowercase(code)}", p: "hearth_balance", o: hearth_bal(m.bank, code).to_str() }
     })
     List.concat(List.concat(core_t, milestones_t), res_t)
 }

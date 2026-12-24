@@ -6,6 +6,7 @@ import spatial.Fog
 import path.GridPath
 import json.JsonText
 import lib.RocText
+import midway.CommandLog
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
 ## Integrates:
@@ -576,19 +577,10 @@ record_cmd = |m, raw_cmd| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
-    }
-}
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
     }
 }
 
@@ -790,7 +782,7 @@ advance_breach_turn = |m, trace_cost, fov_radius, frame_state, base_notice| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -813,7 +805,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1729,38 +1721,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "VB1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("VB1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["VB1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "VB1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers

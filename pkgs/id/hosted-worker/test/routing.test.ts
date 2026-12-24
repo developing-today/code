@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, publicPlaneStub, tenantOpsStub, tenantWorkerStub, userStub } from "../src/routing.ts";
+import {
+  FailClosed,
+  blobsBindingFor,
+  parseBindingId,
+  parseJurisdiction,
+  publicPlaneStub,
+  tenantOpsStub,
+  tenantWorkerStub,
+  userStub,
+} from "../src/routing.ts";
 import {
   mintWorldBlobReadCapability,
   verifyWorldBlobReadCapability,
@@ -388,7 +397,9 @@ test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", 
     for (const jurisdiction of ["us", "eu", "fedramp"]) {
       assert.match(
         config,
-        new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`),
+        new RegExp(
+          `\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`,
+        ),
         `${file} declares its own ${jurisdiction} world bucket`,
       );
     }
@@ -398,10 +409,20 @@ test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", 
 test("world blob binding fails closed on an unverified jurisdiction before bucket access", () => {
   const calls: string[] = [];
   const bucket = {
-    head: async () => { calls.push("head"); return null; },
-    get: async () => { calls.push("get"); return null; },
-    put: async () => { calls.push("put"); },
-    delete: async () => { calls.push("delete"); },
+    head: async () => {
+      calls.push("head");
+      return null;
+    },
+    get: async () => {
+      calls.push("get");
+      return null;
+    },
+    put: async () => {
+      calls.push("put");
+    },
+    delete: async () => {
+      calls.push("delete");
+    },
   };
   const env = { WORLD_BLOBS_US: bucket, WORLD_BLOBS_EU: bucket, WORLD_BLOBS_FEDRAMP: bucket };
 
@@ -445,15 +466,33 @@ test("world blob read capabilities bind world, jurisdiction, content, and expiry
 
   await verifyWorldBlobReadCapability(key, world, contentId, cap, "2029-12-31T23:59:59.000Z");
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, { jurisdiction: "us", name: "beta" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      { jurisdiction: "us", name: "beta" },
+      contentId,
+      cap,
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
   );
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, { jurisdiction: "eu", name: "alpha" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      { jurisdiction: "eu", name: "alpha" },
+      contentId,
+      cap,
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
   );
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, world, contentId, { ...cap, contentId: "c".repeat(64) }, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      world,
+      contentId,
+      { ...cap, contentId: "c".repeat(64) },
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_object",
   );
   await assert.rejects(
@@ -471,7 +510,8 @@ test("FailClosed sets a structured error name and parseJurisdiction supports fed
 test("blobsBindingFor fails closed on unsupported runtime jurisdiction or missing env", () => {
   assert.throws(
     () => blobsBindingFor({}, "apac" as never),
-    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+    (error: unknown) =>
+      error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
   );
   assert.throws(
     () => blobsBindingFor(undefined as never, "us"),
@@ -508,15 +548,18 @@ test("userStub, publicPlaneStub, and tenantOpsStub fail closed when restricted g
   for (const ns of [brokenGetNs, throwingIdNs]) {
     assert.throws(
       () => userStub(ns as never, BINDING, "us"),
-      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+      (error: unknown) =>
+        error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
     );
     assert.throws(
       () => publicPlaneStub(ns as never, "eu"),
-      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+      (error: unknown) =>
+        error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
     );
     assert.throws(
       () => tenantOpsStub(ns as never, BINDING, "fedramp"),
-      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+      (error: unknown) =>
+        error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
     );
   }
 });
@@ -595,9 +638,38 @@ test("classifyCloudflareError separates 10121/10003 unentitlement from transient
 });
 
 test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transient, and misconfigured states (oracle: #28660)", () => {
-  const worldBucket = () => ({ ...fakeBucket(), async list() { return { objects: [], truncated: false }; } });
-  const doNs = { jurisdiction() { return this; }, idFromName(n: string) { return n; }, get() { return { fetch: async () => new Response("ok") }; } };
-  const d1 = { prepare() { return { bind() { return this; }, async first() { return null; }, async all() { return []; } }; } };
+  const worldBucket = () => ({
+    ...fakeBucket(),
+    async list() {
+      return { objects: [], truncated: false };
+    },
+  });
+  const doNs = {
+    jurisdiction() {
+      return this;
+    },
+    idFromName(n: string) {
+      return n;
+    },
+    get() {
+      return { fetch: async () => new Response("ok") };
+    },
+  };
+  const d1 = {
+    prepare() {
+      return {
+        bind() {
+          return this;
+        },
+        async first() {
+          return null;
+        },
+        async all() {
+          return [];
+        },
+      };
+    },
+  };
   const callers = JSON.stringify([{ token: "tok", bindingId: BINDING, jurisdiction: "us" }]);
 
   // Ready when every binding, jurisdiction, auth gate, and optional secret/URL is validly configured.
@@ -613,7 +685,11 @@ test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transie
       PUBLIC_PLANE: doNs,
       TENANCY_DB: d1,
       HOSTED_DIRECTORY: d1,
-      TENANT_WORKERS: { get() { return { fetch: async () => new Response("ok") }; } },
+      TENANT_WORKERS: {
+        get() {
+          return { fetch: async () => new Response("ok") };
+        },
+      },
       WORLD_SESSION_SERVICE: { fetch: async () => new Response("ok") },
       QUEUES: { send: async () => {} },
       FRONT_DOOR_CALLERS: callers,
@@ -742,7 +818,12 @@ test("classifyCloudflareError and buildCapabilitiesReport prioritize 401/403, pa
   const observedForbidden = buildCapabilitiesReport(
     {
       BLOBS_US: fakeBucket(),
-      WORLD_BLOBS_US: { ...fakeBucket(), async list() { return { objects: [], truncated: false }; } },
+      WORLD_BLOBS_US: {
+        ...fakeBucket(),
+        async list() {
+          return { objects: [], truncated: false };
+        },
+      },
       FRONT_DOOR_CALLERS: JSON.stringify([{ token: "tok", bindingId: BINDING, jurisdiction: "us" }]),
     },
     {
@@ -765,16 +846,11 @@ test("classifyCloudflareError and buildCapabilitiesReport prioritize 401/403, pa
     "WORLD_CALLER_CONTEXT_ISSUER",
     "WORLD_CALLER_CONTEXT_AUDIENCE",
   ] as const) {
-    const report = buildCapabilitiesReport(
-      { [field]: 12345 as unknown as string },
-      { hasPrimaryUserNamespace: false },
-    );
+    const report = buildCapabilitiesReport({ [field]: 12345 as unknown as string }, { hasPrimaryUserNamespace: false });
     assert.equal(report.auth.world_caller_context.status, "misconfigured");
     assert.equal(report.auth.world_caller_context.reason, "world_caller_context_misconfigured");
   }
 });
-
-
 
 test("userStub, tenantOpsStub, and publicPlaneStub fail closed on invalid bindingId or jurisdiction before touching namespace", () => {
   let touched = false;
@@ -807,7 +883,8 @@ test("userStub, tenantOpsStub, and publicPlaneStub fail closed on invalid bindin
   );
   assert.throws(
     () => userStub(spyNs, BINDING, "apac" as never),
-    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+    (error: unknown) =>
+      error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
   );
   assert.throws(
     () => publicPlaneStub(spyNs, "" as never),
@@ -815,7 +892,12 @@ test("userStub, tenantOpsStub, and publicPlaneStub fail closed on invalid bindin
   );
   assert.throws(
     () => tenantOpsStub(spyNs, BINDING, "apac" as never),
-    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+    (error: unknown) =>
+      error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
   );
-  assert.equal(touched, false, "invalid routing inputs must fail closed before invoking Durable Object namespace methods");
+  assert.equal(
+    touched,
+    false,
+    "invalid routing inputs must fail closed before invoking Durable Object namespace methods",
+  );
 });

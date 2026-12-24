@@ -6,11 +6,12 @@ Look up HTTP status codes and common headers without a network connection. `stat
 
 From `app.toml`:
 
-- **App ID / Route:** `http-status-ref` at `/http-status-ref`
+- **Identity:** `id = "http-status-ref"`, `name = "HTTP Status & Header Reference"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/http-status-ref"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web WASM bundle:** `web/http-status-ref-web.wasm`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **Purity / Permissions:** `pure`, `permissions = []` (no network or filesystem access; `wants` returns `"{}"`)
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/http-status-ref-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 46 inline `expect` tests)
+- **Build & test:** `roc test apps/http-status-ref/core/main.roc`, `program/build.sh` (`program/http-status-ref.wasm`), `web/build.sh` (`web/http-status-ref-web.wasm`), `stdio/build.sh` (`stdio/http-status-ref-stdio`), and `node apps/http-status-ref/test-web.mjs`
 
 ## Commands & Input Limits
 

@@ -287,11 +287,13 @@ pub fn serve(
         ..DashboardTotals::default()
     };
     for world in &worlds {
-        totals.joins_issued += world.joins_issued;
-        totals.joins_revoked += world.joins_revoked;
-        totals.program_runs += world.program_runs;
-        totals.draft_programs += world.draft_programs;
-        totals.published_programs += world.published_programs;
+        totals.joins_issued = totals.joins_issued.saturating_add(world.joins_issued);
+        totals.joins_revoked = totals.joins_revoked.saturating_add(world.joins_revoked);
+        totals.program_runs = totals.program_runs.saturating_add(world.program_runs);
+        totals.draft_programs = totals.draft_programs.saturating_add(world.draft_programs);
+        totals.published_programs = totals
+            .published_programs
+            .saturating_add(world.published_programs);
     }
     Ok(EndpointView {
         schema_version: ENDPOINT_SCHEMA_VERSION,
@@ -692,5 +694,214 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_str(&view.to_json().unwrap()).unwrap();
         value["schema_version"] = serde_json::json!(999);
         assert!(EndpointView::from_json(&value.to_string()).is_none());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use super::*;
+    use crate::creator_dashboard::DASHBOARD_SCHEMA_VERSION;
+    use proptest::prelude::*;
+
+    fn hex_key_strategy() -> impl Strategy<Value = String> {
+        prop::array::uniform32(any::<u8>())
+            .prop_map(|bytes| crate::world_session::encode_hex(&bytes))
+    }
+
+    fn world_id_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9-]{0,12}"
+    }
+
+    fn world_row_strategy() -> impl Strategy<Value = WorldDashboard> {
+        (
+            world_id_strategy(),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+        )
+            .prop_map(
+                |(
+                    world_id,
+                    joins_issued,
+                    joins_revoked,
+                    program_runs,
+                    draft_programs,
+                    published_programs,
+                )| {
+                    WorldDashboard {
+                        world_id,
+                        journal_bytes: 0,
+                        journal_entries: 0,
+                        journal_version: 1,
+                        torn_tail: false,
+                        joins_issued,
+                        joins_revoked,
+                        program_runs,
+                        active_module: None,
+                        draft_programs,
+                        published_programs,
+                        queue_open: 0,
+                        queue_closed: 0,
+                        last_activity_ms: None,
+                    }
+                },
+            )
+    }
+
+    fn dashboard_with_rows(author: String, mut worlds: Vec<WorldDashboard>) -> AuthorDashboard {
+        let mut seen = BTreeSet::new();
+        worlds.retain(|w| seen.insert(w.world_id.clone()));
+        worlds.sort_by(|a, b| a.world_id.cmp(&b.world_id));
+        AuthorDashboard {
+            schema_version: DASHBOARD_SCHEMA_VERSION,
+            author,
+            built_at_ms: 1_795_000_000_000,
+            worlds,
+            queue: QueueCounts::default(),
+            totals: DashboardTotals::default(),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn serve_saturates_totals_and_never_panics_on_extreme_counts(
+            author in hex_key_strategy(),
+            rows in prop::collection::vec(world_row_strategy(), 0..=6),
+        ) {
+            let dashboard = dashboard_with_rows(author.clone(), rows);
+            let caller = CallerAuth {
+                author: author.clone(),
+                role: EndpointRole::Author,
+            };
+            let opt_outs = OptOutList::new(&author).unwrap();
+            let view = serve(&dashboard, Some(&caller), &opt_outs).unwrap();
+
+            let expected_issued = view
+                .worlds
+                .iter()
+                .fold(0_u64, |acc, w| acc.saturating_add(w.joins_issued));
+            let expected_revoked = view
+                .worlds
+                .iter()
+                .fold(0_u64, |acc, w| acc.saturating_add(w.joins_revoked));
+            let expected_runs = view
+                .worlds
+                .iter()
+                .fold(0_u64, |acc, w| acc.saturating_add(w.program_runs));
+            let expected_drafts = view
+                .worlds
+                .iter()
+                .fold(0_u64, |acc, w| acc.saturating_add(w.draft_programs));
+            let expected_published = view
+                .worlds
+                .iter()
+                .fold(0_u64, |acc, w| acc.saturating_add(w.published_programs));
+
+            prop_assert_eq!(view.totals.worlds, view.worlds.len() as u64);
+            prop_assert_eq!(view.totals.joins_issued, expected_issued);
+            prop_assert_eq!(view.totals.joins_revoked, expected_revoked);
+            prop_assert_eq!(view.totals.program_runs, expected_runs);
+            prop_assert_eq!(view.totals.draft_programs, expected_drafts);
+            prop_assert_eq!(view.totals.published_programs, expected_published);
+        }
+
+        #[test]
+        fn opted_out_worlds_never_appear_and_match_missing_world_error(
+            author in hex_key_strategy(),
+            rows in prop::collection::vec(world_row_strategy(), 1..=6),
+            opt_mask in prop::collection::vec(any::<bool>(), 1..=6),
+        ) {
+            let dashboard = dashboard_with_rows(author.clone(), rows);
+            let caller = CallerAuth {
+                author: author.clone(),
+                role: EndpointRole::Author,
+            };
+            let mut opt_outs = OptOutList::new(&author).unwrap();
+            for (idx, world) in dashboard.worlds.iter().enumerate() {
+                if opt_mask.get(idx).copied().unwrap_or(false) {
+                    opt_outs.opt_out(&world.world_id);
+                }
+            }
+
+            let view = serve(&dashboard, Some(&caller), &opt_outs).unwrap();
+            let listed_ids = served_world_ids(&dashboard, &opt_outs);
+            let view_ids: Vec<String> = view.worlds.iter().map(|w| w.world_id.clone()).collect();
+            prop_assert_eq!(&listed_ids, &view_ids);
+
+            for world in &dashboard.worlds {
+                if opt_outs.is_opted_out(&world.world_id) {
+                    prop_assert!(view.world(&world.world_id).is_none());
+                    let err = serve_world(&dashboard, Some(&caller), &opt_outs, &world.world_id)
+                        .unwrap_err();
+                    prop_assert!(matches!(err, EndpointError::WorldNotServed));
+                } else {
+                    let row =
+                        serve_world(&dashboard, Some(&caller), &opt_outs, &world.world_id).unwrap();
+                    prop_assert_eq!(&row, world);
+                }
+            }
+        }
+
+        #[test]
+        fn authorization_refuses_unauthenticated_wrong_role_and_other_author(
+            author in hex_key_strategy(),
+            other in hex_key_strategy(),
+        ) {
+            prop_assume!(author != other);
+            let dashboard = dashboard_with_rows(author.clone(), Vec::new());
+            let opt_outs = OptOutList::new(&author).unwrap();
+
+            prop_assert!(matches!(
+                serve(&dashboard, None, &opt_outs),
+                Err(EndpointError::Unauthenticated)
+            ));
+            let bad_key = CallerAuth {
+                author: "short-invalid-key".to_owned(),
+                role: EndpointRole::Author,
+            };
+            prop_assert!(matches!(
+                serve(&dashboard, Some(&bad_key), &opt_outs),
+                Err(EndpointError::Unauthenticated)
+            ));
+            for role in [EndpointRole::Moderator, EndpointRole::Visitor] {
+                let wrong_role = CallerAuth {
+                    author: author.clone(),
+                    role,
+                };
+                prop_assert!(matches!(
+                    serve(&dashboard, Some(&wrong_role), &opt_outs),
+                    Err(EndpointError::WrongRole { role: r }) if r == role
+                ), "expected WrongRole for a mismatched caller role");
+            }
+            let wrong_author = CallerAuth {
+                author: other,
+                role: EndpointRole::Author,
+            };
+            prop_assert!(matches!(
+                serve(&dashboard, Some(&wrong_author), &opt_outs),
+                Err(EndpointError::NotAuthor)
+            ));
+        }
+
+        #[test]
+        fn opt_out_list_and_endpoint_view_json_roundtrip_and_schema_guard(
+            author in hex_key_strategy(),
+            world_ids in prop::collection::vec(world_id_strategy(), 0..=6),
+            bad_schema in 2_u32..=1_000,
+        ) {
+            let mut list = OptOutList::new(&author).unwrap();
+            for id in &world_ids {
+                list.opt_out(id);
+            }
+            let json = list.to_json().unwrap();
+            prop_assert_eq!(OptOutList::from_json(&json), Some(list));
+
+            let mut val: serde_json::Value = serde_json::from_str(&json).unwrap();
+            val["schema_version"] = serde_json::json!(bad_schema);
+            prop_assert_eq!(OptOutList::from_json(&val.to_string()), None);
+        }
     }
 }

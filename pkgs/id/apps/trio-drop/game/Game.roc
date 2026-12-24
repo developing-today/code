@@ -128,7 +128,7 @@ update = |model, _pid, ev| {
         model
     } else {
         action = match RocJson.decode(trimmed) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { "tick" } else { "" }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { "tick" } else { "" }
             Err(_) => trimmed
         }
         act(model, action)
@@ -373,7 +373,7 @@ snapshot = |model| {
         "-"
     }
     well = List.fold(model.board, "", |acc, n| "${acc}${n.to_str()}")
-    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${pad(model.py, 2)}${model.upcoming}${held}${pad(model.hold, 2)}${pad(model.fall, 2)}${pad(model.lines, 4)}${pad(model.score, 6)}${pad(model.ticks, 8)}${well}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: known pieces and
@@ -435,13 +435,6 @@ field = |value, name|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
 at : List(U64), U64 -> U64
 at = |items, index|
     match List.get(items, index) {
@@ -487,13 +480,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

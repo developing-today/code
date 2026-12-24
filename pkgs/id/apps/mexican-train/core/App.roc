@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import kit.Panel
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -387,13 +388,13 @@ do_play = |model, seat, tile_text, train_text| {
         end = at(model.ends, idx)
         out = other_end(tile, end)
         left = List.keep_if(hand, |t| t != tile)
-        opened = if idx == seat { put_at(model.open, seat, Bool.False) } else { model.open }
+        opened = if idx == seat { RocList.replace_at(model.open, seat, Bool.False) } else { model.open }
         waiting = if is_double(tile) { idx } else { none }
         placed = {
             ..model,
-            hands: put_at(model.hands, seat, left),
-            trains: put_at(model.trains, idx, List.append(train_at(model.trains, idx), "${U64.to_str(end)}-${U64.to_str(out)}")),
-            ends: put_at(model.ends, idx, out),
+            hands: RocList.replace_at(model.hands, seat, left),
+            trains: RocList.replace_at(model.trains, idx, List.append(train_at(model.trains, idx), "${U64.to_str(end)}-${U64.to_str(out)}")),
+            ends: RocList.replace_at(model.ends, idx, out),
             open: opened,
             pending: waiting,
             drew: Bool.False,
@@ -424,7 +425,7 @@ do_draw = |model, seat| {
                 drawn = {
                     ..model,
                     boneyard: List.drop_first(model.boneyard, 1),
-                    hands: put_at(model.hands, seat, sort_tiles(List.append(hand_of(model, seat), tile))),
+                    hands: RocList.replace_at(model.hands, seat, sort_tiles(List.append(hand_of(model, seat), tile))),
                     drew: Bool.True,
                 }
                 logged = log(drawn, "${seat_name(seat)} draws")
@@ -442,7 +443,7 @@ do_pass = |model, seat| {
         fail(model, "draw_first")
     } else {
         nxt = next_seat(model, seat)
-        passed = { ..model, open: put_at(model.open, seat, Bool.True), drew: Bool.False, turn: nxt }
+        passed = { ..model, open: RocList.replace_at(model.open, seat, Bool.True), drew: Bool.False, turn: nxt }
         logged = log(passed, "${seat_name(seat)} passes and opens its train")
         stuck = List.is_empty(model.boneyard) and List.all(seq(model.players), |s| !(has_play(logged, s)))
         if stuck {
@@ -564,10 +565,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -673,8 +671,6 @@ train_at : List(List(Str)), U64 -> List(Str)
 train_at = |trains, idx| List.get(trains, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -913,7 +909,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 pass") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p2 pass") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

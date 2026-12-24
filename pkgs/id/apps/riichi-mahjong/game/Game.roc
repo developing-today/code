@@ -2,6 +2,7 @@ import hash.Sha256
 import rng.Rng
 import json.JsonText
 import lib.RocText
+import midway.CommandLog
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -182,11 +183,11 @@ tile_code = |t| {
 }
 
 tile_code_lower : U64 -> Str
-tile_code_lower = |t| ascii_lower(tile_code(t))
+tile_code_lower = |t| RocText.lowercase(tile_code(t))
 
 parse_tile_code : Str -> Try(U64, [Invalid])
 parse_tile_code = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     bytes = Str.to_utf8(s)
     if List.len(bytes) == 2 {
         a = List.get(bytes, 0) ?? 0
@@ -1164,18 +1165,9 @@ shanghai_tile_by_id = |tiles, target_id| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1407,9 +1399,19 @@ handle_pass = |m| {
     }
 }
 
+## The board numbers its tiles 00 to 35, so accept "05" as well as "5".
+shanghai_id : Str -> Try(U64, [BadNumber])
+shanghai_id = |text| {
+    digits = if Str.count_utf8_bytes(text) == 2 { Str.drop_prefix(text, "0") } else { text }
+    match RocText.canonical_u64(digits) {
+        Ok(id) => Ok(id)
+        Err(_) => Err(BadNumber)
+    }
+}
+
 handle_shanghai_pair : Model, Str, Str -> Model
 handle_shanghai_pair = |m, a_str, b_str| {
-    match (RocText.canonical_u64(a_str), RocText.canonical_u64(b_str)) {
+    match (shanghai_id(a_str), shanghai_id(b_str)) {
         (Ok(id_a), Ok(id_b)) => {
             if id_a == id_b {
                 { ..m, notice: "Pick two different tile IDs." }
@@ -1491,7 +1493,7 @@ handle_shanghai_undo = |m| {
 
 dispatch : Model, Str -> Model
 dispatch = |m, raw_cmd| {
-    words = split_words(ascii_lower(Str.trim(raw_cmd)))
+    words = split_words(RocText.lowercase(Str.trim(raw_cmd)))
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
     arg2 = List.get(words, 2) ?? ""
@@ -1567,7 +1569,7 @@ dispatch = |m, raw_cmd| {
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
     trimmed = Str.trim(raw)
-    lower = ascii_lower(trimmed)
+    lower = RocText.lowercase(trimmed)
     words = split_words(lower)
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
@@ -1589,7 +1591,7 @@ update = |m, _dt, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1781,7 +1783,7 @@ view_verify = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 format_shanghai_row : List(ShanghaiTile), U64, U64 -> Str
 format_shanghai_row = |tiles, z, y| {
@@ -1940,38 +1942,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "RM1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("RM1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["RM1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "RM1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers
@@ -2411,4 +2385,16 @@ expect {
         layout(m0, 80, 24) == view(m0) and
         Str.contains(wants(m0), "\"v\":1") and
         List.all(all_views, |v| !has_escape(v) and max_line_len(v) <= 78)
+}
+
+# The two-digit ids drawn on the solitaire board are accepted as written.
+expect {
+    m0 = update(init(5), 1, "mode shanghai")
+    two = |id| if id < 10 { "0${id.to_str()}" } else { id.to_str() }
+    free = List.keep_if(m0.shanghai_tiles, |t| shanghai_is_free(m0.shanghai_tiles, t))
+    outcome = |x, y| {
+        m = update(m0, 1, "pair ${x} ${y}")
+        { cleared: m.shanghai_cleared, notice: m.notice }
+    }
+    List.len(free) > 0 and List.all(free, |a| List.all(free, |b| outcome(two(a.id), two(b.id)) == outcome(a.id.to_str(), b.id.to_str()))) and shanghai_id("007") == Err(BadNumber) and shanghai_id("0") == Ok(0) and shanghai_id("00") == Ok(0)
 }

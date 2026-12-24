@@ -131,15 +131,6 @@ dossier_code = |s| "ARC-${(100 + (s % 900)).to_str()}"
 # String & List Helpers
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 split_words : Str -> List(Str)
 split_words = |raw| List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "")
 
@@ -171,14 +162,14 @@ sanitize_cmd = |raw| {
     match parts {
         [] => ""
         [verb, ..] => {
-            lv = ascii_lower(verb)
+            lv = RocText.lowercase(verb)
             if lv == "load" {
                 match List.get(parts, 1) {
                     Ok(tok) => "load ${normalize_load_token(tok)}"
                     Err(_) => "load"
                 }
             } else {
-                ascii_lower(Str.join_with(parts, " "))
+                RocText.lowercase(Str.join_with(parts, " "))
             }
         }
     }
@@ -404,15 +395,15 @@ case_evidence_for_seed = |cid, seed| {
 
 find_clue_text : CaseId, Str -> Try(Str, [NotFound])
 find_clue_text = |cid, clue_id| {
-    needle = ascii_lower(clue_id)
-    match List.find_first(case_evidence_raw(cid), |ev| ascii_lower(ev.id) == needle) {
+    needle = RocText.lowercase(clue_id)
+    match List.find_first(case_evidence_raw(cid), |ev| RocText.lowercase(ev.id) == needle) {
         Ok(ev) => Ok(ev.text)
         Err(_) => Err(NotFound)
     }
 }
 
 parse_case_id : Str -> Try(CaseId, [Unknown])
-parse_case_id = |raw| match ascii_lower(raw) {
+parse_case_id = |raw| match RocText.lowercase(raw) {
     "1" | "folio" | "missing" | "missing-folio" => Ok(CaseId.Folio)
     "2" | "bell" | "midnight" | "bell-at-midnight" => Ok(CaseId.Bell)
     "3" | "seal" | "misplaced" | "misplaced-seal" => Ok(CaseId.Seal)
@@ -443,7 +434,7 @@ folio_item_name = |o| match o {
 }
 
 parse_folio_person : Str -> Try(Case.Person, [Unknown])
-parse_folio_person = |s| match ascii_lower(s) {
+parse_folio_person = |s| match RocText.lowercase(s) {
     "mara" => Ok(Case.Person.Mara)
     "orin" => Ok(Case.Person.Orin)
     "rhea" => Ok(Case.Person.Rhea)
@@ -451,7 +442,7 @@ parse_folio_person = |s| match ascii_lower(s) {
 }
 
 parse_folio_room : Str -> Try(Case.Room, [Unknown])
-parse_folio_room = |s| match ascii_lower(s) {
+parse_folio_room = |s| match RocText.lowercase(s) {
     "dock" => Ok(Case.Room.Dock)
     "loft" => Ok(Case.Room.Loft)
     "gallery" => Ok(Case.Room.Gallery)
@@ -459,7 +450,7 @@ parse_folio_room = |s| match ascii_lower(s) {
 }
 
 parse_folio_item : Str -> Try(Case.Object, [Unknown])
-parse_folio_item = |s| match ascii_lower(s) {
+parse_folio_item = |s| match RocText.lowercase(s) {
     "key" => Ok(Case.Object.Key)
     "note" => Ok(Case.Object.Note)
     "ribbon" => Ok(Case.Object.Ribbon)
@@ -493,7 +484,7 @@ bell_item_name = |o| match o {
 }
 
 parse_bell_person : Str -> Try(Bell.Person, [Unknown])
-parse_bell_person = |s| match ascii_lower(s) {
+parse_bell_person = |s| match RocText.lowercase(s) {
     "edda" => Ok(Bell.Person.Edda)
     "faris" => Ok(Bell.Person.Faris)
     "lio" => Ok(Bell.Person.Lio)
@@ -502,7 +493,7 @@ parse_bell_person = |s| match ascii_lower(s) {
 }
 
 parse_bell_watch : Str -> Try(Bell.Watch, [Unknown])
-parse_bell_watch = |s| match ascii_lower(s) {
+parse_bell_watch = |s| match RocText.lowercase(s) {
     "dawn" | "1" => Ok(Bell.Watch.Dawn)
     "midday" | "noon" | "2" => Ok(Bell.Watch.Midday)
     "dusk" | "3" => Ok(Bell.Watch.Dusk)
@@ -511,7 +502,7 @@ parse_bell_watch = |s| match ascii_lower(s) {
 }
 
 parse_bell_item : Str -> Try(Bell.Object, [Unknown])
-parse_bell_item = |s| match ascii_lower(s) {
+parse_bell_item = |s| match RocText.lowercase(s) {
     "compass" => Ok(Bell.Object.Compass)
     "quill" => Ok(Bell.Object.Quill)
     "bellclapper" | "clapper" | "bell_clapper" | "bell-clapper" => Ok(Bell.Object.BellClapper)
@@ -554,7 +545,7 @@ seal_item_name = |o| match o {
 }
 
 parse_seal_person : Str -> Try(Seal.Person, [Unknown])
-parse_seal_person = |s| match ascii_lower(s) {
+parse_seal_person = |s| match RocText.lowercase(s) {
     "ivo" => Ok(Seal.Person.Ivo)
     "nera" => Ok(Seal.Person.Nera)
     "sol" => Ok(Seal.Person.Sol)
@@ -563,7 +554,7 @@ parse_seal_person = |s| match ascii_lower(s) {
 }
 
 parse_seal_room : Str -> Try(Seal.Room, [Unknown])
-parse_seal_room = |s| match ascii_lower(s) {
+parse_seal_room = |s| match RocText.lowercase(s) {
     "vault" => Ok(Seal.Room.Vault)
     "roof" => Ok(Seal.Room.Roof)
     "archive" => Ok(Seal.Room.Archive)
@@ -572,7 +563,7 @@ parse_seal_room = |s| match ascii_lower(s) {
 }
 
 parse_seal_item : Str -> Try(Seal.Object, [Unknown])
-parse_seal_item = |s| match ascii_lower(s) {
+parse_seal_item = |s| match RocText.lowercase(s) {
     "lens" => Ok(Seal.Object.Lens)
     "sealstamp" | "stamp" | "seal_stamp" | "seal-stamp" | "seal" => Ok(Seal.Object.SealStamp)
     "map" => Ok(Seal.Object.Map)
@@ -649,7 +640,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -752,7 +743,7 @@ do_restart_case = |m| {
 do_read_clue : Model, Str -> Model
 do_read_clue = |m, target| {
     cid = m.active_case
-    needle = ascii_lower(target)
+    needle = RocText.lowercase(target)
     match find_clue_text(cid, needle) {
         Ok(text) => {
             key = "${case_slug(cid)}:${needle}"
@@ -769,7 +760,7 @@ do_read_clue = |m, target| {
 
 do_inspect_target : Model, Str -> Model
 do_inspect_target = |m, target| {
-    needle = ascii_lower(target)
+    needle = RocText.lowercase(target)
     match find_clue_text(m.active_case, needle) {
         Ok(_) => do_read_clue(m, needle)
         Err(_) => {
@@ -804,10 +795,10 @@ is_active_place = |cid, s| match cid {
 
 mark_related_clues : Model, CaseId, Str -> Model
 mark_related_clues = |m, cid, keyword| {
-    needle = ascii_lower(keyword)
+    needle = RocText.lowercase(keyword)
     next_seen = List.fold(case_evidence_raw(cid), m.inspected, |acc, ev| {
-        if Str.contains(ascii_lower(ev.text), needle) or Str.contains(ascii_lower(ev.id), needle) {
-            add_inspected(acc, "${case_slug(cid)}:${ascii_lower(ev.id)}")
+        if Str.contains(RocText.lowercase(ev.text), needle) or Str.contains(RocText.lowercase(ev.id), needle) {
+            add_inspected(acc, "${case_slug(cid)}:${RocText.lowercase(ev.id)}")
         } else {
             acc
         }
@@ -817,9 +808,9 @@ mark_related_clues = |m, cid, keyword| {
 
 related_clue_ids : CaseId, Str -> List(Str)
 related_clue_ids = |cid, keyword| {
-    needle = ascii_lower(keyword)
+    needle = RocText.lowercase(keyword)
     List.fold(case_evidence_raw(cid), [], |acc, ev| {
-        if Str.contains(ascii_lower(ev.text), needle) or Str.contains(ascii_lower(ev.id), needle) {
+        if Str.contains(RocText.lowercase(ev.text), needle) or Str.contains(RocText.lowercase(ev.id), needle) {
             List.append(acc, ev.id)
         } else {
             acc
@@ -836,7 +827,7 @@ do_inspect_person = |m, target| {
         m1 = mark_related_clues(m, cid, target)
         ids = related_clue_ids(cid, target)
         cited = if List.len(ids) == 0 { "none directly" } else { Str.join_with(ids, ", ") }
-        { ..m1, inspect: "", notice: "Witness ${ascii_lower(target)} cited in: ${cited}. Use read <id>." }
+        { ..m1, inspect: "", notice: "Witness ${RocText.lowercase(target)} cited in: ${cited}. Use read <id>." }
     }
 }
 
@@ -849,7 +840,7 @@ do_inspect_place = |m, target| {
         m1 = mark_related_clues(m, cid, target)
         ids = related_clue_ids(cid, target)
         cited = if List.len(ids) == 0 { "none directly" } else { Str.join_with(ids, ", ") }
-        { ..m1, inspect: "", notice: "Place ${ascii_lower(target)} cited in: ${cited}. Use read <id>." }
+        { ..m1, inspect: "", notice: "Place ${RocText.lowercase(target)} cited in: ${cited}. Use read <id>." }
     }
 }
 
@@ -873,10 +864,10 @@ set_folio = |m, who, place, item| {
             item_clash = List.find_first(others, |row| folio_item_name(row.item) == folio_item_name(o))
             match (room_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${folio_person_name(existing.person)} already uses ${folio_room_name(r)}; clear ${ascii_lower(folio_person_name(existing.person))} first." }
+                    { ..m, notice: "${folio_person_name(existing.person)} already uses ${folio_room_name(r)}; clear ${RocText.lowercase(folio_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${folio_person_name(existing.person)} already holds ${folio_item_name(o)}; clear ${ascii_lower(folio_person_name(existing.person))} first." }
+                    { ..m, notice: "${folio_person_name(existing.person)} already holds ${folio_item_name(o)}; clear ${RocText.lowercase(folio_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Case.Assignment
@@ -908,10 +899,10 @@ set_bell = |m, who, place, item| {
             item_clash = List.find_first(others, |row| bell_item_name(row.item) == bell_item_name(o))
             match (watch_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_watch_name(w)}; clear ${ascii_lower(bell_person_name(existing.person))} first." }
+                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_watch_name(w)}; clear ${RocText.lowercase(bell_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_item_name(o)}; clear ${ascii_lower(bell_person_name(existing.person))} first." }
+                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_item_name(o)}; clear ${RocText.lowercase(bell_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Bell.Assignment
@@ -943,10 +934,10 @@ set_seal = |m, who, place, item| {
             item_clash = List.find_first(others, |row| seal_item_name(row.item) == seal_item_name(o))
             match (room_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${seal_person_name(existing.person)} already uses ${seal_room_name(r)}; clear ${ascii_lower(seal_person_name(existing.person))} first." }
+                    { ..m, notice: "${seal_person_name(existing.person)} already uses ${seal_room_name(r)}; clear ${RocText.lowercase(seal_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${seal_person_name(existing.person)} already holds ${seal_item_name(o)}; clear ${ascii_lower(seal_person_name(existing.person))} first." }
+                    { ..m, notice: "${seal_person_name(existing.person)} already holds ${seal_item_name(o)}; clear ${RocText.lowercase(seal_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Seal.Assignment
@@ -1110,7 +1101,7 @@ do_undo = |m| match m.active_case {
 first_uninspected_clue : Model, CaseId -> Try(Case.Evidence, [AllRead])
 first_uninspected_clue = |m, cid| {
     ordered = case_evidence_for_seed(cid, m.seed)
-    match List.find_first(ordered, |ev| !is_inspected(m, cid, ascii_lower(ev.id))) {
+    match List.find_first(ordered, |ev| !is_inspected(m, cid, RocText.lowercase(ev.id))) {
         Ok(ev) => Ok(ev)
         Err(_) => Err(AllRead)
     }
@@ -1249,7 +1240,7 @@ do_submit = |m| {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "folio:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "folio:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1266,7 +1257,7 @@ do_submit = |m| {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "bell:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "bell:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1283,7 +1274,7 @@ do_submit = |m| {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "seal:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "seal:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1403,16 +1394,16 @@ graph_triples = |m| {
         { s: "${ns}:evidence:${key}", p: "inspected", o: "true" }
     })
     folio_triples = List.map(m.folio_rows, |r| {
-        p = ascii_lower(folio_person_name(r.person))
-        { s: "${ns}:deduction:folio:${p}", p: "assigned", o: "${ascii_lower(folio_room_name(r.room))}+${ascii_lower(folio_item_name(r.item))}" }
+        p = RocText.lowercase(folio_person_name(r.person))
+        { s: "${ns}:deduction:folio:${p}", p: "assigned", o: "${RocText.lowercase(folio_room_name(r.room))}+${RocText.lowercase(folio_item_name(r.item))}" }
     })
     bell_triples = List.map(m.bell_rows, |r| {
-        p = ascii_lower(bell_person_name(r.person))
-        { s: "${ns}:deduction:bell:${p}", p: "assigned", o: "${ascii_lower(bell_watch_name(r.watch))}+${ascii_lower(bell_item_name(r.item))}" }
+        p = RocText.lowercase(bell_person_name(r.person))
+        { s: "${ns}:deduction:bell:${p}", p: "assigned", o: "${RocText.lowercase(bell_watch_name(r.watch))}+${RocText.lowercase(bell_item_name(r.item))}" }
     })
     seal_triples = List.map(m.seal_rows, |r| {
-        p = ascii_lower(seal_person_name(r.person))
-        { s: "${ns}:deduction:seal:${p}", p: "assigned", o: "${ascii_lower(seal_room_name(r.room))}+${ascii_lower(seal_item_name(r.item))}" }
+        p = RocText.lowercase(seal_person_name(r.person))
+        { s: "${ns}:deduction:seal:${p}", p: "assigned", o: "${RocText.lowercase(seal_room_name(r.room))}+${RocText.lowercase(seal_item_name(r.item))}" }
     })
     List.concat(
         List.concat(header, case_meta),
@@ -1532,7 +1523,7 @@ view_main = |m| {
     board = render_active_board(m)
     clue_line = {
         ids = List.map(case_evidence_for_seed(cid, m.seed), |ev| {
-            mark = if is_inspected(m, cid, ascii_lower(ev.id)) { "*" } else { " " }
+            mark = if is_inspected(m, cid, RocText.lowercase(ev.id)) { "*" } else { " " }
             "[${mark}]${ev.id}"
         })
         "Clues: ${Str.join_with(ids, " ")}"
@@ -1556,8 +1547,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Case.Person.Mara, Case.Person.Orin, Case.Person.Rhea], |p| {
             pname = folio_person_name(p)
             match List.find_first(m.folio_rows, |r| folio_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1567,8 +1558,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Bell.Person.Edda, Bell.Person.Faris, Bell.Person.Lio, Bell.Person.Uma], |p| {
             pname = bell_person_name(p)
             match List.find_first(m.bell_rows, |r| bell_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1578,25 +1569,11 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Seal.Person.Ivo, Seal.Person.Nera, Seal.Person.Sol, Seal.Person.Tavi], |p| {
             pname = seal_person_name(p)
             match List.find_first(m.seal_rows, |r| seal_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
-    }
-}
-
-pad_right : Str, U64 -> Str
-pad_right = |s, target| {
-    len = List.len(Str.to_utf8(s))
-    if len >= target {
-        s
-    } else {
-        spaces = List.repeat(32, target - len)
-        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {
-            Ok(out) => out
-            Err(_) => s
-        }
     }
 }
 
@@ -1607,7 +1584,7 @@ view_cases = |m| {
         filled = case_filled_rows(m, cid).to_str()
         req = case_required_rows(cid).to_str()
         st = case_status_tag(m, cid)
-        "${mark} [${case_num(cid)}] ${pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
+        "${mark} [${case_num(cid)}] ${RocText.pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
     })
     clamp_lines(List.concat(header_lines(m), List.concat(["CASE ARCHIVE (switch with: case 1 | case 2 | case 3)"], List.concat(rows, footer_lines(m)))))
 }
@@ -1617,7 +1594,7 @@ view_clues = |m| {
     cid = m.active_case
     ordered = case_evidence_for_seed(cid, m.seed)
     lines = List.fold(ordered, ["WITNESS CLUES (${case_title(cid)}):"], |acc, ev| {
-        mark = if is_inspected(m, cid, ascii_lower(ev.id)) { "x" } else { " " }
+        mark = if is_inspected(m, cid, RocText.lowercase(ev.id)) { "x" } else { " " }
         wrapped = wrap_text("[${mark}] ${ev.id}: ${ev.text}", max_line_cols - 2)
         List.concat(acc, List.map(wrapped, |l| "  ${l}"))
     })
@@ -1662,7 +1639,7 @@ view_rooms = |m| {
                     Ok(r) => "${folio_person_name(r.person)} (${folio_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 1: The Missing Folio):"], rows)
         }
@@ -1674,7 +1651,7 @@ view_rooms = |m| {
                     Ok(r) => "${seal_person_name(r.person)} (${seal_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 3: The Misplaced Seal):"], rows)
         }
@@ -1693,7 +1670,7 @@ render_bell_chronology = |m| {
                     [r] => "${bell_person_name(r.person)} (${bell_item_name(r.item)})"
                     _ => "(conflict)"
                 }
-                "  ${pad_right(wname, 9)}: ${slot}"
+                "  ${RocText.pad_right(wname, 9)}: ${slot}"
             })
             List.concat(["CHRONOLOGY (Dawn -> Midnight via Bell.chronology):"], rows)
         }

@@ -774,6 +774,48 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
   return { x:camX+sx, y:camY+sy, angle:Math.atan2(dy,dx), side }
 }
 
+// Reconcile the HTML <link rel="preload" href="/try/store/api"> against automatic
+// device sign-in. On a fresh visit the preload runs before openDeviceSession()
+// mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
+// upgrade authenticates as u-*, causing 4002 Account changed.
+export async function fetchBootStore({
+  fetchFn=fetch,
+  openSession=null,
+  canAutoSignIn=false,
+  timeoutMs=3000,
+}={}) {
+  const signal=()=>AbortSignal.timeout(timeoutMs)
+  const readStore=async(noStore)=>{
+    const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
+    const res=await fetchFn('/try/store/api',opts)
+    return res&&typeof res.json==='function'?await res.json():null
+  }
+  let sessionOpened=false
+  if(canAutoSignIn&&typeof openSession==='function'){
+    sessionOpened=Boolean(await openSession().catch(()=>false))
+  }
+  if(sessionOpened){
+    return await readStore(true).catch(()=>null)
+  }
+  const store=await readStore(false).catch(()=>null)
+  // Guard against cross-tab races where another tab finished openDeviceSession()
+  // between this tab's HTML preload and openSession() checking profile.id.
+  if(canAutoSignIn&&hotelScope(store?.actor)==='guest'){
+    try{
+      const res=await fetchFn('/try/player/profile',{
+        mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:signal(),
+      })
+      const profile=res?.ok?await res.json():null
+      if(account(profile?.id)){
+        const fresh=await readStore(true).catch(()=>null)
+        if(fresh&&hotelScope(fresh.actor)===profile.id)return fresh
+        return {...(store&&typeof store==='object'?store:{}),actor:{id:profile.id,guest:false}}
+      }
+    }catch{ /* Offline or transient error: keep existing store/guest fallback. */ }
+  }
+  return store
+}
+
 function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
   if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
   const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
@@ -826,7 +868,7 @@ function isPublicArcadeCabinet(o) {
   if (Number.isFinite(o.x) && Number.isFinite(o.y)) {
     // Exclude Backroom, Den, and Locked Office footprints.
     if (o.x >= -72 && o.x < 840 && o.y >= 220 && o.y < 1840) return false
-    if (o.x >= 1900 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
+    if (o.x >= 840 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
   }
   return true
 }
@@ -1632,8 +1674,10 @@ if (HAS_DOM) {
     ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
+    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
+    const hideBackroom=shroudAlpha>=1
     const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
-    if(y+h/2>=220)hotel.draw(...scene)
+    if(y+h/2>=220)hotel.draw(...scene,{hideBackroom})
     const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
     const timeSec=time/1000
     if(showWarehouse){
@@ -1642,7 +1686,7 @@ if (HAS_DOM) {
     }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
-    const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    const drawables=y+h/2>=180?hotel.objects.filter(o=>visible(o)&&(!hideBackroom||!o.backroomOnly)):[]
     const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
@@ -1680,14 +1724,14 @@ if (HAS_DOM) {
         continue
       }
       if(o.id===player.id&&tube.riding())continue
+      if(o.id!==player.id&&isBackroomShrouded(o,shroudAlpha))continue
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
-    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
-    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
+    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1852){
       hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
@@ -1900,10 +1944,10 @@ if (HAS_DOM) {
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.
     // Never put the personalized response in the service worker's shell cache.
-    if(location.protocol==='https:'&&window===window.top){
-      await import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()).catch(()=>false)
-    }
-    const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
+    const store=await fetchBootStore({
+      canAutoSignIn:location.protocol==='https:'&&window===window.top,
+      openSession:()=>import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()),
+    })
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()

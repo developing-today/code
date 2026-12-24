@@ -60,7 +60,7 @@ pub fn decode_wearable_tap_v1(payload: &[u8]) -> Option<WearableTap> {
 }
 
 #[must_use]
-pub fn wearable_checklist(
+pub const fn wearable_checklist(
     pin: Option<WearablePin>,
     context: WearableContext,
 ) -> (WearableFace, WearableTap) {
@@ -114,6 +114,11 @@ pub fn check_wearable_payload_on_phone<'a, T: ?Sized>(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use super::{
         WEARABLE_TAP_V1_BYTES, WearableContext, WearableFace, WearablePin, WearableTap,

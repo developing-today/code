@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import kit.Panel
 
 ## futoshiki: 5x5 Futoshiki with seeded deals that each have one solution.
 ##
@@ -316,7 +317,7 @@ handle_set = |model, args| {
     } else if at(model.cells, i) == d {
         { ..model, last_msg: "ERROR: already ${U64.to_str(d)} at ${cell_name(i)}" }
     } else {
-        placed = { ..model, cells: put_at(model.cells, i, d), moves: model.moves + 1 }
+        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1 }
         logged = log(placed, "${U64.to_str(placed.moves)}. ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "SET ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -331,7 +332,7 @@ handle_clear = |model, args| {
     } else if at(model.cells, i) == 0 {
         { ..model, last_msg: "ERROR: already_empty ${cell_name(i)}" }
     } else {
-        cleared = { ..model, cells: put_at(model.cells, i, 0), moves: model.moves + 1 }
+        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1 }
         logged = log(cleared, "${U64.to_str(cleared.moves)}. ${cell_name(i)} cleared")
         { ..logged, last_msg: "CLEARED ${cell_name(i)}" }
     }
@@ -351,7 +352,7 @@ handle_pencil = |model, args| {
         bit = pow2(d)
         marks = at(model.pencils, i)
         toggled = if U64.bitwise_and(marks, bit) == 0 { marks + bit } else { marks - bit }
-        marked = { ..model, pencils: put_at(model.pencils, i, toggled) }
+        marked = { ..model, pencils: RocList.replace_at(model.pencils, i, toggled) }
         { ..marked, last_msg: "PENCIL ${cell_name(i)}: ${marks_text(toggled)}" }
     }
 }
@@ -364,7 +365,7 @@ handle_hint = |model| {
     } else {
         i = List.fold(seq(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
         d = at(model.solution, i)
-        hinted = { ..model, cells: put_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
+        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
         logged = log(hinted, "${U64.to_str(hinted.moves)}. hint ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "HINT ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -423,7 +424,7 @@ broken = |cells, p, i| {
 ## Digit `d` can go in cell `i` given the filled cells so far.
 fits : List(U64), List(Pair), U64, U64 -> Bool
 fits = |cells, greater, i, d| {
-    trial = put_at(cells, i, d)
+    trial = RocList.replace_at(cells, i, d)
     !List.any(peers(i), |j| at(cells, j) == d) and !List.any(greater, |p| broken(trial, p, i))
 }
 
@@ -444,7 +445,7 @@ search = |givens, greater, cells, i, found| {
             if acc >= 2 or !fits(cells, greater, i, k + 1) {
                 acc
             } else {
-                search(givens, greater, put_at(cells, i, k + 1), i + 1, acc)
+                search(givens, greater, RocList.replace_at(cells, i, k + 1), i + 1, acc)
             }
         })
     }
@@ -531,10 +532,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 
@@ -633,8 +631,6 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -728,7 +724,7 @@ expect {
 expect {
     m0 = init(3)
     sol = at(m0.solution, 0)
-    m = { ..m0, givens: put_at(m0.givens, 0, sol), cells: put_at(m0.cells, 0, sol) }
+    m = { ..m0, givens: RocList.replace_at(m0.givens, 0, sol), cells: RocList.replace_at(m0.cells, 0, sol) }
     quiet = |r| { ..r, last_msg: "", steps: 0 }
     same = |r, msg| r.last_msg == "ERROR: ${msg}" and quiet(r) == quiet(m)
     same(run(m, ["set 1 1 2"]), "given_cell r1c1")
@@ -793,7 +789,7 @@ expect {
     and run(restore(snapshot(run(start, List.take_first(script, 4)))), List.drop_first(script, 4)) == finish
     and solved(finish)
     and restore(Str.join_with(Str.split_on(snap, "\"cells\":\"3"), "\"cells\":\"x")) == init(0)
-    and restore(snapshot({ ..start, pencils: put_at(start.pencils, 0, 1) })) == init(0)
+    and restore(snapshot({ ..start, pencils: RocList.replace_at(start.pencils, 0, 1) })) == init(0)
     and restore(snapshot({ ..start, puzzle: 99 })) == init(0)
     and restore("junk") == init(0)
 }

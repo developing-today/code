@@ -34,7 +34,7 @@ try {
   owner = await mobile();
   writer = await mobile();
   await owner.setViewportSize({width:390,height:844});
-  const collaborator = await writer.locator("#active-profile .id-person").getAttribute("title");
+  const collaborator = await writer.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   await owner.locator('a[href="/try/pages/"]').first().tap();
   await owner.locator("#new-page:enabled").tap();
   assert.equal(await owner.locator("#page-scope").inputValue(),"personal");

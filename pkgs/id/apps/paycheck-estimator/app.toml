@@ -2,7 +2,7 @@
 id = "paycheck-estimator"
 name = "Paycheck & Withholding Estimator"
 version = "0.1.0"
-description = "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline on web, stdio and roc-world."
+description = "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "calculator"
 genres = ["calculator", "everyday-tool"]
 
