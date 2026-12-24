@@ -35,6 +35,11 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
           python3 scripts/rust_safety_audit.py .
+      - name: Run macro/doctest/zpages hygiene tests (#27190 #27186 #27152)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_macro_debuginfo_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_doctest_hygiene_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_zpages_validator.py' -v
       - name: Run RPIT/TLS/metadata/namespace audit tests (#26583 #26563 #27480 #27465 lane-BR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_rpit_capture_audit.py' -v
