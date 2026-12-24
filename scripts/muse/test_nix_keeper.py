@@ -155,6 +155,29 @@ class KeeperTests(unittest.TestCase):
             self.assertEqual(watermark.read_text().strip(), "10")
             self.assertFalse(watermark.is_symlink())
 
+    def test_nonregular_watermark_is_refused(self):
+        """Oracle: FIFO/symlink/dir watermark is corruption, never read."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            os.mkfifo(watermark)
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+            watermark.unlink()
+            victim = pathlib.Path(root) / "victim"
+            victim.write_text("999\n")
+            watermark.symlink_to(victim)
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+            self.assertEqual(victim.read_text(), "999\n")
+            watermark.unlink()
+            watermark.mkdir()
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+
     def test_watermark_write_is_fsynced(self):
         """Oracle: temp file and parent dir are fsynced around the rename."""
         with tempfile.TemporaryDirectory() as root:
