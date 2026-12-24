@@ -12,11 +12,7 @@ use id_android_remote::android_input::{
 use id_worlds::world_session::TouchInput;
 
 fn ensure(cond: bool, msg: &str) -> Result<(), String> {
-    if cond {
-        Ok(())
-    } else {
-        Err(msg.to_owned())
-    }
+    if cond { Ok(()) } else { Err(msg.to_owned()) }
 }
 
 fn ensure_eq<T: PartialEq + Debug>(left: &T, right: &T, label: &str) -> Result<(), String> {

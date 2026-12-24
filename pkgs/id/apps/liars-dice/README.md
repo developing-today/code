@@ -1,6 +1,6 @@
 # Liar's Dice (liars-dice)
 
-Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Liar's Dice for 2 to 6 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
 
@@ -25,15 +25,15 @@ The commitment is a plain SHA-256 in Roc, checked against the FIPS 180-2 test ve
 
 ## Commands
 
-| Command                    | Effect                                                    |
-| -------------------------- | --------------------------------------------------------- |
-| `as p1..p6\|spectator`     | Choose the viewer                                         |
-| `seats <2-6>`              | Set the number of seats before the first roll             |
-| `roll <salt>`              | Roll and commit; the salt is 8 to 64 of `a-z 0-9 - _`     |
-| `bid <quantity> <face>`    | Raise the bid, on your turn                               |
-| `liar`, `call`             | Challenge the last bid, on your turn                      |
-| `reset`                    | Start a new game with the same seats                      |
-| `help`, `quit`             | Show the commands, or end the session                     |
+| Command                 | Effect                                                |
+| ----------------------- | ----------------------------------------------------- |
+| `as p1..p6\|spectator`  | Choose the viewer                                     |
+| `seats <2-6>`           | Set the number of seats before the first roll         |
+| `roll <salt>`           | Roll and commit; the salt is 8 to 64 of `a-z 0-9 - _` |
+| `bid <quantity> <face>` | Raise the bid, on your turn                           |
+| `liar`, `call`          | Challenge the last bid, on your turn                  |
+| `reset`                 | Start a new game with the same seats                  |
+| `help`, `quit`          | Show the commands, or end the session                 |
 
 ## Build and test
 

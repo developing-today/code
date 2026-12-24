@@ -183,12 +183,12 @@ final class LaunchpadAudio {
         if (released || paused) return;
         float baseGain = prefs.effectiveSfxGain();
         if (baseGain <= 0f) return;
-        String key = name == null ? "click" : name.trim().toLowerCase(Locale.ROOT);
+        String key = normalizeCueName(name);
         Integer sampleId = cueIds.get(key);
         if (sampleId == null) sampleId = cueIds.get("click");
         SoundPool sp = this.pool;
         if (sampleId == null || sp == null || !Boolean.TRUE.equals(loadedReady.get(sampleId))) return;
-        float vol = Math.max(0.05f, Math.min(1f, baseGain * (float) Math.max(0.1, Math.min(1.0, gain))));
+        float vol = computePlaybackVolume(baseGain, gain);
         sp.play(sampleId, vol, vol, 1, 0, 1.0f);
     }
 
@@ -199,10 +199,10 @@ final class LaunchpadAudio {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastToneMs < 24) return;
         lastToneMs = now;
-        final double clampedFreq = Math.max(55.0, Math.min(3520.0, freq));
-        final int ms = (int) Math.max(18, Math.min(450, Math.round(durationSec * 1000.0)));
-        final int w = "square".equals(wave) ? WAVE_SQUARE : "sine".equals(wave) ? WAVE_SINE : WAVE_TRI;
-        final float vol = Math.max(0.05f, Math.min(1f, baseGain * (float) Math.max(0.1, Math.min(1.0, gain))));
+        final double clampedFreq = clampToneFrequency(freq);
+        final int ms = clampToneDurationMs(durationSec);
+        final int w = parseWaveType(wave);
+        final float vol = computePlaybackVolume(baseGain, gain);
         loader.execute(() -> {
             if (released || paused) return;
             short[] pcm = synthesize(new CueSpec(clampedFreq, clampedFreq, ms, w));
@@ -238,8 +238,8 @@ final class LaunchpadAudio {
 
     synchronized void startMusic(String theme, double intensity) {
         if (released) return;
-        this.musicTheme = (theme == null || theme.isBlank()) ? "harbor" : theme;
-        this.musicIntensity = Math.max(0.1, Math.min(1.0, intensity));
+        this.musicTheme = normalizeMusicTheme(theme);
+        this.musicIntensity = clampMusicIntensity(intensity);
         if (prefs.effectiveMusicGain() <= 0f) {
             stopMusic();
             return;
@@ -361,9 +361,56 @@ final class LaunchpadAudio {
         return CUES.keySet();
     }
 
+    static String normalizeCueName(String name) {
+        if (name == null) return "click";
+        String key = name.trim().toLowerCase(Locale.ROOT);
+        return CUES.containsKey(key) ? key : "click";
+    }
+
+    static double clampToneFrequency(double freq) {
+        if (!Double.isFinite(freq)) return 440.0;
+        return Math.max(55.0, Math.min(3520.0, freq));
+    }
+
+    static int clampToneDurationMs(double durationSec) {
+        if (!Double.isFinite(durationSec)) return 120;
+        return (int) Math.max(18, Math.min(450, Math.round(durationSec * 1000.0)));
+    }
+
+    static int parseWaveType(String wave) {
+        if (wave == null) return WAVE_TRI;
+        String normalized = wave.trim().toLowerCase(Locale.ROOT);
+        if ("square".equals(normalized)) return WAVE_SQUARE;
+        if ("sine".equals(normalized)) return WAVE_SINE;
+        return WAVE_TRI;
+    }
+
+    static float computePlaybackVolume(float baseGain, double gain) {
+        if (!Float.isFinite(baseGain) || baseGain <= 0f) return 0f;
+        double safeGain = Double.isFinite(gain) ? Math.max(0.1, Math.min(1.0, gain)) : 1.0;
+        return Math.max(0.05f, Math.min(1f, baseGain * (float) safeGain));
+    }
+
+    static String normalizeMusicTheme(String theme) {
+        if (theme == null) return "harbor";
+        return switch (theme.trim().toLowerCase(Locale.ROOT)) {
+            case "arcade" -> "arcade";
+            case "cavern" -> "cavern";
+            case "parlor" -> "parlor";
+            default -> "harbor";
+        };
+    }
+
+    static double clampMusicIntensity(double intensity) {
+        return Double.isFinite(intensity) ? Math.max(0.1, Math.min(1.0, intensity)) : 0.55;
+    }
+
+    static int wavByteLength(int sampleCount) {
+        return 44 + Math.max(0, sampleCount) * 2;
+    }
+
     static short[] synthesizeCue(String name) {
-        CueSpec spec = name == null ? null : CUES.get(name.trim().toLowerCase(Locale.ROOT));
-        return synthesize(spec != null ? spec : CUES.get("click"));
+        return synthesize(CUES.get(normalizeCueName(name)));
     }
 
     static short[] synthesizeSpec(double freqA, double freqB, int durationMs, int wave) {
@@ -383,15 +430,13 @@ final class LaunchpadAudio {
             java.util.Arrays.fill(frame, (short) 0);
             return;
         }
-        double[] scale = switch (theme == null ? "harbor" : theme) {
+        double[] scale = switch (normalizeMusicTheme(theme)) {
             case "arcade" -> SCALE_ARCADE;
             case "cavern" -> SCALE_CAVERN;
             case "parlor" -> SCALE_PARLOR;
             default -> SCALE_HARBOR;
         };
-        double clampedIntensity = Double.isFinite(intensity)
-                ? Math.max(0.1, Math.min(1.0, intensity))
-                : 0.55;
+        double clampedIntensity = clampMusicIntensity(intensity);
         double phaseA = (phases != null && phases.length > 0) ? phases[0] : 0.0;
         double phaseB = (phases != null && phases.length > 1) ? phases[1] : 0.0;
         double phaseC = (phases != null && phases.length > 2) ? phases[2] : 0.0;

@@ -912,7 +912,11 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
         "preferred_username": identity.clone(),
         "roles": account.roles,
         "token_use": "id",
+        "jti": random_b64url(16),
     });
+    if let Some(binding) = flow.registry.binding_id(&client_id, &account.account_id) {
+        id_claims["binding_id"] = serde_json::Value::String(binding.to_owned());
+    }
     if let Some(nonce) = &record.nonce {
         id_claims["nonce"] = serde_json::Value::String(nonce.clone());
     }
