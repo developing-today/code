@@ -1198,20 +1198,20 @@ export class D1BridgeStore {
    * step with `BridgeStore`. Reads only; the caller applies it. */
   private async decide(event: SignedEvent): Promise<Decision> {
     const author = event.authorHex;
+    // One read gathers what steps (1) to (3) and (6) ask of the store
+    // (#29749): D1 runs a database's queries one at a time, and these
+    // were six.
+    const probe = await this.probe(author, event.seq, event.id);
     // (1) Already stored, or itself a fork proof header: a duplicate.
-    if ((await this.isStoredId(event.id)) || (await this.isProofHeaderOf(author, event.id))) {
+    if (probe.duplicate) {
       return { t: "duplicate" };
     }
-    const proof = await this.lowestProofPair(author);
+    const proof = probe.proof;
     // (2) Conflicts at this position: a stored event, or a held rival.
     const conflicts: D1ProofEvent[] = [];
-    const stored = await this.storedEvent(author, event.seq);
+    const stored = probe.atSeq;
     if (stored && stored.id !== event.id) conflicts.push({ id: stored.id, bytes: stored.bytes });
-    const { results: rivals } = await this.db
-      .prepare("SELECT id, bytes FROM bridge_waiting WHERE author = ? AND seq = ? AND id != ? ORDER BY arrival")
-      .bind(author, event.seq, event.id)
-      .all<{ id: unknown; bytes: unknown }>();
-    for (const rival of rivals) conflicts.push({ id: String(rival.id), bytes: blobToBytes(rival.bytes) });
+    for (const rival of probe.rivals) conflicts.push(rival);
     if (proof) {
       const frozen = (): Decision => ({
         t: "refuse",
@@ -1237,9 +1237,10 @@ export class D1BridgeStore {
       return { t: "fork", first: pair.first, second: pair.second };
     }
     // (4) Dependencies: `after` hashes that are not present.
+    const present = await this.presentIds(event.afterHex);
     const waits: string[] = [];
     for (const dep of event.afterHex) {
-      if (!(await this.isPresent(dep))) waits.push(dep);
+      if (!present.has(dep)) waits.push(dep);
     }
     // (5) A session checkpoint depends on its predecessor, which must
     // be the previous segment of the same session.
@@ -1267,8 +1268,7 @@ export class D1BridgeStore {
     }
     // (6) The backlink must name the stored event just below.
     if (event.seq > 0) {
-      const below = await this.storedEvent(author, event.seq - 1);
-      const linked = below !== null && below.id === event.backlinkHex;
+      const linked = probe.belowId !== null && probe.belowId === event.backlinkHex;
       if (!linked) {
         if (event.backlinkHex && !(await this.isPresent(event.backlinkHex))) {
           waits.push(event.backlinkHex);
@@ -1362,8 +1362,87 @@ export class D1BridgeStore {
     ]);
   }
 
-  private async isStoredId(id: string): Promise<boolean> {
-    return (await this.db.prepare("SELECT 1 AS x FROM bridge_events WHERE id = ?").bind(id).first()) !== null;
+  /** What `decide` reads of the store, but for dependencies and
+   * checkpoints, in one query: whether `id` is stored or is one of
+   * the author's proof headers, the author's lowest fork proof, the
+   * event stored at `seq`, the waiting rivals at `seq` in arrival
+   * order, and the id stored just below `seq`. Each part is the
+   * query its step used to run on its own. */
+  private async probe(
+    author: string,
+    seq: number,
+    id: string,
+  ): Promise<{
+    duplicate: boolean;
+    proof: { seq: number; first_id: string; second_id: string } | null;
+    atSeq: { id: string; bytes: Uint8Array } | null;
+    rivals: D1ProofEvent[];
+    belowId: string | null;
+  }> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT 'stored' AS k, NULL AS seq, NULL AS id, NULL AS bytes, NULL AS arrival, NULL AS second_id
+           FROM bridge_events WHERE id = ?
+         UNION ALL SELECT 'header', NULL, NULL, NULL, NULL, NULL
+           FROM bridge_proof_headers WHERE author = ? AND id = ?
+         UNION ALL SELECT 'proof', seq, first_id, NULL, NULL, second_id
+           FROM (SELECT seq, first_id, second_id FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1)
+         UNION ALL SELECT 'at_seq', NULL, id, bytes, NULL, NULL
+           FROM bridge_events WHERE author = ? AND seq = ?
+         UNION ALL SELECT 'rival', NULL, id, bytes, arrival, NULL
+           FROM bridge_waiting WHERE author = ? AND seq = ? AND id != ?
+         UNION ALL SELECT 'below', NULL, id, NULL, NULL, NULL
+           FROM bridge_events WHERE author = ? AND seq = ?`,
+      )
+      .bind(id, author, id, author, author, seq, author, seq, id, author, seq - 1)
+      .all<{ k: unknown; seq: unknown; id: unknown; bytes: unknown; arrival: unknown; second_id: unknown }>();
+    let duplicate = false;
+    let proof: { seq: number; first_id: string; second_id: string } | null = null;
+    let atSeq: { id: string; bytes: Uint8Array } | null = null;
+    let belowId: string | null = null;
+    const rivals: { arrival: number; event: D1ProofEvent }[] = [];
+    for (const row of results) {
+      switch (String(row.k)) {
+        case "stored":
+        case "header":
+          duplicate = true;
+          break;
+        case "proof":
+          proof = { seq: Number(row.seq), first_id: String(row.id), second_id: String(row.second_id) };
+          break;
+        case "at_seq":
+          atSeq = { id: String(row.id), bytes: blobToBytes(row.bytes) };
+          break;
+        case "below":
+          belowId = String(row.id);
+          break;
+        case "rival":
+          rivals.push({ arrival: Number(row.arrival), event: { id: String(row.id), bytes: blobToBytes(row.bytes) } });
+          break;
+      }
+    }
+    rivals.sort((a, b) => a.arrival - b.arrival);
+    return { duplicate, proof, atSeq, belowId, rivals: rivals.map((r) => r.event) };
+  }
+
+  /** The ids among `ids` stored or held as a proof header (what
+   * `isPresent` answers for one), in one query per 50 ids. */
+  private async presentIds(ids: readonly string[]): Promise<Set<string>> {
+    const present = new Set<string>();
+    const unique = [...new Set(ids)];
+    for (let i = 0; i < unique.length; i += 50) {
+      const chunk = unique.slice(i, i + 50);
+      const marks = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(
+          `SELECT id FROM bridge_events WHERE id IN (${marks})
+           UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})`,
+        )
+        .bind(...chunk, ...chunk)
+        .all<{ id: unknown }>();
+      for (const row of results) present.add(String(row.id));
+    }
+    return present;
   }
 
   private async isProofHeaderOf(author: string, id: string): Promise<boolean> {
@@ -1373,15 +1452,6 @@ export class D1BridgeStore {
         .bind(author, id)
         .first()) !== null
     );
-  }
-
-  private async lowestProofPair(author: string): Promise<{ seq: number; first_id: string; second_id: string } | null> {
-    const row = await this.db
-      .prepare("SELECT seq, first_id, second_id FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1")
-      .bind(author)
-      .first<{ seq: unknown; first_id: unknown; second_id: unknown }>();
-    if (row === null) return null;
-    return { seq: Number(row.seq), first_id: String(row.first_id), second_id: String(row.second_id) };
   }
 
   /** A held event's bytes: stored, a proof header, or waiting. */
