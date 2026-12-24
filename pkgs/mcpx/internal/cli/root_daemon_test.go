@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -16,12 +17,12 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/tasks"
 )
 
-func taskStoreDaemon(t *testing.T, dir string) *daemon.Server {
+func taskStoreDaemon(t *testing.T, dir, socketDir string) *daemon.Server {
 	t.Helper()
 	paths := daemon.Paths{
 		State:  dir,
 		Cache:  dir,
-		Socket: filepath.Join(dir, "daemon.sock"),
+		Socket: filepath.Join(socketDir, "daemon.sock"),
 		Info:   filepath.Join(dir, "daemon.json"),
 	}
 	srv, err := daemon.NewServer(daemon.Options{
@@ -88,7 +89,12 @@ func waitTaskResult(t *testing.T, store *tasks.Store, id string) {
 
 func TestDuplicateDaemonStartDoesNotRecoverTheActiveTaskStore(t *testing.T) {
 	dir := t.TempDir()
-	active := taskStoreDaemon(t, dir)
+	socketDir, err := os.MkdirTemp("", "mcpx-")
+	if err != nil {
+		t.Fatalf("create short socket directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	active := taskStoreDaemon(t, dir, socketDir)
 	if err := active.Listen(0); err != nil {
 		t.Fatalf("active Listen: %v", err)
 	}
@@ -101,7 +107,7 @@ func TestDuplicateDaemonStartDoesNotRecoverTheActiveTaskStore(t *testing.T) {
 		t.Fatalf("initial durable task status = %q, want %q", got, tasks.Working)
 	}
 
-	duplicate := taskStoreDaemon(t, dir)
+	duplicate := taskStoreDaemon(t, dir, socketDir)
 	app := &App{}
 	err := app.bindDaemonAndOpenTaskStore(duplicate, func() error { return duplicate.Listen(0) })
 	if err == nil {
@@ -120,7 +126,12 @@ func TestDuplicateDaemonStartDoesNotRecoverTheActiveTaskStore(t *testing.T) {
 
 func TestTakeoverOpensTaskStoreAfterPredecessorTaskCompletes(t *testing.T) {
 	dir := t.TempDir()
-	predecessor := taskStoreDaemon(t, dir)
+	socketDir, err := os.MkdirTemp("", "mcpx-")
+	if err != nil {
+		t.Fatalf("create short socket directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	predecessor := taskStoreDaemon(t, dir, socketDir)
 	if err := predecessor.Listen(0); err != nil {
 		t.Fatalf("predecessor Listen: %v", err)
 	}
@@ -130,7 +141,7 @@ func TestTakeoverOpensTaskStoreAfterPredecessorTaskCompletes(t *testing.T) {
 	task, release := startHeldTask(t, predecessorStore)
 	defer release()
 
-	successor := taskStoreDaemon(t, dir)
+	successor := taskStoreDaemon(t, dir, socketDir)
 	app := &App{}
 	err := app.bindDaemonAndOpenTaskStore(successor, func() error {
 		handover, err := successor.TakeOver()
