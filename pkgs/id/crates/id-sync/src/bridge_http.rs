@@ -265,6 +265,8 @@ pub(crate) fn ensure_success(response: &HttpResponse) -> Result<()> {
 /// The request header asking a signed leg to hand on the next
 /// leg's nonce, and the answer header carrying it (#29731).
 const WANT_NONCE_HEADER: &str = "x-id-want-nonce";
+/// Asks a pull leg for heads on its last page only (#29894).
+const HEADS_AT_END_HEADER: &str = "x-bridge-heads-at-end";
 const NEXT_NONCE_HEADER: &str = "x-id-next-nonce";
 
 /// Whether an answer is the server refusing a leg's proof (a stale
@@ -668,11 +670,17 @@ impl BridgeHttpClient {
     fn proof_headers(&self, nonce: String, context: &str, body: &[u8]) -> Vec<(String, String)> {
         let transcript = auth_transcript(&self.binding_id, &nonce, context, &body_hash_hex(body));
         let signature = self.key.sign(&transcript);
-        vec![
+        let mut headers = vec![
             ("x-id-nonce".to_owned(), nonce),
             ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
             (WANT_NONCE_HEADER.to_owned(), "1".to_owned()),
-        ]
+        ];
+        if context == "pull" {
+            // Only the last pull page's heads are read (#29894); a
+            // server that knows the hint skips them on the others.
+            headers.push((HEADS_AT_END_HEADER.to_owned(), "1".to_owned()));
+        }
+        headers
     }
 
     fn take_handed_nonce(&self) -> Option<String> {
@@ -817,6 +825,8 @@ impl BridgeHttpClient {
             .await?;
         ensure_success(&response)?;
         let more = response.header("x-bridge-more") == Some("1");
+        // The leg asks for heads only on the last page (#29894), so a
+        // page with more may leave them out.
         let events = decode_batch(&response.body, &self.limits)?;
         let heads: Vec<Head> = match response.header("x-bridge-heads") {
             Some(raw) => {
@@ -1891,6 +1901,8 @@ mod tests {
         // Leave the heads out of pull answers, as a store with many
         // authors does (#29872).
         omit_heads: bool,
+        // Honour the heads-at-end hint, as a current server does (#29894).
+        heads_at_end: bool,
         // Hand on the next leg's nonce when asked (#29731); off, the
         // mirror is a server from before nonce chaining.
         hands_nonces: bool,
@@ -1923,6 +1935,7 @@ mod tests {
                 lease_counter: 0,
                 lose_next_commit: false,
                 omit_heads: false,
+                heads_at_end: false,
                 hands_nonces: false,
                 _dir: dir,
             }
@@ -2381,7 +2394,11 @@ mod tests {
                         batch_bytes += 4 + bytes.len();
                         batch.push(bytes);
                     }
-                    let heads = if self.omit_heads {
+                    let heads_at_end = request
+                        .headers
+                        .iter()
+                        .any(|(name, value)| name == HEADS_AT_END_HEADER && value == "1");
+                    let heads = if self.omit_heads || (self.heads_at_end && heads_at_end && more) {
                         ("x-bridge-heads-omitted".to_owned(), "1".to_owned())
                     } else {
                         (
@@ -2966,6 +2983,36 @@ mod tests {
                 "GET /v1/bridge/challenge",
                 "GET /v1/bridge/heads"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paged_pull_asks_for_heads_on_its_last_page_only() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.limits.max_batch_events = 2;
+        mirror.heads_at_end = true;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        push_all(&client, &mut mirror, &local).await.unwrap();
+        let expected = client.heads(&mut mirror).await.unwrap();
+        mirror.seen.clear();
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(pulled.heads, expected, "the last page carried them");
+        assert!(
+            !mirror
+                .seen
+                .iter()
+                .any(|call| call == "GET /v1/bridge/heads"),
+            "no extra heads read: {:?}",
+            mirror.seen
         );
     }
 
