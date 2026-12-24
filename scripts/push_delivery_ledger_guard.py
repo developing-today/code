@@ -6,6 +6,7 @@ never reconciled. This core cross-checks the three ledgers: every aged
 incident has a send, sends name live endpoints, gone endpoints are
 pruned, and delivered never appears without a send behind it.
 """
+
 from __future__ import annotations
 
 SEND_DEADLINE_S = 3600
@@ -19,11 +20,19 @@ def evaluate(subscriptions, incidents, sends, now):
     for send in sends:
         sent_incidents.add(send.get("incident_id"))
         if send.get("endpoint") not in endpoints:
-            findings.append({"code": "send-to-unknown-endpoint",
-                             "incident_id": send.get("incident_id")})
+            findings.append(
+                {
+                    "code": "send-to-unknown-endpoint",
+                    "incident_id": send.get("incident_id"),
+                }
+            )
         if send.get("status") == "gone" and send.get("endpoint") in endpoints:
-            findings.append({"code": "gone-endpoint-still-subscribed",
-                             "incident_id": send.get("incident_id")})
+            findings.append(
+                {
+                    "code": "gone-endpoint-still-subscribed",
+                    "incident_id": send.get("incident_id"),
+                }
+            )
     pending = False
     for incident in incidents:
         iid = incident.get("id")
@@ -32,7 +41,10 @@ def evaluate(subscriptions, incidents, sends, now):
                 findings.append({"code": "delivered-without-send", "incident_id": iid})
         else:
             pending = True
-            if iid not in sent_incidents and now - incident.get("created_at", now) > SEND_DEADLINE_S:
+            if (
+                iid not in sent_incidents
+                and now - incident.get("created_at", now) > SEND_DEADLINE_S
+            ):
                 findings.append({"code": "incident-no-send", "incident_id": iid})
     if pending:
         for sub in subscriptions:
@@ -48,9 +60,12 @@ def _self_check():
     inc = [{"id": "i1", "created_at": 0, "delivered": True}]
     sends = [{"incident_id": "i1", "endpoint": "e1", "status": "ok", "at": 10}]
     assert evaluate(subs, inc, sends, now=100) == []
-    assert {f["code"] for f in evaluate([], [{"id": "i2", "created_at": 0,
-            "delivered": False}], [], now=100000)} == {
-        "incident-no-send", "no-subscriptions-with-pending"}
+    assert {
+        f["code"]
+        for f in evaluate(
+            [], [{"id": "i2", "created_at": 0, "delivered": False}], [], now=100000
+        )
+    } == {"incident-no-send", "no-subscriptions-with-pending"}
     print("push_delivery_ledger_guard self-check ok")
 
 

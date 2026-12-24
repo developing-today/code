@@ -6,6 +6,7 @@ coordination route goes through the one fleet door with a named
 fallback and degraded mode; mirror, local replica, and backup legs
 must each be present before the epic can claim one-door coverage.
 """
+
 from __future__ import annotations
 
 LABEL = "epic/fleet-tool"
@@ -42,10 +43,18 @@ def audit(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"children": [{"number": 8583, "labels": [LABEL], "sub_issue": True}],
-            "routes": [{"name": "queue", "through_fleet_door": True,
-                        "fallback": "github-mirror", "degraded_mode": "read-only"}],
-            "legs": {leg: True for leg in REQUIRED_LEGS}}
+    good = {
+        "children": [{"number": 8583, "labels": [LABEL], "sub_issue": True}],
+        "routes": [
+            {
+                "name": "queue",
+                "through_fleet_door": True,
+                "fallback": "github-mirror",
+                "degraded_mode": "read-only",
+            }
+        ],
+        "legs": {leg: True for leg in REQUIRED_LEGS},
+    }
     assert audit(good) == [], audit(good)
     print("fleet_tool_epic_guard self-check OK")
 

@@ -12,19 +12,24 @@ implies an owned parse and usually allocates) and never
 a parse failed.  Every round-tripping type needs a test that
 actually names it.
 """
+
 from __future__ import annotations
 
 import re
 
 IMPL_RE = re.compile(
     r"impl(?:<[^>]*>)?\s+(Display|FromStr|TryFrom<[^>]+>|From<[^>]+>)"
-    r"\s+for\s+([A-Za-z_][\w]*)")
+    r"\s+for\s+([A-Za-z_][\w]*)"
+)
 STRUCT_RE = re.compile(
     r"struct\s+([A-Za-z_][\w]*)(?:<'a>)?\s*\(\s*(?:pub\s*)?"
-    r"(String|&'a\s+str|&str)\s*\)")
+    r"(String|&'a\s+str|&str)\s*\)"
+)
 ERR_RE = re.compile(
     r"impl(?:<[^>]*>)?\s+FromStr\s+for\s+([A-Za-z_][\w]*)"
-    r"\s*\{[^}]*?type\s+Err\s*=\s*([^;]+);", re.S)
+    r"\s*\{[^}]*?type\s+Err\s*=\s*([^;]+);",
+    re.S,
+)
 
 
 def _impls(source):
@@ -39,8 +44,7 @@ def _wrappers(source):
     """name -> 'owned' (String) or 'borrowed' (&str)."""
     out = {}
     for m in STRUCT_RE.finditer(source):
-        out[m.group(1)] = "owned" if m.group(2) == "String" \
-            else "borrowed"
+        out[m.group(1)] = "owned" if m.group(2) == "String" else "borrowed"
     return out
 
 
@@ -52,10 +56,8 @@ def audit_source(source, tests=""):
         traits = impls.get(name, set())
         has_display = "Display" in traits
         has_fromstr = "FromStr" in traits
-        has_tryfrom_str = any(
-            t.startswith("TryFrom<") and "str" in t for t in traits)
-        has_from_str = any(
-            t.startswith("From<") and "str" in t for t in traits)
+        has_tryfrom_str = any(t.startswith("TryFrom<") and "str" in t for t in traits)
+        has_from_str = any(t.startswith("From<") and "str" in t for t in traits)
         if has_from_str:
             findings.append(f"{name}:infallible-from-str-validator")
         if kind == "borrowed":
@@ -68,8 +70,7 @@ def audit_source(source, tests=""):
                 findings.append(f"{name}:display-without-fromstr")
             if has_fromstr and not has_display:
                 findings.append(f"{name}:fromstr-without-display")
-            if has_display and has_fromstr and tests \
-                    and name not in tests:
+            if has_display and has_fromstr and tests and name not in tests:
                 findings.append(f"{name}:no-roundtrip-test")
     for m in ERR_RE.finditer(source):
         name, err = m.group(1), m.group(2).strip()
@@ -83,9 +84,10 @@ def roundtrip_candidates(source):
     round-trip property test can cover today."""
     impls = _impls(source)
     return sorted(
-        name for name, kind in _wrappers(source).items()
-        if kind == "owned"
-        and {"Display", "FromStr"} <= impls.get(name, set()))
+        name
+        for name, kind in _wrappers(source).items()
+        if kind == "owned" and {"Display", "FromStr"} <= impls.get(name, set())
+    )
 
 
 def _self_check():
@@ -96,8 +98,7 @@ def _self_check():
     struct Host<'a>(&'a str);
     impl<'a> TryFrom<&'a str> for Host<'a> {}
     """
-    assert audit_source(good, tests="fn user_id_roundtrip() {} UserId") \
-        == []
+    assert audit_source(good, tests="fn user_id_roundtrip() {} UserId") == []
     assert roundtrip_candidates(good) == ["UserId"]
     bad = """
     struct Slug(String);

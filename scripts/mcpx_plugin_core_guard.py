@@ -5,8 +5,11 @@ Core must not import any harness; adapters import the core and must not
 duplicate core logic; binary spawn is only the last discovery rung; the
 socket transport must be portable (not Bun-only fetch).
 """
+
 import json, sys
+
 HARNESSES = {"opencode", "codex", "claude-code", "pi", "manus"}
+
 
 def evaluate(cfg):
     f = []
@@ -40,13 +43,22 @@ def evaluate(cfg):
         f.append("socket-transport-undeclared")
     return sorted(set(f))
 
+
 def main():
-    if "--self-check" in sys.argv or len(sys.argv)==1:
-        ok = {"core_imports": ["net", "fs"], "adapters": [{"harness": "opencode", "imports_core": True, "lines": 120}],
-              "required_harnesses": ["opencode"], "discovery_rungs": ["info-file", "socket", "spawn-binary"],
-              "socket_transport": "unix-socket"}
+    if "--self-check" in sys.argv or len(sys.argv) == 1:
+        ok = {
+            "core_imports": ["net", "fs"],
+            "adapters": [{"harness": "opencode", "imports_core": True, "lines": 120}],
+            "required_harnesses": ["opencode"],
+            "discovery_rungs": ["info-file", "socket", "spawn-binary"],
+            "socket_transport": "unix-socket",
+        }
         assert evaluate(ok) == [], evaluate(ok)
-        print("mcpx_plugin_core_guard self-check ok"); return 0
-    print(json.dumps(evaluate(json.load(sys.stdin)))); return 0
+        print("mcpx_plugin_core_guard self-check ok")
+        return 0
+    print(json.dumps(evaluate(json.load(sys.stdin))))
+    return 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

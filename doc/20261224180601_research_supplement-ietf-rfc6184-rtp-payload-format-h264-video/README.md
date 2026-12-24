@@ -4,7 +4,7 @@
 - **Track / Cells**: Track C (`C850-C852`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Y.-K. Wang, R. Even, T. Kristensen, R. Jesup, *RTP Payload Format for H.264 Video*, IETF Proposed Standard, May 2011 (obsoletes RFC 3984): https://www.rfc-editor.org/info/rfc6184/
+  - Y.-K. Wang, R. Even, T. Kristensen, R. Jesup, _RTP Payload Format for H.264 Video_, IETF Proposed Standard, May 2011 (obsoletes RFC 3984): https://www.rfc-editor.org/info/rfc6184/
   - Companion RCDO specification: RFC 6185 (May 2011): https://www.rfc-editor.org/info/rfc6185/
 
 ## Overview

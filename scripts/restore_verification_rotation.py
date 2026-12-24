@@ -10,6 +10,7 @@ a leg with no verification on record is overdue, never a pass.
 Pure decision core; schedule/watchdog wiring stays with the
 umbrella (registry row lands with that wiring).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -71,8 +72,10 @@ def watchdog_findings(ledger: Ledger, legs, *, now: int) -> list:
             if not ok:
                 findings.append(f"{leg}/{store}: last restore verification FAILED")
             elif now - at > QUARTER_SECONDS:
-                findings.append(f"{leg}/{store}: restore verification overdue "
-                                f"({(now - at) // WEEK_SECONDS}w > 13w)")
+                findings.append(
+                    f"{leg}/{store}: restore verification overdue "
+                    f"({(now - at) // WEEK_SECONDS}w > 13w)"
+                )
     return findings
 
 
@@ -80,8 +83,7 @@ def _self_check() -> None:
     legs = ["fleet-queue", "general", "id"]
     slots = rotation(legs)
     assert len(slots) == 9
-    assert {(s.leg, s.store) for s in slots} == {
-        (l, st) for l in legs for st in STORES}
+    assert {(s.leg, s.store) for s in slots} == {(l, st) for l in legs for st in STORES}
     assert due_slot(legs, 0) == due_slot(legs, 9)  # cycle wraps
     led = Ledger()
     now = 100 * WEEK_SECONDS

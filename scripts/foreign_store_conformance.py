@@ -15,11 +15,20 @@ listing sorted and bounded to the prefix, key isolation (no
 prefix bleed), and refusal of empty/non-string keys.
 Real adapters (Postgres-over-HTTP, IndexedDB) remain on #22233.
 """
+
 import sys
 
-CHECKS = ("round_trip", "empty_value", "binary_value", "overwrite",
-          "delete_absent", "missing_none", "prefix_list_sorted",
-          "prefix_isolation", "bad_key_refused")
+CHECKS = (
+    "round_trip",
+    "empty_value",
+    "binary_value",
+    "overwrite",
+    "delete_absent",
+    "missing_none",
+    "prefix_list_sorted",
+    "prefix_isolation",
+    "bad_key_refused",
+)
 
 
 def _expect(cond, msg):
@@ -38,34 +47,56 @@ def run_conformance(make_adapter):
         except Exception as exc:  # harness records, never propagates
             results[name] = "fail: %s" % exc
 
-    check("round_trip", lambda a: (
-        a.put("k1", b"v1"), _expect(a.get("k1") == b"v1", "round trip")))
-    check("empty_value", lambda a: (
-        a.put("k", b""), _expect(a.get("k") == b"", "empty value")))
-    check("binary_value", lambda a: (
-        a.put("k", bytes(range(256))),
-        _expect(a.get("k") == bytes(range(256)), "binary value")))
+    check(
+        "round_trip",
+        lambda a: (a.put("k1", b"v1"), _expect(a.get("k1") == b"v1", "round trip")),
+    )
+    check(
+        "empty_value",
+        lambda a: (a.put("k", b""), _expect(a.get("k") == b"", "empty value")),
+    )
+    check(
+        "binary_value",
+        lambda a: (
+            a.put("k", bytes(range(256))),
+            _expect(a.get("k") == bytes(range(256)), "binary value"),
+        ),
+    )
+
     def overwrite(a):
-        a.put("k", b"old"); a.put("k", b"new")
+        a.put("k", b"old")
+        a.put("k", b"new")
         _expect(a.get("k") == b"new", "overwrite wins")
+
     check("overwrite", overwrite)
+
     def delete_absent(a):
-        a.put("k", b"v"); a.delete("k")
+        a.put("k", b"v")
+        a.delete("k")
         _expect(a.get("k") is None, "deleted key absent")
         a.delete("k")  # delete is idempotent
+
     check("delete_absent", delete_absent)
-    check("missing_none", lambda a: _expect(
-        a.get("never-written") is None, "missing key is None"))
+    check(
+        "missing_none",
+        lambda a: _expect(a.get("never-written") is None, "missing key is None"),
+    )
+
     def prefix_list(a):
         for k in ("app/b", "app/a", "app/c"):
             a.put(k, b"v")
-        _expect(a.list("app/") == ["app/a", "app/b", "app/c"],
-                "prefix list sorted")
+        _expect(a.list("app/") == ["app/a", "app/b", "app/c"], "prefix list sorted")
+
     check("prefix_list_sorted", prefix_list)
+
     def isolation(a):
-        a.put("app/x", b"1"); a.put("apple/x", b"2"); a.put("other", b"3")
+        a.put("app/x", b"1")
+        a.put("apple/x", b"2")
+        a.put("other", b"3")
         _expect(a.list("app/") == ["app/x"], "no prefix bleed")
+
     check("prefix_isolation", isolation)
+
     def bad_key(a):
         for bad in ("", None, 42):
             try:
@@ -73,6 +104,7 @@ def run_conformance(make_adapter):
             except Exception:
                 continue
             raise AssertionError("bad key %r accepted" % (bad,))
+
     check("bad_key_refused", bad_key)
 
     admitted = all(results.get(c) == "pass" for c in CHECKS)
@@ -81,6 +113,7 @@ def run_conformance(make_adapter):
 
 class MemoryStore:
     """Reference adapter: the contract's floor implementation."""
+
     def __init__(self):
         self._data = {}
 

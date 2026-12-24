@@ -62,8 +62,14 @@ def check_receipts(receipts, revoked_digests, now_day, max_age_days=90):
 
 
 def _self_check():
-    good = [{"module": "cards", "compiler_version": "0.0.1",
-             "compiler_digest": "a" * 64, "recorded_day": 100}]
+    good = [
+        {
+            "module": "cards",
+            "compiler_version": "0.0.1",
+            "compiler_digest": "a" * 64,
+            "recorded_day": 100,
+        }
+    ]
     assert check_receipts(good, [], 110) == []
     bad = [dict(good[0], compiler_version="latest")]
     assert "unpinned-version:cards:latest" in check_receipts(bad, [], 110)

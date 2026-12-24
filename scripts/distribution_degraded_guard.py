@@ -11,8 +11,7 @@ silently).
 STATES = ("ok", "degraded", "unsupported", "stale")
 
 
-def judge_response(state, payload_bytes, limit_bytes, age_s=None,
-                   max_age_s=None):
+def judge_response(state, payload_bytes, limit_bytes, age_s=None, max_age_s=None):
     if state not in STATES:
         return "untyped", "state %r is not a typed distribution state" % (state,)
     if not isinstance(payload_bytes, int) or payload_bytes < 0:
@@ -20,15 +19,17 @@ def judge_response(state, payload_bytes, limit_bytes, age_s=None,
     if limit_bytes is None or limit_bytes <= 0:
         return "unbounded", "no declared payload limit"
     if payload_bytes > limit_bytes:
-        return "oversize", ("payload %d exceeds limit %d; refuse, "
-                            "do not truncate silently"
-                            % (payload_bytes, limit_bytes))
+        return "oversize", (
+            "payload %d exceeds limit %d; refuse, "
+            "do not truncate silently" % (payload_bytes, limit_bytes)
+        )
     if state == "ok" and max_age_s is not None:
         if age_s is None:
             return "stale-unproven", "freshness claimed without an age"
         if age_s > max_age_s:
-            return "stale-as-fresh", ("age %ss exceeds %ss but state "
-                                      "says ok" % (age_s, max_age_s))
+            return "stale-as-fresh", (
+                "age %ss exceeds %ss but state says ok" % (age_s, max_age_s)
+            )
     return state, ""
 
 

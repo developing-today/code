@@ -4,6 +4,7 @@
 Bounded slice only: validates a declared fan-out plan against the issue's
 invariants. Live Turso wiring stays with the umbrella.
 """
+
 TIERS = {"public", "internal", "secret"}
 
 
@@ -22,9 +23,13 @@ def audit(plan):
             f.append(f"shard {s.get('name')} missing chunk count for snapshot id")
     tiers = {s.get("tier") for s in shards}
     if "secret" in tiers and not plan.get("secret_token_explicit"):
-        f.append("secret tier is never in a default fan-out; explicit secret-capable token required")
+        f.append(
+            "secret tier is never in a default fan-out; explicit secret-capable token required"
+        )
     if plan.get("discovery") not in ("registry", "manifest-fanout"):
-        f.append("shard discovery must resolve from registry or manifest fan-out so new shards join without code changes")
+        f.append(
+            "shard discovery must resolve from registry or manifest fan-out so new shards join without code changes"
+        )
     if not plan.get("parallel"):
         f.append("fan-out must query shards in parallel")
     if plan.get("merge") != "distance":
@@ -37,9 +42,13 @@ def audit(plan):
         f.append("--expand hydration must come from the caller's tier content store")
     snap = plan.get("snapshot_id_inputs") or []
     if "shard_set" not in snap or "per_shard_counts" not in snap:
-        f.append("result-cache snapshot id must incorporate shard set + per-shard counts")
+        f.append(
+            "result-cache snapshot id must incorporate shard set + per-shard counts"
+        )
     if not plan.get("fts_answer"):
-        f.append("keyword/FTS answer must be declared (shards have no chunks_fts in MVCC mode)")
+        f.append(
+            "keyword/FTS answer must be declared (shards have no chunks_fts in MVCC mode)"
+        )
     if plan.get("secret_replicated"):
         f.append("secret tier is never replicated")
     return f

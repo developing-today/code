@@ -6,6 +6,7 @@ identity. Resolving a lane identity (oc-code-*, code-f) from the invoking
 environment is never a substitute, and inventing a lane ID is refused.
 Repeated withheld cycles escalate instead of silently looping.
 """
+
 from __future__ import annotations
 
 from typing import Any, Iterable
@@ -55,7 +56,9 @@ def assess_conductor_identity(
 
 def _self_check() -> None:
     ok = assess_conductor_identity(
-        resolved_identity="fleet-conductor", enrolled=True, profile_matches=True,
+        resolved_identity="fleet-conductor",
+        enrolled=True,
+        profile_matches=True,
         lane_identities=["oc-code-06", "code-f"],
     )
     assert ok["status"] == "ready", ok

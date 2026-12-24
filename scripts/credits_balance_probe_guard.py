@@ -9,6 +9,7 @@ account the door draws on, a low or empty balance must carry a named
 owner action that has not expired, and generation claims must agree
 with the balance.
 """
+
 from __future__ import annotations
 
 
@@ -23,8 +24,13 @@ def evaluate(probe, now, max_age_s=86400, low_threshold=10):
     account = probe.get("account")
     door_account = probe.get("door_account")
     if account and door_account and account != door_account:
-        findings.append({"code": "probe-account-mismatch",
-                         "account": account, "door_account": door_account})
+        findings.append(
+            {
+                "code": "probe-account-mismatch",
+                "account": account,
+                "door_account": door_account,
+            }
+        )
     owner_action = probe.get("owner_action")
     expires_at = probe.get("owner_action_expires_at")
     if owner_action and expires_at is not None and expires_at < now:
@@ -36,21 +42,32 @@ def evaluate(probe, now, max_age_s=86400, low_threshold=10):
             findings.append({"code": "empty-balance-no-owner-action"})
         elif 0 < balance <= low_threshold and not owner_action:
             findings.append({"code": "low-balance-no-owner-action"})
-        if (balance > low_threshold
-                and probe.get("generation_ok") is False):
+        if balance > low_threshold and probe.get("generation_ok") is False:
             findings.append({"code": "generation-failing-despite-balance"})
     return findings
 
 
 def _self_check():
-    good = {"account": "a", "door_account": "a", "balance": 500,
-            "checked_at": 1000, "generation_ok": True}
+    good = {
+        "account": "a",
+        "door_account": "a",
+        "balance": 500,
+        "checked_at": 1000,
+        "generation_ok": True,
+    }
     assert evaluate(good, now=2000) == []
-    empty = {"account": "a", "door_account": "a", "balance": 0,
-             "checked_at": 1000, "generation_ok": True}
+    empty = {
+        "account": "a",
+        "door_account": "a",
+        "balance": 0,
+        "checked_at": 1000,
+        "generation_ok": True,
+    }
     codes = {f["code"] for f in evaluate(empty, now=2000)}
-    assert codes == {"generation-claimed-without-credits",
-                     "empty-balance-no-owner-action"}, codes
+    assert codes == {
+        "generation-claimed-without-credits",
+        "empty-balance-no-owner-action",
+    }, codes
     print("credits_balance_probe_guard self-check PASS")
 
 

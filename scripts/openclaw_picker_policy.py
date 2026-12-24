@@ -5,10 +5,17 @@ Exactly six pools with plain names, no grouping, no Copilot/Claude CLI
 entries unless settings re-enable them; per-pool support line is the
 unique union of its models' efforts/capabilities.
 """
+
 from __future__ import annotations
 
-POOLS = ["Workhorse pool", "Summit pool", "Scout pool",
-         "Specialist pool", "Speed pool", "Small pool"]
+POOLS = [
+    "Workhorse pool",
+    "Summit pool",
+    "Scout pool",
+    "Specialist pool",
+    "Speed pool",
+    "Small pool",
+]
 HIDDEN_PROVIDERS = ["Copilot", "Claude CLI"]
 EFFORTS = ["low", "medium", "high"]
 
@@ -64,9 +71,15 @@ def check_effort(pool: str, effort: str, supported: dict) -> list[str]:
 
 def _self_check() -> None:
     assert check_picker(render_picker()) == []
-    assert support_line([{"efforts": ["low"], "capabilities": ["tools"]},
-                         {"efforts": ["high", "low"], "capabilities": ["tools", "vision"]}]) \
+    assert (
+        support_line(
+            [
+                {"efforts": ["low"], "capabilities": ["tools"]},
+                {"efforts": ["high", "low"], "capabilities": ["tools", "vision"]},
+            ]
+        )
         == "Support: low, high · tools, vision"
+    )
     print("openclaw_picker_policy self-check ok")
 
 

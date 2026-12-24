@@ -7,6 +7,7 @@ removal with `cargo remove --dry-run` (scoped with -p in a workspace and
 command without --dry-run, then verify lockfile consistency with a --locked
 command before the change can land.
 """
+
 import shlex
 import sys
 
@@ -25,7 +26,7 @@ def _is(tokens, verb):
 def audit_plan(commands, workspace=True):
     findings = []
     parsed = [_tokens(c) for c in commands]
-    previews = []   # normalized remove commands seen with --dry-run
+    previews = []  # normalized remove commands seen with --dry-run
     applied = False
     verified_after_apply = False
     for tokens in parsed:
@@ -43,9 +44,13 @@ def audit_plan(commands, workspace=True):
             if not crates:
                 findings.append("cargo remove names no dependency")
             if workspace and "-p" not in args and "--package" not in args:
-                findings.append("workspace cargo remove without -p <pkg> scope is ambiguous")
+                findings.append(
+                    "workspace cargo remove without -p <pkg> scope is ambiguous"
+                )
             if "--dev" in args and "--build" in args:
-                findings.append("--dev and --build together are incoherent dependency scopes")
+                findings.append(
+                    "--dev and --build together are incoherent dependency scopes"
+                )
             normalized = tuple(a for a in args if a != "--dry-run")
             if "--dry-run" in args:
                 previews.append(normalized)
@@ -53,13 +58,16 @@ def audit_plan(commands, workspace=True):
                 applied = True
                 if normalized not in previews:
                     findings.append(
-                        "cargo remove applied without an identical --dry-run preview first")
+                        "cargo remove applied without an identical --dry-run preview first"
+                    )
         elif applied and tokens[:1] == ["cargo"] and "--locked" in tokens:
             verified_after_apply = True
     if applied and not verified_after_apply:
         findings.append("no --locked verification command runs after the removal")
     if previews and not applied:
-        findings.append("dry-run preview recorded but removal never applied or abandoned explicitly")
+        findings.append(
+            "dry-run preview recorded but removal never applied or abandoned explicitly"
+        )
     return findings
 
 

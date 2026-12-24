@@ -19,8 +19,14 @@ _SUITS = ["S", "H", "D", "C"]
 _STANDARD = {f"{r}{s}" for r in _RANKS for s in _SUITS}
 
 
-def check_shoe(cards, decks, jokers_per_deck=0, burn_cards=0,
-               cut_from_back=None, max_penetration=0.85):
+def check_shoe(
+    cards,
+    decks,
+    jokers_per_deck=0,
+    burn_cards=0,
+    cut_from_back=None,
+    max_penetration=0.85,
+):
     """Return sorted findings for an assembled shoe."""
     findings = []
     if not isinstance(decks, int) or decks < 1:
@@ -42,32 +48,38 @@ def check_shoe(cards, decks, jokers_per_deck=0, burn_cards=0,
         findings.append(f"missing-copies:{card}:0<{decks}")
     expected_jokers = decks * jokers_per_deck
     if counts.get("JOKER", 0) != expected_jokers:
-        findings.append(
-            f"joker-count:{counts.get('JOKER', 0)}!={expected_jokers}")
+        findings.append(f"joker-count:{counts.get('JOKER', 0)}!={expected_jokers}")
     total = decks * 52 + expected_jokers
     if len(cards) != total:
         findings.append(f"shoe-size:{len(cards)}!={total}")
     if not isinstance(burn_cards, int) or burn_cards < 0 or burn_cards >= total:
         findings.append(f"invalid-burn:{burn_cards}")
     if cut_from_back is not None:
-        if not isinstance(cut_from_back, int) or cut_from_back < 0 \
-                or cut_from_back >= total:
+        if (
+            not isinstance(cut_from_back, int)
+            or cut_from_back < 0
+            or cut_from_back >= total
+        ):
             findings.append(f"invalid-cut:{cut_from_back}")
         else:
             penetration = (total - cut_from_back) / total
             if penetration > max_penetration:
                 findings.append(
-                    f"penetration-exceeded:{penetration:.3f}>{max_penetration}")
+                    f"penetration-exceeded:{penetration:.3f}>{max_penetration}"
+                )
     return sorted(findings)
 
 
 def _self_check():
     shoe = sorted(_STANDARD) * 2
     assert check_shoe(shoe, 2, cut_from_back=52) == []
-    assert any(f.startswith("multiplicity-exceeded:AS")
-               for f in check_shoe(shoe + ["AS"], 2))
-    assert any(f.startswith("penetration-exceeded")
-               for f in check_shoe(shoe, 2, cut_from_back=1))
+    assert any(
+        f.startswith("multiplicity-exceeded:AS") for f in check_shoe(shoe + ["AS"], 2)
+    )
+    assert any(
+        f.startswith("penetration-exceeded")
+        for f in check_shoe(shoe, 2, cut_from_back=1)
+    )
     print("card_shoe_composition_guard self-check ok")
 
 

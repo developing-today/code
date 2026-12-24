@@ -6,6 +6,7 @@ storage (SpaceBank) and compute/bandwidth (Meter) caps that can only
 shrink under attenuation, and lease renewal instants are spread by a
 deterministic jitter so mass reconnects do not renew in lockstep.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -39,8 +40,9 @@ def validate_caps(caps: dict, parent: dict | None = None) -> list[str]:
     return findings
 
 
-def jittered_renewal_offset(lease_id: str, ttl_seconds: int,
-                            jitter_fraction: float = 0.25) -> int:
+def jittered_renewal_offset(
+    lease_id: str, ttl_seconds: int, jitter_fraction: float = 0.25
+) -> int:
     """Deterministic offset in [0, ttl*jitter_fraction] for a lease id."""
     if ttl_seconds <= 0 or ttl_seconds > MAX_TTL_SECONDS:
         raise ValueError(f"ttl out of bounds: {ttl_seconds}")
@@ -51,33 +53,43 @@ def jittered_renewal_offset(lease_id: str, ttl_seconds: int,
     return int.from_bytes(digest[:8], "big") % (window + 1)
 
 
-def renewal_instant(lease_id: str, granted_at: int, ttl_seconds: int,
-                    jitter_fraction: float = 0.25) -> int:
+def renewal_instant(
+    lease_id: str, granted_at: int, ttl_seconds: int, jitter_fraction: float = 0.25
+) -> int:
     """Renew at ttl - jitter so renewals spread before expiry."""
-    return granted_at + ttl_seconds - jittered_renewal_offset(
-        lease_id, ttl_seconds, jitter_fraction)
+    return (
+        granted_at
+        + ttl_seconds
+        - jittered_renewal_offset(lease_id, ttl_seconds, jitter_fraction)
+    )
 
 
-def storm_check(lease_ids: list[str], ttl_seconds: int,
-                bucket_seconds: int = 60,
-                max_share: float = 0.25) -> list[str]:
+def storm_check(
+    lease_ids: list[str],
+    ttl_seconds: int,
+    bucket_seconds: int = 60,
+    max_share: float = 0.25,
+) -> list[str]:
     """Flag if too many leases renew inside one bucket (renewal storm)."""
     if not lease_ids:
         return ["no leases supplied"]
     buckets: dict[int, int] = {}
     for lease_id in lease_ids:
         instant = renewal_instant(lease_id, 0, ttl_seconds)
-        buckets[instant // bucket_seconds] = buckets.get(instant // bucket_seconds, 0) + 1
+        buckets[instant // bucket_seconds] = (
+            buckets.get(instant // bucket_seconds, 0) + 1
+        )
     worst = max(buckets.values())
     if worst / len(lease_ids) > max_share:
-        return [f"renewal storm: {worst}/{len(lease_ids)} leases renew in one "
-                f"{bucket_seconds}s bucket (max share {max_share})"]
+        return [
+            f"renewal storm: {worst}/{len(lease_ids)} leases renew in one "
+            f"{bucket_seconds}s bucket (max share {max_share})"
+        ]
     return []
 
 
 def _self_check() -> int:
-    caps = {"storage_bytes": 1024, "compute_units": 10,
-            "bandwidth_bytes_per_sec": 4096}
+    caps = {"storage_bytes": 1024, "compute_units": 10, "bandwidth_bytes_per_sec": 4096}
     assert validate_caps(caps) == []
     assert validate_caps(caps, dict(caps, storage_bytes=512))
     ids = [f"lease-{i}" for i in range(200)]

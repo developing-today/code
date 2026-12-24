@@ -4,6 +4,7 @@
 Bounded slice only: validates a declared conformance plan. Production
 adoption/migration/deployment remain separately authorized stages.
 """
+
 FIXTURES = {"command", "receipt", "selector", "cursor", "authority"}
 
 

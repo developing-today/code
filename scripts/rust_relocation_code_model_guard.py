@@ -18,10 +18,19 @@ The three flags interact, and the failure modes are silent:
   are dlopened at runtime and version-locked).  ``-crt-static`` on
   musl silently depends on the musl loader being present.
 """
+
 from __future__ import annotations
 
-RELOCATION_MODELS = ("static", "pic", "pie", "dynamic-no-pic",
-                     "ropi", "rwpi", "ropi-rwpi", "default")
+RELOCATION_MODELS = (
+    "static",
+    "pic",
+    "pie",
+    "dynamic-no-pic",
+    "ropi",
+    "rwpi",
+    "ropi-rwpi",
+    "default",
+)
 CODE_MODELS = ("tiny", "small", "kernel", "medium", "large")
 
 
@@ -29,9 +38,16 @@ class RelocationError(ValueError):
     pass
 
 
-def audit_target(target, relocation=None, code_model=None,
-                 crt_static=None, artifact="bin", dlopen_plugins=False,
-                 reason=None, size_evidence_mb=None):
+def audit_target(
+    target,
+    relocation=None,
+    code_model=None,
+    crt_static=None,
+    artifact="bin",
+    dlopen_plugins=False,
+    reason=None,
+    size_evidence_mb=None,
+):
     """Audit one CI target-matrix row. Returns finding codes."""
     if artifact not in ("bin", "cdylib", "dylib", "staticlib"):
         raise RelocationError(f"artifact {artifact!r} unknown")
@@ -45,8 +61,11 @@ def audit_target(target, relocation=None, code_model=None,
     if is_linux and artifact == "bin" and relocation not in ("pie",):
         if not reason:
             findings.append("relocation-bin-not-pie")
-    if is_linux and artifact in ("cdylib", "dylib") and \
-            relocation not in ("pic", "pie"):
+    if (
+        is_linux
+        and artifact in ("cdylib", "dylib")
+        and relocation not in ("pic", "pie")
+    ):
         findings.append("relocation-lib-not-pic")
     if code_model == "large" and not size_evidence_mb:
         findings.append("code-model-large-without-size-evidence")
@@ -84,12 +103,22 @@ def audit_matrix(rows):
 
 
 def _self_check():
-    assert audit_target("x86_64-unknown-linux-musl",
-                        relocation="pie", code_model="small",
-                        crt_static=True) == []
-    bad = audit_target("x86_64-unknown-linux-gnu",
-                       relocation="static", code_model="large",
-                       crt_static=True, dlopen_plugins=True)
+    assert (
+        audit_target(
+            "x86_64-unknown-linux-musl",
+            relocation="pie",
+            code_model="small",
+            crt_static=True,
+        )
+        == []
+    )
+    bad = audit_target(
+        "x86_64-unknown-linux-gnu",
+        relocation="static",
+        code_model="large",
+        crt_static=True,
+        dlopen_plugins=True,
+    )
     assert "relocation-bin-not-pie" in bad
     assert "code-model-large-without-size-evidence" in bad
     assert "crt-static-with-dlopen-plugins" in bad

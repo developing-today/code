@@ -98,6 +98,35 @@ History := {}.{
             redo_steps(redo(state), steps - 1)
         }
     }
+
+    ## Total number of retained snapshots including the current snapshot.
+    total_entries : State -> U64
+    total_entries = |state| 1 + List.len(state.past) + List.len(state.future)
+
+    ## Drop pending redo snapshots while keeping the current snapshot and undo stack.
+    clear_redo : State -> State
+    clear_redo = |state| { ..state, future: [] }
+
+    ## Replace the current snapshot in place without recording an undo step.
+    replace_current : State, Str -> State
+    replace_current = |state, snapshot| { ..state, current: snapshot }
+
+    ## Adjust history capacity, dropping the oldest undo entries and furthest redo
+    ## entries when shrinking. Setting capacity to `0` clears both stacks.
+    resize_capacity : State, U64 -> State
+    resize_capacity = |state, new_capacity| {
+        if new_capacity == 0 {
+            { ..state, capacity: 0, past: [], future: [] }
+        } else {
+            next_past = if List.len(state.past) > new_capacity {
+                List.drop_first(state.past, List.len(state.past) - new_capacity)
+            } else { state.past }
+            next_future = if List.len(state.future) > new_capacity {
+                List.drop_first(state.future, List.len(state.future) - new_capacity)
+            } else { state.future }
+            { ..state, capacity: new_capacity, past: next_past, future: next_future }
+        }
+    }
 }
 
 expect {
@@ -137,4 +166,32 @@ expect {
         History.peek_redo(s2) == Ok("v2") and
         s3.current == "v3" and
         !History.can_redo(s3)
+}
+
+expect {
+    s0 = History.start("v0", 4)
+    s1 = s0 |> History.push("v1") |> History.push("v2") |> History.undo()
+    s2 = History.clear_redo(s1)
+    s3 = History.replace_current(s2, "v1-edited")
+    History.total_entries(s0) == 1 and
+        History.total_entries(s1) == 3 and
+        !History.can_redo(s2) and
+        History.undo_depth(s2) == 1 and
+        s3.current == "v1-edited" and
+        History.undo_depth(s3) == 1
+}
+
+expect {
+    s1 = History.start("v0", 5) |> History.push("v1") |> History.push("v2") |> History.push("v3") |> History.push("v4")
+    shrunk = History.resize_capacity(s1, 2)
+    undone = History.undo_steps(s1, 3)
+    shrunk_undone = History.resize_capacity(undone, 1)
+    disabled = History.resize_capacity(s1, 0)
+    shrunk.past == ["v2", "v3"] and
+        shrunk.capacity == 2 and
+        shrunk_undone.past == ["v0"] and
+        shrunk_undone.future == ["v2"] and
+        disabled.capacity == 0 and
+        History.is_empty(disabled) and
+        disabled.current == "v4"
 }

@@ -5,10 +5,15 @@ The v3 outline is only ready when its entry condition is met, the Phase 14
 principles are carried, open questions for Drew are explicit, and follow-up
 work is filed as linked issues rather than left as prose.
 """
+
 from __future__ import annotations
 
-PRINCIPLES = {"local-first", "hostable-any-scale", "p2p-equals-hosted",
-              "hosted-is-backstop"}
+PRINCIPLES = {
+    "local-first",
+    "hostable-any-scale",
+    "p2p-equals-hosted",
+    "hosted-is-backstop",
+}
 SHELL_DUTIES = {"join-world", "show-screen", "send-input"}
 
 
@@ -18,8 +23,10 @@ def evaluate(record: dict) -> list[str]:
         if not record.get("closed_with_drop_note"):
             findings.append("dissolved step must close with a drop-rule note")
         return findings
-    if not (record.get("v2_design_written")
-            and record.get("v2_questions_answered_or_deferred")):
+    if not (
+        record.get("v2_design_written")
+        and record.get("v2_questions_answered_or_deferred")
+    ):
         findings.append("entry condition unmet: v2 design/questions open")
     missing = SHELL_DUTIES - set(record.get("duties") or [])
     if missing:

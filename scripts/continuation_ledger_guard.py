@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail-closed checks for an issue-comment continuation ledger (#26732)."""
+
 from __future__ import annotations
 
 from collections import Counter
@@ -34,7 +35,9 @@ def assess_ledger(
         findings.append("negative_comment_count")
     if len(required) != len(set(required)):
         findings.append("duplicate_required_pr")
-    if any(not isinstance(pr, int) or isinstance(pr, bool) or pr <= 0 for pr in required):
+    if any(
+        not isinstance(pr, int) or isinstance(pr, bool) or pr <= 0 for pr in required
+    ):
         findings.append("invalid_required_pr")
 
     if original_comments >= ceiling:
@@ -84,7 +87,13 @@ def _self_check() -> None:
         continuation_comments=213,
         packet_target="continuation",
         required_prs=[14206],
-        receipts=[{"pr": 14206, "label": "audit:complete", "evidence_url": "https://example.invalid/r"}],
+        receipts=[
+            {
+                "pr": 14206,
+                "label": "audit:complete",
+                "evidence_url": "https://example.invalid/r",
+            }
+        ],
         linked_from_umbrella=True,
     )
     assert result["status"] == "ready", result

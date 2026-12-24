@@ -8,6 +8,7 @@ insufficient. nodeTopology nil (field absent) means "applies everywhere",
 while {} (present but empty) is a selector that matches no node -- the two
 must never be conflated.
 """
+
 import sys
 
 MISSING = object()
@@ -56,18 +57,24 @@ def audit_objects(objects):
         if effective_capacity(obj) is None:
             findings.append(
                 f"{name}: neither maximumVolumeSize nor capacity set; "
-                "proves no capacity and must not satisfy scheduling")
+                "proves no capacity and must not satisfy scheduling"
+            )
         selector = obj.get("nodeTopology", MISSING)
-        if selector is not MISSING and selector is not None \
-                and not (selector.get("matchLabels") or {}):
+        if (
+            selector is not MISSING
+            and selector is not None
+            and not (selector.get("matchLabels") or {})
+        ):
             findings.append(
                 f"{name}: nodeTopology present but empty ({{}}) selects no node; "
-                "omit the field to apply everywhere")
+                "omit the field to apply everywhere"
+            )
         maximum, capacity = obj.get("maximumVolumeSize"), obj.get("capacity")
         if maximum is not None and capacity is not None and maximum > capacity:
             findings.append(
                 f"{name}: maximumVolumeSize exceeds capacity; the larger bound wins "
-                "and overstates provable space")
+                "and overstates provable space"
+            )
     return findings
 
 

@@ -10,6 +10,7 @@ reserve burn must name its consumer, must not hide behind absorber
 overflow that did not happen, telemetry coverage must be high enough
 to attribute at all, and observation-only is not a disposition.
 """
+
 from __future__ import annotations
 
 
@@ -31,31 +32,46 @@ def evaluate(window, burn_threshold_pp=2.0, min_coverage=0.5):
     if material and rows == 0:
         findings.append({"code": "burn-without-telemetry"})
     elif rows > 0 and hinted / rows < min_coverage:
-        findings.append({"code": "attribution-coverage-low",
-                         "coverage": hinted / rows})
-    if (material and window.get("ledger_disposition") == "observation-only"
-            and not window.get("issue_filed")):
+        findings.append({"code": "attribution-coverage-low", "coverage": hinted / rows})
+    if (
+        material
+        and window.get("ledger_disposition") == "observation-only"
+        and not window.get("issue_filed")
+    ):
         findings.append({"code": "observation-only-no-issue"})
     return findings
 
 
 def _self_check():
-    quiet = {"reserve_burn_pp": 0, "absorber_burn_pp": 24,
-             "telemetry_rows": 260, "rows_with_model_hint": 260,
-             "consumer_named": True, "approved": True,
-             "ledger_disposition": "issue-filed", "issue_filed": True}
+    quiet = {
+        "reserve_burn_pp": 0,
+        "absorber_burn_pp": 24,
+        "telemetry_rows": 260,
+        "rows_with_model_hint": 260,
+        "consumer_named": True,
+        "approved": True,
+        "ledger_disposition": "issue-filed",
+        "issue_filed": True,
+    }
     assert evaluate(quiet) == []
-    incident = {"reserve_burn_pp": 16, "absorber_burn_pp": 0,
-                "telemetry_rows": 260, "rows_with_model_hint": 0,
-                "consumer_named": False, "approved": False,
-                "ledger_disposition": "observation-only",
-                "issue_filed": False}
+    incident = {
+        "reserve_burn_pp": 16,
+        "absorber_burn_pp": 0,
+        "telemetry_rows": 260,
+        "rows_with_model_hint": 0,
+        "consumer_named": False,
+        "approved": False,
+        "ledger_disposition": "observation-only",
+        "issue_filed": False,
+    }
     codes = {f["code"] for f in evaluate(incident)}
-    assert codes == {"reserve-burn-unattributed",
-                     "reserve-burn-without-absorber-overflow",
-                     "reserve-burn-unapproved",
-                     "attribution-coverage-low",
-                     "observation-only-no-issue"}, codes
+    assert codes == {
+        "reserve-burn-unattributed",
+        "reserve-burn-without-absorber-overflow",
+        "reserve-burn-unapproved",
+        "attribution-coverage-low",
+        "observation-only-no-issue",
+    }, codes
     print("reserve_attribution_guard self-check PASS")
 
 

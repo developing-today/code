@@ -8,6 +8,7 @@ standard: warm $CARGO_HOME with `cargo fetch --locked` (target-scoped when
 the build is), key the cache layer on Cargo.lock, then compile offline with
 --frozen so the warmed layer is actually what gets used.
 """
+
 import shlex
 import sys
 
@@ -40,19 +41,28 @@ def audit_plan(plan):
     steps = plan.get("steps") or []
     parsed = [_tokens(s) for s in steps]
     fetch_idx = [i for i, t in enumerate(parsed) if _is_cargo(t, "fetch")]
-    build_idx = [i for i, t in enumerate(parsed)
-                 if len(t) >= 2 and t[0] == "cargo" and t[1] in BUILD_VERBS]
+    build_idx = [
+        i
+        for i, t in enumerate(parsed)
+        if len(t) >= 2 and t[0] == "cargo" and t[1] in BUILD_VERBS
+    ]
 
     if any(_is_cargo(t, "update") for t in parsed):
-        findings.append("cargo update mutates Cargo.lock; fetch/build layers must stay --locked/--frozen")
+        findings.append(
+            "cargo update mutates Cargo.lock; fetch/build layers must stay --locked/--frozen"
+        )
     if build_idx and not fetch_idx:
         findings.append("no cargo fetch step warms $CARGO_HOME before the build")
     for i in fetch_idx:
         if "--locked" not in parsed[i]:
-            findings.append("cargo fetch without --locked may resolve a different graph than Cargo.lock")
+            findings.append(
+                "cargo fetch without --locked may resolve a different graph than Cargo.lock"
+            )
     for i in build_idx:
         if "--frozen" not in parsed[i] and "--offline" not in parsed[i]:
-            findings.append("build step without --frozen/--offline can bypass the warmed fetch layer")
+            findings.append(
+                "build step without --frozen/--offline can bypass the warmed fetch layer"
+            )
         if fetch_idx and min(fetch_idx) > i:
             findings.append("cargo fetch runs after the build step it is meant to warm")
         build_target = _flag_value(parsed[i], "--target")
@@ -60,12 +70,17 @@ def audit_plan(plan):
             fetch_targets = {_flag_value(parsed[j], "--target") for j in fetch_idx}
             if build_target not in fetch_targets:
                 findings.append(
-                    f"build --target {build_target} has no matching cargo fetch --target layer")
+                    f"build --target {build_target} has no matching cargo fetch --target layer"
+                )
     key_inputs = plan.get("cache_key_inputs") or []
     if fetch_idx and not any("Cargo.lock" in str(k) for k in key_inputs):
-        findings.append("fetch cache layer key does not include Cargo.lock; stale layers survive lock changes")
+        findings.append(
+            "fetch cache layer key does not include Cargo.lock; stale layers survive lock changes"
+        )
     if fetch_idx and not plan.get("cargo_home"):
-        findings.append("cargo_home is not declared; the warmed layer location is implicit")
+        findings.append(
+            "cargo_home is not declared; the warmed layer location is implicit"
+        )
     return findings
 
 

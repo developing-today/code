@@ -7,19 +7,22 @@ and ring-buffer counters must be spelled `Wrapping<T>` or explicit
 release builds exhibit identical semantics instead of panicking in
 one and silently wrapping in the other.
 """
+
 import re
 import sys
 
 # Identifiers whose arithmetic is expected to wrap by design.
 WRAP_NAME_RE = re.compile(
     r"\b(hash|checksum|digest|state|acc|seed|mix|ring|head|tail|"
-    r"counter|seq|nonce)\w*", re.IGNORECASE)
+    r"counter|seq|nonce)\w*",
+    re.IGNORECASE,
+)
 BARE_OP_RE = re.compile(r"(\w+)\s*(\+=|-=|\*=|<<=|>>=)\s*([^;]+);")
-ASSIGN_OP_RE = re.compile(
-    r"(\w+)\s*=\s*\1\s*([+\-*])\s*([^;]+);")
+ASSIGN_OP_RE = re.compile(r"(\w+)\s*=\s*\1\s*([+\-*])\s*([^;]+);")
 SAFE_RE = re.compile(
     r"wrapping_|Wrapping|checked_|saturating_|overflowing_|rem_euclid|"
-    r"%\s*\w|&\s*0x[0-9a-fA-F_]+")
+    r"%\s*\w|&\s*0x[0-9a-fA-F_]+"
+)
 ALLOW_OVERFLOW_RE = re.compile(r"#\[allow\([^)]*overflow")
 
 
@@ -33,7 +36,8 @@ def audit_source(text):
         if ALLOW_OVERFLOW_RE.search(code):
             findings.append(
                 f"line {lineno}: #[allow(overflow...)] hides the "
-                "debug/release divergence; spell wrapping explicitly")
+                "debug/release divergence; spell wrapping explicitly"
+            )
             continue
         if SAFE_RE.search(code):
             continue
@@ -43,7 +47,8 @@ def audit_source(text):
                 findings.append(
                     f"line {lineno}: bare `{match.group(2)}` on "
                     f"{match.group(1)!r} wraps in release but panics "
-                    "with overflow checks; use Wrapping<T> or wrapping_*")
+                    "with overflow checks; use Wrapping<T> or wrapping_*"
+                )
                 break
     return findings
 

@@ -10,6 +10,7 @@ named as token expiry during an upstream outage, other 4xx named as a
 request defect, and no duplicate session launch without an idempotency
 key.
 """
+
 import sys
 
 RETRYABLE = {502, 503, 504}
@@ -30,14 +31,22 @@ def classify(attempts, *, idempotency_key=None):
         out.append(f"{len(attempts)} attempts exceeds the {MAX_ATTEMPTS}-attempt bound")
     if attempts[-1] in (200, 201):
         if any(a in RETRYABLE for a in attempts[:-1]) and not idempotency_key:
-            out.append("retried launch succeeded without an idempotency key: duplicate session risk")
+            out.append(
+                "retried launch succeeded without an idempotency key: duplicate session risk"
+            )
         return ("contract-violation" if out else "ok"), out
     if any(a in RETRYABLE or a == 0 for a in attempts):
         if attempts[-1] == 401:
-            out.append("401 after gateway errors: OIDC token expired during upstream outage, not a repo defect")
-        return ("contract-violation" if len(attempts) > MAX_ATTEMPTS else "upstream-blocked"), out
+            out.append(
+                "401 after gateway errors: OIDC token expired during upstream outage, not a repo defect"
+            )
+        return (
+            "contract-violation" if len(attempts) > MAX_ATTEMPTS else "upstream-blocked"
+        ), out
     if 400 <= attempts[-1] < 500:
-        out.append(f"HTTP {attempts[-1]} with no gateway error: request defect, fix the caller")
+        out.append(
+            f"HTTP {attempts[-1]} with no gateway error: request defect, fix the caller"
+        )
         return "request-defect", out
     out.append(f"unclassified terminal status {attempts[-1]}")
     return "contract-violation", out

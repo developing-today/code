@@ -9,6 +9,7 @@ crossover, reconciliation rounds are bounded, and CapTP promise
 pipelining caps outstanding promises and refuses resolution
 cycles instead of deadlocking the session stream.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -49,8 +50,9 @@ def choose_reconciliation(changed, total):
 
 def rbsr_round(round_number, ranges):
     if round_number > MAX_RBSR_ROUNDS:
-        raise SyncPolicyError("reconciliation round bound exceeded; "
-                              "fall back to log sync")
+        raise SyncPolicyError(
+            "reconciliation round bound exceeded; fall back to log sync"
+        )
     if not ranges:
         return {"done": True, "ranges": []}
     for lo, hi in ranges:

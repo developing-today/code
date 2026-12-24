@@ -10,6 +10,7 @@ Use `example` for the sample, `help` for usage, or `reset` to clear it. `core/Ap
 
 Declared in `app.toml`:
 
+- Identity & program: `id = "tile-grout-calc"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - Route: `/tile-grout-calc` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`

@@ -29,8 +29,9 @@ class RequirementCrosswalkGuardTest(unittest.TestCase):
     def test_verified_requires_evidence(self):
         with self.assertRaises(CrosswalkError):
             self.x.add("R1", "verified_existing", source="charter")
-        self.x.add("R1", "verified_existing", source="charter",
-                   evidence="pkgs/fleet test")
+        self.x.add(
+            "R1", "verified_existing", source="charter", evidence="pkgs/fleet test"
+        )
 
     def test_superseded_requires_rationale(self):
         with self.assertRaises(CrosswalkError):
@@ -43,16 +44,21 @@ class RequirementCrosswalkGuardTest(unittest.TestCase):
 
     def test_unverified_never_covered(self):
         self.x.add("R1", "unverified", source="charter")
-        self.x.add("R2", "verified_existing", source="charter",
-                   evidence="PR #2")
+        self.x.add("R2", "verified_existing", source="charter", evidence="PR #2")
         self.assertEqual(self.x.coverage(), 0.5)
         self.assertEqual(self.x.census()["unverified"], 1)
 
     def test_ownership_difference_flagged(self):
-        self.x.add("R1", "open_implementation", source="charter",
-                   owner="pm-stack", charter_owner="fleet")
-        self.x.add("R2", "research", source="charter",
-                   owner="fleet", charter_owner="fleet")
+        self.x.add(
+            "R1",
+            "open_implementation",
+            source="charter",
+            owner="pm-stack",
+            charter_owner="fleet",
+        )
+        self.x.add(
+            "R2", "research", source="charter", owner="fleet", charter_owner="fleet"
+        )
         self.assertEqual(self.x.ownership_flags(), ["R1"])
 
 

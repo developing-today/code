@@ -24,9 +24,16 @@ with the umbrella slices; this module pins the rules they must meet:
 
 from __future__ import annotations
 
-FORBIDDEN_GRAPH_MODULES = frozenset({
-    "wasmtime", "axum", "web-server", "ssh", "serve", "listener",
-})
+FORBIDDEN_GRAPH_MODULES = frozenset(
+    {
+        "wasmtime",
+        "axum",
+        "web-server",
+        "ssh",
+        "serve",
+        "listener",
+    }
+)
 
 
 def dependency_graph_findings(modules) -> tuple:
@@ -34,10 +41,12 @@ def dependency_graph_findings(modules) -> tuple:
     return tuple(f"forbidden_module_in_android_graph:{m}" for m in present)
 
 
-def identity_storage_plan(hardware_ed25519_proven: bool,
-                          backup_excluded: bool = True,
-                          biometric_invalidation: bool = True,
-                          zeroization: bool = True) -> dict:
+def identity_storage_plan(
+    hardware_ed25519_proven: bool,
+    backup_excluded: bool = True,
+    biometric_invalidation: bool = True,
+    zeroization: bool = True,
+) -> dict:
     findings = []
     if not backup_excluded:
         findings.append("key_material_must_be_backup_excluded")
@@ -46,16 +55,17 @@ def identity_storage_plan(hardware_ed25519_proven: bool,
     if not zeroization:
         findings.append("key_zeroization_required")
     return {
-        "storage": ("hardware-backed" if hardware_ed25519_proven
-                    else "encrypted-key-envelope"),
+        "storage": (
+            "hardware-backed" if hardware_ed25519_proven else "encrypted-key-envelope"
+        ),
         "findings": tuple(findings),
         "ok": not findings,
     }
 
 
-def journal_event_state(authority_accepted: bool,
-                        interrupted: bool = False,
-                        storage_full: bool = False) -> str:
+def journal_event_state(
+    authority_accepted: bool, interrupted: bool = False, storage_full: bool = False
+) -> str:
     """Committed is shown only after authority acceptance."""
     if storage_full:
         return "pending_storage_full"
@@ -64,10 +74,14 @@ def journal_event_state(authority_accepted: bool,
     return "committed" if authority_accepted else "pending"
 
 
-def provider_actuation(id_grant: bool, android_permission: bool,
-                       foreground: bool, suspended: bool = False,
-                       revoked: bool = False,
-                       via_appfunctions_projection: bool = False) -> dict:
+def provider_actuation(
+    id_grant: bool,
+    android_permission: bool,
+    foreground: bool,
+    suspended: bool = False,
+    revoked: bool = False,
+    via_appfunctions_projection: bool = False,
+) -> dict:
     """Two-gate check: ID grant AND Android permission, foreground only."""
     reasons = []
     if revoked:
@@ -89,33 +103,39 @@ def provider_actuation(id_grant: bool, android_permission: bool,
     }
 
 
-def presence_plan(push_service: bool = False,
-                  push_approved: bool = False,
-                  guaranteed_background_wake: bool = False) -> dict:
+def presence_plan(
+    push_service: bool = False,
+    push_approved: bool = False,
+    guaranteed_background_wake: bool = False,
+) -> dict:
     findings = []
     if push_service and not push_approved:
         findings.append("push_service_requires_approved_decision")
     if guaranteed_background_wake:
         findings.append("no_guaranteed_background_wake")
-    return {"findings": tuple(findings), "ok": not findings,
-            "presence": "honest-best-effort"}
+    return {
+        "findings": tuple(findings),
+        "ok": not findings,
+        "presence": "honest-best-effort",
+    }
 
 
-def release_channel_plan(sideload_lineage: str, play_lineage: str,
-                         migration_decision: str = "") -> dict:
+def release_channel_plan(
+    sideload_lineage: str, play_lineage: str, migration_decision: str = ""
+) -> dict:
     same = bool(sideload_lineage) and sideload_lineage == play_lineage
     ok = same or bool(migration_decision.strip())
     return {
         "ok": ok,
-        "findings": () if ok else
-        ("signing_lineage_mismatch_without_migration_decision",),
+        "findings": ()
+        if ok
+        else ("signing_lineage_mismatch_without_migration_decision",),
     }
 
 
 def hosting_verdict(host_world_from_phone: bool) -> dict:
     if host_world_from_phone:
-        return {"allowed": False,
-                "reasons": ("client_only_boundary_v1",)}
+        return {"allowed": False, "reasons": ("client_only_boundary_v1",)}
     return {"allowed": True, "reasons": ()}
 
 

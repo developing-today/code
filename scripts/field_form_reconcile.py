@@ -8,6 +8,7 @@ response; a form revision never silently coerces an older draft; local
 storage is bounded; JSON export is lossless and CSV keeps Unicode.
 Host wiring stays on #22589.
 """
+
 from __future__ import annotations
 
 import csv
@@ -40,7 +41,9 @@ class Form:
                 if f.get("required") and (val is None or val == "" or val == SKIP):
                     errors.append(f"required:{name}")
                 if f.get("kind") in ("camera", "location") and val not in (None, SKIP):
-                    if not (isinstance(val, dict) and (val.get("opt_in") or val.get("note"))):
+                    if not (
+                        isinstance(val, dict) and (val.get("opt_in") or val.get("note"))
+                    ):
                         errors.append(f"opt-in-or-note:{name}")
             elif val not in (None, SKIP):
                 errors.append(f"hidden-answered:{name}")
@@ -53,8 +56,7 @@ class Reconciler:
         self.max_bytes = max_bytes
         self.responses = {}  # idempotency_key -> receipt
 
-    def submit(self, draft_id, form_version, answers, idempotency_key,
-               migrations=None):
+    def submit(self, draft_id, form_version, answers, idempotency_key, migrations=None):
         if idempotency_key in self.responses:
             return {**self.responses[idempotency_key], "duplicate": True}
         if form_version != self.form.version:
@@ -68,15 +70,22 @@ class Reconciler:
         errors = self.form.validate(answers)
         if errors:
             return {"ok": False, "refusal": "invalid", "errors": errors}
-        receipt = {"ok": True, "duplicate": False, "draft_id": draft_id,
-                   "response_id": f"resp-{len(self.responses) + 1}",
-                   "answers": answers}
+        receipt = {
+            "ok": True,
+            "duplicate": False,
+            "draft_id": draft_id,
+            "response_id": f"resp-{len(self.responses) + 1}",
+            "answers": answers,
+        }
         self.responses[idempotency_key] = receipt
         return receipt
 
     def export_json(self):
-        return json.dumps([r["answers"] for r in self.responses.values()],
-                          ensure_ascii=False, sort_keys=True)
+        return json.dumps(
+            [r["answers"] for r in self.responses.values()],
+            ensure_ascii=False,
+            sort_keys=True,
+        )
 
     def export_csv(self):
         names = [f["name"] for f in self.form.fields]
@@ -84,23 +93,39 @@ class Reconciler:
         w = csv.DictWriter(out, fieldnames=names, extrasaction="ignore")
         w.writeheader()
         for r in self.responses.values():
-            w.writerow({k: ("" if v == SKIP else v) for k, v in r["answers"].items()
-                        if not isinstance(v, (dict, list))})
+            w.writerow(
+                {
+                    k: ("" if v == SKIP else v)
+                    for k, v in r["answers"].items()
+                    if not isinstance(v, (dict, list))
+                }
+            )
         return out.getvalue()
 
     def attachment_omissions(self, answers):
-        return [f["name"] for f in self.form.fields
-                if f.get("kind") in ("camera", "location")
-                and answers.get(f["name"]) in (None, SKIP)]
+        return [
+            f["name"]
+            for f in self.form.fields
+            if f.get("kind") in ("camera", "location")
+            and answers.get(f["name"]) in (None, SKIP)
+        ]
 
 
 def _demo_form():
-    return Form("inspection", 2, [
-        {"name": "site", "required": True},
-        {"name": "hazard", "required": True},
-        {"name": "hazard_detail", "required": True, "visible_if": ("hazard", "yes")},
-        {"name": "photo", "kind": "camera"},
-    ])
+    return Form(
+        "inspection",
+        2,
+        [
+            {"name": "site", "required": True},
+            {"name": "hazard", "required": True},
+            {
+                "name": "hazard_detail",
+                "required": True,
+                "visible_if": ("hazard", "yes"),
+            },
+            {"name": "photo", "kind": "camera"},
+        ],
+    )
 
 
 def _self_check():

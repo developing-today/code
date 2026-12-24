@@ -25,19 +25,20 @@ Positioned alongside [CloudNativePG 1.30](./cloudnativepg-128-to-130-2025-2026-l
 
 ## Comparison: AlloyDB Omni (`18.4`) vs. CloudNativePG (`1.30`) vs. Turso vs. CockroachDB (`26.4`)
 
-| Dimension | GCP AlloyDB Omni (`18.4`, Op `1.8.2`) | CloudNativePG (`1.30`) | Turso (`v0.8` Rust SQLite) | CockroachDB (`26.4`) |
-| --- | --- | --- | --- | --- |
-| Engine & Protocol | Google-enhanced **PostgreSQL 18** + columnar engine + ultra-fast cache | Standard upstream PostgreSQL | Rust SQLite rewrite + experimental Postgres VDBE | Distributed Raft SQL (pgwire) |
-| Deployment Targets | Kubernetes Operator (`1.8.2`), Red Hat RPM orchestrator, containers | Any Kubernetes (e.g., Talos Linux) | Embedded library, local-first, Turso Cloud | Multi-region Kubernetes / bare-metal clusters |
-| HTAP & Vector | Built-in **columnar engine**, **ScaNN** vector index, AlloyDB AI endpoints | `pgvector` / extensions | `vector32`/`vector64`, DBSP incremental views, Tantivy FTS | Distributed `CSPANN` vector index |
-| Encryption & Security | **TDE GA** (columnar + cache integrated), SELinux, `1.8.2` CVE fixes | OS/storage-level encryption (e.g., LUKS/LINSTOR) | `experimental-encryption` page-level | Enterprise encryption-at-rest + RLS/SAN hardening |
-| Licensing & Ops Cost | Commercial GCP subscription for production | Apache 2.0 open source | MIT open source (core) | BSL / commercial enterprise |
+| Dimension             | GCP AlloyDB Omni (`18.4`, Op `1.8.2`)                                      | CloudNativePG (`1.30`)                           | Turso (`v0.8` Rust SQLite)                                 | CockroachDB (`26.4`)                              |
+| --------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------- |
+| Engine & Protocol     | Google-enhanced **PostgreSQL 18** + columnar engine + ultra-fast cache     | Standard upstream PostgreSQL                     | Rust SQLite rewrite + experimental Postgres VDBE           | Distributed Raft SQL (pgwire)                     |
+| Deployment Targets    | Kubernetes Operator (`1.8.2`), Red Hat RPM orchestrator, containers        | Any Kubernetes (e.g., Talos Linux)               | Embedded library, local-first, Turso Cloud                 | Multi-region Kubernetes / bare-metal clusters     |
+| HTAP & Vector         | Built-in **columnar engine**, **ScaNN** vector index, AlloyDB AI endpoints | `pgvector` / extensions                          | `vector32`/`vector64`, DBSP incremental views, Tantivy FTS | Distributed `CSPANN` vector index                 |
+| Encryption & Security | **TDE GA** (columnar + cache integrated), SELinux, `1.8.2` CVE fixes       | OS/storage-level encryption (e.g., LUKS/LINSTOR) | `experimental-encryption` page-level                       | Enterprise encryption-at-rest + RLS/SAN hardening |
+| Licensing & Ops Cost  | Commercial GCP subscription for production                                 | Apache 2.0 open source                           | MIT open source (core)                                     | BSL / commercial enterprise                       |
 
 Sources: [AlloyDB Omni Release Notes](https://docs.cloud.google.com/alloydb/omni/docs/release-notes).
 
 ## Technical Deep Dive
 
 ### 1. Late-2026 AlloyDB Omni Release Timeline
+
 - **Sep 8, 2026 (`18.3.0` & RPM GA)**: Introduced PostgreSQL `18.3`, **TDE GA** spanning both the **columnar engine** and **ultra-fast cache**, read-pool instances for read scaling, dynamic node add/remove, AlloyDB AI + **ScaNN** troubleshooting parity on the RPM orchestrator, and SELinux support across orchestrator components ([AlloyDB Omni Release Notes](https://docs.cloud.google.com/alloydb/omni/docs/release-notes)).
 - **Oct 5, 2026 (Kubernetes Operator `1.8.2`)**: Delivered security fixes for **`CVE-2026-54370`**, **`CVE-2026-54369`**, and **`CVE-2026-6238`**.
 - **Oct 13–14, 2026 (`18.4.0` GA & RPM GA)**: Updated both container and RPM distributions to `18.4.0`.
@@ -45,12 +46,15 @@ Sources: [AlloyDB Omni Release Notes](https://docs.cloud.google.com/alloydb/omni
 - **Nov 5, 2026 (Operator `1.6.4` for PG `15.18.1`)**: Fixed an audit-logger pipe file-descriptor leak on database restart with `pgaudit` enabled (which could leave orphaned logger processes and cause OOM kills) and updated `tzdata 2026e` ([AlloyDB Omni Release Notes](https://docs.cloud.google.com/alloydb/omni/docs/release-notes)).
 
 ### 2. Trade-Offs vs. Self-Hosted Open-Source Stacks
-- **Where AlloyDB Omni Wins**: Workloads that need strict PostgreSQL 18 SQL compatibility *plus* in-place columnar analytics, ScaNN vector search, TDE covering memory caches, and managed-like Query Insights on self-managed Kubernetes or GCP VMs.
+
+- **Where AlloyDB Omni Wins**: Workloads that need strict PostgreSQL 18 SQL compatibility _plus_ in-place columnar analytics, ScaNN vector search, TDE covering memory caches, and managed-like Query Insights on self-managed Kubernetes or GCP VMs.
 - **Where CloudNativePG / Turso / CockroachDB Win**: Purely open-source homelab/Talos deployments without GCP commercial licensing (CloudNativePG + LINSTOR), embedded/edge per-tenant SQLite databases (Turso), or active-active multi-region write survival (CockroachDB `26.4`).
 
 ## Relevance to `fleet`, `super` & `atlas`
+
 - **GCP Credit Utilization**: With Google AI Ultra / GCP credits, AlloyDB Omni (`18.4` + Operator `1.8.2`) is a strong benchmark candidate against CloudNativePG and CockroachDB for HTAP + ScaNN vector workloads; see [GCP AlloyDB Omni `18.4` vs. CloudNativePG & Turso Selection Matrix for `fleet` (Starter)](./gcp-alloydb-omni-184-vs-cloudnativepg-and-turso-for-fleet-starter.md).
 - **Security Floor**: Never deploy AlloyDB Omni Kubernetes Operator `< 1.8.2` (missing `CVE-2026-54370`, `CVE-2026-54369`, `CVE-2026-6238`), and patch legacy PG 15 clusters to `15.18.1` / Operator `1.6.4` if `pgaudit` is enabled.
 
 ## References
+
 - [AlloyDB Omni Release Notes — Google Cloud Documentation](https://docs.cloud.google.com/alloydb/omni/docs/release-notes)

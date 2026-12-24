@@ -6,6 +6,7 @@ recovery or page naming the failing layer. A /ready that stays 200
 while the edge cannot route is a blind probe, not health.
 Pure policy core over probe samples.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -65,8 +66,7 @@ def evaluate(
     if now - restart_attempted_ts <= RESTART_GRACE_S:
         return "ok", f"restart in progress ({now - restart_attempted_ts}s ago)"
     return "page", (
-        f"tunnel-edge outage {outage}s persists after restart; "
-        f"failing layer: {layer}"
+        f"tunnel-edge outage {outage}s persists after restart; failing layer: {layer}"
     )
 
 

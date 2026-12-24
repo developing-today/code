@@ -9,6 +9,7 @@ laptop reconcile guard reads the same row: writer=hosted means
 read-only verifier mode (drift reports still produced).  Pure
 decision core; ReconcileDO / flip execution stay with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -40,8 +41,7 @@ def validate(lease: Lease) -> list:
 
 def may_mutate(lease: Lease, writer: str, epoch_seen: int) -> bool:
     """Epoch re-check before each mutation batch."""
-    return (not validate(lease) and lease.writer == writer
-            and lease.epoch == epoch_seen)
+    return not validate(lease) and lease.writer == writer and lease.epoch == epoch_seen
 
 
 def flip(lease: Lease, to_writer: str, now: int) -> Lease:
@@ -51,8 +51,7 @@ def flip(lease: Lease, to_writer: str, now: int) -> Lease:
         raise ValueError(f"unknown writer: {to_writer!r}")
     if to_writer == lease.writer:
         raise ValueError("flip to the current writer is not a flip")
-    return replace(lease, writer=to_writer, epoch=lease.epoch + 1,
-                   heartbeat_at=now)
+    return replace(lease, writer=to_writer, epoch=lease.epoch + 1, heartbeat_at=now)
 
 
 def heartbeat(lease: Lease, writer: str, epoch_seen: int, now: int) -> Lease:
@@ -78,11 +77,15 @@ def provenance_finding(lease: Lease, mutation_writer: str, mutation_epoch: int):
     """A write from a non-record writer is detectable via Metadata
     provenance: returns a finding string, or None when clean."""
     if mutation_writer != lease.writer:
-        return (f"board {lease.board_id}: mutation by non-record writer "
-                f"{mutation_writer!r} (record: {lease.writer!r})")
+        return (
+            f"board {lease.board_id}: mutation by non-record writer "
+            f"{mutation_writer!r} (record: {lease.writer!r})"
+        )
     if mutation_epoch != lease.epoch:
-        return (f"board {lease.board_id}: mutation at stale epoch "
-                f"{mutation_epoch} (record epoch {lease.epoch})")
+        return (
+            f"board {lease.board_id}: mutation at stale epoch "
+            f"{mutation_epoch} (record epoch {lease.epoch})"
+        )
     return None
 
 

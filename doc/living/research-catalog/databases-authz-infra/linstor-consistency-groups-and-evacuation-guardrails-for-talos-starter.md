@@ -18,13 +18,13 @@ Across **Piraeus Operator `v2.11.0`** (August 4, 2026), **`v2.12.0`** (September
 
 ## 2. Architecture & Component Stack (v2.11.0 → v2.12.1)
 
-| Piraeus Release | Release Date | LINSTOR | LINSTOR CSI | DRBD | Key Guardrail / Hardening Changes |
-| --- | --- | --- | --- | --- | --- |
-| **`v2.10.7`** | 2026-05-13 | `1.33.3` | `1.11.2` | `9.3.2` | Fixed node evacuation hang loop introduced in LINSTOR 1.33+; added status cache |
-| **`v2.10.8`** | 2026-07-09 | `1.33.3` | `1.11.3` | `9.3.3` | Minimum version for Volume QoS CSI metadata; fixed HA Controller snapshot-triggered failover |
-| **`v2.11.0`** | 2026-08-04 | `1.34.2` | `1.12.0` | `9.3.3` | Added `maxConcurrentEvacuations`, CSI Consistency Groups, NRI Volume QoS docs |
-| **`v2.12.0`** | 2026-09-17 | `1.35.2` | `1.13.1` | `9.3.4` | Min K8s `v1.30`, `fsGroupPolicy: File` (RWX), auto TLS cert rotation, removed cluster-wide Secrets RBAC |
-| **`v2.12.1`** | 2026-10-28 | `1.35.3` | `1.13.2` | `9.3.4` | `kTLS-utils 1.5.0`, multi-node pod spread default, `drbd-reactor` metrics-hang auto-restart, `csi-provisioner v6.3.0` snapshot RBAC fix |
+| Piraeus Release | Release Date | LINSTOR  | LINSTOR CSI | DRBD    | Key Guardrail / Hardening Changes                                                                                                       |
+| --------------- | ------------ | -------- | ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v2.10.7`**   | 2026-05-13   | `1.33.3` | `1.11.2`    | `9.3.2` | Fixed node evacuation hang loop introduced in LINSTOR 1.33+; added status cache                                                         |
+| **`v2.10.8`**   | 2026-07-09   | `1.33.3` | `1.11.3`    | `9.3.3` | Minimum version for Volume QoS CSI metadata; fixed HA Controller snapshot-triggered failover                                            |
+| **`v2.11.0`**   | 2026-08-04   | `1.34.2` | `1.12.0`    | `9.3.3` | Added `maxConcurrentEvacuations`, CSI Consistency Groups, NRI Volume QoS docs                                                           |
+| **`v2.12.0`**   | 2026-09-17   | `1.35.2` | `1.13.1`    | `9.3.4` | Min K8s `v1.30`, `fsGroupPolicy: File` (RWX), auto TLS cert rotation, removed cluster-wide Secrets RBAC                                 |
+| **`v2.12.1`**   | 2026-10-28   | `1.35.3` | `1.13.2`    | `9.3.4` | `kTLS-utils 1.5.0`, multi-node pod spread default, `drbd-reactor` metrics-hang auto-restart, `csi-provisioner v6.3.0` snapshot RBAC fix |
 
 ## 3. Mechanics, Protocols & State Models
 
@@ -49,10 +49,10 @@ Across **Piraeus Operator `v2.11.0`** (August 4, 2026), **`v2.12.0`** (September
 
 Primary-source `fio` verification from Piraeus Datastore `v2.12.1` documentation (`--rw=randrw --bs=128k --direct=1 --ioengine=libaio --iodepth=8 --runtime=30`, StorageClass limits `rbps: 40Mi`, `wbps: 20Mi`, `riops: 4000`, `wiops: 2000`) ([Configure Volume IO Limits](https://piraeus.io/docs/v2.12.1/how-to/volume-qos/)):
 
-| Metric | Configured Limit | Observed `fio` Result | Delta |
-| --- | --- | --- | --- |
-| Read Bandwidth (`rbps`) | `40 MiB/s` (`41,943,040 B/s`) | `40.1 MiB/s` (`42.0 MB/s`) | `+0.25%` |
-| Write Bandwidth (`wbps`) | `20 MiB/s` (`20,971,520 B/s`) | `20.0 MiB/s` (`21.0 MB/s`) | `0.0%` |
+| Metric                   | Configured Limit              | Observed `fio` Result      | Delta    |
+| ------------------------ | ----------------------------- | -------------------------- | -------- |
+| Read Bandwidth (`rbps`)  | `40 MiB/s` (`41,943,040 B/s`) | `40.1 MiB/s` (`42.0 MB/s`) | `+0.25%` |
+| Write Bandwidth (`wbps`) | `20 MiB/s` (`20,971,520 B/s`) | `20.0 MiB/s` (`21.0 MB/s`) | `0.0%`   |
 
 ## 5. Trade-Offs & Hard Operational Restrictions
 
@@ -73,14 +73,17 @@ Primary-source `fio` verification from Piraeus Datastore `v2.12.1` documentation
 ## 7. Evidence Classification
 
 ### Verified Facts
+
 - Piraeus Operator `v2.11.0` (Aug 4, 2026) introduced `LinstorCluster.spec.maxConcurrentEvacuations` and CSI consistency groups (`linstor.csi.linbit.com/consistency-group`); `v2.12.0` (Sep 17, 2026) upgraded to LINSTOR `1.35.2` / CSI `1.13.1` / DRBD `9.3.4`, raised min K8s to `v1.30`, added auto TLS cert rotation, and removed cluster-wide Secrets RBAC; `v2.12.1` (Oct 28, 2026) upgraded to LINSTOR `1.35.3` / CSI `1.13.2` / `kTLS-utils 1.5.0` ([Piraeus Releases](https://github.com/piraeusdatastore/piraeus-operator/releases)).
 - Consistency groups require `external-snapshotter v8.6.0+` with `--feature-gates=CSIVolumeGroupSnapshot=true`, snapshot-capable pools (`LVM_THIN`/`FILE_THIN`/`ZFS`/`ZFS_THIN`), and disallow RWX Filesystem mode while permitting RWX Block mode ([Use Consistency Groups](https://piraeus.io/docs/v2.11.0/how-to/consistency-groups/)).
 - `nri-volume-qos` enforces `qos.linbit.com/{rbps,wbps,riops,wiops}` per container via cgroupv2 `io.max` (kernel `5.14+`, `containerd 1.7+` / `CRI-O 1.26+`) and tracked `40.1 MiB/s` read / `20.0 MiB/s` write against `40Mi`/`20Mi` limits in `fio` ([Configure Volume IO Limits](https://piraeus.io/docs/v2.12.1/how-to/volume-qos/)).
 
 ### Vendor Claims
+
 - LINBIT reports that WEDOS operates a production LINSTOR/DRBD cluster exceeding 500 nodes and highlights Red Hat OpenShift Virtualization certification ([LINBIT KubeCon NA 2026 Roundup](https://linbit.com/blog/meet-linbit-at-kubecon-north-america-2026-a-linstor-in-kubernetes-development-roundup/)).
 
 ### Speculation & Operational Hypotheses
+
 - Setting `maxConcurrentEvacuations: 1` alongside tiered `StorageClass` QoS profiles (e.g., capping bulk CI/VM scratch pools at `200 MiB/s` while leaving database consistency-group classes uncapped) is expected to eliminate tail-latency spikes during Talos rolling upgrades on a 3-node Threadripper homelab, pending live cluster `fio` + drain validation.
 
 ## 8. Primary Citations

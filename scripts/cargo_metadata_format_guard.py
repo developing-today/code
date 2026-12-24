@@ -15,8 +15,12 @@ from __future__ import annotations
 
 import re
 
-REQUIRED_FIELDS = ("packages", "workspace_members", "target_directory",
-                   "workspace_root")
+REQUIRED_FIELDS = (
+    "packages",
+    "workspace_members",
+    "target_directory",
+    "workspace_root",
+)
 _INVOCATION = re.compile(r"\bcargo\s+metadata\b([^\n;|&]*)")
 _PIN = re.compile(r"--format-version(?:=|\s+)1(?![0-9])")
 
@@ -27,8 +31,7 @@ def audit_invocations(text):
     for lineno, line in enumerate(text.splitlines(), 1):
         for match in _INVOCATION.finditer(line):
             if not _PIN.search(match.group(1)):
-                findings.append(
-                    f"line-{lineno}:cargo-metadata-unpinned-format-version")
+                findings.append(f"line-{lineno}:cargo-metadata-unpinned-format-version")
     return sorted(findings)
 
 
@@ -60,9 +63,14 @@ def check_metadata(doc):
 def _self_check():
     assert audit_invocations("cargo metadata --format-version 1") == []
     assert audit_invocations("cargo metadata --no-deps") != []
-    doc = {"version": 1, "packages": [{"id": "a 0.1.0"}],
-           "workspace_members": ["a 0.1.0"], "target_directory": "/t",
-           "workspace_root": "/w", "future_additive_field": {"x": 1}}
+    doc = {
+        "version": 1,
+        "packages": [{"id": "a 0.1.0"}],
+        "workspace_members": ["a 0.1.0"],
+        "target_directory": "/t",
+        "workspace_root": "/w",
+        "future_additive_field": {"x": 1},
+    }
     assert check_metadata(doc) == []
     print("cargo_metadata_format_guard self-check ok")
 

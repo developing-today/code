@@ -51,9 +51,13 @@ def validate_verifier(verifier: str) -> list[str]:
             "(256-bit base64url form required)"
         )
     if "=" in verifier:
-        findings.append("code_verifier carries base64 padding; unpadded base64url required")
+        findings.append(
+            "code_verifier carries base64 padding; unpadded base64url required"
+        )
     if not _VERIFIER_RE.match(verifier):
-        findings.append("code_verifier outside the RFC 7636 unreserved charset / length")
+        findings.append(
+            "code_verifier outside the RFC 7636 unreserved charset / length"
+        )
     return findings
 
 
@@ -72,16 +76,26 @@ def validate_authorize_params(params: dict, public_client: bool = True) -> list[
     challenge = params.get("code_challenge")
     if not challenge:
         if public_client:
-            findings.append("public client authorization request without code_challenge")
+            findings.append(
+                "public client authorization request without code_challenge"
+            )
         return findings
     if method is None:
-        findings.append("missing code_challenge_method defaults to plain; S256 must be explicit")
+        findings.append(
+            "missing code_challenge_method defaults to plain; S256 must be explicit"
+        )
     elif method != "S256":
-        findings.append(f"code_challenge_method {method!r} refused; S256 only, no plain downgrade")
+        findings.append(
+            f"code_challenge_method {method!r} refused; S256 only, no plain downgrade"
+        )
     if challenge is not None and not _CHALLENGE_RE.match(str(challenge)):
-        findings.append("code_challenge is not a 43-char unpadded base64url SHA-256 digest")
+        findings.append(
+            "code_challenge is not a 43-char unpadded base64url SHA-256 digest"
+        )
     if "code_verifier" in params:
-        findings.append("code_verifier present in authorization request; it belongs only at the token endpoint")
+        findings.append(
+            "code_verifier present in authorization request; it belongs only at the token endpoint"
+        )
     return findings
 
 
@@ -93,7 +107,9 @@ def audit_telemetry(records: list[dict], verifier: str | None = None) -> list[st
             if _SENSITIVE_FIELD.search(str(key)):
                 findings.append(f"record {index} carries sensitive field {key!r}")
             if verifier and isinstance(value, str) and verifier in value:
-                findings.append(f"record {index} field {key!r} contains the code_verifier value")
+                findings.append(
+                    f"record {index} field {key!r} contains the code_verifier value"
+                )
     return findings
 
 
@@ -101,9 +117,12 @@ def _self_check() -> int:
     verifier = generate_verifier(lambda n: bytes(range(n)))
     assert len(verifier) == VERIFIER_LENGTH and validate_verifier(verifier) == []
     challenge = challenge_for(verifier)
-    assert validate_authorize_params(
-        {"code_challenge": challenge, "code_challenge_method": "S256"}
-    ) == []
+    assert (
+        validate_authorize_params(
+            {"code_challenge": challenge, "code_challenge_method": "S256"}
+        )
+        == []
+    )
     assert validate_authorize_params(
         {"code_challenge": verifier, "code_challenge_method": "plain"}
     )

@@ -40,8 +40,14 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"issue": 1, "comment_count": 100, "comment_ceiling": 2500,
-          "continuation_issue": None, "last_sequence": 40, "next_sequence": 41}
+    ok = {
+        "issue": 1,
+        "comment_count": 100,
+        "comment_ceiling": 2500,
+        "continuation_issue": None,
+        "last_sequence": 40,
+        "next_sequence": 41,
+    }
     assert evaluate(ok) == []
     bad = dict(ok, comment_count=2495)
     assert "rollover-not-started" in evaluate(bad)

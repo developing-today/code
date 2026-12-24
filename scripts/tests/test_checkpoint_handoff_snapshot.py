@@ -11,11 +11,20 @@ from checkpoint_handoff_snapshot import Checkpoint, SnapshotError
 
 def snap(**over):
     base = dict(
-        objective="land the slice", done=["claim"], remaining=["merge"],
-        paths=["scripts/x.py"], branch="lane-im", commit="abc123",
-        test_state="passed", blocker_edges=[], hydration_refs=["issue:9465"],
-        cursor="comments:1", next_action="open the PR",
-        author="felix", created_at="2026-12-24T18:45:00Z")
+        objective="land the slice",
+        done=["claim"],
+        remaining=["merge"],
+        paths=["scripts/x.py"],
+        branch="lane-im",
+        commit="abc123",
+        test_state="passed",
+        blocker_edges=[],
+        hydration_refs=["issue:9465"],
+        cursor="comments:1",
+        next_action="open the PR",
+        author="felix",
+        created_at="2026-12-24T18:45:00Z",
+    )
     base.update(over)
     return Checkpoint(**base)
 

@@ -7,19 +7,24 @@ itself; multi-step actions are held for the laptop's return; a new prompt
 files the issue and marks it for enqueue-on-return (never blind SQL).
 While the laptop is fresh the edge must not act (no split-brain).
 """
+
 from __future__ import annotations
 
 STALE_AFTER_S = 60
 EDGE_READS = {"board", "pull-requests", "ranked-issues", "prompts"}
-ONE_CALL_WRITES = {"reply-prompt", "close-prompt", "comment",
-                   "rank-issue", "move-task"}
-HELD_ACTIONS = {"dispatch-session", "merge-pr", "run-command",
-                "enqueue-task", "edit-config"}
+ONE_CALL_WRITES = {"reply-prompt", "close-prompt", "comment", "rank-issue", "move-task"}
+HELD_ACTIONS = {
+    "dispatch-session",
+    "merge-pr",
+    "run-command",
+    "enqueue-task",
+    "edit-config",
+}
 
 
 def edge_mode(laptop_age_s: float | None) -> str:
     if laptop_age_s is None:
-        return "unknown"          # never reported: do not act
+        return "unknown"  # never reported: do not act
     return "edge-acts" if laptop_age_s >= STALE_AFTER_S else "laptop-owns"
 
 
@@ -38,7 +43,10 @@ def decide(action: str, laptop_age_s: float | None) -> str:
 
 def validate_edge_state(state: dict) -> list[str]:
     findings = []
-    if state.get("mode") == "edge-acts" and state.get("laptop_age_s", 0) < STALE_AFTER_S:
+    if (
+        state.get("mode") == "edge-acts"
+        and state.get("laptop_age_s", 0) < STALE_AFTER_S
+    ):
         findings.append("edge-acting-while-laptop-fresh")
     if state.get("serves_stale_state") and not state.get("stale_age_labelled"):
         findings.append("stale-state-without-age-label")

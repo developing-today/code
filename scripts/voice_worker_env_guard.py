@@ -7,6 +7,7 @@ required secrets are reported by name only (never by value), a
 missing name fails closed, and a non-release event must not be
 certified against the release environment.
 """
+
 import re
 import sys
 
@@ -34,7 +35,9 @@ def findings(record):
         out.append("required secret names contain duplicates")
     missing = [name for name in required if name not in present]
     for name in missing:
-        out.append(f"required secret {name} is missing (named only, value never disclosed)")
+        out.append(
+            f"required secret {name} is missing (named only, value never disclosed)"
+        )
     if record.get("values_disclosed") is True:
         out.append("secret values were disclosed in the check output: names only, ever")
     event = record.get("event")

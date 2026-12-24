@@ -9,6 +9,7 @@ upsert naming it, discovered only at runtime.  Lint migrations for
 the combination, and for deferrable constraints with no stated
 reason.
 """
+
 from __future__ import annotations
 
 import re
@@ -29,27 +30,40 @@ def find_unique_constraints(sql):
     text = _norm(sql)
     out = []
     for m in re.finditer(
-            r"(?i)(?:CONSTRAINT\s+(\w+)\s+)?UNIQUE\s*(?:NULLS\s+"
-            r"(?:NOT\s+)?DISTINCT\s*)?\(([^)]+)\)"
-            r"(\s+DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?)?",
-            text):
-        out.append({"name": m.group(1),
-                    "columns": [c.strip() for c in m.group(2).split(",")],
-                    "deferrable": bool(m.group(3))})
+        r"(?i)(?:CONSTRAINT\s+(\w+)\s+)?UNIQUE\s*(?:NULLS\s+"
+        r"(?:NOT\s+)?DISTINCT\s*)?\(([^)]+)\)"
+        r"(\s+DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?)?",
+        text,
+    ):
+        out.append(
+            {
+                "name": m.group(1),
+                "columns": [c.strip() for c in m.group(2).split(",")],
+                "deferrable": bool(m.group(3)),
+            }
+        )
     for m in re.finditer(
-            r"(?i)CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"
-            r"(\w+)\s+ON\s+[\w.]+\s*\(([^)]+)\)", text):
-        out.append({"name": m.group(1),
-                    "columns": [c.strip() for c in m.group(2).split(",")],
-                    "deferrable": False})
+        r"(?i)CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+        r"(\w+)\s+ON\s+[\w.]+\s*\(([^)]+)\)",
+        text,
+    ):
+        out.append(
+            {
+                "name": m.group(1),
+                "columns": [c.strip() for c in m.group(2).split(",")],
+                "deferrable": False,
+            }
+        )
     return out
 
 
 def find_on_conflict_targets(sql):
     """Column lists named as ON CONFLICT arbiters."""
     text = _norm(sql)
-    return [[c.strip() for c in m.group(1).split(",")]
-            for m in re.finditer(r"(?i)ON\s+CONFLICT\s*\(([^)]+)\)", text)]
+    return [
+        [c.strip() for c in m.group(1).split(",")]
+        for m in re.finditer(r"(?i)ON\s+CONFLICT\s*\(([^)]+)\)", text)
+    ]
 
 
 def audit_migration(sql, reason=None):
@@ -64,26 +78,35 @@ def audit_migration(sql, reason=None):
                 f"DEFERRABLE unique ({', '.join(c['columns'])}) is "
                 "named as an ON CONFLICT arbiter; PostgreSQL "
                 "requires a non-deferrable unique index for "
-                "inference")
+                "inference"
+            )
         if not reason:
             findings.append(
                 f"DEFERRABLE unique ({', '.join(c['columns'])}) has "
                 "no stated reason; deferrability should be a "
-                "deliberate swap/reorder decision")
+                "deliberate swap/reorder decision"
+            )
     if re.search(r"(?i)ON\s+CONFLICT\s+ON\s+CONSTRAINT", sql or ""):
         for c in constraints:
-            if c["deferrable"] and c["name"] and re.search(
-                    r"(?i)ON\s+CONSTRAINT\s+" + re.escape(c["name"]) + r"\b",
-                    sql):
+            if (
+                c["deferrable"]
+                and c["name"]
+                and re.search(
+                    r"(?i)ON\s+CONSTRAINT\s+" + re.escape(c["name"]) + r"\b", sql
+                )
+            ):
                 findings.append(
                     f"ON CONFLICT ON CONSTRAINT {c['name']} names a "
-                    "DEFERRABLE constraint; not a valid arbiter")
+                    "DEFERRABLE constraint; not a valid arbiter"
+                )
     return findings
 
 
 def _self_check():
-    ok = ("CREATE UNIQUE INDEX u ON t (email); "
-          "INSERT INTO t VALUES (1) ON CONFLICT (email) DO NOTHING;")
+    ok = (
+        "CREATE UNIQUE INDEX u ON t (email); "
+        "INSERT INTO t VALUES (1) ON CONFLICT (email) DO NOTHING;"
+    )
     assert audit_migration(ok) == []
     print("pg_deferrable_unique_lint self-check ok")
 

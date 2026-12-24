@@ -14,6 +14,7 @@ neither billed nor transcribed; TTS bills generated duration
 only, so nothing extra is synthesized.  Pure decision core;
 config wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -27,14 +28,14 @@ class Leg:
     provider: str
     model: str
     capabilities: frozenset
-    walled: bool = False        # 100%-walled: never attempted
+    walled: bool = False  # 100%-walled: never attempted
     healthy: bool = True
 
 
 @dataclass(frozen=True)
 class Pool:
-    direction: str              # "stt" | "tts"
-    legs: tuple                 # ordered doors, first preferred
+    direction: str  # "stt" | "tts"
+    legs: tuple  # ordered doors, first preferred
 
 
 def validate_pool(pool: Pool) -> list:
@@ -48,12 +49,14 @@ def validate_pool(pool: Pool) -> list:
         if need not in leg.capabilities:
             findings.append(
                 f"{leg.provider}/{leg.model} lacks {need}; "
-                f"cannot serve {pool.direction}")
+                f"cannot serve {pool.direction}"
+            )
         other = CAPABILITY["tts" if pool.direction == "stt" else "stt"]
         if other in leg.capabilities and need not in leg.capabilities:
             findings.append(
                 f"{leg.provider}/{leg.model} is a {other} leg "
-                f"seated in the {pool.direction} pool")
+                f"seated in the {pool.direction} pool"
+            )
     return findings
 
 
@@ -64,22 +67,24 @@ def route(pool: Pool, *, request_kind: str) -> tuple:
     if pool.direction not in DIRECTIONS:
         return None, f"unknown speech direction: {pool.direction}"
     if request_kind != pool.direction:
-        return None, (f"{request_kind} request refused by "
-                      f"{pool.direction} pool (direction gate)")
+        return None, (
+            f"{request_kind} request refused by {pool.direction} pool (direction gate)"
+        )
     need = CAPABILITY[pool.direction]
     for leg in pool.legs:
         if leg.walled:
-            continue            # never attempted
+            continue  # never attempted
         if need not in leg.capabilities:
             continue
         if not leg.healthy:
-            continue            # fail over to next door
+            continue  # fail over to next door
         return leg, f"routed to {leg.provider}/{leg.model}"
     return None, f"no attemptable {pool.direction} leg"
 
 
-def billable_seconds(direction: str, *, audio_seconds: float,
-                     silence_seconds: float) -> tuple:
+def billable_seconds(
+    direction: str, *, audio_seconds: float, silence_seconds: float
+) -> tuple:
     """(seconds, reason).  STT trims silence before billing;
     TTS bills generated duration, silence included as spoken
     pauses are part of the synthesis."""
@@ -95,19 +100,20 @@ def billable_seconds(direction: str, *, audio_seconds: float,
 
 
 def _self_check() -> None:
-    stt = Pool("stt", (
-        Leg("cloudflare", "whisper", frozenset({"audio-in"}), walled=True),
-        Leg("other", "whisper", frozenset({"audio-in"})),
-    ))
+    stt = Pool(
+        "stt",
+        (
+            Leg("cloudflare", "whisper", frozenset({"audio-in"}), walled=True),
+            Leg("other", "whisper", frozenset({"audio-in"})),
+        ),
+    )
     assert validate_pool(stt) == []
     leg, _ = route(stt, request_kind="stt")
-    assert leg.provider == "other"          # walled door skipped
+    assert leg.provider == "other"  # walled door skipped
     assert route(stt, request_kind="text")[0] is None
     assert route(stt, request_kind="tts")[0] is None
-    assert billable_seconds("stt", audio_seconds=10.0,
-                            silence_seconds=4.0)[0] == 6.0
-    assert billable_seconds("tts", audio_seconds=10.0,
-                            silence_seconds=4.0)[0] == 10.0
+    assert billable_seconds("stt", audio_seconds=10.0, silence_seconds=4.0)[0] == 6.0
+    assert billable_seconds("tts", audio_seconds=10.0, silence_seconds=4.0)[0] == 10.0
     print("speech_pool_routing_policy self-check ok")
 
 

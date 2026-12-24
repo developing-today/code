@@ -8,12 +8,12 @@ isolation, and the graceful-degradation ladder — what a world
 sheds first under load, in order, whoever hosts it. Same behavior
 on a laptop world and the public server; only budgets differ.
 """
+
 from __future__ import annotations
 
 LIMIT_KINDS = ("entities", "journal-entries", "members", "programs")
 # Shed order: cheapest-to-lose first; correctness never sheds.
-LADDER = ("presence-detail", "history-depth", "program-fuel",
-          "fanout-rate")
+LADDER = ("presence-detail", "history-depth", "program-fuel", "fanout-rate")
 NEVER_SHED = ("journal-durability", "membership", "access-control")
 
 
@@ -38,8 +38,7 @@ def limits_inventory(measured):
     return {k: measured[k]["value"] for k in LIMIT_KINDS}
 
 
-def compaction_due(journal_entries, snapshot_at, replay_budget_ms,
-                   ms_per_entry):
+def compaction_due(journal_entries, snapshot_at, replay_budget_ms, ms_per_entry):
     """Compact when replaying the tail past the snapshot would
     exceed the cold-start budget."""
     if min(journal_entries, snapshot_at) < 0 or snapshot_at > journal_entries:
@@ -48,8 +47,7 @@ def compaction_due(journal_entries, snapshot_at, replay_budget_ms,
         raise ScaleError("budgets must be positive")
     tail = journal_entries - snapshot_at
     replay_ms = tail * ms_per_entry
-    return {"due": replay_ms > replay_budget_ms, "tail": tail,
-            "replay_ms": replay_ms}
+    return {"due": replay_ms > replay_budget_ms, "tail": tail, "replay_ms": replay_ms}
 
 
 def fanout_plan(member_lags_ms, budget_ms):
@@ -62,8 +60,11 @@ def fanout_plan(member_lags_ms, budget_ms):
         if lag < 0:
             raise ScaleError("lag cannot be negative")
         (isolated if lag > budget_ms else live).append(member)
-    return {"live": live, "isolated": isolated,
-            "resync": "snapshot" if isolated else None}
+    return {
+        "live": live,
+        "isolated": isolated,
+        "resync": "snapshot" if isolated else None,
+    }
 
 
 def degrade(load_ratio):
@@ -86,8 +87,7 @@ def degrade(load_ratio):
 
 
 def _self_check():
-    inv = {k: {"value": 100, "source": "harness #539"}
-           for k in LIMIT_KINDS}
+    inv = {k: {"value": 100, "source": "harness #539"} for k in LIMIT_KINDS}
     assert limits_inventory(inv)["members"] == 100
     assert compaction_due(10000, 0, 1000, 1)["due"]
     assert fanout_plan({"a": 10, "b": 9999}, 100)["isolated"] == ["b"]

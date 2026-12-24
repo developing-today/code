@@ -10,6 +10,7 @@ Optimistic lock-tuple CAS must retry cleanly on conflict, with a
 bounded retry budget, and never commit over a version it did not
 observe.
 """
+
 import sys
 
 
@@ -39,12 +40,14 @@ def audit(checks):
         if zookie is not None and snap is None:
             findings.append(
                 f"{name}: zookie supplied but snapshot_ts missing, "
-                "causal consistency unverified")
+                "causal consistency unverified"
+            )
         elif zookie is not None and snap < zookie and decision == "allow":
             findings.append(
                 f"{name}: allow at snapshot_ts={snap} < zookie_ts={zookie} "
                 "(new-enemy race: revocation covered by the zookie may be "
-                "invisible to this replica)")
+                "invisible to this replica)"
+            )
         lock = c.get("lock_tuple")
         if lock is not None:
             if not isinstance(lock, dict):
@@ -55,36 +58,62 @@ def audit(checks):
             if outcome not in ("committed", "conflict", "aborted"):
                 findings.append(f"{name}: lock outcome={outcome!r} unknown")
             if budget is None:
-                findings.append(f"{name}: lock-tuple CAS without a bounded "
-                                "max_retries budget")
+                findings.append(
+                    f"{name}: lock-tuple CAS without a bounded max_retries budget"
+                )
             elif not isinstance(budget, int) or budget < 0:
-                findings.append(f"{name}: max_retries={budget!r} not a "
-                                "non-negative integer")
+                findings.append(
+                    f"{name}: max_retries={budget!r} not a non-negative integer"
+                )
             elif isinstance(retries, int) and retries > budget:
-                findings.append(f"{name}: lock retries {retries} exceed "
-                                f"budget {budget}")
+                findings.append(
+                    f"{name}: lock retries {retries} exceed budget {budget}"
+                )
             if outcome == "conflict" and lock.get("committed_anyway"):
-                findings.append(f"{name}: lock-tuple conflict committed "
-                                "anyway without a clean CAS retry")
-            if outcome == "committed" and lock.get("conflicted_first") \
-                    and not (isinstance(retries, int) and retries >= 1):
-                findings.append(f"{name}: committed after lock conflict "
-                                "with no recorded retry")
+                findings.append(
+                    f"{name}: lock-tuple conflict committed "
+                    "anyway without a clean CAS retry"
+                )
+            if (
+                outcome == "committed"
+                and lock.get("conflicted_first")
+                and not (isinstance(retries, int) and retries >= 1)
+            ):
+                findings.append(
+                    f"{name}: committed after lock conflict with no recorded retry"
+                )
             exp, act = lock.get("expected_version"), lock.get("actual_version")
-            if outcome == "committed" and exp is not None and act is not None \
-                    and act != exp and not lock.get("conflicted_first"):
+            if (
+                outcome == "committed"
+                and exp is not None
+                and act is not None
+                and act != exp
+                and not lock.get("conflicted_first")
+            ):
                 findings.append(
                     f"{name}: committed over lock version {act} while "
-                    f"expecting {exp} with no conflict recorded")
+                    f"expecting {exp} with no conflict recorded"
+                )
     return findings
 
 
 def _self_check():
-    good = [{"name": "doc-read", "decision": "allow",
-             "snapshot_ts": 120, "zookie_ts": 100,
-             "lock_tuple": {"outcome": "committed", "retries": 1,
-                            "max_retries": 3, "conflicted_first": True,
-                            "expected_version": 7, "actual_version": 7}}]
+    good = [
+        {
+            "name": "doc-read",
+            "decision": "allow",
+            "snapshot_ts": 120,
+            "zookie_ts": 100,
+            "lock_tuple": {
+                "outcome": "committed",
+                "retries": 1,
+                "max_retries": 3,
+                "conflicted_first": True,
+                "expected_version": 7,
+                "actual_version": 7,
+            },
+        }
+    ]
     assert audit(good) == [], audit(good)
     stale = [dict(good[0], snapshot_ts=90)]
     assert any("new-enemy" in f for f in audit(stale)), audit(stale)

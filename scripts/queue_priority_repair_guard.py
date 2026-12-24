@@ -31,16 +31,18 @@ def evaluate(state):
     in_range = PRIORITY_MIN <= priority <= PRIORITY_MAX
     if not in_range:
         findings.append("priority-out-of-range")
-    if (state.get("quarantined") and in_range
-            and state.get("repair_verdict") != "repairable"):
+    if (
+        state.get("quarantined")
+        and in_range
+        and state.get("repair_verdict") != "repairable"
+    ):
         findings.append("in-range-quarantine-not-repairable")
     if state.get("repair_applied") and not state.get("quarantined"):
         findings.append("repair-without-quarantine")
     if state.get("repair_applied"):
         if state.get("priority_after") != priority:
             findings.append("repair-mutated-priority")
-        if (priority <= EXPEDITE_MAX
-                and not state.get("expedite_label_present")):
+        if priority <= EXPEDITE_MAX and not state.get("expedite_label_present"):
             findings.append("repair-dropped-expedite-label")
         if in_range and not state.get("claimable_after_repair"):
             findings.append("repair-did-not-restore-claimability")
@@ -51,13 +53,20 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"priority": 15, "quarantined": True,
-            "repair_verdict": "repairable", "repair_applied": True,
-            "priority_after": 15, "expedite_label_present": True,
-            "claimable_after_repair": True, "last_error": None}
+    base = {
+        "priority": 15,
+        "quarantined": True,
+        "repair_verdict": "repairable",
+        "repair_applied": True,
+        "priority_after": 15,
+        "expedite_label_present": True,
+        "claimable_after_repair": True,
+        "last_error": None,
+    }
     assert evaluate(base) == []
     assert "in-range-quarantine-not-repairable" in evaluate(
-        {**base, "repair_verdict": "unrepairable"})
+        {**base, "repair_verdict": "unrepairable"}
+    )
     print("queue_priority_repair_guard self-check ok")
 
 

@@ -124,10 +124,10 @@ samples for inspection and do not gate correctness.
   - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
 - `Outbox`
   - Types: `Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }`, `Batch(payload) := { first : U64, items : List(payload) }`, `Entry(payload) := { sequence : U64, item : payload }`.
-  - Functions: `empty`, `restore`, `enqueue`, `enqueue_all` (atomic batch enqueue), `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `acknowledge_all`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`, `has_unsent`, `peek_oldest`, `peek_newest`, `resize_capacity` (`BelowPending`).
+  - Functions: `empty`, `restore`, `enqueue`, `enqueue_all` (atomic batch enqueue), `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `acknowledge_all`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`, `has_unsent`, `peek_oldest`, `peek_newest`, `resize_capacity` (`BelowPending`), `next_sequence` (`tail_sequence + 1` or `Err(Exhausted)`), `get_by_sequence` (read-only 1-based sequence lookup, `Err(AlreadyAcknowledged)` / `Err(BeyondTail)`), `in_flight_count` (items sent `<= sent_through` and unacknowledged, `Err(BeyondTail)`), `can_enqueue` (`Bool` pre-flight check for `count` items against both `capacity` and `U64` sequence space).
 - `Reconcile`
   - Types: `Conflict := { base : Str, local : Str, remote : Str }`.
   - Functions: `field`, `resolve`, `has_conflict`, `resolve_local`, `resolve_remote`, `fields`.
 - `Register`
   - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
-  - Functions: `present`, `deleted`, `is_deleted`, `value`, `text_bytes`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).
+  - Functions: `present`, `deleted`, `is_deleted`, `is_present`, `value`, `value_or` (returns present text or fallback on tombstone), `text_bytes`, `dominates` (`Bool.True` when `a.stamp` strictly succeeds `b.stamp`), `same_stamp`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).

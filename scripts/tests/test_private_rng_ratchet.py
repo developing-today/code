@@ -5,8 +5,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from private_rng_ratchet import check_ratchet
 
-BASE = {"named_xorshift": {"go": 1}, "private_lcg": {"chess": 2},
-        "private_splitmix": {"dice": 1}}
+BASE = {
+    "named_xorshift": {"go": 1},
+    "private_lcg": {"chess": 2},
+    "private_splitmix": {"dice": 1},
+}
 
 
 class RatchetTests(unittest.TestCase):

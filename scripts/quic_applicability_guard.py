@@ -9,6 +9,7 @@ it may only carry idempotent requests behind replay protection
 early-data size. This module audits one endpoint/client profile
 and returns stable finding codes; empty means the profile holds.
 """
+
 from __future__ import annotations
 
 MAX_EARLY_DATA_BYTES = 16 * 1024
@@ -37,8 +38,7 @@ def audit_quic_profile(record):
         findings.append("no-tcp-fallback")
     elif not record.get("tcp_fallback_tested"):
         findings.append("tcp-fallback-untested")
-    if record.get("udp_path_verified") is False \
-            and not record.get("tcp_fallback"):
+    if record.get("udp_path_verified") is False and not record.get("tcp_fallback"):
         findings.append("udp-blocked-and-no-fallback")
     if not record.get("version_negotiation"):
         findings.append("version-negotiation-disabled")
@@ -48,10 +48,8 @@ def audit_quic_profile(record):
             findings.append("early-data-methods-undeclared")
         for method in methods:
             if method.upper() not in IDEMPOTENT_METHODS:
-                findings.append(
-                    f"non-idempotent-early-data:{method.upper()}")
-        if record.get("replay_protection") not in (
-                "single-use-ticket", "replay-cache"):
+                findings.append(f"non-idempotent-early-data:{method.upper()}")
+        if record.get("replay_protection") not in ("single-use-ticket", "replay-cache"):
             findings.append("zero-rtt-without-replay-protection")
         cap = record.get("max_early_data_bytes")
         if cap is None:
@@ -60,8 +58,9 @@ def audit_quic_profile(record):
             findings.append("early-data-cap-nonpositive")
         elif cap > MAX_EARLY_DATA_BYTES:
             findings.append("early-data-cap-too-large")
-    if record.get("connection_migration") \
-            and not record.get("migration_privacy_reviewed"):
+    if record.get("connection_migration") and not record.get(
+        "migration_privacy_reviewed"
+    ):
         # Migration exposes linkability across networks; enabling
         # it needs an explicit privacy review, not a default.
         findings.append("migration-without-privacy-review")
@@ -74,9 +73,12 @@ def profile_is_sound(record):
 
 def _good():
     return {
-        "quic_enabled": True, "udp_path_verified": True,
-        "tcp_fallback": True, "tcp_fallback_tested": True,
-        "zero_rtt_enabled": True, "early_data_methods": ["GET"],
+        "quic_enabled": True,
+        "udp_path_verified": True,
+        "tcp_fallback": True,
+        "tcp_fallback_tested": True,
+        "zero_rtt_enabled": True,
+        "early_data_methods": ["GET"],
         "replay_protection": "single-use-ticket",
         "max_early_data_bytes": 8192,
         "version_negotiation": True,
@@ -87,8 +89,9 @@ def _good():
 
 def _self_check():
     assert audit_quic_profile(_good()) == []
-    bad = dict(_good(), tcp_fallback=False,
-               early_data_methods=["POST"], replay_protection=None)
+    bad = dict(
+        _good(), tcp_fallback=False, early_data_methods=["POST"], replay_protection=None
+    )
     codes = audit_quic_profile(bad)
     assert "no-tcp-fallback" in codes
     assert "non-idempotent-early-data:POST" in codes

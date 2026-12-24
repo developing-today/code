@@ -10,10 +10,17 @@ ties), boosts expire to retriage, aging never auto-climbs to
 Critical, and at most one ordinary automatic movement per item per
 sweep, each with reason/confidence/before/after/evidence.
 """
+
 import sys
 
-BANDS = [(0, 99, "emergency"), (100, 449, "high"), (450, 999, "elevated"),
-         (1000, 1499, "standard"), (1500, 1999, "low"), (2000, 10**9, "cold")]
+BANDS = [
+    (0, 99, "emergency"),
+    (100, 449, "high"),
+    (450, 999, "elevated"),
+    (1000, 1499, "standard"),
+    (1500, 1999, "low"),
+    (2000, 10**9, "cold"),
+]
 
 
 def band(score):
@@ -25,8 +32,7 @@ def band(score):
 
 def check(item, sweep_moves=0):
     findings = []
-    for field in ("urgency", "importance", "effective_pressure",
-                  "dispatch_directive"):
+    for field in ("urgency", "importance", "effective_pressure", "dispatch_directive"):
         if field not in item:
             findings.append(f"missing distinct field: {field}")
     if item.get("intrinsic_overwritten_by_derived"):
@@ -49,11 +55,21 @@ def check(item, sweep_moves=0):
 
 
 def _self_check():
-    good = {"urgency": 1000, "importance": "normal",
-            "effective_pressure": 900, "dispatch_directive": "queue",
-            "movements": [{"reason": "triage", "confidence": 0.9,
-                           "before": 1100, "after": 1000,
-                           "evidence": "issue"}]}
+    good = {
+        "urgency": 1000,
+        "importance": "normal",
+        "effective_pressure": 900,
+        "dispatch_directive": "queue",
+        "movements": [
+            {
+                "reason": "triage",
+                "confidence": 0.9,
+                "before": 1100,
+                "after": 1000,
+                "evidence": "issue",
+            }
+        ],
+    }
     assert check(good) == [], check(good)
     assert band(0) == "emergency" and band(2500) == "cold"
     assert check(dict(good, aged_to_critical=True)) != []

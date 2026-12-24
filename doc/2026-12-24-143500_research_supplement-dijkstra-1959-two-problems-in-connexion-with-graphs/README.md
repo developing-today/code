@@ -9,7 +9,7 @@
 ## Overview
 
 E. W. Dijkstra's three-page paper "A Note on Two Problems in Connexion with
-Graphs" (*Numerische Mathematik* 1, 269-271, 1959) solves two foundational
+Graphs" (_Numerische Mathematik_ 1, 269-271, 1959) solves two foundational
 combinatorial optimization problems on connected graphs with positive edge
 lengths: minimum spanning tree construction (Problem 1) and single-pair /
 single-source shortest path discovery (Problem 2).

@@ -6,6 +6,7 @@ endpoint, responses handled centrally (Drew's 2026-11-24 ruling). A second
 registry or sender, a second-class Android endpoint, per-surface response
 handling, or a dark delivery path are named findings.
 """
+
 from __future__ import annotations
 
 
@@ -29,8 +30,9 @@ def validate_push_topology(topo: dict) -> list[str]:
     return findings
 
 
-def delivery_health(subscriptions: int, undelivered: int,
-                    sends_ledger_age_days: float) -> list[str]:
+def delivery_health(
+    subscriptions: int, undelivered: int, sends_ledger_age_days: float
+) -> list[str]:
     findings = []
     if subscriptions == 0 and undelivered > 0:
         findings.append("dark-delivery-zero-subscriptions")
@@ -47,9 +49,12 @@ def on_endpoint_gone(remaining: int) -> str:
 
 
 def _self_check() -> None:
-    good = {"registries": ["pm-push"], "senders": ["pm-push-sender"],
-            "endpoints": {"android": "first-class", "web": "first-class"},
-            "response_handling": "central"}
+    good = {
+        "registries": ["pm-push"],
+        "senders": ["pm-push-sender"],
+        "endpoints": {"android": "first-class", "web": "first-class"},
+        "response_handling": "central",
+    }
     assert validate_push_topology(good) == []
     assert delivery_health(0, 3, 1) == ["dark-delivery-zero-subscriptions"]
     assert on_endpoint_gone(1) == "prune-and-raise"

@@ -6,6 +6,7 @@ indefinitely; additive-only by default (add fields, add enum values
 where allowed; never remove a field, never optional->required);
 breaking changes parked then batched; old metadata stays valid.
 """
+
 from __future__ import annotations
 
 
@@ -26,7 +27,9 @@ def audit_evolution(old: dict, new: dict) -> list[str]:
         if name not in new_f:
             findings.append(f"field {name!r} removed: additive-only, never remove")
         elif not old_f[name].get("required") and new_f[name].get("required"):
-            findings.append(f"field {name!r} optional->required is breaking: park it, then batch")
+            findings.append(
+                f"field {name!r} optional->required is breaking: park it, then batch"
+            )
     for name, enum in (old.get("enums") or {}).items():
         new_enum = (new.get("enums") or {}).get(name)
         if new_enum is None:
@@ -37,7 +40,9 @@ def audit_evolution(old: dict, new: dict) -> list[str]:
             findings.append(f"enum {name!r} values removed: {sorted(removed)}")
         added = set(new_enum.get("values") or []) - set(enum.get("values") or [])
         if added and not enum.get("open"):
-            findings.append(f"enum {name!r} is strict/closed; adding {sorted(added)} is breaking: park it")
+            findings.append(
+                f"enum {name!r} is strict/closed; adding {sorted(added)} is breaking: park it"
+            )
     return findings
 
 
@@ -51,15 +56,27 @@ def audit_parking_lot(lot: dict) -> list[str]:
         findings.append("breaking changes go to a single named parking lot")
     for item in lot.get("items") or []:
         if not item.get("migration"):
-            findings.append(f"parked breaking change {item.get('name')!r} needs a migration story")
+            findings.append(
+                f"parked breaking change {item.get('name')!r} needs a migration story"
+            )
     if lot.get("dual_schema_support"):
-        findings.append("no dual-schema support burden: readers accept prior versions instead")
+        findings.append(
+            "no dual-schema support burden: readers accept prior versions instead"
+        )
     return findings
 
 
 def _self_check() -> None:
-    old = {"version": 1, "fields": {"a": {}}, "enums": {"k": {"values": ["x"], "open": True}}}
-    new = {"version": 2, "fields": {"a": {}, "b": {}}, "enums": {"k": {"values": ["x", "y"], "open": True}}}
+    old = {
+        "version": 1,
+        "fields": {"a": {}},
+        "enums": {"k": {"values": ["x"], "open": True}},
+    }
+    new = {
+        "version": 2,
+        "fields": {"a": {}, "b": {}},
+        "enums": {"k": {"values": ["x", "y"], "open": True}},
+    }
     assert audit_evolution(old, new) == []
     assert audit_evolution(old, {"version": 2, "fields": {}})
     assert reader_accepts({1, 2}, 1)

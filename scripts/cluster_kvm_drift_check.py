@@ -10,6 +10,7 @@ drifted settings (never a blind full rewrite), an unreachable device is
 a finding rather than a pass, and the acceptance test -- a deliberate
 setting change caught as drift -- is a first-class verdict.
 """
+
 import copy
 import sys
 
@@ -72,39 +73,62 @@ def evaluate_kvm_check(registry, baseline, observations, now_hours):
             actual = observed.get(key)
             if actual != expected:
                 drift.setdefault(name, []).append(
-                    f"{key}: baseline={expected!r} observed={actual!r}")
+                    f"{key}: baseline={expected!r} observed={actual!r}"
+                )
                 reapply.setdefault(name, {})[key] = expected
         for key in sorted(observed):
             if key not in baseline:
                 findings.append(
-                    f"{name}: observed setting {key} is not in the baseline")
+                    f"{name}: observed setting {key} is not in the baseline"
+                )
     return not findings, findings, drift, reapply
 
 
-def deliberate_change_caught(registry, baseline, observations, device,
-                             setting):
+def deliberate_change_caught(registry, baseline, observations, device, setting):
     """Acceptance: a deliberate change on one machine reads as drift."""
     ok, findings, drift, _ = evaluate_kvm_check(
-        registry, baseline, observations, now_hours=0)
+        registry, baseline, observations, now_hours=0
+    )
     return any(setting in line for line in drift.get(device, []))
 
 
 def example():
     registry = [
-        {"name": "core-1", "kvm_address": "10.0.0.11",
-         "interval_hours": 24, "last_checked_hours_ago": 30},
-        {"name": "core-2", "kvm_address": "10.0.0.12",
-         "interval_hours": 24, "last_checked_hours_ago": 30},
-        {"name": "core-3", "kvm_address": "10.0.0.13",
-         "interval_hours": 24, "last_checked_hours_ago": 2},
+        {
+            "name": "core-1",
+            "kvm_address": "10.0.0.11",
+            "interval_hours": 24,
+            "last_checked_hours_ago": 30,
+        },
+        {
+            "name": "core-2",
+            "kvm_address": "10.0.0.12",
+            "interval_hours": 24,
+            "last_checked_hours_ago": 30,
+        },
+        {
+            "name": "core-3",
+            "kvm_address": "10.0.0.13",
+            "interval_hours": 24,
+            "last_checked_hours_ago": 2,
+        },
     ]
-    baseline = {"boot_order": "nvme", "virtualization": "on",
-                "power_recovery": "last-state"}
+    baseline = {
+        "boot_order": "nvme",
+        "virtualization": "on",
+        "power_recovery": "last-state",
+    }
     observations = {
-        "core-1": {"reachable": True, "screenshot_ref": "shots/core-1.png",
-                   "settings": dict(baseline)},
-        "core-2": {"reachable": True, "screenshot_ref": "shots/core-2.png",
-                   "settings": dict(baseline, boot_order="usb")},
+        "core-1": {
+            "reachable": True,
+            "screenshot_ref": "shots/core-1.png",
+            "settings": dict(baseline),
+        },
+        "core-2": {
+            "reachable": True,
+            "screenshot_ref": "shots/core-2.png",
+            "settings": dict(baseline, boot_order="usb"),
+        },
     }
     return registry, baseline, observations
 
@@ -112,12 +136,14 @@ def example():
 def main():
     registry, baseline, observations = example()
     ok, findings, drift, reapply = evaluate_kvm_check(
-        registry, baseline, observations, now_hours=0)
+        registry, baseline, observations, now_hours=0
+    )
     assert ok and not findings, findings
     assert list(drift) == ["core-2"], drift
     assert reapply == {"core-2": {"boot_order": "nvme"}}, reapply
     assert deliberate_change_caught(
-        registry, baseline, observations, "core-2", "boot_order")
+        registry, baseline, observations, "core-2", "boot_order"
+    )
     print("cluster_kvm_drift_check self-check ok")
 
 

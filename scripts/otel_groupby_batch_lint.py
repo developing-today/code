@@ -8,12 +8,22 @@ after grouping/memory-limiting in the pipeline so batches are
 formed from bounded, grouped data -- batching first defeats the
 grouping and can pin unbounded data in memory.
 """
+
 from __future__ import annotations
 
 HIGH_CARDINALITY_KEYS = {
-    "user.id", "user_id", "request.id", "request_id", "trace.id",
-    "span.id", "session.id", "url.full", "http.url", "client.address",
-    "enduser.id", "messaging.message.id",
+    "user.id",
+    "user_id",
+    "request.id",
+    "request_id",
+    "trace.id",
+    "span.id",
+    "session.id",
+    "url.full",
+    "http.url",
+    "client.address",
+    "enduser.id",
+    "messaging.message.id",
 }
 MAX_GROUP_KEYS = 4
 
@@ -29,17 +39,21 @@ def audit_groupby(config):
     findings = []
     keys = config.get("keys") or []
     if not keys:
-        findings.append("groupbyattrs with no keys groups nothing; "
-                        "remove it or name the grouping keys")
+        findings.append(
+            "groupbyattrs with no keys groups nothing; "
+            "remove it or name the grouping keys"
+        )
     if len(keys) > MAX_GROUP_KEYS:
         findings.append(
             f"{len(keys)} grouping keys exceed the {MAX_GROUP_KEYS}-key "
-            "budget; each key multiplies resource-group cardinality")
+            "budget; each key multiplies resource-group cardinality"
+        )
     for key in keys:
         if key in HIGH_CARDINALITY_KEYS:
             findings.append(
                 f"grouping by high-cardinality key {key!r} explodes "
-                "resource groups; group by a bounded attribute")
+                "resource groups; group by a bounded attribute"
+            )
     return findings
 
 
@@ -49,32 +63,36 @@ def audit_pipeline(processors):
         raise GroupbyBatchError("processors must be a list")
     names = [str(p).split("/")[0] for p in processors]
     findings = []
+
     def idx(name):
         return names.index(name) if name in names else None
-    batch, group, mem = (idx("batch"), idx("groupbyattrs"),
-                         idx("memory_limiter"))
+
+    batch, group, mem = (idx("batch"), idx("groupbyattrs"), idx("memory_limiter"))
     if batch is not None and group is not None and batch < group:
         findings.append(
             "batchprocessor runs before groupbyattrs; batch after "
-            "grouping so batches form from grouped data")
+            "grouping so batches form from grouped data"
+        )
     if mem is not None and batch is not None and mem > batch:
         findings.append(
             "memory_limiter runs after batchprocessor; it must be "
-            "first so backpressure sheds load before batching")
+            "first so backpressure sheds load before batching"
+        )
     if group is not None and batch is None:
         findings.append(
             "groupbyattrs without a following batchprocessor sends "
-            "many small grouped payloads; add batch after it")
+            "many small grouped payloads; add batch after it"
+        )
     if len(names) != len(set(names)):
-        findings.append("duplicate processor in one pipeline; "
-                        "usually a copy-paste error")
+        findings.append(
+            "duplicate processor in one pipeline; usually a copy-paste error"
+        )
     return findings
 
 
 def _self_check():
     assert audit_groupby({"keys": ["service.name"]}) == []
-    assert audit_pipeline(
-        ["memory_limiter", "groupbyattrs", "batch"]) == []
+    assert audit_pipeline(["memory_limiter", "groupbyattrs", "batch"]) == []
     print("otel_groupby_batch_lint self-check ok")
 
 

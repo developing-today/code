@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guard restic check diagnostics: failures must be classified, never silent (#19725)."""
 
+
 def evaluate(run):
     f = []
     if run.get("check_output_suppressed"):
@@ -22,10 +23,13 @@ def evaluate(run):
         f.append("snapshots deleted during diagnosis")
     return f
 
+
 def self_check():
     assert evaluate({"check_exit": 0}) == []
     assert evaluate({"check_exit": 1, "check_output_suppressed": True})
     return True
 
+
 if __name__ == "__main__":
-    self_check(); print("restic_check_diagnostic_guard self-check ok")
+    self_check()
+    print("restic_check_diagnostic_guard self-check ok")

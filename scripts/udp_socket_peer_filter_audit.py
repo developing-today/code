@@ -29,17 +29,19 @@ def audit_source(text):
     findings = []
     if _RECV_FROM.search(text):
         sizes = [m.group(1) for m in _BUF.finditer(text)]
-        numeric = [int(s.replace("_", "")) for s in sizes
-                   if s[0].isdigit()]
+        numeric = [int(s.replace("_", "")) for s in sizes if s[0].isdigit()]
         named = [s for s in sizes if not s[0].isdigit()]
         if not sizes:
             findings.append("recv-from-buffer-size-undeclared")
         elif numeric and max(numeric) < MAX_UDP_PAYLOAD and not named:
             findings.append(
-                f"recv-from-buffer-truncates:{max(numeric)}"
-                f"<{MAX_UDP_PAYLOAD}")
-        if (_SEND_TO.search(text) and not _CONNECT.search(text)
-                and not _SRC_CHECK.search(text)):
+                f"recv-from-buffer-truncates:{max(numeric)}<{MAX_UDP_PAYLOAD}"
+            )
+        if (
+            _SEND_TO.search(text)
+            and not _CONNECT.search(text)
+            and not _SRC_CHECK.search(text)
+        ):
             findings.append("unconnected-client-accepts-any-peer")
     if _BROADCAST.search(text) and "discovery" not in text.lower():
         findings.append("broadcast-enabled-without-discovery-gate")
@@ -47,11 +49,12 @@ def audit_source(text):
 
 
 def _self_check():
-    good = ("let mut buf = [0u8; 65507]; sock.connect(peer)?; "
-            "sock.recv_from(&mut buf)?;")
+    good = "let mut buf = [0u8; 65507]; sock.connect(peer)?; sock.recv_from(&mut buf)?;"
     assert audit_source(good) == []
-    bad = "let mut buf = [0u8; 512]; sock.send_to(b\"x\", peer)?; " \
-          "sock.recv_from(&mut buf)?;"
+    bad = (
+        'let mut buf = [0u8; 512]; sock.send_to(b"x", peer)?; '
+        "sock.recv_from(&mut buf)?;"
+    )
     assert len(audit_source(bad)) == 2
     print("udp_socket_peer_filter_audit self-check ok")
 

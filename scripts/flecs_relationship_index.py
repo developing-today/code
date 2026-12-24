@@ -12,12 +12,12 @@ of cache creation/invalidation/iteration/destruction, unsupported
 combinations reported, and no recommendation without both update
 and query costs.
 """
+
 from __future__ import annotations
 
 STRATEGIES = ("pairs", "field_reverse", "nonfragmenting")
 CACHE_MODES = ("none", "auto", "all")
-COST_PHASES = ("cache_create", "invalidate", "iterate", "destroy",
-               "update", "query")
+COST_PHASES = ("cache_create", "invalidate", "iterate", "destroy", "update", "query")
 
 
 class RelationshipError(ValueError):
@@ -29,10 +29,10 @@ class RelationshipIndex:
         if strategy not in STRATEGIES:
             raise RelationshipError(f"unknown strategy {strategy!r}")
         self.strategy = strategy
-        self._gen = {}          # entity -> live generation
-        self._retired = set()   # (entity, generation)
-        self._group = {}        # entity -> group
-        self._reverse = {}      # group -> set(entity); field_reverse
+        self._gen = {}  # entity -> live generation
+        self._retired = set()  # (entity, generation)
+        self._group = {}  # entity -> group
+        self._reverse = {}  # group -> set(entity); field_reverse
         self._seen_groups = set()
 
     def spawn(self, entity, generation):
@@ -87,11 +87,14 @@ class RelationshipIndex:
     def stats(self):
         live_groups = {g for g in self._group.values()}
         tables = len(live_groups) if self.strategy == "pairs" else 1
-        return {"strategy": self.strategy, "tables": tables,
-                "index_entries": len(self._group),
-                "live_groups": len(live_groups),
-                "empty_groups": len(self._seen_groups - live_groups),
-                "entities": len(self._gen)}
+        return {
+            "strategy": self.strategy,
+            "tables": tables,
+            "index_entries": len(self._group),
+            "live_groups": len(live_groups),
+            "empty_groups": len(self._seen_groups - live_groups),
+            "entities": len(self._gen),
+        }
 
 
 def check_benchmark_plan(plan):
@@ -104,8 +107,9 @@ def check_benchmark_plan(plan):
         if mode not in modes:
             findings.append(f"cache mode {mode} unreported")
         elif modes[mode] not in ("measured", "unsupported"):
-            findings.append(f"cache mode {mode} must be measured or "
-                            "explicitly unsupported")
+            findings.append(
+                f"cache mode {mode} must be measured or explicitly unsupported"
+            )
     missing = [p for p in COST_PHASES if p not in plan.get("costs", ())]
     if missing:
         findings.append(f"totals must include {missing}")
@@ -118,14 +122,16 @@ def check_benchmark_plan(plan):
     if not plan.get("oracle_outside_timing"):
         findings.append("sorted-map checks outside timing")
     if plan.get("recommendation") and not (
-            {"update", "query"} <= set(plan.get("costs", ()))):
+        {"update", "query"} <= set(plan.get("costs", ()))
+    ):
         findings.append("no recommendation without update+query costs")
     return findings
 
 
 def _self_check():
     idx = RelationshipIndex("field_reverse")
-    idx.spawn("a", 1); idx.assign("a", 1, "room1")
+    idx.spawn("a", 1)
+    idx.assign("a", 1, "room1")
     assert idx.query("room1") == [("a", 1)]
     assert check_benchmark_plan({})  # incomplete plan is flagged
     print("flecs_relationship_index self-check ok")

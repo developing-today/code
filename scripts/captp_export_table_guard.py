@@ -6,6 +6,7 @@ handles are time-bounded leases (withheld op:gc-exports cannot pin
 memory forever), cross-vat cycles must be collectable, and Syrup
 canonicalization stays at the OCapN bridge edge only.
 """
+
 from __future__ import annotations
 
 import sys
@@ -15,8 +16,9 @@ MAX_LEASE_SECONDS = 3600
 
 
 class ExportTable:
-    def __init__(self, ceiling: int = DEFAULT_CEILING,
-                 lease_seconds: int = 900) -> None:
+    def __init__(
+        self, ceiling: int = DEFAULT_CEILING, lease_seconds: int = 900
+    ) -> None:
         if ceiling <= 0:
             raise ValueError("ceiling must be positive")
         if lease_seconds <= 0 or lease_seconds > MAX_LEASE_SECONDS:
@@ -28,8 +30,10 @@ class ExportTable:
     def export(self, handle: str, now: int) -> list[str]:
         self.sweep(now)
         if handle not in self._entries and len(self._entries) >= self.ceiling:
-            return [f"export-table ceiling {self.ceiling} reached; "
-                    f"new export {handle!r} refused"]
+            return [
+                f"export-table ceiling {self.ceiling} reached; "
+                f"new export {handle!r} refused"
+            ]
         self._entries[handle] = now + self.lease_seconds
         return []
 
@@ -69,8 +73,12 @@ def cycle_findings(edges: dict[str, list[str]]) -> list[str]:
     Edges are (from -> [to]) where a trailing '!' marks a leased edge.
     """
     findings: list[str] = []
-    leased = {(src, dst[:-1]) for src, dsts in edges.items()
-              for dst in dsts if dst.endswith("!")}
+    leased = {
+        (src, dst[:-1])
+        for src, dsts in edges.items()
+        for dst in dsts
+        if dst.endswith("!")
+    }
     graph = {src: [d.rstrip("!") for d in dsts] for src, dsts in edges.items()}
     visited: set[str] = set()
     stack: list[str] = []
@@ -80,11 +88,12 @@ def cycle_findings(edges: dict[str, list[str]]) -> list[str]:
         stack.append(node)
         for nxt in graph.get(node, []):
             if nxt in stack:
-                cycle = stack[stack.index(nxt):] + [nxt]
+                cycle = stack[stack.index(nxt) :] + [nxt]
                 pairs = list(zip(cycle, cycle[1:]))
                 if not any(pair in leased for pair in pairs):
                     findings.append(
-                        "unleased cross-vat cycle leaks: " + " -> ".join(cycle))
+                        "unleased cross-vat cycle leaks: " + " -> ".join(cycle)
+                    )
             elif nxt not in visited:
                 dfs(nxt)
         stack.pop()
@@ -97,8 +106,7 @@ def cycle_findings(edges: dict[str, list[str]]) -> list[str]:
 
 def syrup_placement_findings(component: str, uses_syrup: bool) -> list[str]:
     if uses_syrup and component != "ocapn-bridge":
-        return [f"Syrup canonicalization in {component!r} refused; "
-                "bridge edge only"]
+        return [f"Syrup canonicalization in {component!r} refused; bridge edge only"]
     return []
 
 

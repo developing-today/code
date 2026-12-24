@@ -33,11 +33,13 @@ def classify_read(status, environment):
         return "missing", (
             "protected environment %s does not exist; a repo admin "
             "must create it with deployment-branch protection -- "
-            "never let the workflow implicitly create it" % environment)
+            "never let the workflow implicitly create it" % environment
+        )
     if status in (401, 403):
         return "auth", (
             "environment read refused HTTP %d; token lacks "
-            "environments read, distinct from absence" % status)
+            "environments read, distinct from absence" % status
+        )
     return "error", "environment read HTTP %r" % (status,)
 
 
@@ -58,10 +60,11 @@ def _self_check():
     assert not event_ok("pull_request", "refs/heads/main")
     assert classify_read(404, ENVIRONMENTS[0])[0] == "missing"
     assert classify_read(403, ENVIRONMENTS[0])[0] == "auth"
-    assert release_verdict("push", "refs/heads/main", 404,
-                           ENVIRONMENTS[0]) == "blocked-missing"
-    assert release_verdict("push", "refs/heads/main", 200,
-                           ENVIRONMENTS[0]) == "proceed"
+    assert (
+        release_verdict("push", "refs/heads/main", 404, ENVIRONMENTS[0])
+        == "blocked-missing"
+    )
+    assert release_verdict("push", "refs/heads/main", 200, ENVIRONMENTS[0]) == "proceed"
     print("voice_env_guard self-check ok")
 
 

@@ -18,8 +18,7 @@ from __future__ import annotations
 
 import re
 
-CONTEXTS = ("resource", "scope", "span", "spanevent", "metric",
-            "datapoint", "log")
+CONTEXTS = ("resource", "scope", "span", "spanevent", "metric", "datapoint", "log")
 ERROR_MODES = ("ignore", "propagate", "silent")
 _PATH = re.compile(r"\b(" + "|".join(CONTEXTS) + r")\.[A-Za-z_]")
 
@@ -42,7 +41,7 @@ def _statements(proc):
 
 def audit_config(config):
     findings = []
-    processors = (config.get("processors") or {})
+    processors = config.get("processors") or {}
     for name, proc in sorted(processors.items()):
         if not (name == "transform" or name.startswith("transform/")):
             continue
@@ -62,22 +61,39 @@ def audit_config(config):
                 # resource/scope are readable from narrower contexts;
                 # anything else must be the statement's own context.
                 if used not in (context, "resource", "scope"):
-                    findings.append(
-                        f"{name}:{context}-statement-reads-{used}")
+                    findings.append(f"{name}:{context}-statement-reads-{used}")
     return sorted(findings)
 
 
 def _self_check():
-    good = {"processors": {"transform": {
-        "error_mode": "ignore",
-        "span_statements": [{"context": "span", "statements": [
-            'set(span.attributes["a"], resource.attributes["b"])']}],
-    }}}
+    good = {
+        "processors": {
+            "transform": {
+                "error_mode": "ignore",
+                "span_statements": [
+                    {
+                        "context": "span",
+                        "statements": [
+                            'set(span.attributes["a"], resource.attributes["b"])'
+                        ],
+                    }
+                ],
+            }
+        }
+    }
     assert audit_config(good) == []
-    bad = {"processors": {"transform": {
-        "log_statements": [{"context": "log", "statements": [
-            'set(log.attributes["a"], span.name)']}],
-    }}}
+    bad = {
+        "processors": {
+            "transform": {
+                "log_statements": [
+                    {
+                        "context": "log",
+                        "statements": ['set(log.attributes["a"], span.name)'],
+                    }
+                ],
+            }
+        }
+    }
     assert len(audit_config(bad)) == 2
     print("otel_ottl_error_mode_audit self-check ok")
 

@@ -62,7 +62,9 @@ def validate_frame_header(data: bytes) -> list[str]:
     if len(data) < 8:
         return [f"frame header truncated: {len(data)} of 8 bytes present"]
     if data[:4] != CONTINUATION:
-        return ["missing 0xFFFFFFFF continuation marker; legacy unencapsulated framing refused"]
+        return [
+            "missing 0xFFFFFFFF continuation marker; legacy unencapsulated framing refused"
+        ]
     (length,) = struct.unpack("<i", data[4:8])
     if length == 0:
         return []  # EOS sentinel, judged by check_stream_tail
@@ -129,9 +131,15 @@ def _self_check() -> int:
     assert append_eos(b"abc" + EOS) == b"abc" + EOS
     assert check_stream_tail(b"abc" + EOS) == []
     assert check_stream_tail(b"abc")
-    assert check_stream_tail(b"abc", persistent_transport=False,
-                             tolerate_eos_at_clean_eof=True) == []
-    assert validate_frame_header(CONTINUATION + struct.pack("<i", 4) + b"12345678") == []
+    assert (
+        check_stream_tail(
+            b"abc", persistent_transport=False, tolerate_eos_at_clean_eof=True
+        )
+        == []
+    )
+    assert (
+        validate_frame_header(CONTINUATION + struct.pack("<i", 4) + b"12345678") == []
+    )
     streams, findings = split_multiplexed(b"a" + EOS + b"bb" + EOS)
     assert streams == [b"a", b"bb"] and findings == []
     print("arrow_ipc_eos_guard self-check ok")

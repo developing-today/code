@@ -36,8 +36,12 @@ def evaluate(snap):
 
 
 def _self_check():
-    ok = {"active_sessions": 10, "session_cap": 200, "launching": True,
-          "enqueue_failures": 0}
+    ok = {
+        "active_sessions": 10,
+        "session_cap": 200,
+        "launching": True,
+        "enqueue_failures": 0,
+    }
     assert evaluate(ok) == []
     assert "launching-at-cap" in evaluate(dict(ok, active_sessions=200))
     print("scheduled_dispatch_backpressure_guard self-check OK")

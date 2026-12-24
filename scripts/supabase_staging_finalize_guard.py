@@ -35,32 +35,45 @@ def evaluate(state):
         findings.append("manifest-hash-mismatch")
 
     days = state.get("lifecycle_abort_days")
-    if (isinstance(days, bool) or not isinstance(days, (int, float))
-            or not math.isfinite(days) or days <= 0
-            or days > MAX_LIFECYCLE_ABORT_DAYS):
+    if (
+        isinstance(days, bool)
+        or not isinstance(days, (int, float))
+        or not math.isfinite(days)
+        or days <= 0
+        or days > MAX_LIFECYCLE_ABORT_DAYS
+    ):
         findings.append("lifecycle-backstop-missing-or-too-long")
 
     disposition = state.get("stranded_disposition")
     if state.get("stranded_object_present") and disposition not in (
-            "manifest", "documented"):
+        "manifest",
+        "documented",
+    ):
         findings.append("stranded-object-undispositioned")
     if disposition == "manifest" and not manifest:
         findings.append("stranded-manifest-disposition-unproven")
-    if state.get("stranded_deleted") and disposition not in (
-            "manifest", "documented"):
+    if state.get("stranded_deleted") and disposition not in ("manifest", "documented"):
         findings.append("stranded-object-deleted-without-disposition")
     return findings
 
 
 def _self_check():
-    base = {"upload_succeeded": True, "staging_object_present": False,
-            "finalized_hash_named": True, "manifest_entry_present": True,
-            "staging_removed": True, "manifest_sha_matches": True,
-            "lifecycle_abort_days": 7, "stranded_object_present": False,
-            "stranded_disposition": None, "stranded_deleted": False}
+    base = {
+        "upload_succeeded": True,
+        "staging_object_present": False,
+        "finalized_hash_named": True,
+        "manifest_entry_present": True,
+        "staging_removed": True,
+        "manifest_sha_matches": True,
+        "lifecycle_abort_days": 7,
+        "stranded_object_present": False,
+        "stranded_disposition": None,
+        "stranded_deleted": False,
+    }
     assert evaluate(base) == []
     assert "staging-not-empty-after-success" in evaluate(
-        {**base, "staging_object_present": True})
+        {**base, "staging_object_present": True}
+    )
     print("supabase_staging_finalize_guard self-check ok")
 
 

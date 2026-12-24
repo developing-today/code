@@ -51,11 +51,16 @@ def evaluate(state):
 
     idle = state.get("idle_days")
     cleaner = state.get("os_temp_cleaner_days")
-    if (isinstance(idle, bool) or isinstance(cleaner, bool)
-            or not isinstance(idle, (int, float))
-            or not isinstance(cleaner, (int, float))
-            or not math.isfinite(idle) or not math.isfinite(cleaner)
-            or idle < 0 or cleaner <= 0):
+    if (
+        isinstance(idle, bool)
+        or isinstance(cleaner, bool)
+        or not isinstance(idle, (int, float))
+        or not isinstance(cleaner, (int, float))
+        or not math.isfinite(idle)
+        or not math.isfinite(cleaner)
+        or idle < 0
+        or cleaner <= 0
+    ):
         findings.append("malformed-age-evidence")
     elif durable and under_tmp and idle >= cleaner:
         findings.append("idle-durable-work-at-cleaner-risk")
@@ -63,15 +68,22 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"scratch_root": "/home/user/.local/share/opencode/worktrees",
-            "tmp_root": "/tmp", "home_root": "/home/user",
-            "root_is_symlink": False, "durable_work_present": True,
-            "inventory_complete": True, "needed_items_moved": True,
-            "cause_evidence": "fs_usage", "idle_days": 10,
-            "os_temp_cleaner_days": 3}
+    base = {
+        "scratch_root": "/home/user/.local/share/opencode/worktrees",
+        "tmp_root": "/tmp",
+        "home_root": "/home/user",
+        "root_is_symlink": False,
+        "durable_work_present": True,
+        "inventory_complete": True,
+        "needed_items_moved": True,
+        "cause_evidence": "fs_usage",
+        "idle_days": 10,
+        "os_temp_cleaner_days": 3,
+    }
     assert evaluate(base) == []
     assert "durable-work-under-tmp" in evaluate(
-        {**base, "scratch_root": "/tmp/opencode/worktrees"})
+        {**base, "scratch_root": "/tmp/opencode/worktrees"}
+    )
     print("tmp_durable_root_guard self-check ok")
 
 

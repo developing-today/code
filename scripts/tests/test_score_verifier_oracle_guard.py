@@ -15,7 +15,9 @@ class ScoreVerifierOracleGuardTest(unittest.TestCase):
         self.assertTrue(any("leaks acceptance" in f for f in out))
 
     def test_drifted_expectation_flagged(self):
-        out = findings({**GOOD, "expected_status": 200, "actual_status": 200, "passed": False})
+        out = findings(
+            {**GOOD, "expected_status": 200, "actual_status": 200, "passed": False}
+        )
         self.assertTrue(any("drifted" in f for f in out))
 
     def test_server_error_never_satisfies(self):
@@ -29,7 +31,9 @@ class ScoreVerifierOracleGuardTest(unittest.TestCase):
         self.assertTrue(findings({**GOOD, "actual_status": "404"}))
 
     def test_known_valid_needs_signature(self):
-        out = findings({"case": "known-valid", "expected_status": 200, "actual_status": 200})
+        out = findings(
+            {"case": "known-valid", "expected_status": 200, "actual_status": 200}
+        )
         self.assertTrue(any("signature" in f for f in out))
 
     def test_passed_despite_violations_flagged(self):

@@ -10,6 +10,7 @@ effort data renders no effort claim and is flagged, per the
 Gate rechecked 2026-12-24: #20066 (D1-S4) is closed and per-pool
 effort data is present on main, discharging the Dec-15 park.
 """
+
 from __future__ import annotations
 
 EFFORT_ORDER = ("low", "medium", "high", "xhigh")
@@ -30,8 +31,7 @@ def _pool_parts(pool):
     for m in models:
         for e in m.get("efforts", []):
             if e not in EFFORT_ORDER:
-                raise PoolError(f"unknown effort {e!r} in pool "
-                                f"{pool['name']!r}")
+                raise PoolError(f"unknown effort {e!r} in pool {pool['name']!r}")
             efforts.add(e)
         caps.update(m.get("capabilities", []))
     ordered = [e for e in EFFORT_ORDER if e in efforts]
@@ -43,16 +43,23 @@ def support_line(pool):
     has no measured effort data to claim."""
     efforts, caps = _pool_parts(pool)
     if not efforts:
-        return {"pool": pool["name"], "line": None,
-                "finding": "no-measured-effort-data; render no "
-                           "support claim rather than fabricate one"}
+        return {
+            "pool": pool["name"],
+            "line": None,
+            "finding": "no-measured-effort-data; render no "
+            "support claim rather than fabricate one",
+        }
     line = "Support: " + ", ".join(efforts)
     if caps:
         line += " · " + ", ".join(caps)
     if "\n" in line:
         raise PoolError("support line must be a single line")
-    return {"pool": pool["name"], "line": line,
-            "efforts": efforts, "capabilities": caps}
+    return {
+        "pool": pool["name"],
+        "line": line,
+        "efforts": efforts,
+        "capabilities": caps,
+    }
 
 
 def render_picker(pools):
@@ -69,22 +76,29 @@ def set_effort(pool, effort):
     if kind not in ROUTE_KINDS:
         raise PoolError(f"unknown pool kind {kind!r}")
     if kind != "opencode-route":
-        raise PoolError(f"effort is settable for OpenCode route "
-                        f"pools, not {kind!r} pools")
+        raise PoolError(
+            f"effort is settable for OpenCode route pools, not {kind!r} pools"
+        )
     efforts, _ = _pool_parts(pool)
     if effort not in EFFORT_ORDER:
         raise PoolError(f"unknown effort {effort!r}")
     if effort not in efforts:
         raise PoolError(
             f"pool {pool['name']!r} does not support {effort!r}; "
-            f"supported: {', '.join(efforts) or 'none measured'}")
+            f"supported: {', '.join(efforts) or 'none measured'}"
+        )
     return {"pool": pool["name"], "effort": effort, "settable": True}
 
 
 def _self_check():
-    pool = {"name": "workhorse", "kind": "opencode-route", "models": [
-        {"efforts": ["medium", "low"], "capabilities": ["tools"]},
-        {"efforts": ["high"], "capabilities": ["tools", "vision"]}]}
+    pool = {
+        "name": "workhorse",
+        "kind": "opencode-route",
+        "models": [
+            {"efforts": ["medium", "low"], "capabilities": ["tools"]},
+            {"efforts": ["high"], "capabilities": ["tools", "vision"]},
+        ],
+    }
     out = support_line(pool)
     assert out["line"] == "Support: low, medium, high · tools, vision"
     assert set_effort(pool, "high")["settable"]

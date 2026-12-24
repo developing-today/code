@@ -31,9 +31,11 @@ def check_group(spec):
     """
     findings = []
     name = spec.get("name") or "<unnamed>"
-    for field, cap in (("entity_count", MAX_ENTITIES),
-                       ("group_bytes", MAX_GROUP_BYTES),
-                       ("write_qps", MAX_WRITE_QPS)):
+    for field, cap in (
+        ("entity_count", MAX_ENTITIES),
+        ("group_bytes", MAX_GROUP_BYTES),
+        ("write_qps", MAX_WRITE_QPS),
+    ):
         value = spec.get(field)
         if value is None:
             findings.append(f"{name}:missing-{field}")
@@ -67,12 +69,19 @@ def check_design(specs):
 
 
 def _self_check():
-    good = {"name": "user", "entity_count": 500,
-            "group_bytes": 10 * 1024 * 1024, "write_qps": 50,
-            "boundary_keys": ["user_id"],
-            "coordinator": {"fallback": "stale-local",
-                            "epoch_fencing": True, "max_stale_ms": 1000,
-                            "read_your_writes": "coordinator"}}
+    good = {
+        "name": "user",
+        "entity_count": 500,
+        "group_bytes": 10 * 1024 * 1024,
+        "write_qps": 50,
+        "boundary_keys": ["user_id"],
+        "coordinator": {
+            "fallback": "stale-local",
+            "epoch_fencing": True,
+            "max_stale_ms": 1000,
+            "read_your_writes": "coordinator",
+        },
+    }
     assert check_group(good) == []
     hot = dict(good, write_qps=MAX_WRITE_QPS + 1, boundary_keys=[])
     assert len(check_group(hot)) == 2

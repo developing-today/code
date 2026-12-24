@@ -34,8 +34,7 @@ class WaitingPoolCapTest(unittest.TestCase):
         ok, evicted = pool.admit("third", 1, now=2)
         self.assertTrue(ok)
         self.assertEqual(evicted, 1)
-        self.assertEqual([r["sender"] for r in pool.rows],
-                         ["newer", "third"])
+        self.assertEqual([r["sender"] for r in pool.rows], ["newer", "third"])
 
     def test_authenticated_never_evicted_for_unauthenticated(self):
         pool = WaitingPool(max_rows=1, max_bytes=10**6, per_sender=10)
@@ -50,8 +49,7 @@ class WaitingPoolCapTest(unittest.TestCase):
         self.assertFalse(pool.admit("s", 101, now=0)[0])
 
     def test_prune_on_open_expires_then_caps(self):
-        pool = WaitingPool(max_rows=2, max_bytes=10**6, per_sender=10,
-                           ttl=60)
+        pool = WaitingPool(max_rows=2, max_bytes=10**6, per_sender=10, ttl=60)
         pool.rows = [
             {"sender": "a", "size": 1, "at": 0, "authenticated": False},
             {"sender": "b", "size": 1, "at": 100, "authenticated": False},

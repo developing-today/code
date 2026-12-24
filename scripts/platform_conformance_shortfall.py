@@ -21,8 +21,8 @@ from __future__ import annotations
 import copy
 
 SUITES = (
-    "capability_honesty",        # incl. CWE-22 / SSRF negative probes
-    "aria_degradation_parity",   # 51-component ARIA/degradation parity
+    "capability_honesty",  # incl. CWE-22 / SSRF negative probes
+    "aria_degradation_parity",  # 51-component ARIA/degradation parity
     "specialization_disclosure",
     "preflight_change_notice",
     "three_clock_replay",
@@ -78,13 +78,15 @@ def shortfall_rows(apps) -> tuple:
         available = set(app.get("available", ()))
         missing = tuple(sorted(required - available))
         findings = suite_findings(app.get("suites", {}))
-        rows.append({
-            "app": app.get("name", ""),
-            "platform": app.get("platform", ""),
-            "missing_capabilities": missing,
-            "suite_findings": findings,
-            "conforms": not missing and not findings,
-        })
+        rows.append(
+            {
+                "app": app.get("name", ""),
+                "platform": app.get("platform", ""),
+                "missing_capabilities": missing,
+                "suite_findings": findings,
+                "conforms": not missing and not findings,
+            }
+        )
     rows.sort(key=lambda r: (r["app"], r["platform"]))
     return tuple(rows)
 
@@ -113,8 +115,7 @@ def change_notice_findings(diff: dict, notice: str = "") -> tuple:
 
 
 def _self_check() -> None:
-    full = {suite: {"status": "pass", "evidence": "run-1"}
-            for suite in SUITES}
+    full = {suite: {"status": "pass", "evidence": "run-1"} for suite in SUITES}
     assert conforms(full)
     assert not conforms({})
     assert probe_findings({p: "refused" for p in NEGATIVE_PROBES}) == ()

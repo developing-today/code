@@ -1,6 +1,8 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from asn1_per_boundary import *
+
 
 class T(unittest.TestCase):
     def test_short_and_two_octet(self):
@@ -27,8 +29,7 @@ class T(unittest.TestCase):
     def test_fragment_plan(self):
         self.assertEqual(fragment_plan(100), [100])
         self.assertEqual(fragment_plan(16384), [16384, 0])
-        self.assertEqual(fragment_plan(65535),
-                         [16384, 16384, 16384, 16383])
+        self.assertEqual(fragment_plan(65535), [16384, 16384, 16384, 16383])
         self.assertEqual(sum(fragment_plan(200000)), 200000)
 
     def test_reserved_and_truncated_refused(self):
@@ -47,6 +48,7 @@ class T(unittest.TestCase):
         versioned = {"Count": {"range": (0, 15), "versioned": True}}
         self.assertEqual(audit_schema_change(old, versioned), [])
         self.assertTrue(audit_schema_change(old, {}))
+
 
 if __name__ == "__main__":
     unittest.main()

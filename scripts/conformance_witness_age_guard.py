@@ -47,8 +47,14 @@ def evaluate(rows, today_day, max_age_days=MAX_WITNESS_AGE_DAYS):
 
 
 def _self_check():
-    good = [{"package": "id-cards", "witnessed_day": 100,
-             "witness_run": "51646238130", "gap": False}]
+    good = [
+        {
+            "package": "id-cards",
+            "witnessed_day": 100,
+            "witness_run": "51646238130",
+            "gap": False,
+        }
+    ]
     assert evaluate(good, today_day=120) == []
     assert evaluate(good, today_day=300)
     print("conformance_witness_age_guard self-check ok")

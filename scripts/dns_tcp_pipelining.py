@@ -7,6 +7,7 @@ queries in flight on one persistent connection, out-of-order replies
 matched on Message ID *and* QNAME/QCLASS/QTYPE (ID alone is only 16
 bits and collides), and a bound on idle sessions.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -94,14 +95,22 @@ class Pipeline:
                 "IDs must be unique per connection while pipelining"
             )
         if len(self._pending) >= self._max:
-            raise DnsTcpError("pipeline full; apply backpressure, do not queue unboundedly")
+            raise DnsTcpError(
+                "pipeline full; apply backpressure, do not queue unboundedly"
+            )
         self._pending[query.message_id] = query
 
-    def match_response(self, message_id: int, qname: str, qtype: int, qclass: int = 1) -> Query:
+    def match_response(
+        self, message_id: int, qname: str, qtype: int, qclass: int = 1
+    ) -> Query:
         query = self._pending.get(message_id)
         if query is None:
             raise DnsTcpError(f"response for unknown message ID {message_id}")
-        if _norm_qname(qname) != query.qname or qtype != query.qtype or qclass != query.qclass:
+        if (
+            _norm_qname(qname) != query.qname
+            or qtype != query.qtype
+            or qclass != query.qclass
+        ):
             raise DnsTcpError(
                 "response question does not match the query for this ID "
                 "(possible spoof or ID collision); not delivered"
@@ -114,8 +123,9 @@ class Pipeline:
         return len(self._pending)
 
 
-def idle_expired(last_activity: float, now: float,
-                 max_idle: float = DEFAULT_MAX_IDLE_SECONDS) -> bool:
+def idle_expired(
+    last_activity: float, now: float, max_idle: float = DEFAULT_MAX_IDLE_SECONDS
+) -> bool:
     if max_idle <= 0:
         raise DnsTcpError("idle bound must be positive")
     if now < last_activity:

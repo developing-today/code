@@ -56,9 +56,19 @@ def check_reveals(events):
 
 
 def _self_check():
-    good = [{"round": 1, "seat": "a", "owner": "a", "commit_tick": 1,
-             "close_tick": 5, "reveal_tick": 6, "deadline_tick": 10,
-             "nonce": "n" * 32, "viewers": ["a"]}]
+    good = [
+        {
+            "round": 1,
+            "seat": "a",
+            "owner": "a",
+            "commit_tick": 1,
+            "close_tick": 5,
+            "reveal_tick": 6,
+            "deadline_tick": 10,
+            "nonce": "n" * 32,
+            "viewers": ["a"],
+        }
+    ]
     assert check_reveals(good) == []
     early = [dict(good[0], reveal_tick=4)]
     assert "reveal-before-close:1:a" in check_reveals(early)

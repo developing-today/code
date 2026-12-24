@@ -8,13 +8,28 @@ the signal they actually handle. restartPolicyRules (KEP-3326 style
 container restart rules) with RestartAllContainers trades fast termination
 for whole-Pod restart, so it must be acknowledged explicitly.
 """
+
 import re
 import sys
 
 VALID_SIGNALS = {
-    "SIGTERM", "SIGINT", "SIGQUIT", "SIGHUP", "SIGUSR1", "SIGUSR2",
-    "SIGPIPE", "SIGALRM", "SIGWINCH", "SIGSTKFLT", "SIGPWR", "SIGURG",
-    "SIGIO", "SIGPROF", "SIGVTALRM", "SIGXCPU", "SIGXFSZ",
+    "SIGTERM",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGHUP",
+    "SIGUSR1",
+    "SIGUSR2",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGWINCH",
+    "SIGSTKFLT",
+    "SIGPWR",
+    "SIGURG",
+    "SIGIO",
+    "SIGPROF",
+    "SIGVTALRM",
+    "SIGXCPU",
+    "SIGXFSZ",
 }
 # Signals a process cannot handle: never valid as a graceful stop signal.
 UNHANDLEABLE = {"SIGKILL", "SIGSTOP"}
@@ -108,14 +123,23 @@ def audit_pod(pod):
 def self_check():
     good = {
         "annotations": {ACK_ANNOTATION: "true"},
-        "containers": [{
-            "name": "app", "distroless": True, "runtimeStopSignal": "SIGQUIT",
-            "lifecycle": {"stopSignal": "SIGQUIT", "preStop": {"sleep": {"seconds": 0}}},
-            "restartPolicyRules": [
-                {"action": "RestartAllContainers",
-                 "exitCodes": {"operator": "In", "values": [42]}}
-            ],
-        }],
+        "containers": [
+            {
+                "name": "app",
+                "distroless": True,
+                "runtimeStopSignal": "SIGQUIT",
+                "lifecycle": {
+                    "stopSignal": "SIGQUIT",
+                    "preStop": {"sleep": {"seconds": 0}},
+                },
+                "restartPolicyRules": [
+                    {
+                        "action": "RestartAllContainers",
+                        "exitCodes": {"operator": "In", "values": [42]},
+                    }
+                ],
+            }
+        ],
     }
     assert audit_pod(good) == [], audit_pod(good)
     return True

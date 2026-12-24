@@ -45,16 +45,21 @@ def check_catalogue(rows, now_day):
             findings.append(f"deprecated-without-sunset:{name}")
         elif now_day > sunset and row.get("recommended"):
             findings.append(f"sunset-passed-still-recommended:{name}")
-        if row.get("recommended") and isinstance(sunset, int) \
-                and now_day <= sunset:
+        if row.get("recommended") and isinstance(sunset, int) and now_day <= sunset:
             findings.append(f"deprecated-still-recommended:{name}")
     return sorted(findings)
 
 
 def _self_check():
-    rows = [{"package": "id-rng", "status": "active"},
-            {"package": "old-rng", "status": "deprecated",
-             "replacement": "id-rng", "sunset_day": 200}]
+    rows = [
+        {"package": "id-rng", "status": "active"},
+        {
+            "package": "old-rng",
+            "status": "deprecated",
+            "replacement": "id-rng",
+            "sunset_day": 200,
+        },
+    ]
     assert check_catalogue(rows, 100) == []
     bad = [dict(rows[1], replacement=None)]
     assert "deprecated-without-replacement:old-rng" in check_catalogue(bad, 100)

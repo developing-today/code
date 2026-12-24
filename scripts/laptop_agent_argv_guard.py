@@ -8,13 +8,19 @@ positional), environment-assignment positionals refused (injection into
 the exec environment), and control/newline-bearing tokens refused so a
 job id cannot forge log lines.
 """
+
 import re, unicodedata
 
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
+
 def _visible(tok):
-    return any(unicodedata.category(c) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
-               and not c.isspace() for c in tok)
+    return any(
+        unicodedata.category(c) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        and not c.isspace()
+        for c in tok
+    )
+
 
 def validate_argv(argv, value_flags=(), bool_flags=(), singleton_flags=()):
     findings = []
@@ -26,11 +32,17 @@ def validate_argv(argv, value_flags=(), bool_flags=(), singleton_flags=()):
     while i < len(argv):
         tok = argv[i]
         if not isinstance(tok, str) or tok == "":
-            findings.append("empty-token"); i += 1; continue
+            findings.append("empty-token")
+            i += 1
+            continue
         if any(unicodedata.category(c) in {"Cc", "Zl", "Zp"} for c in tok):
-            findings.append(f"control-in-token:{tok!r}"); i += 1; continue
+            findings.append(f"control-in-token:{tok!r}")
+            i += 1
+            continue
         if not positional_only and tok == "--":
-            positional_only = True; i += 1; continue
+            positional_only = True
+            i += 1
+            continue
         if not positional_only and tok.startswith("-") and tok != "-":
             name, eq, inline = tok.partition("=")
             if name in value_flags:
@@ -48,9 +60,10 @@ def validate_argv(argv, value_flags=(), bool_flags=(), singleton_flags=()):
                     findings.append(f"bool-flag-with-value:{name}")
             else:
                 findings.append(f"unknown-flag:{name}")
-            i += 1; continue
+            i += 1
+            continue
         if _ENV_ASSIGN.match(tok):
-            findings.append(f"env-assignment-positional:{tok.split('=',1)[0]}")
+            findings.append(f"env-assignment-positional:{tok.split('=', 1)[0]}")
         elif not _visible(tok):
             findings.append("invisible-positional")
         i += 1
@@ -59,9 +72,11 @@ def validate_argv(argv, value_flags=(), bool_flags=(), singleton_flags=()):
             findings.append(f"duplicate-singleton-flag:{name}")
     return findings
 
+
 def _self_check():
     assert validate_argv(["--cwd", "/tmp", "--", "run"], value_flags=("--cwd",)) == []
     print("laptop_agent_argv_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

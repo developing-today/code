@@ -8,10 +8,17 @@ conversation, a memory_recall hit from an agent turn, >=3
 wake-triggered heartbeat runs, and the version string read from the
 new unit's store path. Stale (pre-restart) evidence never counts.
 """
+
 import sys
 
-REQUIRED = ("gateway_health", "slack_connected", "ltm_after_conversation",
-            "memory_recall_hit", "heartbeat_runs", "version_from_store_path")
+REQUIRED = (
+    "gateway_health",
+    "slack_connected",
+    "ltm_after_conversation",
+    "memory_recall_hit",
+    "heartbeat_runs",
+    "version_from_store_path",
+)
 
 
 def check(record):
@@ -31,8 +38,9 @@ def check(record):
             findings.append("fewer than 3 wake-triggered heartbeat runs")
         if name == "ltm_after_conversation" and p.get("count", 0) <= 0:
             findings.append("ltm stats not > 0 after a real conversation")
-        if name == "version_from_store_path" and not str(
-                p.get("value", "")).startswith("/nix/store/"):
+        if name == "version_from_store_path" and not str(p.get("value", "")).startswith(
+            "/nix/store/"
+        ):
             findings.append("version not read from the new unit store path")
     if record.get("gateway_death_alerting") is not True:
         findings.append("gateway-death alerting not armed")
@@ -40,12 +48,17 @@ def check(record):
 
 
 def _self_check():
-    good = {"restart_at": 100, "gateway_death_alerting": True, "proofs": {
-        n: {"at": 200} for n in REQUIRED}}
+    good = {
+        "restart_at": 100,
+        "gateway_death_alerting": True,
+        "proofs": {n: {"at": 200} for n in REQUIRED},
+    }
     good["proofs"]["heartbeat_runs"] = {"at": 200, "count": 3}
     good["proofs"]["ltm_after_conversation"] = {"at": 200, "count": 2}
     good["proofs"]["version_from_store_path"] = {
-        "at": 200, "value": "/nix/store/x-openclaw/bin/openclaw"}
+        "at": 200,
+        "value": "/nix/store/x-openclaw/bin/openclaw",
+    }
     assert check(good) == [], check(good)
     assert check({}) != []
     print("openclaw_activation_proof_guard self-check ok")

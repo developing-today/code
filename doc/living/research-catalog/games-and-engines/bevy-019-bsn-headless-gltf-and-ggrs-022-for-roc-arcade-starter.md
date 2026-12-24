@@ -42,13 +42,13 @@ Bevy `0.19` introduces `RenderErrorHandler` with typed policies (`RenderErrorPol
 
 ## 3. Benchmarks & Performance Profile
 
-| Benchmark (`Bevy 0.18` → `Bevy 0.19`) | `0.18` Baseline | `0.19` Result | Notes |
-| :------------------------------------ | :-------------- | :------------ | :---- |
-| **`many_cubes` (1.6M cubes, culled, mobile RTX 4090)** | `49.47 ms` (21 FPS) | `18.77 ms` (53 FPS) | GPU batch-set unpacking & parallel mesh gather ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
-| **`many_cubes` (1.6M cubes, unculled)** | `93.1 ms` | `41.2 ms` | >2.2× frame-time reduction ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
-| **`bevy_city` (55,000 entities, static / moving)** | `19.3 ms` / `22.1 ms` | `11.8 ms` / `16.2 ms` | Sparse uniform uploads & dirty-tree parallelism ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
-| **Partial Bindless (Bistro Exterior, 698 materials)** | Full bindless required | Apple M2 Max `+15%` (`-57 MB` RAM); NVIDIA 5060 Ti `+46%` | Metal now takes fast path for texture-only materials ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
-| **10,000-entity bulk update (AVX2)** | `5.51 µs` (normal iter) | `1.87 µs` (`contiguous_iter_mut`) / `1.58 µs` (no change detect) | Requires dense table storage & archetypal filters ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
+| Benchmark (`Bevy 0.18` → `Bevy 0.19`)                  | `0.18` Baseline         | `0.19` Result                                                    | Notes                                                                                                |
+| :----------------------------------------------------- | :---------------------- | :--------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| **`many_cubes` (1.6M cubes, culled, mobile RTX 4090)** | `49.47 ms` (21 FPS)     | `18.77 ms` (53 FPS)                                              | GPU batch-set unpacking & parallel mesh gather ([Bevy 0.19](https://bevy.org/news/bevy-0-19/))       |
+| **`many_cubes` (1.6M cubes, unculled)**                | `93.1 ms`               | `41.2 ms`                                                        | >2.2× frame-time reduction ([Bevy 0.19](https://bevy.org/news/bevy-0-19/))                           |
+| **`bevy_city` (55,000 entities, static / moving)**     | `19.3 ms` / `22.1 ms`   | `11.8 ms` / `16.2 ms`                                            | Sparse uniform uploads & dirty-tree parallelism ([Bevy 0.19](https://bevy.org/news/bevy-0-19/))      |
+| **Partial Bindless (Bistro Exterior, 698 materials)**  | Full bindless required  | Apple M2 Max `+15%` (`-57 MB` RAM); NVIDIA 5060 Ti `+46%`        | Metal now takes fast path for texture-only materials ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)) |
+| **10,000-entity bulk update (AVX2)**                   | `5.51 µs` (normal iter) | `1.87 µs` (`contiguous_iter_mut`) / `1.58 µs` (no change detect) | Requires dense table storage & archetypal filters ([Bevy 0.19](https://bevy.org/news/bevy-0-19/))    |
 
 ## 4. Trade-Offs, Failure Modes & `0.19` → `0.20` Churn Risk
 

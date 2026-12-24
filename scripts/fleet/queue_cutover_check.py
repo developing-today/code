@@ -131,7 +131,6 @@ def evidence(read):
     return checks
 
 
-
 def failure_summary(report):
     """Name the failed sub-checks (#30093).
 
@@ -144,9 +143,7 @@ def failure_summary(report):
     failed = [key for key in CHECK_KEYS if not report.get(key)]
     age = report.get("latest_age_seconds")
     age_text = (
-        f"latest refresh {age}s old"
-        if isinstance(age, int)
-        else "no refresh events"
+        f"latest refresh {age}s old" if isinstance(age, int) else "no refresh events"
     )
     return (
         "Pending three fresh systemd refreshes on D1 — failed checks: "

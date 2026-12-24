@@ -17,22 +17,32 @@ class EquipmentLoanTest(unittest.TestCase):
         self.assertEqual(r["refusal"], "tag-grants-no-authority")
 
     def test_duplicate_scan_one_loan(self):
-        self.assertTrue(self.d.checkout("DRILL-01", "alice", "d", "e1", via="qr", authorized=True)["ok"])
-        r = self.d.checkout("DRILL-01", "alice", "d", "e1", via="typed", authorized=True)
+        self.assertTrue(
+            self.d.checkout("DRILL-01", "alice", "d", "e1", via="qr", authorized=True)[
+                "ok"
+            ]
+        )
+        r = self.d.checkout(
+            "DRILL-01", "alice", "d", "e1", via="typed", authorized=True
+        )
         self.assertTrue(r["duplicate"])
         self.assertEqual(len(self.d.loans), 1)
 
     def test_offline_conflict_before_second_holder(self):
         v = self.d.versions["DRILL-01"]
         self.d.checkout("DRILL-01", "alice", "d", "e1", authorized=True, base_version=v)
-        r = self.d.checkout("DRILL-01", "bob", "d", "e2", authorized=True, base_version=v)
+        r = self.d.checkout(
+            "DRILL-01", "bob", "d", "e2", authorized=True, base_version=v
+        )
         self.assertEqual(r["refusal"], "offline-conflict")
         self.assertEqual(self.d.loans["DRILL-01"].borrower, "alice")
 
     def test_return_from_second_surface_idempotent(self):
         self.d.checkout("DRILL-01", "alice", "d", "e1", via="qr", authorized=True)
         self.assertTrue(self.d.return_item("DRILL-01", "r1", authorized=True)["ok"])
-        self.assertTrue(self.d.return_item("DRILL-01", "r1", authorized=True)["duplicate"])
+        self.assertTrue(
+            self.d.return_item("DRILL-01", "r1", authorized=True)["duplicate"]
+        )
         self.assertTrue(self.d.public_glance()[0]["available"])
 
     def test_retry_after_restore(self):
@@ -43,7 +53,9 @@ class EquipmentLoanTest(unittest.TestCase):
         self.assertEqual(len(restored.loans), 1)
 
     def test_csv_omits_borrower_unless_requested(self):
-        self.d.checkout("DRILL-01", "alice-private", "2026-12-28", "e1", authorized=True)
+        self.d.checkout(
+            "DRILL-01", "alice-private", "2026-12-28", "e1", authorized=True
+        )
         self.assertNotIn("alice-private", self.d.export_csv())
         self.assertIn("alice-private", self.d.export_csv(include_private=True))
 

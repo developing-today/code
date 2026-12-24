@@ -11,7 +11,9 @@ class QueueCutoverEvidenceGuardTest(unittest.TestCase):
         self.assertEqual(findings(GOOD), [])
 
     def test_stale_evidence_flagged(self):
-        out = findings({**GOOD, "evidence_age_seconds": 586674, "conclusion": "failure"})
+        out = findings(
+            {**GOOD, "evidence_age_seconds": 586674, "conclusion": "failure"}
+        )
         self.assertTrue(any("stale evidence" in f for f in out))
 
     def test_missing_secret_named(self):
@@ -22,10 +24,14 @@ class QueueCutoverEvidenceGuardTest(unittest.TestCase):
         self.assertTrue(findings({**GOOD, "leg": "mystery", "conclusion": "failure"}))
 
     def test_negative_age_flagged(self):
-        self.assertTrue(findings({**GOOD, "evidence_age_seconds": -5, "conclusion": "failure"}))
+        self.assertTrue(
+            findings({**GOOD, "evidence_age_seconds": -5, "conclusion": "failure"})
+        )
 
     def test_non_positive_bound_flagged(self):
-        self.assertTrue(findings({**GOOD, "max_age_seconds": 0, "conclusion": "failure"}))
+        self.assertTrue(
+            findings({**GOOD, "max_age_seconds": 0, "conclusion": "failure"})
+        )
 
     def test_success_despite_stale_flagged(self):
         out = findings({**GOOD, "evidence_age_seconds": 586674})

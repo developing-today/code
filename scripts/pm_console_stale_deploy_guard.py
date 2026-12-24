@@ -50,12 +50,19 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"host_seen_age_s": 30, "host_version": "abc", "main_head": "abc",
-            "commits_behind": 0, "sync_failures": 0, "detached_head": False,
-            "local_unpushed_commits": 0}
+    base = {
+        "host_seen_age_s": 30,
+        "host_version": "abc",
+        "main_head": "abc",
+        "commits_behind": 0,
+        "sync_failures": 0,
+        "detached_head": False,
+        "local_unpushed_commits": 0,
+    }
     assert evaluate(base) == []
     assert "stale-serving-fresh-heartbeat" in evaluate(
-        {**base, "host_version": "old", "commits_behind": 5})
+        {**base, "host_version": "old", "commits_behind": 5}
+    )
     print("pm_console_stale_deploy_guard self-check ok")
 
 

@@ -8,6 +8,7 @@ import leaves the previous import intact.  Secrets are named,
 never valued, and any schedule created lands its
 doc/fleet-schedule-registry.md row in the same PR.
 """
+
 from __future__ import annotations
 
 CADENCE_DAYS = 7
@@ -43,10 +44,16 @@ def due(*, last_export_day: int, today: int) -> bool:
 
 
 def _self_check() -> None:
-    good = {"d1": "fleet-queue-backup", "home": "d1-backup-fleet-queue-backup",
-            "cadence_days": 7, "replace": "wholesale",
-            "failed_import_keeps_previous": True, "live_read_path": False,
-            "secret_values": False, "schedule_registry_row": True}
+    good = {
+        "d1": "fleet-queue-backup",
+        "home": "d1-backup-fleet-queue-backup",
+        "cadence_days": 7,
+        "replace": "wholesale",
+        "failed_import_keeps_previous": True,
+        "live_read_path": False,
+        "secret_values": False,
+        "schedule_registry_row": True,
+    }
     assert audit(good) == []
     assert audit(dict(good, live_read_path=True))
     assert due(last_export_day=0, today=7) and not due(last_export_day=0, today=6)

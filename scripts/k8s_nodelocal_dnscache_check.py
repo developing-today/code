@@ -17,6 +17,7 @@ when dual-stack).  Three failure shapes recur:
   ([fd00::10]:53); a bare IPv6 literal is parsed as host:port
   garbage.
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -32,8 +33,7 @@ class NodeLocalError(ValueError):
 
 def _is_ipv6(token):
     try:
-        return isinstance(ipaddress.ip_address(token),
-                          ipaddress.IPv6Address)
+        return isinstance(ipaddress.ip_address(token), ipaddress.IPv6Address)
     except ValueError:
         return False
 
@@ -70,13 +70,15 @@ def _unbracketed_ipv6(token):
     return bool(head) and tail.isdigit() and _is_ipv6(head)
 
 
-def audit_text(text, kube_proxy_mode="iptables",
-               coredns_cluster_ip=DEFAULT_COREDNS_CLUSTER_IP,
-               node_local_ips=DEFAULT_NODE_LOCAL):
+def audit_text(
+    text,
+    kube_proxy_mode="iptables",
+    coredns_cluster_ip=DEFAULT_COREDNS_CLUSTER_IP,
+    node_local_ips=DEFAULT_NODE_LOCAL,
+):
     findings = []
     if kube_proxy_mode not in ("iptables", "ipvs", "nftables"):
-        raise NodeLocalError(
-            f"kube_proxy_mode {kube_proxy_mode!r} unknown")
+        raise NodeLocalError(f"kube_proxy_mode {kube_proxy_mode!r} unknown")
     binds = find_bind_addresses(text)
     if not binds:
         findings.append("nodelocal-no-bind-address")
@@ -86,8 +88,11 @@ def audit_text(text, kube_proxy_mode="iptables",
             findings.append("nodelocal-ipv6-unbracketed")
         if kube_proxy_mode == "ipvs" and bare == coredns_cluster_ip:
             findings.append("nodelocal-ipvs-binds-coredns-clusterip")
-        if bare not in node_local_ips and bare != coredns_cluster_ip \
-                and not _is_ipv6(bare):
+        if (
+            bare not in node_local_ips
+            and bare != coredns_cluster_ip
+            and not _is_ipv6(bare)
+        ):
             findings.append("nodelocal-bind-not-node-local")
     for target in find_forward_targets(text):
         if _unbracketed_ipv6(target):
@@ -118,10 +123,13 @@ def audit_manifest(manifest, **kwargs):
 
 
 def _self_check():
-    good = ("bind 169.254.20.10 [fd00::10]\n"
-            "forward . 10.96.0.10 {\n  force_tcp\n}\n")
-    assert audit_text(good, kube_proxy_mode="ipvs",
-                      node_local_ips=("169.254.20.10", "fd00::10")) == []
+    good = "bind 169.254.20.10 [fd00::10]\nforward . 10.96.0.10 {\n  force_tcp\n}\n"
+    assert (
+        audit_text(
+            good, kube_proxy_mode="ipvs", node_local_ips=("169.254.20.10", "fd00::10")
+        )
+        == []
+    )
     bad = "bind 10.96.0.10 fd00::10\nforward . fd00::53\n"
     got = audit_text(bad, kube_proxy_mode="ipvs")
     assert "nodelocal-ipvs-binds-coredns-clusterip" in got, got

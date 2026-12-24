@@ -6,13 +6,27 @@ cause: transient object-store reads, repository integrity damage, and
 unknown failures are distinct, and destructive repair/prune is refused
 without integrity evidence. Snapshots stay intact either way.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-TRANSIENT_MARKERS = ("timeout", "connection reset", "503", "429", "temporary failure", "i/o timeout")
-INTEGRITY_MARKERS = ("pack id does not match", "index not found", "blob not found",
-                     "data is damaged", "checksum mismatch", "repository is corrupted")
+TRANSIENT_MARKERS = (
+    "timeout",
+    "connection reset",
+    "503",
+    "429",
+    "temporary failure",
+    "i/o timeout",
+)
+INTEGRITY_MARKERS = (
+    "pack id does not match",
+    "index not found",
+    "blob not found",
+    "data is damaged",
+    "checksum mismatch",
+    "repository is corrupted",
+)
 
 
 def classify_restic_check(
@@ -55,7 +69,9 @@ def classify_restic_check(
 
 
 def _self_check() -> None:
-    ok = classify_restic_check(exit_code=0, output_captured=True, output="no errors were found")
+    ok = classify_restic_check(
+        exit_code=0, output_captured=True, output="no errors were found"
+    )
     assert ok["status"] == "ready", ok
     print("restic_check_guard self-check ok")
 

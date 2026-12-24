@@ -6,6 +6,7 @@ label, be linked as a native sub-issue, have an owner while open, not
 duplicate another report for the same workflow+run, and not close
 without fix evidence. New reports must get label + link at filing.
 """
+
 from __future__ import annotations
 
 LABEL = "epic/main-broken"
@@ -26,7 +27,8 @@ def audit(children: list[dict]) -> list[str]:
             if key in seen:
                 findings.append(
                     f"#{n}: duplicate report for {key[0]} run {key[1]} "
-                    f"(already #{seen[key]})")
+                    f"(already #{seen[key]})"
+                )
             else:
                 seen[key] = n
         if c.get("state") == "open":
@@ -51,12 +53,24 @@ def audit_new_issue(issue: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = [{"number": 1, "labels": [LABEL], "sub_issue": True,
-             "state": "closed", "fix_evidence": "run 9 green",
-             "workflow": "id", "run_id": 9}]
+    good = [
+        {
+            "number": 1,
+            "labels": [LABEL],
+            "sub_issue": True,
+            "state": "closed",
+            "fix_evidence": "run 9 green",
+            "workflow": "id",
+            "run_id": 9,
+        }
+    ]
     assert audit(good) == [], audit(good)
-    assert audit_new_issue({"labels": [LABEL], "sub_issue": True,
-                            "workflow": "id", "run_id": 9}) == []
+    assert (
+        audit_new_issue(
+            {"labels": [LABEL], "sub_issue": True, "workflow": "id", "run_id": 9}
+        )
+        == []
+    )
     print("main_broken_epic_guard self-check OK")
 
 

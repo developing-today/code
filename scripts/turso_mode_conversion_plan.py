@@ -7,12 +7,15 @@ export -> copy export to the target basename -> import (named after the
 file basename) -> verify TYPE -> repoint producers -> confirm -> delete
 old last.
 """
+
 from __future__ import annotations
 
 MODES = {"SQLite": "libsql", "Turso": "tursodb"}
-FORBIDDEN = {"rename": "no turso db rename exists",
-             "dump": "turso db dump does not exist in this CLI",
-             "fork": "a --from-db fork inherits the source type; it cannot change mode"}
+FORBIDDEN = {
+    "rename": "no turso db rename exists",
+    "dump": "turso db dump does not exist in this CLI",
+    "fork": "a --from-db fork inherits the source type; it cannot change mode",
+}
 
 
 def validate_method(method: str) -> str:
@@ -28,9 +31,14 @@ def import_name(path: str) -> str:
     return base[:-3] if base.endswith(".db") else base
 
 
-def plan_conversion(source: str, target: str, source_type: str,
-                    target_type: str, size_bytes: int = 0,
-                    scratch_bytes: int | None = None) -> dict:
+def plan_conversion(
+    source: str,
+    target: str,
+    source_type: str,
+    target_type: str,
+    size_bytes: int = 0,
+    scratch_bytes: int | None = None,
+) -> dict:
     validate_method("export_import")
     if source_type not in MODES or target_type not in MODES:
         raise ValueError("type evidence must be the db list TYPE column: SQLite|Turso")
@@ -41,13 +49,15 @@ def plan_conversion(source: str, target: str, source_type: str,
     if scratch_bytes is not None and scratch_bytes < size_bytes:
         raise ValueError("scratch space smaller than the full data move")
     flag = " --tursodb" if target_type == "Turso" else ""
-    steps = [f"turso db export {source}",
-             f"copy export files to {target}.db (import names the DB after the file basename)",
-             f"turso db import {target}.db{flag}",
-             f"verify turso db list TYPE for {target} is {target_type}",
-             "repoint every producer to the new database",
-             "confirm producers healthy on the new database",
-             f"delete old database {source} (last, only after confirmation)"]
+    steps = [
+        f"turso db export {source}",
+        f"copy export files to {target}.db (import names the DB after the file basename)",
+        f"turso db import {target}.db{flag}",
+        f"verify turso db list TYPE for {target} is {target_type}",
+        "repoint every producer to the new database",
+        "confirm producers healthy on the new database",
+        f"delete old database {source} (last, only after confirmation)",
+    ]
     assert import_name(f"/scratch/{target}.db") == target
     return {"needed": True, "steps": steps, "data_move_bytes": size_bytes}
 

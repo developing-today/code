@@ -23,15 +23,30 @@ class VoiceWorkerEnvGuardTest(unittest.TestCase):
         self.assertTrue(any("release environment" in f for f in out))
 
     def test_empty_required_flagged(self):
-        self.assertTrue(findings({**GOOD, "required": [], "present": [], "verified": False}))
+        self.assertTrue(
+            findings({**GOOD, "required": [], "present": [], "verified": False})
+        )
 
     def test_invalid_name_flagged(self):
-        out = findings({**GOOD, "required": ["lower-case"], "present": ["lower-case"], "verified": False})
+        out = findings(
+            {
+                **GOOD,
+                "required": ["lower-case"],
+                "present": ["lower-case"],
+                "verified": False,
+            }
+        )
         self.assertTrue(any("not a valid" in f for f in out))
 
     def test_duplicate_required_flagged(self):
-        out = findings({**GOOD, "required": ["VOICE_WORKER_TOKEN", "VOICE_WORKER_TOKEN"],
-                        "present": ["VOICE_WORKER_TOKEN"], "verified": False})
+        out = findings(
+            {
+                **GOOD,
+                "required": ["VOICE_WORKER_TOKEN", "VOICE_WORKER_TOKEN"],
+                "present": ["VOICE_WORKER_TOKEN"],
+                "verified": False,
+            }
+        )
         self.assertTrue(any("duplicates" in f for f in out))
 
     def test_verified_despite_violations_flagged(self):

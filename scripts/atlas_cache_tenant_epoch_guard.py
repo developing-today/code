@@ -6,6 +6,7 @@ request was authorized at; otherwise traffic falls to the legacy indefinite
 cache path. This core decides, per request and per caller census, whether
 the bounded path may serve and when the legacy path must refuse.
 """
+
 from __future__ import annotations
 
 SURFACES = ("rest", "mcp")
@@ -25,11 +26,13 @@ def authorize(surface, tenant, authorized_epoch, current_epoch):
     elif authorized_epoch < current_epoch:
         findings.append(
             f"stale authorized_epoch {authorized_epoch} < current {current_epoch}: "
-            "re-authorize before serving from bounded cache")
+            "re-authorize before serving from bounded cache"
+        )
     elif authorized_epoch > current_epoch:
         findings.append(
             f"future authorized_epoch {authorized_epoch} > current {current_epoch}: "
-            "epoch authority disagreement, refuse")
+            "epoch authority disagreement, refuse"
+        )
     if findings:
         return "refuse", findings
     return "bounded", []
@@ -52,7 +55,9 @@ def audit_callers(callers):
         if not c.get("threads_tenant"):
             findings.append(f"{name} does not thread tenant into executeSearch")
         if not c.get("threads_epoch"):
-            findings.append(f"{name} does not thread authorizedEpoch into executeSearch")
+            findings.append(
+                f"{name} does not thread authorizedEpoch into executeSearch"
+            )
         if c.get("uses_legacy"):
             findings.append(f"{name} still reaches the legacy indefinite cache path")
     return findings
@@ -72,8 +77,10 @@ def _self_check():
     assert authorize("rest", "t1", 7, 7) == ("bounded", [])
     assert authorize("mcp", None, 7, 7)[0] == "refuse"
     assert authorize("rest", "t1", 6, 7)[0] == "refuse"
-    ok = [{"name": s, "threads_tenant": True, "threads_epoch": True,
-           "uses_legacy": False} for s in SURFACES]
+    ok = [
+        {"name": s, "threads_tenant": True, "threads_epoch": True, "uses_legacy": False}
+        for s in SURFACES
+    ]
     assert audit_callers(ok) == []
     assert legacy_path_decision(ok) == ("refuse", [])
     print("atlas_cache_tenant_epoch_guard self-check ok")

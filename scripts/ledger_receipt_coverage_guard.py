@@ -6,6 +6,7 @@ move to a continuation issue. Coverage must stay exact across the move:
 every expected item receipted once, nothing extra, and the ceiling
 headroom named before posting blocks.
 """
+
 from __future__ import annotations
 
 CEILING = 2500
@@ -34,7 +35,9 @@ def evaluate(expected, receipts, comment_count, ceiling=CEILING):
 def _self_check():
     assert evaluate(["a", "b"], ["a", "b"], 10) == []
     assert {f["code"] for f in evaluate(["a"], [], 2495)} == {
-        "missing-receipt", "ceiling-headroom-low"}
+        "missing-receipt",
+        "ceiling-headroom-low",
+    }
     print("ledger_receipt_coverage_guard self-check ok")
 
 

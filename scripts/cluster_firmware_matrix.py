@@ -9,6 +9,7 @@ incomplete (never silently dropped), and within a vendor/model group a
 version or setting held by a strict minority is an outlier that must be
 named, not averaged away.  It invents no versions.
 """
+
 import copy
 import sys
 from collections import Counter
@@ -90,7 +91,8 @@ def evaluate_firmware_matrix(matrix):
                 if counts[value] * 2 < len(values):
                     outliers.append(
                         f"{name}: {field}={value} is a minority outlier in "
-                        f"{vendor} {model} ({counts[value]}/{len(values)})")
+                        f"{vendor} {model} ({counts[value]}/{len(values)})"
+                    )
     complete = not findings
     if complete and outliers and matrix.get("outliers_highlighted") is not True:
         findings.append("outliers exist but are not highlighted in the record")
@@ -101,15 +103,28 @@ def evaluate_firmware_matrix(matrix):
 def example_matrix():
     machines = []
     for i in range(1, 5):
-        machines.append({
-            "name": f"core-{i}", "vendor": "ASRockRack", "model": "WRX80",
-            "bios_version": "1.20", "bmc_version": "2.10",
-            "settings": {"boot_order": "nvme", "virtualization": "on",
-                         "power_recovery": "last-state"}})
+        machines.append(
+            {
+                "name": f"core-{i}",
+                "vendor": "ASRockRack",
+                "model": "WRX80",
+                "bios_version": "1.20",
+                "bmc_version": "2.10",
+                "settings": {
+                    "boot_order": "nvme",
+                    "virtualization": "on",
+                    "power_recovery": "last-state",
+                },
+            }
+        )
     machines[3]["bios_version"] = "1.10"
-    return {"source_issue": 1099, "captured_at": "2026-12-24",
-            "capture_method": "KVM screenshot + BMC export",
-            "outliers_highlighted": True, "machines": machines}
+    return {
+        "source_issue": 1099,
+        "captured_at": "2026-12-24",
+        "capture_method": "KVM screenshot + BMC export",
+        "outliers_highlighted": True,
+        "machines": machines,
+    }
 
 
 def main():

@@ -65,9 +65,9 @@ def check_freshness(recorded, current, *, waivers=(), today=""):
     rec_gaps = sum(1 for r in rec.values() if not r.witnessed)
     cur_gaps = sum(1 for r in cur.values() if not r.witnessed)
     unwaived_new_gaps = [
-        p for p in cur
-        if not cur[p].witnessed and (p not in rec or rec[p].witnessed)
-        and not waived(p)
+        p
+        for p in cur
+        if not cur[p].witnessed and (p not in rec or rec[p].witnessed) and not waived(p)
     ]
     if cur_gaps > rec_gaps and unwaived_new_gaps:
         findings.append(f"gap-count-grew:{rec_gaps}->{cur_gaps}")
@@ -79,8 +79,12 @@ def _self_check():
     assert check_freshness(base, base) == []
     regressed = [Row("a", ("A",), "pure", False), base[1]]
     assert "witness-regressed:a" in check_freshness(base, regressed)
-    assert check_freshness(base, regressed, waivers=[("a", "2027-01-01")],
-                           today="2026-12-24") == []
+    assert (
+        check_freshness(
+            base, regressed, waivers=[("a", "2027-01-01")], today="2026-12-24"
+        )
+        == []
+    )
     print("roc_conformance_freshness self-check ok")
 
 

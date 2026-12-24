@@ -6,6 +6,7 @@ domain (host/rack/AZ), not raw virtual-node id: three vnodes on one host
 are one failure, not three replicas. DHT membership/join endpoints must
 require authentication.
 """
+
 import sys
 
 DOMAINS = ("host", "rack", "az")
@@ -28,7 +29,8 @@ def audit(topology):
             if not node.get(domain):
                 findings.append(
                     f"node {node['id']}: missing {domain} failure-domain label "
-                    "(unknown domain never counts as diverse)")
+                    "(unknown domain never counts as diverse)"
+                )
     rf = topology.get("replication_factor")
     if not isinstance(rf, int) or rf < 1:
         findings.append("replication_factor: missing or < 1")
@@ -64,16 +66,19 @@ def audit(topology):
                     findings.append(
                         f"{owner}: successors {seen[domain][value]} and {nid} "
                         f"share {domain} {value} (vnode dedupe is not "
-                        "failure-domain diversity)")
+                        "failure-domain diversity)"
+                    )
                 elif value in seen[domain] and vnode is not None:
                     findings.append(
                         f"{owner}: multiple vnodes of {nid} in successor list "
-                        f"share {domain} {value}")
+                        f"share {domain} {value}"
+                    )
                 seen[domain].setdefault(value, nid)
         if rf is not None and len(distinct_hosts) < rf:
             findings.append(
                 f"{owner}: only {len(distinct_hosts)} distinct host(s) for "
-                f"replication_factor {rf}")
+                f"replication_factor {rf}"
+            )
     join = topology.get("join_policy") or {}
     if not join.get("authenticated"):
         findings.append("join_policy: DHT membership join is not authenticated")
@@ -96,8 +101,9 @@ def _self_check():
         "join_policy": {"authenticated": True, "credential_type": "mtls"},
     }
     assert audit(good) == [], audit(good)
-    bad = dict(good, successor_lists={"a": ["b", "b"]},
-               join_policy={"authenticated": False})
+    bad = dict(
+        good, successor_lists={"a": ["b", "b"]}, join_policy={"authenticated": False}
+    )
     assert len(audit(bad)) >= 2
     print("chord_replica_diversity_check self-check OK")
     return 0

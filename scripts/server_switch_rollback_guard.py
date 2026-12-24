@@ -48,17 +48,20 @@ def check_switch_outcome(before, after, outcome):
 
 
 def _self_check():
-    before = {"server": "a", "session_id": "s1", "identity": "drewry",
-              "drafts": ["d1"]}
+    before = {"server": "a", "session_id": "s1", "identity": "drewry", "drafts": ["d1"]}
     ok = dict(before, server="b", session_id="s2")
-    assert check_switch_outcome(
-        before, ok, {"status": "success", "steps": ["reconnect"]}) == []
+    assert (
+        check_switch_outcome(before, ok, {"status": "success", "steps": ["reconnect"]})
+        == []
+    )
     assert "failed-lost-draft:d1" in check_switch_outcome(
-        before, dict(before, drafts=[]),
-        {"status": "failed", "steps": ["rollback"], "error": "down"})
+        before,
+        dict(before, drafts=[]),
+        {"status": "failed", "steps": ["rollback"], "error": "down"},
+    )
     assert "partial-migration-no-rollback" in check_switch_outcome(
-        before, before,
-        {"status": "failed", "steps": ["reconnect"], "error": "down"})
+        before, before, {"status": "failed", "steps": ["reconnect"], "error": "down"}
+    )
     print("server_switch_rollback_guard self-check ok")
 
 

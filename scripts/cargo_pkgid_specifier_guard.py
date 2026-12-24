@@ -7,6 +7,7 @@ string parsing, so multi-version dependencies resolve unambiguously.
 A bare package name is not a specifier: when two versions of a crate
 are in the graph it silently picks (or errors on) the wrong one.
 """
+
 import re
 import sys
 
@@ -35,21 +36,22 @@ def check_specifier(spec):
         if not NAME_RE.match(name):
             findings.append(f"{spec}: invalid package name {name!r}")
         if not SEMVER_RE.match(version):
-            findings.append(
-                f"{spec}: version {version!r} is not a full semver pin")
+            findings.append(f"{spec}: version {version!r} is not a full semver pin")
     elif ":" in spec:
         name, _, version = spec.partition(":")
         if not NAME_RE.match(name):
             findings.append(f"{spec}: invalid package name {name!r}")
         findings.append(
             f"{spec}: partial-version specifier is ambiguous across "
-            "multi-version graphs; pin name@x.y.z")
+            "multi-version graphs; pin name@x.y.z"
+        )
         if version and not re.match(r"^\d+(?:\.\d+)?$", version):
             findings.append(f"{spec}: malformed partial version {version!r}")
     else:
         findings.append(
             f"{spec}: bare package name is not a Package ID specifier; "
-            "pin name@x.y.z so multi-version deps resolve unambiguously")
+            "pin name@x.y.z so multi-version deps resolve unambiguously"
+        )
     return findings
 
 
@@ -62,14 +64,16 @@ def audit_source(text):
         if ADHOC_RE.search(line):
             findings.append(
                 f"line {lineno}: ad-hoc Cargo.toml string parsing; "
-                "use cargo pkgid / cargo metadata Package ID specifiers")
+                "use cargo pkgid / cargo metadata Package ID specifiers"
+            )
     for match in PKGID_RE.finditer(text):
         args = match.group(1).split()
         specs = [a.strip("'\"") for a in args if not a.startswith("-")]
         if not specs:
             findings.append(
                 "cargo pkgid without a specifier resolves the current "
-                "package only; name the package explicitly")
+                "package only; name the package explicitly"
+            )
         for spec in specs:
             if "$" in spec or "{" in spec:
                 continue  # interpolated; cannot judge statically
@@ -79,9 +83,12 @@ def audit_source(text):
 
 def _self_check():
     assert check_specifier("serde@1.0.219") == []
-    assert check_specifier(
-        "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.219"
-    ) == []
+    assert (
+        check_specifier(
+            "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.219"
+        )
+        == []
+    )
     assert len(check_specifier("serde")) == 1
     assert audit_source("cargo pkgid serde@1.0.219\n") == []
     assert len(audit_source("grep '^version' Cargo.toml\n")) == 1

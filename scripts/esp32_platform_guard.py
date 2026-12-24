@@ -6,6 +6,7 @@ Policy core for the device line: board posture measured against the
 signed firmware with rollback, OTA never bricking on power/Wi-Fi/time
 failure, power behaviour declared. Hardware/design stays open.
 """
+
 from __future__ import annotations
 
 FRAME_BUDGET = 64 * 1024
@@ -17,7 +18,10 @@ def audit_board(board: dict) -> list[str]:
         findings.append("declare one reference board or a supported family")
     if (board.get("frame_budget_bytes") or FRAME_BUDGET) > FRAME_BUDGET:
         findings.append("frame budget exceeds the bridge's 64 KiB budget")
-    if board.get("free_ram_bytes") is not None and board["free_ram_bytes"] < FRAME_BUDGET:
+    if (
+        board.get("free_ram_bytes") is not None
+        and board["free_ram_bytes"] < FRAME_BUDGET
+    ):
         findings.append("free RAM below one bridge frame: cannot buffer a frame")
     if not board.get("capability_subset"):
         findings.append("declare the firmware's closed capability subset")
@@ -46,14 +50,22 @@ def audit_ota(ota: dict) -> list[str]:
     if ota.get("requires_wall_clock") and not ota.get("time_failure_mode"):
         findings.append("declare behaviour when time itself misbehaves")
     if not ota.get("wifi_failure_mode"):
-        findings.append("declare Wi-Fi failure behaviour (retry/backoff, local function)")
+        findings.append(
+            "declare Wi-Fi failure behaviour (retry/backoff, local function)"
+        )
     return findings
 
 
 def _self_check() -> None:
-    assert audit_board({"reference_board": "esp32-s3", "capability_subset": ["mqtt"]}) == []
+    assert (
+        audit_board({"reference_board": "esp32-s3", "capability_subset": ["mqtt"]})
+        == []
+    )
     assert audit_ota({"signed_firmware": True})
-    assert audit_provisioning({"device_generated_key": True, "enrolment_revocation": True}) == []
+    assert (
+        audit_provisioning({"device_generated_key": True, "enrolment_revocation": True})
+        == []
+    )
     print("esp32_platform_guard self-check OK")
 
 

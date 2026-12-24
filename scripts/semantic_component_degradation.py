@@ -19,18 +19,18 @@ module is the policy oracle those renderers must satisfy:
 from __future__ import annotations
 
 COMPONENTS = (
-    "canvas",            # canvas / pixel-grid
-    "selection-grid",    # selection-grid / board
-    "tree",              # tree / outline
-    "timeline",          # timeline / stream
+    "canvas",  # canvas / pixel-grid
+    "selection-grid",  # selection-grid / board
+    "tree",  # tree / outline
+    "timeline",  # timeline / stream
     "diff",
-    "progress",          # progress / meter
+    "progress",  # progress / meter
     "command-palette",
-    "viewport-2d",       # viewport-2d / map
-    "audio-cue",         # audio-cue / media-player
-    "toast",             # toast / badge
+    "viewport-2d",  # viewport-2d / map
+    "audio-cue",  # audio-cue / media-player
+    "toast",  # toast / badge
     "rich-editor",
-    "sparkline",         # sparkline / chart
+    "sparkline",  # sparkline / chart
 )
 
 PLATFORMS = (
@@ -64,7 +64,8 @@ ARIA_ROLES = {
 # Kinds whose information is visual/auditory first: a text alternative
 # carrying the same data is mandatory on every platform.
 TEXT_ALTERNATIVE_REQUIRED = frozenset(
-    {"canvas", "viewport-2d", "sparkline", "audio-cue"})
+    {"canvas", "viewport-2d", "sparkline", "audio-cue"}
+)
 
 # Deterministic textual representation per kind on text-only platforms.
 TEXT_FORM = {
@@ -99,16 +100,18 @@ TEXT_LOSS = {
 }
 
 
-def validate_component(kind: str, aria_role: str = "",
-                       accessible_name: str = "",
-                       text_alternative: str = "") -> tuple:
+def validate_component(
+    kind: str,
+    aria_role: str = "",
+    accessible_name: str = "",
+    text_alternative: str = "",
+) -> tuple:
     """Return a tuple of findings; empty means the component is valid."""
     findings = []
     if kind not in COMPONENTS:
         return (f"unknown_component:{kind}",)
     if aria_role != ARIA_ROLES[kind]:
-        findings.append(
-            f"aria_role_mismatch:{kind}:expected {ARIA_ROLES[kind]}")
+        findings.append(f"aria_role_mismatch:{kind}:expected {ARIA_ROLES[kind]}")
     if not accessible_name.strip():
         findings.append(f"accessible_name_required:{kind}")
     if kind in TEXT_ALTERNATIVE_REQUIRED and not text_alternative.strip():
@@ -161,8 +164,11 @@ def degrade(kind: str, platform: str) -> dict:
 
 def degradation_matrix() -> dict:
     """The full 12x7 matrix; completeness is itself a checked property."""
-    return {(kind, platform): degrade(kind, platform)
-            for kind in COMPONENTS for platform in PLATFORMS}
+    return {
+        (kind, platform): degrade(kind, platform)
+        for kind in COMPONENTS
+        for platform in PLATFORMS
+    }
 
 
 def matrix_findings(matrix: dict) -> tuple:

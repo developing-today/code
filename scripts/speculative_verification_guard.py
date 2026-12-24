@@ -6,6 +6,7 @@ time, bound to (commit sha, tree hash, toolchain, check set), invalidated
 the moment the tree moves, and never satisfying a final gate unless rerun
 against the exact final tree.
 """
+
 from __future__ import annotations
 
 MUTATING = {"write", "network", "deploy", "publish", "mutate"}
@@ -44,8 +45,10 @@ def is_valid(result_binding, current_tree_hash):
 
 def satisfies_final_gate(result_binding, final_tree_hash, rerun_on_final):
     if not rerun_on_final:
-        return False, ["speculative result never satisfies a final gate without "
-                       "a rerun against the exact final tree"]
+        return False, [
+            "speculative result never satisfies a final gate without "
+            "a rerun against the exact final tree"
+        ]
     if result_binding[1] != final_tree_hash:
         return False, ["rerun tree does not match the final tree"]
     return True, []
@@ -55,17 +58,23 @@ def reuse_decision(result_binding, final_binding):
     """Reuse only on exact binding equality; partial matches rerun."""
     if result_binding == final_binding:
         return "reuse", []
-    diffs = [label for label, a, b in zip(
-        ("commit", "tree", "toolchain", "check_set"),
-        result_binding, final_binding) if a != b]
+    diffs = [
+        label
+        for label, a, b in zip(
+            ("commit", "tree", "toolchain", "check_set"), result_binding, final_binding
+        )
+        if a != b
+    ]
     return "rerun", [f"binding differs in {', '.join(diffs)}"]
 
 
 def _self_check():
     b = binding("abc", "tree1", "rustc-1", ["lint", "unit"])
     assert is_valid(b, "tree1") and not is_valid(b, "tree2")
-    assert may_start(True, [{"name": "unit", "deterministic": True,
-                             "read_only": True, "effects": []}])[0]
+    assert may_start(
+        True,
+        [{"name": "unit", "deterministic": True, "read_only": True, "effects": []}],
+    )[0]
     assert not may_start(False, [])[0]
     assert not satisfies_final_gate(b, "tree1", False)[0]
     assert satisfies_final_gate(b, "tree1", True)[0]

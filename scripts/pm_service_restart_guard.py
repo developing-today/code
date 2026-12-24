@@ -16,9 +16,10 @@ PM_SERVICES = ("pm-aggregator", "pm-dispatch")
 def judge_unit(name, restart, exec_start):
     findings = []
     if name in PM_SERVICES and restart != "always":
-        findings.append("%s Restart=%r: SIGTERM counts as clean, "
-                        "self-heal never fires; need always"
-                        % (name, restart))
+        findings.append(
+            "%s Restart=%r: SIGTERM counts as clean, "
+            "self-heal never fires; need always" % (name, restart)
+        )
     if not exec_start:
         findings.append("%s has no ExecStart identity" % name)
     if findings:
@@ -37,25 +38,29 @@ def judge_pair(units):
         restart, exec_start = units[name]
         findings.extend(judge_unit(name, restart, exec_start)[1])
         if exec_start in starts:
-            findings.append("%s and %s share ExecStart %r; one "
-                            "pattern kill takes both"
-                            % (starts[exec_start], name, exec_start))
+            findings.append(
+                "%s and %s share ExecStart %r; one "
+                "pattern kill takes both" % (starts[exec_start], name, exec_start)
+            )
         starts[exec_start] = name
     return ("unsafe" if findings else "ok"), findings
 
 
 def judge_sentinel(noticed_down, restarted):
     if noticed_down and not restarted:
-        return "noticed-not-healed", ("sentinel saw the service down "
-                                      "and nothing restarted it")
+        return "noticed-not-healed", (
+            "sentinel saw the service down and nothing restarted it"
+        )
     return "ok", ""
 
 
 def _self_check():
     assert judge_unit("pm-aggregator", "on-failure", "bun run x")[0] == "unsafe"
     assert judge_unit("pm-aggregator", "always", "bun run a")[0] == "ok"
-    pair = {"pm-aggregator": ("always", "bun run src/server.ts"),
-            "pm-dispatch": ("always", "bun run src/server.ts")}
+    pair = {
+        "pm-aggregator": ("always", "bun run src/server.ts"),
+        "pm-dispatch": ("always", "bun run src/server.ts"),
+    }
     assert judge_pair(pair)[0] == "unsafe"
     pair["pm-dispatch"] = ("always", "bun run src/dispatch.ts")
     assert judge_pair(pair)[0] == "ok"

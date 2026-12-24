@@ -1193,8 +1193,12 @@ html[data-id-theme][data-id-theme] body {
   background-color: #18132c;
   color: #fff3d8;
 }
-html[data-id-theme] body[data-shell-mode="super"] :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
-html[data-id-theme][data-id-theme] body :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
+html[data-id-theme][data-id-theme]
+  body
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
   color: #18132c;
 }
 html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active),
@@ -1210,8 +1214,12 @@ html[data-id-theme][data-id-theme] body a.active {
   color: #18132c;
 }
 #world:focus-visible,
-html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
-html[data-id-theme][data-id-theme] body :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
+html[data-id-theme][data-id-theme]
+  body
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
   outline: 3px solid var(--hot);
 }
 #world:focus-visible {

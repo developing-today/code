@@ -14,7 +14,8 @@ class PoolFlagGateTest(unittest.TestCase):
 
     def test_demo_adopts(self):
         adopt, reasons = m.evaluate(*self.records())
-        self.assertTrue(adopt); self.assertEqual(reasons, [])
+        self.assertTrue(adopt)
+        self.assertEqual(reasons, [])
 
     def test_no_test_batch_fails_closed(self):
         flag, _ = self.records()
@@ -23,7 +24,8 @@ class PoolFlagGateTest(unittest.TestCase):
         self.assertTrue(any("not run" in r for r in reasons))
 
     def test_completion_parity(self):
-        flag, test = self.records(); test["candidate_completion"] = 0.80
+        flag, test = self.records()
+        test["candidate_completion"] = 0.80
         adopt, reasons = m.evaluate(flag, test)
         self.assertFalse(adopt)
         self.assertTrue(any("parity" in r for r in reasons))
@@ -43,13 +45,15 @@ class PoolFlagGateTest(unittest.TestCase):
         self.assertTrue(any("too small" in r for r in reasons))
 
     def test_window_headroom(self):
-        flag, test = self.records(); test["window_headroom_pct"] = 0
+        flag, test = self.records()
+        test["window_headroom_pct"] = 0
         adopt, reasons = m.evaluate(flag, test)
         self.assertFalse(adopt)
         self.assertTrue(any("headroom" in r for r in reasons))
 
     def test_steward_approval_required(self):
-        flag, test = self.records(); test["steward_approved"] = False
+        flag, test = self.records()
+        test["steward_approved"] = False
         adopt, reasons = m.evaluate(flag, test)
         self.assertFalse(adopt)
         self.assertTrue(any("steward" in r for r in reasons))

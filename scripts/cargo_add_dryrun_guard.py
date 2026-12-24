@@ -7,16 +7,37 @@ coherent, -F features must be `feature` or `crate/feature`, --rename must be
 a valid Rust identifier, and unknown flags are refused rather than passed
 through to mutate a manifest in an unreviewed way.
 """
+
 import re
 import shlex
 import sys
 
 KNOWN_FLAGS = {
-    "--dry-run", "--dev", "--build", "--no-default-features", "--offline",
-    "--locked", "--frozen", "--quiet", "-q", "--verbose", "-v",
+    "--dry-run",
+    "--dev",
+    "--build",
+    "--no-default-features",
+    "--offline",
+    "--locked",
+    "--frozen",
+    "--quiet",
+    "-q",
+    "--verbose",
+    "-v",
 }
-VALUE_FLAGS = {"--target", "--rename", "-p", "--package", "--path", "--git",
-               "--branch", "--tag", "--rev", "--registry", "--manifest-path"}
+VALUE_FLAGS = {
+    "--target",
+    "--rename",
+    "-p",
+    "--package",
+    "--path",
+    "--git",
+    "--branch",
+    "--tag",
+    "--rev",
+    "--registry",
+    "--manifest-path",
+}
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 FEATURE = re.compile(r"^([A-Za-z0-9_-]+/)?[A-Za-z0-9_][A-Za-z0-9_+-]*$")
 TARGET = re.compile(r"^[A-Za-z0-9_]+(-[A-Za-z0-9_.]+)+$")
@@ -32,7 +53,9 @@ def audit_command(cmd, automated=True):
         return ["not a cargo add command"]
     args = tokens[2:]
     if automated and "--dry-run" not in args:
-        findings.append("automated cargo add without --dry-run mutates Cargo.toml unpreviewed")
+        findings.append(
+            "automated cargo add without --dry-run mutates Cargo.toml unpreviewed"
+        )
     if "--dev" in args and "--build" in args:
         findings.append("--dev and --build together are incoherent dependency scopes")
     i = 0
@@ -57,9 +80,13 @@ def audit_command(cmd, automated=True):
             else:
                 value = args[i + 1]
                 if tok == "--rename" and not IDENT.match(value):
-                    findings.append(f"--rename {value!r} is not a valid Rust identifier")
+                    findings.append(
+                        f"--rename {value!r} is not a valid Rust identifier"
+                    )
                 if tok == "--target" and not TARGET.match(value):
-                    findings.append(f"--target {value!r} is not a target triple or cfg expression")
+                    findings.append(
+                        f"--target {value!r} is not a target triple or cfg expression"
+                    )
                 i += 1
         elif tok.startswith("--") and tok.split("=", 1)[0] in VALUE_FLAGS:
             flag, value = tok.split("=", 1)
@@ -76,8 +103,9 @@ def audit_command(cmd, automated=True):
 
 
 def self_check():
-    assert audit_command(
-        "cargo add serde --dry-run -F derive --no-default-features") == []
+    assert (
+        audit_command("cargo add serde --dry-run -F derive --no-default-features") == []
+    )
     assert audit_command("cargo add tokio -F rt-multi-thread")
     assert audit_command("cargo add x --dry-run --rename 9bad")
     print("cargo_add_dryrun_guard self-check ok")

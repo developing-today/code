@@ -3,10 +3,15 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ws_permessage_deflate import (DeflateError, audit_endpoint,
-                                  check_decompressed,
-                                  effective_window_bytes, parse_params,
-                                  validate_frame, window_bits)
+from ws_permessage_deflate import (
+    DeflateError,
+    audit_endpoint,
+    check_decompressed,
+    effective_window_bytes,
+    parse_params,
+    validate_frame,
+    window_bits,
+)
 
 
 class WsDeflateTests(unittest.TestCase):
@@ -29,8 +34,9 @@ class WsDeflateTests(unittest.TestCase):
             validate_frame(0x91, negotiated=True)
 
     def test_parse_params(self):
-        p = parse_params("permessage-deflate; server_no_context_takeover; "
-                         "client_max_window_bits=12")
+        p = parse_params(
+            "permessage-deflate; server_no_context_takeover; client_max_window_bits=12"
+        )
         self.assertIn("server_no_context_takeover", p)
         self.assertEqual(window_bits(p, "client"), 12)
         self.assertIsNone(window_bits(p, "server"))
@@ -47,19 +53,24 @@ class WsDeflateTests(unittest.TestCase):
         self.assertEqual(effective_window_bytes(None, False), 32768)
 
     def test_audit_high_fanout(self):
-        good = {"permessage_deflate":
-                "permessage-deflate; server_no_context_takeover; "
-                "client_max_window_bits=12",
-                "high_fanout": True, "max_connections": 1000,
-                "memory_cap_bytes": 1 << 30,
-                "max_decompressed_bytes": 1 << 20}
+        good = {
+            "permessage_deflate": "permessage-deflate; server_no_context_takeover; "
+            "client_max_window_bits=12",
+            "high_fanout": True,
+            "max_connections": 1000,
+            "memory_cap_bytes": 1 << 30,
+            "max_decompressed_bytes": 1 << 20,
+        }
         self.assertEqual(audit_endpoint(good), [])
         bad = dict(good, permessage_deflate="permessage-deflate")
         self.assertEqual(len(audit_endpoint(bad)), 2)
-        capped = dict(good, permessage_deflate="permessage-deflate",
-                      high_fanout=False, memory_cap_bytes=1000)
-        self.assertTrue(any("exceeds memory cap" in f
-                            for f in audit_endpoint(capped)))
+        capped = dict(
+            good,
+            permessage_deflate="permessage-deflate",
+            high_fanout=False,
+            memory_cap_bytes=1000,
+        )
+        self.assertTrue(any("exceeds memory cap" in f for f in audit_endpoint(capped)))
 
     def test_decompressed_caps(self):
         check_decompressed(1000, 50000)

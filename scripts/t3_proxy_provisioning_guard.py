@@ -5,6 +5,7 @@ The proxy credential is provisioned by name inside the job (Actions secret
 -> env -> in-job materialization); its value must never appear in dispatch
 args, run metadata, or logs (#16161 constraint).
 """
+
 from __future__ import annotations
 
 SECRET_NAME = "FLEET_T3_SESSION_PROXY"
@@ -35,9 +36,15 @@ def check_plan(plan: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"secret_name": SECRET_NAME, "materialize_mode": 0o600,
-            "materialize_inside_job": True, "missing_enrollment_fails_by_name": True,
-            "https_proxy_set": True, "cleanup_after_job": True, "log_masks_value": True}
+    good = {
+        "secret_name": SECRET_NAME,
+        "materialize_mode": 0o600,
+        "materialize_inside_job": True,
+        "missing_enrollment_fails_by_name": True,
+        "https_proxy_set": True,
+        "cleanup_after_job": True,
+        "log_masks_value": True,
+    }
     assert check_plan(good) == [], check_plan(good)
     print("t3_proxy_provisioning_guard self-check ok")
 
