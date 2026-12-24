@@ -8,8 +8,13 @@
 //! expose unrelated key or non-certificate bags. Passwords are mandatory,
 //! provided by the caller, and never stored in a bundle.
 
+use std::collections::BTreeSet;
+
 use crate::bundle::sha256_hex;
 use crate::error::{CertError, Result};
+
+/// Maximum number of additional CA certificates permitted in a PKCS#12 chain.
+const MAX_CHAIN_CERTS: usize = 32;
 use openssl::pkcs12::Pkcs12;
 use openssl::pkey::PKey;
 use openssl::stack::Stack;
@@ -55,21 +60,31 @@ pub fn export(
         ));
     }
 
+    if chain_der.len() > MAX_CHAIN_CERTS {
+        return Err(CertError::validation("PKCS#12 CA chain is too large"));
+    }
     let mut authorities = Stack::new().map_err(engine_error)?;
+    let mut seen_chain: BTreeSet<&[u8]> = BTreeSet::new();
     for (index, der) in chain_der.iter().enumerate() {
         let ca = X509::from_der(der).map_err(|e| {
             CertError::validation(format!(
                 "invalid chain certificate DER at index {index}: {e}"
             ))
         })?;
-        if ca.to_der().map_err(engine_error)? != *der {
+        let canonical = ca.to_der().map_err(engine_error)?;
+        if canonical != *der {
             return Err(CertError::validation(format!(
                 "chain certificate DER at index {index} has trailing or non-canonical bytes"
             )));
         }
-        if ca.to_der().map_err(engine_error)? == certificate_der {
+        if canonical == certificate_der {
             return Err(CertError::validation(
                 "the leaf certificate must not also appear in the CA chain",
+            ));
+        }
+        if !seen_chain.insert(der.as_slice()) {
+            return Err(CertError::validation(
+                "PKCS#12 CA chain contains duplicate certificates",
             ));
         }
         authorities
@@ -93,6 +108,9 @@ pub fn export(
 /// Archives without a key or matching leaf certificate are rejected.
 pub fn import(bytes: &[u8], password: &str) -> Result<Imported> {
     require_password(password)?;
+    if bytes.is_empty() {
+        return Err(CertError::validation("PKCS#12 archive is empty"));
+    }
     let archive = Pkcs12::from_der(bytes)
         .map_err(|e| CertError::validation(format!("invalid PKCS#12 archive: {e}")))?;
     if archive.to_der().map_err(engine_error)? != bytes {
@@ -128,11 +146,22 @@ pub fn import(bytes: &[u8], password: &str) -> Result<Imported> {
         })
         .transpose()?
         .unwrap_or_default();
+    if chain_der.len() > MAX_CHAIN_CERTS {
+        return Err(CertError::validation("PKCS#12 CA chain is too large"));
+    }
     let certificate_der = certificate.to_der().map_err(engine_error)?;
-    if chain_der.iter().any(|der| der == &certificate_der) {
-        return Err(CertError::validation(
-            "PKCS#12 archive ambiguously repeats the leaf in its CA chain",
-        ));
+    let mut seen_chain: BTreeSet<&[u8]> = BTreeSet::new();
+    for der in &chain_der {
+        if der == &certificate_der {
+            return Err(CertError::validation(
+                "PKCS#12 archive ambiguously repeats the leaf in its CA chain",
+            ));
+        }
+        if !seen_chain.insert(der.as_slice()) {
+            return Err(CertError::validation(
+                "PKCS#12 archive contains duplicate CA certificates",
+            ));
+        }
     }
     let private_key_pkcs8_der = key.private_key_to_pkcs8().map_err(engine_error)?;
     Ok(Imported {
@@ -165,6 +194,11 @@ fn require_password(password: &str) -> Result<()> {
     if password.is_empty() {
         return Err(CertError::usage(
             "PKCS#12 requires a non-empty password; supply it through a protected password file",
+        ));
+    }
+    if password.contains('\0') {
+        return Err(CertError::usage(
+            "PKCS#12 password must not contain NUL bytes",
         ));
     }
     Ok(())
@@ -255,5 +289,17 @@ mod tests {
         let mut archive = export(&certificate, &key, &[], "secret").expect("export");
         archive.push(0);
         assert!(import(&archive, "secret").is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_chain_certificates_and_nul_passwords() {
+        let (certificate, key) = fixture();
+        let (ca, _) = fixture();
+        assert!(export(&certificate, &key, &[ca.clone(), ca], "secret").is_err());
+        assert!(export(&certificate, &key, &[certificate.clone()], "secret").is_err());
+        let err = export(&certificate, &key, &[], "bad\0secret")
+            .expect_err("NUL byte in password must fail");
+        assert!(!format!("{err:?}").contains("bad\0secret"));
+        assert!(import(&[], "secret").is_err());
     }
 }
