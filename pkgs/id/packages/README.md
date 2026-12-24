@@ -19,7 +19,7 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-social](id-social/README.md) | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks | Identity, Chat, Group |
 | [id-roguelike](id-roguelike/README.md) | Persistent attempt history, death telemetry & ghosts, meta-progression unlocks, seeded encounters | RunHistory, Progression |
 | [id-replay-overlay](id-replay-overlay/README.md) | Simultaneous multi-attempt replay timeline engine, failure markers, speed/scrub/loop playback | Overlay |
-| [id-utility-kit](id-utility-kit/README.md) | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export | Workspace |
+| [id-utility-kit](id-utility-kit/README.md) | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export, shared text commands | Workspace, WorkspaceCommands |
 
 The core portable packages and the six domain libraries above have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing

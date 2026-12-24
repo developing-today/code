@@ -1,4 +1,5 @@
 import util.Workspace
+import util.WorkspaceCommands
 
 Consumer := {}.{}
 
@@ -505,4 +506,53 @@ expect {
     zero_seq = Workspace.decode_lines("ws1\nstate\t\ncaps\t10\t10\t0\nactive\t\t", base) == Err(BadSnapshot)
     bad_escape = Workspace.decode_lines("ws1\nstate\t%zz\ncaps\t10\t10\t1\nactive\t\t", base) == Err(BadSnapshot)
     round and starts and no_state and twice and zero_seq and bad_escape
+}
+
+## WorkspaceCommands works on any model with workspace, ok, message and
+## extra_lines, and leaves the model's other fields alone.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: base, ok: Bool.False, message: "", extra_lines: [], input: "12 m" }
+    empty_history = WorkspaceCommands.history(model, ["history"])
+    with_entry = { ..model, workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts") }
+    one = WorkspaceCommands.history(with_entry, ["history"])
+    cleared = WorkspaceCommands.history(with_entry, ["history", "clear"])
+    bad_export = WorkspaceCommands.export(model, ["export", "pdf"], "demo")
+    csv = WorkspaceCommands.export(model, ["export", "csv"], "demo")
+    graph = WorkspaceCommands.export(model, ["export", "graph"], "demo")
+    no_undo = WorkspaceCommands.undo(model, ["undo"], |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg })
+    presets = WorkspaceCommands.presets(model, ["presets"])
+    empty_history.ok and empty_history.extra_lines == ["No history entries."] and empty_history.input == "12 m"
+        and one.extra_lines == ["#1 12 m -> 7 posts"] and one.message == "1 history entry(ies), newest first."
+        and Workspace.history_count(cleared.workspace) == 0 and cleared.message == "Cleared history."
+        and !bad_export.ok and bad_export.message == "Use export csv, export md, export json, or export graph."
+        and csv.ok and csv.message == "Exported workspace as CSV." and !List.is_empty(csv.extra_lines)
+        and graph.ok and graph.message == "Exported workspace as ID-graph records."
+        and !no_undo.ok and no_undo.message == "Nothing to undo."
+        and presets.extra_lines == ["No saved presets."]
+}
+
+## undo hands the restored workspace and its message to the app's own step.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    ws = Workspace.commit(base, { input: "3 m", summary: "2 posts" })
+    model = { workspace: ws, ok: Bool.False, message: "", extra_lines: [] }
+    restore = |m, next, msg| { ..m, workspace: next, ok: Bool.True, message: msg }
+    undone = WorkspaceCommands.undo(model, ["undo"], restore)
+    redone = WorkspaceCommands.redo(undone, ["redo"], restore)
+    usage = WorkspaceCommands.redo(model, ["redo", "now"], restore)
+    undone.ok and undone.message == "Undid to empty state."
+        and redone.ok and redone.message == "Redid to 3 m."
+        and !usage.ok and usage.message == "Use redo with no arguments."
+}
+
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    done = Workspace.finish_calculation(base, "fence", { input: "12 m", summary: "7 posts" })
+    Workspace.is_pristine(base)
+        and !Workspace.is_pristine(done)
+        and !Workspace.is_pristine(Workspace.initial(5))
+        and Workspace.is_single_calculation(done, "12 m")
+        and !Workspace.is_single_calculation(done, "13 m")
+        and !Workspace.is_single_calculation(base, "")
 }

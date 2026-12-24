@@ -22,6 +22,19 @@ Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/pac
   - `encode_lines(command, ws) : Str, State -> Str`: Emits a `ws1` header followed by tab-separated records (`state`, `caps`, `active`, then each `preset`, `history`, `slot_a`, `slot_b`, `undo`, and `redo` snapshot) with single-line escaping.
   - `decode_lines(text, base) : Str, State -> Try({ command : Str, state : State }, [BadSnapshot])`: Restores a save written by `encode_lines` starting from `base`. Enforces a 64 KiB (`65536`-byte) UTF-8 ceiling, requires `state`, `caps`, and `active` exactly once, and requires `next_seq >= 1` (otherwise `Err(BadSnapshot)`).
 
+## Module: `WorkspaceCommands`
+
+The `export`, `history`, `presets`, `undo` and `redo` text commands, with one
+wording for each outcome, for any app model that has `workspace`, `ok`,
+`message` and `extra_lines` fields:
+
+- `WorkspaceCommands.export(model, words, app_id)` handles `export csv|md|json|graph` and puts the text in `extra_lines`.
+- `WorkspaceCommands.history(model, words)` handles `history` and `history clear`.
+- `WorkspaceCommands.presets(model, words)` lists saved presets.
+- `WorkspaceCommands.undo(model, words, restore)` and `redo(model, words, restore)` step the workspace and pass it, with its message, to the app's `restore(model, workspace, message)`, which re-runs the app's calculation.
+
+`Workspace.encode_lines(command, state)` and `Workspace.decode_lines(text, base)` write and read the one-line-per-record `ws1` save.
+
 ## Wire one calculation into a utility
 
 Keep the calculator itself pure. When calculation succeeds, call

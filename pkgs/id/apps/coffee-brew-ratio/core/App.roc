@@ -351,41 +351,12 @@ compare_slots = |model| {
     }
 }
 
-is_empty_ws : Workspace.State -> Bool
-is_empty_ws = |ws| {
-    ws.active.input == "" and
-    ws.active.summary == "" and
-    List.is_empty(ws.presets) and
-    List.is_empty(ws.history) and
-    ws.next_seq == 1 and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.undo_stack) and
-    List.is_empty(ws.redo_stack) and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap
-}
-
-is_single_calc_ws : Workspace.State, Str -> Bool
-is_single_calc_ws = |ws, cmd| {
-    List.is_empty(ws.presets) and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.redo_stack) and
-    List.len(ws.history) == 1 and
-    List.len(ws.undo_stack) == 1 and
-    ws.next_seq == 2 and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap and
-    ws.active.input == cmd
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     legacy = legacy_snapshot(m)
-    if legacy == "" and is_empty_ws(m.workspace) {
+    if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
-    } else if legacy != "" and is_single_calc_ws(m.workspace, legacy) {
+    } else if legacy != "" and Workspace.is_single_calculation(m.workspace, legacy) {
         legacy
     } else {
         encode_ws_snapshot(legacy, m.workspace)
