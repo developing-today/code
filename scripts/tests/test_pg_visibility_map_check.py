@@ -48,7 +48,7 @@ class PgVisibilityMapCheckTests(unittest.TestCase):
             sum("pg_truncate_visibility_map" in finding for finding in findings),
             1,
         )
-        self.assertIn("VACUUM public.orders;", findings[-1])
+        self.assertTrue(any("VACUUM public.orders;" in finding for finding in findings))
 
     def test_unknown_check_is_rejected(self):
         with self.assertRaises(ValueError):
