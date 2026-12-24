@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
+import { BRIDGE_SCHEMA, BridgeStore, computeRangeBuckets } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { rehomeEventLog, RehomeError } from "../src/d1-rehome.ts";
 import { exportSetsToWire, produceTwoSourceExport } from "../src/export.ts";
@@ -161,6 +161,13 @@ test("rehome replays the whole event log and serves identically", async () => {
   const b = await d1.ingestBatch([d0], NOW + 2);
   assert.deepEqual(b, a);
   assert.deepEqual(await d1.canonical(), src.store.canonical());
+  // The rehome target's range index is exact and is the source's
+  // (#29782): the target was set up empty and the import filled the
+  // index by trigger.
+  const index = await d1.rangeIndex();
+  const buckets = await index.rangeBuckets();
+  assert.deepEqual(buckets, computeRangeBuckets(await d1.syncEntries()));
+  assert.deepEqual(buckets, src.store.rangeIndex().rangeBuckets());
 });
 
 test("rehome replays the delta the source took during the snapshot", async () => {
