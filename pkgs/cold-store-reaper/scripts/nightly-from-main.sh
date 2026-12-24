@@ -52,7 +52,7 @@ if [[ ! -d ${RUN_DIR}/.git ]]; then
     echo "nightly-from-main.sh: run path exists but is not a git checkout: ${RUN_DIR}" >&2
     exit 1
   fi
-  "${GIT}" clone --no-checkout "${REMOTE}" "${RUN_DIR}"
+  "${GIT}" clone --depth 1 --no-checkout --branch main "${REMOTE}" "${RUN_DIR}"
 fi
 
 if ! "${GIT}" -C "${RUN_DIR}" fetch --quiet origin main; then
