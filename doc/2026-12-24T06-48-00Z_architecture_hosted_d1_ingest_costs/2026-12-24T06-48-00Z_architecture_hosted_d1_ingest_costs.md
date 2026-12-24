@@ -84,3 +84,15 @@ and that the trigger-kept ready set and unnumbered count equal their
 definitions (`test/d1-bridge-ingest-parity.test.ts`). Round-trip tests bound
 each step in the table above, and race tests land a writer between the probe
 and the write and check the result is still right, failing without the guard.
+
+---
+
+## 2026-12-24T06-52-00Z Update: the export page's blob listing is gone
+
+#29953 removed one of the remaining cliffs listed above: a paged export page
+now looks up only the blobs whose recorded BLAKE3 its objects cite, plus the
+blobs whose BLAKE3 is not known yet, counted by triggers (the same kept-count
+pattern) so later pages skip that lookup once the first page has learned them.
+The KV key limit also reads the usage meter's count instead of counting every
+key (#29946). The UserDO's own per-request reads (about ten single-row
+`meta` reads a request) are local SQLite and were left as they are.
