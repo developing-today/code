@@ -158,7 +158,7 @@ update = |model, _pid, raw_ev| {
         doc = parse_markdown(model.markdown)
         total = section_count(doc)
         arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
-        wanted = parse_u64_or(arg_str, 1)
+        wanted = RocText.digits_u64_or(arg_str, 19, 1)
         clamped = clamp_page(wanted, total)
         {
             markdown: model.markdown,
@@ -981,43 +981,8 @@ trim_end_ws = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8

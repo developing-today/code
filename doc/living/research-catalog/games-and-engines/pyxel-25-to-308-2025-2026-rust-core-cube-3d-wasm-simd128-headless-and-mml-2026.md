@@ -29,11 +29,11 @@ Pyxel (`kitao/pyxel`, MIT license, ~18.7k GitHub stars) is a retro fantasy game 
 
 ## 3. Design Trade-offs & Failure Modes
 
-| Dimension | Verified Fact | Trade-off / Failure Mode |
-| :--- | :--- | :--- |
-| **Runtime Weight on Web** | Pyxel Web bundles Python via **Pyodide `314.0.8`** + Wasm wheel ([Pyxel CHANGELOG](https://github.com/kitao/pyxel/blob/main/CHANGELOG.md)). | Much heavier initial cold-start payload than pure-Wasm cartridges (`WASM-4` 64 KB or Roc/Rust `wasm32`), though cached cleanly via `kitao.dev` CDN. |
-| **Python Host Overhead** | Core rendering/audio is Rust (50.2%), but gameplay loops run in CPython (`3.11+` minimum in `2.9.6`) or Pyodide. | High entity counts in Python gameplay logic hit interpreter overhead sooner than native Roc/Rust; `pyxel.flip()` on Web raises a recoverable `RuntimeError` (`3.0.6`) because browsers prohibit blocking main-thread loops. |
-| **Toolchain Pinning** | Builds track Rust nightly (`nightly-2026-11-19` in `3.0.3`) and Python `3.15.2` native wheels. | Rebuilding from source on NixOS requires pinning matching nightly Rust + Emscripten/SDL2 versions. |
+| Dimension                 | Verified Fact                                                                                                                               | Trade-off / Failure Mode                                                                                                                                                                                                    |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Runtime Weight on Web** | Pyxel Web bundles Python via **Pyodide `314.0.8`** + Wasm wheel ([Pyxel CHANGELOG](https://github.com/kitao/pyxel/blob/main/CHANGELOG.md)). | Much heavier initial cold-start payload than pure-Wasm cartridges (`WASM-4` 64 KB or Roc/Rust `wasm32`), though cached cleanly via `kitao.dev` CDN.                                                                         |
+| **Python Host Overhead**  | Core rendering/audio is Rust (50.2%), but gameplay loops run in CPython (`3.11+` minimum in `2.9.6`) or Pyodide.                            | High entity counts in Python gameplay logic hit interpreter overhead sooner than native Roc/Rust; `pyxel.flip()` on Web raises a recoverable `RuntimeError` (`3.0.6`) because browsers prohibit blocking main-thread loops. |
+| **Toolchain Pinning**     | Builds track Rust nightly (`nightly-2026-11-19` in `3.0.3`) and Python `3.15.2` native wheels.                                              | Rebuilding from source on NixOS requires pinning matching nightly Rust + Emscripten/SDL2 versions.                                                                                                                          |
 
 ## 4. Concrete Relevance to ROC Arcade (`#28437`) & `id`
 

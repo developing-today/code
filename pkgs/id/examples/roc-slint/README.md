@@ -38,14 +38,14 @@ Pass a third path to restore matching private progress on startup. The
 presenter accepts a known Study Cards guest and a nonempty deck; it does not
 create a deck or infer schedule state itself.
 
-| Key | Action |
-| --- | --- |
-| N | Select the next due card |
-| R | Reveal or hide its answer |
+| Key    | Action                                        |
+| ------ | --------------------------------------------- |
+| N      | Select the next due card                      |
+| R      | Reveal or hide its answer                     |
 | M or K | Mark a revealed due card missed or remembered |
-| D | Advance the explicit practice clock one day |
-| C | Copy the public deck JSON |
-| S | Copy private progress JSON |
+| D      | Advance the explicit practice clock one day   |
+| C      | Copy the public deck JSON                     |
+| S      | Copy private progress JSON                    |
 
 The corresponding buttons remain available in the window. Slint's keyboard
 bindings are logical keys; native IME composition, focus restoration after

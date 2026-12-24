@@ -1,6 +1,7 @@
 import replay.Overlay
 import rng.Rng
 import json.JsonText
+import lib.RocText
 
 ## Classic 6x12 gravity-chain falling-pair blob puzzler ("Puyo Puyo" / "Dr. Mario" inspired).
 ## Pure, zero-I/O, escape-free ASCII across all 8 platforms with:
@@ -962,18 +963,9 @@ phase_slug = |phase| match phase {
     Lost => "lost"
 }
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -987,19 +979,6 @@ record_cmd = |m, raw_cmd| {
         m
     } else {
         { ..m, command_log: List.append(m.command_log, clean) }
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
     }
 }
 
@@ -1135,7 +1114,7 @@ cmd_hint = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -1145,7 +1124,7 @@ update = |m, _pid, raw| {
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         if verb == "seed" {
-            match parse_canonical_u64(arg1) {
+            match RocText.canonical_u64(arg1) {
                 Ok(new_seed) => init(new_seed)
                 Err(_) => record_cmd({ ..m, notice: "Usage: seed <non-negative integer>." }, cmd)
             }
@@ -1158,7 +1137,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1175,7 +1154,7 @@ dispatch = |m, cmd, verb, arg1| {
     } else if cmd == "replay" {
         { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
     } else if verb == "stage" {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(n) =>
                 if n >= 1 and n <= 5 {
                     switch_board(m, Stage, n)
@@ -1226,20 +1205,6 @@ dispatch = |m, cmd, verb, arg1| {
 # Escape-Free ASCII View (0x1B-free, <= 78 cols)
 # ---------------------------------------------------------------------------
 
-pad_right : Str, U64 -> Str
-pad_right = |s, width| {
-    len = List.len(Str.to_utf8(s))
-    if len >= width {
-        s
-    } else {
-        spaces = match Str.from_utf8(List.repeat(32, width - len)) {
-            Ok(sp) => sp
-            Err(_) => ""
-        }
-        "${s}${spaces}"
-    }
-}
-
 render_cell : Model, U64, U64 -> Str
 render_cell = |m, col, row| {
     if m.phase == InProgress and col == m.active.col and row == m.active.row {
@@ -1279,7 +1244,7 @@ side_panel_lines = |m| {
         "         # Stone  . Empty",
         "PIVOT    r*/g*/b*/y* active",
         "(${m.active.col.to_str()},${m.active.row.to_str()})    Top-out: col 2 row 0",
-        "${pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
+        "${RocText.pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
         "",
         "KEYS",
         "a/d l/r: move  w/q: cw/ccw",
@@ -1457,7 +1422,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["CB1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= seed_modulus or count > max_command_log {
                         init(0)

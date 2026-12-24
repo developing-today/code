@@ -78,3 +78,61 @@ test("RestrictedNamespaceCache never caches failing jurisdiction lookups", () =>
   assert.equal(attempts, 2);
   assert.equal(cache.getStats().failClosedCount, 2);
 });
+
+test("RestrictedNamespaceCache fails closed on invalid bindingId, jurisdiction, and blobHolder shard", async () => {
+  let jurisdictionCalls = 0;
+  const seenNames: string[] = [];
+  const ns: ObjectNamespaceLike = {
+    jurisdiction(j: string) {
+      jurisdictionCalls += 1;
+      return {
+        jurisdiction: () => {
+          throw new Error("nested jurisdiction call not expected");
+        },
+        idFromName: (name: string) => {
+          seenNames.push(name);
+          return `${j}/${name}`;
+        },
+        get: (id: unknown) => ({ fetch: async () => new Response(String(id)) }),
+      };
+    },
+    idFromName: () => {
+      throw new Error("unrestricted idFromName forbidden");
+    },
+    get: () => {
+      throw new Error("unrestricted get forbidden");
+    },
+  };
+
+  const cache = new RestrictedNamespaceCache();
+  assert.throws(
+    () => cache.userStub(ns, "not-a-binding-id", "us"),
+    (err: unknown) => err instanceof FailClosed && err.status === 401 && err.code === "invalid_binding",
+  );
+  assert.throws(
+    () => cache.tenantOpsStub(ns, "", "us"),
+    (err: unknown) => err instanceof FailClosed && err.status === 401 && err.code === "missing_binding",
+  );
+  assert.throws(
+    () => cache.publicPlaneStub(ns, "apac" as never),
+    (err: unknown) => err instanceof FailClosed && err.status === 403 && err.code === "unsupported_jurisdiction",
+  );
+  assert.throws(
+    () => cache.blobHolderStub(ns, "eu", "ZZ"),
+    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "holder_invalid_shard",
+  );
+  assert.equal(jurisdictionCalls, 0);
+  assert.equal(cache.getStats().failClosedCount, 4);
+
+  const s1 = cache.blobHolderStub(ns, "eu", "0a");
+  const s2 = cache.blobHolderStub(ns, "eu", "ff");
+  assert.equal(await (await s1.fetch(new Request("https://holder/"))).text(), "eu/eu:0a");
+  assert.equal(await (await s2.fetch(new Request("https://holder/"))).text(), "eu/eu:ff");
+  assert.equal(jurisdictionCalls, 1);
+  assert.deepEqual(seenNames, ["eu:0a", "eu:ff"]);
+  assert.deepEqual(cache.getStats(), {
+    namespaceCacheHits: 1,
+    namespaceCacheMisses: 1,
+    failClosedCount: 4,
+  });
+});

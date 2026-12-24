@@ -11,12 +11,12 @@ Introduced in PostgreSQL 8.3, `pg_ts_config_map` defines the ordered pipeline of
 
 ## 2. Schema Definition & Column Semantics
 
-| Column | Type | Reference | Semantics |
-| --- | --- | --- | --- |
-| `mapcfg` | `oid` | `pg_ts_config.oid` | OID of the owning text search configuration. |
-| `maptokentype` | `int4` | Parser token type ID | Numeric token type emitted by the configuration's text search parser. |
-| `mapseqno` | `int4` | Ordering key | Consultation priority for the dictionary; lower `mapseqno` values are evaluated first. |
-| `mapdict` | `oid` | `pg_ts_dict.oid` | OID of the text search dictionary consulted at this position in the chain. |
+| Column         | Type   | Reference            | Semantics                                                                              |
+| -------------- | ------ | -------------------- | -------------------------------------------------------------------------------------- |
+| `mapcfg`       | `oid`  | `pg_ts_config.oid`   | OID of the owning text search configuration.                                           |
+| `maptokentype` | `int4` | Parser token type ID | Numeric token type emitted by the configuration's text search parser.                  |
+| `mapseqno`     | `int4` | Ordering key         | Consultation priority for the dictionary; lower `mapseqno` values are evaluated first. |
+| `mapdict`      | `oid`  | `pg_ts_dict.oid`     | OID of the text search dictionary consulted at this position in the chain.             |
 
 ## 3. Resolution & Operational Invariants
 

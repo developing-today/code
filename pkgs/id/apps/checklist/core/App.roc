@@ -1064,7 +1064,7 @@ parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
     parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
     part = |idx| List.get(parts, idx) ?? ""
-    number = |idx| parse_u64_or(part(idx), 0)
+    number = |idx| RocText.digits_u64_or(part(idx), 19, 0)
     prev_text = part(8)
     op = {
         writer: part(0),
@@ -1202,17 +1202,6 @@ digits = |bytes, start, count| {
 }
 
 ## Up to 19 digits, so ranks near 2^40 survive a snapshot.
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 parse_export_stamp : Str -> Try(Icalendar.Stamp, [Invalid])
 parse_export_stamp = |raw| {
@@ -1294,13 +1283,7 @@ json_field = |obj, key| match RocJson.get(obj, key) {
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Panel
 
 ## pentomino-tiling: cover a rectangle with all twelve pentominoes, each
 ## used once, turned and flipped as you like.
@@ -280,7 +281,7 @@ handle_show = |model, text| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
-    seed = parse_u64_or(seed_text, 0)
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -340,9 +341,9 @@ do_place : Model, Str, Str, Str, Str -> Model
 do_place = |model, piece_text, orient_text, row_text, col_text| {
     p = piece_of(piece_text)
     shapes = orientations(p)
-    o = parse_u64_or(orient_text, 99)
-    row = parse_u64_or(row_text, 9999)
-    col = parse_u64_or(col_text, 9999)
+    o = RocText.digits_u64_or(orient_text, 12, 99)
+    row = RocText.digits_u64_or(row_text, 12, 9999)
+    col = RocText.digits_u64_or(col_text, 12, 9999)
     chosen = List.get(shapes, o) ?? []
     fits = List.all(chosen, |x| x.r + row < model.rows and x.c + col < model.cols)
     spots = List.map(chosen, |x| (x.r + row) * model.cols + x.c + col)
@@ -426,12 +427,6 @@ do_next = |model| if model.phase == "tile" { fail(model, "puzzle_in_progress") }
 
 # --- Projection ----------------------------------------------------------------
 
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
-
 ## The piece on a cell, or a dot.
 owner : Model, U64 -> Str
 owner = |model, i| {
@@ -444,8 +439,8 @@ owner = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| pad(U64.to_str(c), 2)), " ")
-    lines = List.map(seq(model.rows), |r| "${pad(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |c| pad(owner(model, r * model.cols + c), 2)), " ")}")
+    header = Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    lines = List.map(seq(model.rows), |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(owner(model, r * model.cols + c), 2)), " ")}")
     List.prepend(lines, "   ${header}")
 }
 
@@ -497,10 +492,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -581,9 +573,6 @@ restore = |raw| match RocJson.decode(raw) {
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
-
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
@@ -598,33 +587,6 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")

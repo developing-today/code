@@ -1,8 +1,8 @@
 import lib.RocCap
 import rng.Rng
-import lib.RocText
 import kit.Record
 import lib.RocList
+import kit.Tape
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -108,10 +108,7 @@ beyond = |pos, side| {
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 Route : { rng : U64, y : U64, spots : List(U64), masks : List(U64) }
 
@@ -175,7 +172,7 @@ period : Model -> U64
 period = |m| if m.difficulty == 1 { 4 } else if m.difficulty == 3 { 2 } else { 3 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 place : U64 -> Str
 place = |pos| "column ${(pos % width + 1).to_str()}, row ${(pos / width + 1).to_str()}"
@@ -315,30 +312,19 @@ records = |m| Record.completion({
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the starting level; the tape holds every
 # accepted input, so restore recomputes the grid, the water and the score.
 snapshot : Model -> Str
-snapshot = |m| "PP1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("PP1") {
-        init(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            start = init(seed - 10)
-            replay = play({ ..start, difficulty }, RocText.text_of(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, |seed, picked| { ..init(seed), difficulty: picked }, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

@@ -95,6 +95,9 @@ export const routes = [
   ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
   ["rogue-fov-dungeon", "afddddddddddddsxwaaaaaaaaaadddsssssaaaaaaddddaazaaaaxdddddddddwdsdsssswwwddddwwwwwwxaaaaaaaaaawwwwwaaaaaassswwwwwddddwwwaaaaaxwaaassaaaaawsddddddddsssdzwawwdddddssssssdd", "won", {floor:5, kills:12, score:2896}],
   ["sonar-hunt", "xddddssf", "won", {score:1540, tick:2, charges:13, solo_hp:0}],
+  // Commands of several letters are listed one by one.
+  ["hex-tactics", ["move 1,1 0,0", "end", "end", "end", "end", "end", "end"], "A", {round:3, shrine_holder:"A", shrine_hold:3, hp_a:10, hp_b:10}],
+  ["cart-runner", "............s................w................w................", "in_progress", {ticks:60, coins:1, speed:3}],
   ["defender-scroll", "wax.sx.wx.wx.sx.wx.d.d.d.d.d.d.d.d.d.d.ssssssssx.wx.ssx.x.x.d.d.d.wwx.sx.wwx.sx.wwx.sx.wx.ssx.x.wx.x.wx.x.wx.x.d.x.x.sx.wx.d.d.d.d.ssssx.x.x.x.x.z.d.wwwwwwx.sx.wx.ssx.wx.d.d.d.d.d.d.ssssssx.x.wx.sx.z.z.d.d.wwwwwwx.sx.z.d.x.x.x.sx.x.z.z.d.d.wwx.x.x.sx.z.x.x.x.wwwx.sx.wx.ssssx.wx.ssx.x.ssx.x.", "won", {wave:5, kills:46, humanoids:7, score:18200}],
 ];
 

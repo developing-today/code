@@ -185,6 +185,58 @@ Rle := {}.{
         Ok(_) => Ok(List.all(runs, |run| run.value == target))
     }
 
+    ## Construct a canonical RLE stream of `count` copies of `value` in O(1) time
+    ## without allocating an expanded byte list.
+    repeat_byte : U8, U64, U64 -> Try(List(Run), Failure)
+    repeat_byte = |value, count, max_bytes| {
+        if count > budget(max_bytes) { Err(OverByteBudget) }
+        else if count == 0 { Ok([]) }
+        else { Ok([{ value, count }]) }
+    }
+
+    ## True when `target` appears at least once in a validated RLE stream,
+    ## in O(runs) time without expanding bytes.
+    contains_value : List(Run), U8, U64 -> Try(Bool, Failure)
+    contains_value = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.any(runs, |run| run.value == target))
+    }
+
+    ## Return the first expanded byte index of `target` in a validated RLE stream
+    ## without allocating an expanded buffer.
+    first_index_of : List(Run), U8, U64 -> Try([Found(U64), Missing], Failure)
+    first_index_of = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            search = List.fold_until(runs, { offset: 0.U64, result: Missing }, |state, run|
+                if run.value == target { Break({ ..state, result: Found(state.offset) }) }
+                else { Continue({ offset: state.offset + run.count, result: Missing }) }
+            )
+            Ok(search.result)
+        }
+    }
+
+    ## Validate and reverse an RLE stream into canonical form without expanding bytes.
+    reverse : List(Run), U64 -> Try(List(Run), Failure)
+    reverse = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            reversed = List.fold(runs, [], |acc, run| List.concat([run], acc))
+            normalize(reversed, max_bytes)
+        }
+    }
+
+    ## Transform each run's byte value via `transform` and re-normalize adjacent
+    ## runs that map to the same byte, without expanding the stream.
+    map_values : List(Run), (U8 -> U8), U64 -> Try(List(Run), Failure)
+    map_values = |runs, transform, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            mapped = List.map(runs, |run| { value: transform(run.value), count: run.count })
+            normalize(mapped, max_bytes)
+        }
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
@@ -242,5 +294,21 @@ expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 5, count: 3 }], 5, 
 }
 expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 6, count: 1 }], 5, 64) {
     Ok(Bool.False) => Bool.True
+    _ => Bool.False
+}
+
+expect match Rle.repeat_byte(42, 0, 64) { Ok([]) => Bool.True, _ => Bool.False }
+expect match Rle.repeat_byte(42, 5, 64) { Ok([{ value: 42, count: 5 }]) => Bool.True, _ => Bool.False }
+expect match Rle.repeat_byte(42, 10, 8) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.contains_value([{ value: 1, count: 3 }, { value: 9, count: 2 }], 9, 64) { Ok(Bool.True) => Bool.True, _ => Bool.False }
+expect match Rle.contains_value([{ value: 1, count: 3 }], 9, 64) { Ok(Bool.False) => Bool.True, _ => Bool.False }
+expect match Rle.first_index_of([{ value: 1, count: 3 }, { value: 9, count: 2 }, { value: 9, count: 1 }], 9, 64) { Ok(Found(3)) => Bool.True, _ => Bool.False }
+expect match Rle.first_index_of([{ value: 1, count: 3 }], 9, 64) { Ok(Missing) => Bool.True, _ => Bool.False }
+expect match Rle.reverse([{ value: 1, count: 2 }, { value: 2, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok([{ value: 2, count: 4 }, { value: 1, count: 2 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.map_values([{ value: 1, count: 2 }, { value: 3, count: 4 }, { value: 2, count: 1 }], |b| b % 2, 64) {
+    Ok([{ value: 1, count: 6 }, { value: 0, count: 1 }]) => Bool.True
     _ => Bool.False
 }

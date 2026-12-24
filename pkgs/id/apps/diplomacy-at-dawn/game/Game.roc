@@ -3,6 +3,8 @@ import social.Chat
 import social.Group
 import econ.Currency
 import json.JsonText
+import lib.RocText
+import midway.CommandLog
 
 ## Diplomacy at Dawn — Async grand strategy & espionage ledger in pure Roc.
 ## 5 rival Houses (player controls House Aurelia vs deterministic AI Houses:
@@ -212,7 +214,7 @@ house_rank = |h| match h {
 
 parse_house : Str -> Try(House, [Unknown])
 parse_house = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     match s {
         "aurelia" => Ok(Aurelia)
         "aur" => Ok(Aurelia)
@@ -266,8 +268,8 @@ prov_code = |id| match prov_def(id) {
 
 parse_province : Str -> Try(U64, [Unknown])
 parse_province = |raw| {
-    s = ascii_lower(Str.trim(raw))
-    match List.find_first(realm_defs, |d| d.slug == s or ascii_lower(d.code) == s) {
+    s = RocText.lowercase(Str.trim(raw))
+    match List.find_first(realm_defs, |d| d.slug == s or RocText.lowercase(d.code) == s) {
         Ok(d) => Ok(d.id)
         Err(_) => Err(Unknown)
     }
@@ -558,15 +560,6 @@ inc_trust = |entries, h, delta| {
 # ---------------------------------------------------------------------------
 # String & Formatting Helpers
 # ---------------------------------------------------------------------------
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    bytes = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(bytes) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
 
 sanitize_cmd_text : Str -> Str
 sanitize_cmd_text = |s| {
@@ -1173,7 +1166,7 @@ record_cmd = |m, cmd| {
 update : Model, U64, Str -> Model
 update = |m, _player_idx, raw_line| {
     cleaned = sanitize_cmd_text(raw_line)
-    lower = ascii_lower(cleaned)
+    lower = RocText.lowercase(cleaned)
     if lower == "" {
         m
     } else if lower == "reset" {
@@ -1181,7 +1174,7 @@ update = |m, _player_idx, raw_line| {
         { ..fresh, notice: "Campaign reset (seed ${m.seed.to_str()})." }
     } else if Str.starts_with(lower, "seed ") {
         arg = Str.trim(Str.join_with(List.drop_first(List.keep_if(Str.split_on(lower, " "), |p| p != ""), 1), ""))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) => {
                 fresh = init(n)
                 { ..fresh, notice: "Seeded new campaign with seed ${fresh.seed.to_str()}." }
@@ -1196,7 +1189,7 @@ update = |m, _player_idx, raw_line| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1225,7 +1218,7 @@ dispatch = |m, raw, lower| {
     } else {
         base = { ..m, inspect: "" }
         parts_raw = List.keep_if(Str.split_on(raw, " "), |p| p != "")
-        parts = List.map(parts_raw, ascii_lower)
+        parts = List.map(parts_raw, RocText.lowercase)
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         arg2 = List.get(parts, 2) ?? ""
@@ -1756,52 +1749,11 @@ records = |m| {
 # Canonical Snapshot / Restore (DD1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "DD1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("DD1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["DD1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "DD1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Helpers for Expect Tests

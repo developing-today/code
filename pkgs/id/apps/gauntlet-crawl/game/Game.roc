@@ -2,6 +2,7 @@ import lib.RocCap
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Tape
 
 # Gauntlet Crawl: a real-time dungeon for one or two heroes.
 #
@@ -163,9 +164,6 @@ gen_hp = |floor| 3 + U64.to_i64_wrap(floor)
 gen_gap : U64 -> U64
 gen_gap = |floor| if floor == 0 { 9 } else if floor == 1 { 7 } else { 5 }
 
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
-
 sign : I64 -> I64
 sign = |v| if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
 
@@ -262,7 +260,7 @@ lead : Model, U64 -> Hero
 lead = |m, i| List.get(m.heroes, i) ?? hero(0, 1, 1)
 
 with_hero : Model, U64, Hero -> Model
-with_hero = |m, i, h| { ..m, heroes: put_at(m.heroes, i, h) }
+with_hero = |m, i, h| { ..m, heroes: RocList.replace_at(m.heroes, i, h) }
 
 pickup : Model, U64 -> Model
 pickup = |m, i| {
@@ -412,7 +410,7 @@ act = |m| {
                     bite = foe_bite(e.kind)
                     dmg = if bite > armor + 1 { bite - armor } else { 1 }
                     hit = { ..h, hp: if h.hp > dmg { h.hp - dmg } else { 0 } }
-                    heroes = put_at(acc.heroes, near.at, hit)
+                    heroes = RocList.replace_at(acc.heroes, near.at, hit)
                     if e.kind == 1 { { done: List.append(acc.done, e), heroes } } else { { ..acc, heroes } }
                 } else {
                     gx = h.x - e.x
@@ -622,28 +620,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
 snapshot : Model -> Str
-snapshot = |m| "GC1${(m.seed + 10).to_str()}${m.path}"
+snapshot = |m| Tape.write_seed("GC1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("GC1") {
-        init(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count {
-            init(0)
-        } else {
-            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay_seed(text, "GC1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

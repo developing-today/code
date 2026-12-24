@@ -2,6 +2,7 @@ import lib.RocJson
 import cards.Cards
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
@@ -209,7 +210,7 @@ to_foundation = |model, src| {
         from_waste = { ..model, waste: List.drop_last(model.waste, 1) }
         from_pile = take_from(model, ci, List.drop_last(pile_at(model, ci), 1))
         taken = if src == "w" { from_waste } else { from_pile }
-        Ok(counted({ ..taken, found: set_at(taken.found, suit_of(card), rank_of(card)) }))
+        Ok(counted({ ..taken, found: RocList.replace_at(taken.found, suit_of(card), rank_of(card)) }))
     }
 }
 
@@ -247,7 +248,7 @@ take_from : Model, U64, List(U64) -> Model
 take_from = |model, ci, left| {
     hidden = at(model.down, ci)
     flipped = if hidden > 0 and List.len(left) == hidden { hidden - 1 } else { hidden }
-    { ..model, tab: set_pile(model.tab, ci, left), down: set_at(model.down, ci, flipped) }
+    { ..model, tab: set_pile(model.tab, ci, left), down: RocList.replace_at(model.down, ci, flipped) }
 }
 
 ## Count a move and drop any pick.
@@ -349,10 +350,10 @@ part = |parts, index|
 ## click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4 + 1
     if !is_click {
         ""
@@ -373,7 +374,7 @@ view : Model -> Str
 view = |model| {
     waste_top = last_or_none(model.waste)
     shown = if waste_top == none_card { "--" } else { card_text(waste_top) }
-    row0 = "[draw] stock ${pad(List.len(model.stock), 2)} waste ${shown}"
+    row0 = "[draw] stock ${RocText.zero_pad(List.len(model.stock), 2)} waste ${shown}"
     row1 = "found ${Str.join_with(List.map(suits, |s| found_text(model, s)), " ")}"
     header = " 1   2   3   4   5   6   7"
     height = List.fold(model.tab, 0, |acc, pile| if List.len(pile) > acc { List.len(pile) } else { acc })
@@ -468,15 +469,15 @@ records = |model| {
 snapshot : Model -> Str
 snapshot = |model| {
     sel = if model.picked == "" { "-" } else { model.picked }
-    homes = List.fold(model.found, "", |acc, f| "${acc}${pad(f, 2)}")
+    homes = List.fold(model.found, "", |acc, f| "${acc}${RocText.zero_pad(f, 2)}")
     hidden = List.fold(model.down, "", |acc, d| "${acc}${d.to_str()}")
     piles = List.concat([model.stock, model.waste], model.tab)
     body = Str.join_with(List.map(piles, cards_text), "/")
-    "${pad(model.seed, 20)}${pad(model.moves, 5)}${pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
+    "${RocText.zero_pad(model.seed, 20)}${RocText.zero_pad(model.moves, 5)}${RocText.zero_pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
 }
 
 cards_text : List(U64) -> Str
-cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: every card exactly
 ## once across the piles and the foundations, foundations no higher than
@@ -563,32 +564,7 @@ field = |value, name|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -621,13 +597,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64
@@ -635,13 +604,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 # --- expects ---------------------------------------------------------------

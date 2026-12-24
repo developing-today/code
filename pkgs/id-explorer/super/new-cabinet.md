@@ -36,6 +36,7 @@ npm run test:super
 The generator test builds in a disposable directory and runs the generated test against the real SDK and boards. A checked-in custom game also needs an explicit `node --test super/my-slug/game.test.mjs` because the suite matches only top-level Super tests. Browser play still needs a separate check.
 
 Generation never edits the hotel, catalog, service worker or production asset list. Before publishing, review the game code and adapt the host controls and storage to the active profile. Follow the [integration guide](guide.md) for explicit registration, cache and release checks. Keep the generator, tests and unreviewed code out of production.
+
 ## Implementation contract (`new-cabinet.mjs`)
 
 - **CLI validation & exit codes**: `new-cabinet.mjs` requires exactly one positional `<slug>` (1–24 chars matching `/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`) and rejects reserved names `/^(pool|con|prn|aux|nul|com\d|lpt\d)$/`. Missing, extra, or invalid arguments exit with status `2`. An existing target directory exits with status `1` without modifying existing files; all 5 generated files are written with `{ flag: 'wx' }`.

@@ -326,7 +326,7 @@ open_selector = |model, sel, push_hist| {
 cmd_follow : Model, Str -> Model
 cmd_follow = |model, rest| {
     sub = split_command_and_rest(rest)
-    idx = parse_u64_or(sub.cmd, 0)
+    idx = RocText.digits_u64_or(sub.cmd, 19, 0)
     if idx < 1 or idx > List.len(model.items) {
         with_msg(model, "ERR invalid_item_index=${U64.to_str(idx)}")
     } else {
@@ -368,7 +368,7 @@ cmd_dial = |model, rest| {
     first = split_command_and_rest(rest)
     second = split_command_and_rest(first.rest)
     host = Line.sanitize(first.cmd)
-    port = parse_u64_or(second.cmd, 0)
+    port = RocText.digits_u64_or(second.cmd, 19, 0)
     start_fetch(model, host, port, trim_str(Line.sanitize(second.rest)), Bool.False)
 }
 
@@ -669,7 +669,7 @@ parse_one_gopher_line = |line_bytes| {
                         display: Line.sanitize(RocText.text_of(disp_bytes)),
                         selector: Line.sanitize(RocText.text_of(f1)),
                         host: Line.sanitize(RocText.text_of(f2)),
-                        port: parse_u64_or(port_s, 70),
+                        port: RocText.digits_u64_or(port_s, 19, 70),
                         degraded: Bool.False,
                     }
                 }
@@ -1056,13 +1056,7 @@ lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1074,27 +1068,6 @@ json_str_list_or = |obj, key| match RocJson.get(obj, key) {
         Err(_) => []
     }
     Err(_) => []
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
 }
 
 ## Bytes as text; a reply that is not UTF-8 shows `?` for each
