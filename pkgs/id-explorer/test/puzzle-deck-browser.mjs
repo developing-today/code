@@ -38,6 +38,16 @@ try{
     await page.mouse.move(...await center(j),{steps:4});
     await page.mouse.up();
   }
+  const touch=await page.context().newCDPSession(page);
+  async function swipe(a,b){
+    const [x,y]=await center(a),[u,v]=await center(b);
+    const trace=(type,t)=>touch.send("Input.dispatchTouchEvent",{type,
+      touchPoints:type==="touchEnd"?[]:[{x:x+(u-x)*t,y:y+(v-y)*t}]});
+    await trace("touchStart",0);
+    await trace("touchMove",0.5);
+    await trace("touchMove",1);
+    await trace("touchEnd",1);
+  }
   async function expectBoard(){
     const box=await deck.locator(".deck-grid").boundingBox();
     const {width,height}=page.viewportSize();
@@ -61,6 +71,9 @@ try{
         assert.equal((await record()).moves,1);
         await button("Undo").tap();
         assert.deepEqual((await record()).rows,first.rows);
+        await swipe(index,end);
+        assert.equal((await record()).moves,1);
+        await button("Undo").tap();
         await resize(wide);
         await drag(index,end);
         assert.equal((await record()).moves,1);
@@ -69,6 +82,8 @@ try{
           if(k===0){
             await cell(cells.at(-1)).tap();
             await cell(cells[0]).tap();
+          }else if(k===1){
+            await swipe(cells[0],cells.at(-1));
             await resize(wide);
           }else await drag(cells[0],cells.at(-1));
           assert.equal((await record()).found.length,k+1);
@@ -106,9 +121,9 @@ try{
         for(const peg of "ROYG")await deck.locator('button[data-peg="'+peg+'"]').tap();
         await button("Check guess").tap();
         assert.deepEqual((await record()).guesses,["ROYG"]);
-        if((await record()).status==="won")await button("Try again").tap();
+        if((await record()).app_result.outcome==="won")await button("Try again").tap();
         await resize(wide);
-        await deck.focus();
+        await page.locator("#surface").focus();
         await page.keyboard.type("bopr");
         await page.keyboard.press("Enter");
         assert.equal((await record()).guesses.at(-1),"BOPR");
@@ -121,10 +136,15 @@ try{
         assert.ok((await record()).moves>0);
         assert.equal(await deck.locator(".deck-join").count(),2);
         await button("Restart").tap();
+        await swipe(a,b);
+        assert.equal(await deck.locator(".deck-join").count(),2);
+        await button("Restart").tap();
         await resize(wide);
         await drag(a,b);
         assert.equal(await deck.locator(".deck-join").count(),2);
       }
+      await expectBoard();
+      await resize({width:780,height:390});
       await expectBoard();
       assert.deepEqual(errors,[]);
       console.log("PASS",id,"mobile + desktop");

@@ -1112,6 +1112,7 @@ function drawDeck(pre,id,r,send,state){
     state.anchor=null;
     state.draft="";
     state.hint=[];
+    if(!r.moves){state.flag=false;state.car=null}
     if(paths && state.path && !r.paths.includes(pairText(state.path)))state.path=null;
   }
   function make(tag,cls,text=""){
@@ -1140,6 +1141,11 @@ function drawDeck(pre,id,r,send,state){
   }
   const note=text=>{message.textContent=text};
   function move(cmd,index){
+    // Also clear an unsubmitted selection when restarting a fresh board.
+    if(["restart","reset","new","seed","episode"].includes(cmd.split(" ")[0])){
+      state.key=null;
+      state.path=null;
+    }
     send(cmd);
     const after=root.querySelector(".puzzle-deck");
     if(!after)return;
@@ -1205,7 +1211,7 @@ function drawDeck(pre,id,r,send,state){
         const letter=e.key.toUpperCase();
         if(Object.hasOwn(pegNames,letter))add(letter);
         else if(e.key==="Backspace")remove.click();
-        else if(e.key==="Enter" && (e.target===stage||e.target.dataset.peg))submit.click();
+        else if(e.key==="Enter" && (e.target===stage||e.target===root||e.target.dataset.peg))submit.click();
         else return;
         e.preventDefault();
       };
@@ -1283,7 +1289,7 @@ function drawDeck(pre,id,r,send,state){
     play("Restart","reset");play("New board","new "+freshSeed+" "+n);
   }else if(hex){
     summary.textContent=r.mines+" mines · "+(board.match(/F/g)||[]).length+" flags · "+r.revealed+" clear";
-    note(won?"All safe cells cleared!":stopped?"Mine hit. Try another route.":"Your first reveal is safe");
+    note(won?"All safe cells cleared!":stopped?"Mine hit. Try another route.":state.flag?"Flag mode · tap a covered cell":r.revealed?"Reveal or press F to flag":"Your first reveal is safe");
     grid.classList.add("deck-honeycomb");
     const flag=action("Flag",()=>{
       state.flag=!state.flag;
@@ -1312,8 +1318,7 @@ function drawDeck(pre,id,r,send,state){
     return /[A-Z]/.test(board[i])?[i]:[];
   }
   function trace(path,i){
-    const next=tracePair(r.grid,path,i);
-    return next.length===path.length && path.at(-1)===i ? path : next;
+    return tracePair(r.grid,path,i);
   }
   function commitPath(path){
     if(!path?.length){note("Start on a letter or an existing line");return}
@@ -1469,8 +1474,14 @@ function drawDeck(pre,id,r,send,state){
   };
   stage.onkeydown=e=>{
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
-    const i=Number(e.target.dataset.cell);
+    const i=e.target===root?0:Number(e.target.dataset.cell);
     if(!nodes[i])return;
+    if(e.target===root && (e.key==="Enter"||e.key===" ")){
+      e.preventDefault();
+      nodes[i].focus({preventScroll:true});
+      choose(i);
+      return;
+    }
     if(hex&&e.key.toLowerCase()==="f"){e.preventDefault();choose(i,true);return}
     const delta={ArrowRight:[0,1],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowUp:[-1,0]}[e.key];
     if(!delta)return;

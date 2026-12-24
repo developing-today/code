@@ -3182,13 +3182,12 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  // The shell focuses the surface on launch and after a move. Let the
+  // interactive board receive the first key without a preliminary click.
   if (usesPuzzleDeck(id)) {
-    const target = surface.querySelector('.deck-grid [data-cell][tabindex="0"], .puzzle-deck[tabindex="0"]');
-    if (target) {
-      e.preventDefault();
-      target.focus({preventScroll:true});
-      if (e.key === "Enter" || e.key === " ") target.click();
-      else target.dispatchEvent(new KeyboardEvent("keydown", {key:e.key,bubbles:true,cancelable:true}));
+    const deck = surface.querySelector(".puzzle-deck");
+    if (deck) {
+      deck.onkeydown?.(e);
       return;
     }
   }
