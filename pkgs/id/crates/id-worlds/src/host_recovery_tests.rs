@@ -79,6 +79,14 @@ async fn open_loomdeep_room(dir: &Path, room: &str, wasm: &[u8]) -> (WorldServic
     .unwrap();
     let hash = module_hash(wasm);
     if report.module_hash.is_none() {
+        // Loomdeep subscribes to players immediately. Grant it before
+        // install so a journaled subscription refusal cannot become a
+        // sixth replay event alongside the five participant inputs.
+        service
+            .world()
+            .update_caps(vec!["players".to_owned()], Vec::new())
+            .await
+            .unwrap();
         service
             .install_wasm(Some("loomdeep-test-admin"), wasm.to_vec(), 0, &hash)
             .await
@@ -86,6 +94,9 @@ async fn open_loomdeep_room(dir: &Path, room: &str, wasm: &[u8]) -> (WorldServic
     } else {
         assert_eq!(report.module_hash.as_deref(), Some(hash.as_str()));
     }
+    // On restart the same grant must come from the durable journal.
+    let caps = service.world().caps_report().await.unwrap();
+    assert!(caps.effective.iter().any(|cap| cap == "players"));
     assert_eq!(report.program_error, None);
     (service, report)
 }
