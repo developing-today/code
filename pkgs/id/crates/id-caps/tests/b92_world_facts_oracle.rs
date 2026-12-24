@@ -2,10 +2,10 @@
 
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
-use id_caps::platform_declaration::{roc_world_platform_declaration, PlatformDeclaration};
+use id_caps::platform_declaration::{PlatformDeclaration, roc_world_platform_declaration};
 use id_caps::world_facts::{
-    PersistencePolicy, SignedWorldFacts, WorldFacts, WorldFactsRefusal, FACTS_HASH_ALGORITHM,
-    WORLD_FACTS_FORMAT_VERSION,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
+    WorldFacts, WorldFactsRefusal,
 };
 
 fn sample_facts(op_key: &SigningKey, platform: &PlatformDeclaration) -> WorldFacts {

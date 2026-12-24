@@ -47,7 +47,7 @@ For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signe
 
 Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. Only cells inside the map are written and charged to the budget; the requested off-map area is not allocated. An empty brush returns `Empty`, and an entirely off-map brush returns `Outside`. Use `fill_rectangle` if the whole rectangle must fit.
 
-`BitBoard.occupied_bounds` returns the smallest *inclusive* rectangle
+`BitBoard.occupied_bounds` returns the smallest _inclusive_ rectangle
 around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
 A single occupied cell has equal left/right and top/bottom edges. The
 scan checks just eight row/column mask pairs and never allocates a grid.

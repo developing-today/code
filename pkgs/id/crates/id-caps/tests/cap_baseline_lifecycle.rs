@@ -31,7 +31,10 @@ fn baseline_establish_evaluate_connect_and_narrow_flow() {
 
     let narrower_refs = BTreeSet::from([CLASS_CHAT_READ]);
     let verdict = evaluate_connect(Some(&baseline), "rel-2", Some(&narrower_refs));
-    assert!(matches!(verdict, ConnectVerdict::Proceed { narrowed: true, .. }));
+    assert!(matches!(
+        verdict,
+        ConnectVerdict::Proceed { narrowed: true, .. }
+    ));
 
     let changed = baseline.narrow(
         "rel-2",

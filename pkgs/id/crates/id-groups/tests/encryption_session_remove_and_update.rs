@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -94,10 +95,19 @@ fn remove_rotates_epoch_refuses_still_in_model_and_notifies_removed_peer() {
         .expect("b create");
 
     let ep0 = cast.sessions[&a].epoch();
-    let upd = cast.sessions.get_mut(&a).expect("a").update(&cast.rng).expect("update");
+    let upd = cast
+        .sessions
+        .get_mut(&a)
+        .expect("a")
+        .update(&cast.rng)
+        .expect("update");
     assert_ne!(cast.sessions[&a].epoch(), ep0);
     for m in &upd {
-        cast.sessions.get_mut(&b).expect("b").process(m).expect("b upd");
+        cast.sessions
+            .get_mut(&b)
+            .expect("b")
+            .process(m)
+            .expect("b upd");
     }
 
     let err = cast

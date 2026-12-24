@@ -2,7 +2,7 @@
 
 - **Track**: Track B (`B769-B771`)
 - **Batch**: `21513-b580` (`offset-producer-seat`)
-- **Primary Source**: C. Holmberg, *Session Description Protocol (SDP) Offer/Answer Considerations for Datagram Transport Layer Security (DTLS) and Transport Layer Security (TLS)*, IETF Proposed Standard RFC 8842, January 2021 (`https://www.rfc-editor.org/info/rfc8842/`).
+- **Primary Source**: C. Holmberg, _Session Description Protocol (SDP) Offer/Answer Considerations for Datagram Transport Layer Security (DTLS) and Transport Layer Security (TLS)_, IETF Proposed Standard RFC 8842, January 2021 (`https://www.rfc-editor.org/info/rfc8842/`).
 - **Related Specifications**: RFC 4145 (`setup`), RFC 8122 (`fingerprint`), RFC 8843 (SDP BUNDLE, `https://www.rfc-editor.org/info/rfc8843/`), RFC 8859 (SDP attribute mux categories, `https://www.rfc-editor.org/info/rfc8859/`), RFC 8844 (Unknown Key-Share protection via `external_session_id` / `external_id_hash`).
 
 ## 1. Problem Statement and Core Mechanism

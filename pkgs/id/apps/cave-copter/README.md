@@ -10,15 +10,14 @@ Each column flown earns 10 points, and getting out of the cave adds 500. The fir
 
 `app.toml` declares `["time.tick", "graph", "graph.read"]`.
 
-| Command | Action |
-| --- | --- |
-| `retry` | Archive the current flight into the overlay timeline and restart the same seed and difficulty |
+| Command | Action                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `retry` | Archive the current flight into the overlay timeline and restart the same seed and difficulty          |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
-| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan` |
+| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 
 `reset` continues to perform a full clean reset to `init(seed)`.
 `records` preserves all existing fields (including `app_result`) and adds:
 
 - `replay_trace`: `id.replay-overlay/v1` timeline with `(tick, x=dist, y=quarter_row, state)` frames and crash markers (`cause: "rock_collision" | "move_cap" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
-

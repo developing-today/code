@@ -53,8 +53,14 @@ fn first_divergence_finds_first_differing_record_key() {
     let mut b = BTreeMap::new();
     b.insert("score".to_owned(), serde_json::json!(2));
 
-    let s1 = vec![RecordSnapshot { sequence: 1, records: a.clone() }];
-    let s2 = vec![RecordSnapshot { sequence: 1, records: b }];
+    let s1 = vec![RecordSnapshot {
+        sequence: 1,
+        records: a.clone(),
+    }];
+    let s2 = vec![RecordSnapshot {
+        sequence: 1,
+        records: b,
+    }];
     assert!(first_divergence(&s1, &s1).is_none());
     let div = first_divergence(&s1, &s2).unwrap();
     assert_eq!(div.sequence, 1);

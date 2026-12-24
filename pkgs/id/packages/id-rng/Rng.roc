@@ -23,6 +23,35 @@ Rng := {}.{
         ((state % modulus) * 48271) % modulus
     }
 
+    ## A balanced index draw on the Park–Miller stream, as the seeded
+    ## Midway puzzles deal: step once, take raw = state - 1, and accept it
+    ## only below the largest multiple of count under 2147483646, so every
+    ## index is equally likely. Return the accepted state for the next draw.
+    ## A zero state never moves, so it is refused. Stop after 64 rejected
+    ## steps. This is deterministic replay support, not secret randomness.
+    park_miller_draw : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
+    park_miller_draw = |state, count| {
+        if count == 0 { Err(EmptyRange) }
+        else { park_miller_balanced(state, count, 2147483646 - 2147483646 % count, 64) }
+    }
+
+    ## `park_miller_draw` for games that keep going on a refused draw: the
+    ## next state as `rng` and the index, or the same state and index 0.
+    park_miller_sample : U64, U64 -> { rng : U64, index : U64 }
+    park_miller_sample = |state, count| {
+        drawn = park_miller_draw(state, count) ?? { state, index: 0 }
+        { rng: drawn.state, index: drawn.index }
+    }
+
+    park_miller_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
+    park_miller_balanced = |state, count, accept_limit, remaining| {
+        next = park_miller_step(state)
+        if next == 0 { Err(ZeroState) }
+        else if next - 1 < accept_limit { Ok({ state: next, index: (next - 1) % count }) }
+        else if remaining <= 1 { Err(RejectionLimit) }
+        else { park_miller_balanced(next, count, accept_limit, remaining - 1) }
+    }
+
     ## Skip raw state transitions without building a draw history.
     ## This does not skip balanced draws, which consume a variable
     ## number of transitions. Zero transitions preserve the raw state.

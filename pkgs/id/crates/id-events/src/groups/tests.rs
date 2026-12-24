@@ -573,7 +573,12 @@ fn test_delegated_manage_adds_and_removes_without_promoting_the_signer() {
     // but does not change the grantee's membership role or grant Admin policy rights.
     let g = id("g");
     let p = project(&[
-        custom("g", 1, &[(2, Role::Read), (3, Role::Read)], Policy::default()),
+        custom(
+            "g",
+            1,
+            &[(2, Role::Read), (3, Role::Read)],
+            Policy::default(),
+        ),
         delegate("d0", 1, g, 2, Role::Manage, false, &["g"]),
         add("a0", 2, g, 4, Role::Write, &["d0"]),
         remove("r0", 2, g, 3, &["a0"]),
@@ -581,7 +586,10 @@ fn test_delegated_manage_adds_and_removes_without_promoting_the_signer() {
     assert_eq!(outcome(&p, "a0"), Outcome::Applied);
     assert_eq!(outcome(&p, "r0"), Outcome::Applied);
     assert_eq!(p.group(&g).unwrap().members.get(&key(2)), Some(&Role::Read));
-    assert_eq!(p.group(&g).unwrap().members.get(&key(4)), Some(&Role::Write));
+    assert_eq!(
+        p.group(&g).unwrap().members.get(&key(4)),
+        Some(&Role::Write)
+    );
     assert!(!p.group(&g).unwrap().members.contains_key(&key(3)));
 }
 
@@ -2652,4 +2660,44 @@ fn test_a_reanchored_grant_has_no_grantor_veto() {
         veto("v0", 2, g, "d1", &["x0"]),
     ]);
     assert_eq!(outcome(&p, "v0"), Outcome::Refused(Refusal::NotActive));
+}
+
+#[test]
+fn test_cross_world_grant_refuses_whitespace_and_control_targets() {
+    let g = id("g");
+    let make_cross = |name: &str, world: &str| {
+        event(
+            name,
+            1,
+            &["a0"],
+            Some(g),
+            Body::Cross {
+                delegate: Delegate {
+                    grantee: key(2),
+                    scope: Role::Write,
+                    can_redelegate: false,
+                    expires_at: None,
+                },
+                world: world.to_owned(),
+            },
+        )
+    };
+    let p = project(&[
+        custom("g", 1, &[], Policy::default()),
+        add("a0", 1, g, 2, Role::Write, &["g"]),
+        make_cross("c_empty", ""),
+        make_cross("c_spaces", "   "),
+        make_cross("c_tab", "\t"),
+        make_cross("c_nul", "world\0spoof"),
+        make_cross("c_nl", "world\nline"),
+        make_cross("c_ok", "world-alpha"),
+    ]);
+    for rejected in ["c_empty", "c_spaces", "c_tab", "c_nul", "c_nl"] {
+        assert_eq!(
+            outcome(&p, rejected),
+            Outcome::Refused(Refusal::NotCrossable),
+            "expected {rejected} to be refused as NotCrossable"
+        );
+    }
+    assert_eq!(outcome(&p, "c_ok"), Outcome::Applied);
 }

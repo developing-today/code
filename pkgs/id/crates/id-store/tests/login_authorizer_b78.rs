@@ -22,14 +22,38 @@ fn route_table_methods_paths_and_limits() {
         (LoginRoute::UpdateBinding, "PUT", "/login/bindings"),
         (LoginRoute::ReadBinding, "GET", "/login/bindings"),
         (LoginRoute::IssueChallenge, "POST", "/login/challenges"),
-        (LoginRoute::VerifyChallenge, "POST", "/login/challenges/verify"),
-        (LoginRoute::OpaqueRegistrationStart, "POST", "/login/opaque/register/start"),
-        (LoginRoute::OpaqueRegistrationFinish, "POST", "/login/opaque/register/finish"),
-        (LoginRoute::OpaqueLoginStart, "POST", "/login/opaque/login/start"),
-        (LoginRoute::OpaqueLoginFinish, "POST", "/login/opaque/login/finish"),
+        (
+            LoginRoute::VerifyChallenge,
+            "POST",
+            "/login/challenges/verify",
+        ),
+        (
+            LoginRoute::OpaqueRegistrationStart,
+            "POST",
+            "/login/opaque/register/start",
+        ),
+        (
+            LoginRoute::OpaqueRegistrationFinish,
+            "POST",
+            "/login/opaque/register/finish",
+        ),
+        (
+            LoginRoute::OpaqueLoginStart,
+            "POST",
+            "/login/opaque/login/start",
+        ),
+        (
+            LoginRoute::OpaqueLoginFinish,
+            "POST",
+            "/login/opaque/login/finish",
+        ),
         (LoginRoute::OidcLoginStart, "POST", "/login/oidc/start"),
         (LoginRoute::OidcLoginFinish, "POST", "/login/oidc/finish"),
-        (LoginRoute::EnrolWithSession, "POST", "/login/session/bindings"),
+        (
+            LoginRoute::EnrolWithSession,
+            "POST",
+            "/login/session/bindings",
+        ),
     ];
     for (route, method, path) in table {
         assert_eq!(route.method(), method);

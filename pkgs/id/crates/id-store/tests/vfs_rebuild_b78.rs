@@ -17,9 +17,14 @@ fn empty_bucket_returns_no_manifest_for_latest_and_pinned() {
     assert_eq!(err_latest, RebuildError::NoManifest);
     assert!(!err_latest.to_string().is_empty());
 
-    let err_pinned =
-        rebuild(&bucket, "atlas", "tenant:b78", Some(EpochKey::snapshot(1)), &dispatch)
-            .unwrap_err();
+    let err_pinned = rebuild(
+        &bucket,
+        "atlas",
+        "tenant:b78",
+        Some(EpochKey::snapshot(1)),
+        &dispatch,
+    )
+    .unwrap_err();
     assert_eq!(err_pinned, RebuildError::NoManifest);
 
     let missing = RebuildError::MissingRecord {

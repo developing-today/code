@@ -44,6 +44,53 @@ Base32 := {}.{
         full + rem
     }
 
+    ## Encode a UTF-8 string directly as padded standard Base32.
+    encode_str : Str -> Str
+    encode_str = |text| encode(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as unpadded standard Base32.
+    encode_unpadded_str : Str -> Str
+    encode_unpadded_str = |text| encode_unpadded(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as padded extended-hex Base32.
+    encode_hex_str : Str -> Str
+    encode_hex_str = |text| encode_hex(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as unpadded extended-hex Base32.
+    encode_hex_unpadded_str : Str -> Str
+    encode_hex_unpadded_str = |text| encode_hex_unpadded(Str.to_utf8(text))
+
+    ## Decode standard Base32 into a UTF-8 string, rejecting invalid UTF-8 bytes.
+    decode_str : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits, BadUtf8])
+    decode_str = |text| match decode(text) {
+        Err(InvalidChar(pos)) => Err(InvalidChar(pos))
+        Err(BadLength) => Err(BadLength)
+        Err(BadPadding) => Err(BadPadding)
+        Err(TrailingBits) => Err(TrailingBits)
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(decoded) => Ok(decoded)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Decode extended-hex Base32 into a UTF-8 string, rejecting invalid UTF-8 bytes.
+    decode_hex_str : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits, BadUtf8])
+    decode_hex_str = |text| match decode_hex(text) {
+        Err(InvalidChar(pos)) => Err(InvalidChar(pos))
+        Err(BadLength) => Err(BadLength)
+        Err(BadPadding) => Err(BadPadding)
+        Err(TrailingBits) => Err(TrailingBits)
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(decoded) => Ok(decoded)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Upper bound on decoded byte length for a Base32 / Base32hex string of
+    ## `encoded_bytes` ASCII bytes (exact for unpadded inputs and full 8-char blocks).
+    decoded_max_len : U64 -> U64
+    decoded_max_len = |encoded_bytes| (encoded_bytes / 8) * 5 + (encoded_bytes % 8) * 5 / 8
+
     ## True when `text` is valid standard Base32 (either case, optional padding).
     is_valid : Str -> Bool
     is_valid = |text| {
@@ -107,3 +154,17 @@ expect Base32.is_valid("MZXW1===") == Bool.False
 expect Base32.is_valid_hex("D1IMOR3F") == Bool.True
 expect Base32.is_valid_hex("CPNMU") == Bool.True
 expect Base32.is_valid_hex("CPNMW===") == Bool.False
+
+expect Base32.encode_str("hello") == "NBSWY3DP"
+expect Base32.encode_unpadded_str("foo") == "MZXW6"
+expect Base32.encode_hex_str("hello") == "D1IMOR3F"
+expect Base32.encode_hex_unpadded_str("foo") == "CPNMU"
+expect Base32.decode_str("NBSWY3DP") == Ok("hello")
+expect Base32.decode_str("MZXW6") == Ok("foo")
+expect Base32.decode_str("MZXW1===") == Err(InvalidChar(4))
+expect Base32.decode_str("74======") == Err(BadUtf8)
+expect Base32.decode_hex_str("D1IMOR3F") == Ok("hello")
+expect Base32.decode_hex_str("CPNMU") == Ok("foo")
+expect Base32.decode_hex_str("CPNMW===") == Err(InvalidChar(4))
+expect Base32.decode_hex_str("VS======") == Err(BadUtf8)
+expect List.map([0, 2, 4, 5, 7, 8, 10, 16], Base32.decoded_max_len) == [0, 1, 2, 3, 4, 5, 6, 10]
