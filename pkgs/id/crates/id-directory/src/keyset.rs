@@ -30,7 +30,7 @@ thread_local! {
 
 /// One authorization-log event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeysetEntry {
     Genesis {
         admin_key: String,
@@ -78,6 +78,7 @@ pub enum KeysetEntry {
 /// A signed keyset change. `countersignature` proves possession of a newly
 /// enrolled device key or replacement admin key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeysetRecord {
     pub author: String,
     pub lamport: u64,
@@ -385,6 +386,7 @@ pub enum AdminKeyState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeviceState {
     pub label: String,
     pub enrolled_at: u64,
@@ -399,6 +401,7 @@ pub enum BindingState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GuardianSet {
     pub guardians: Vec<String>,
     pub threshold: u32,
@@ -425,6 +428,7 @@ impl GuardianSet {
 /// the directory's first sighting of `record_hash` before it replaces
 /// the effective set (guardian recovery Decision 6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PendingGuardianSet {
     pub record_hash: String,
     pub set: GuardianSet,
@@ -432,6 +436,7 @@ pub struct PendingGuardianSet {
 
 /// Deterministic projection of a keyset chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeysetState {
     pub identity_id: String,
     pub admin_keys: BTreeMap<String, AdminKeyState>,
