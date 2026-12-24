@@ -238,17 +238,12 @@ impl IdempotencyStore {
         }
     }
 
-    /// Maximum number of entries retained before oldest-first eviction.
-    #[must_use]
-    pub const fn capacity(&self) -> usize {
-        self.capacity
-    }
-
     /// Number of entries currently executing (`InProgress`).
     #[must_use]
     pub fn in_progress_count(&self) -> usize {
         self.entries
             .values()
+            .flat_map(|scoped| scoped.values())
             .filter(|entry| matches!(entry.state, EntryState::InProgress))
             .count()
     }
@@ -258,6 +253,7 @@ impl IdempotencyStore {
     pub fn completed_count(&self) -> usize {
         self.entries
             .values()
+            .flat_map(|scoped| scoped.values())
             .filter(|entry| matches!(entry.state, EntryState::Completed(_)))
             .count()
     }
@@ -265,7 +261,9 @@ impl IdempotencyStore {
     /// Whether an entry (in progress or completed) is currently stored for `(scope, key)`.
     #[must_use]
     pub fn contains(&self, scope: &str, key: &IdempotencyKey) -> bool {
-        self.entries.contains_key(&(scope.to_owned(), key.clone()))
+        self.entries
+            .get(scope)
+            .is_some_and(|scoped| scoped.contains_key(key))
     }
 
     fn fingerprint(request_body: &[u8]) -> [u8; 32] {
