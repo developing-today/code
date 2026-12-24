@@ -545,3 +545,14 @@ expect {
         and redone.ok and redone.message == "Redid to 3 m."
         and !usage.ok and usage.message == "Use redo with no arguments."
 }
+
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    done = Workspace.finish_calculation(base, "fence", { input: "12 m", summary: "7 posts" })
+    Workspace.is_pristine(base)
+        and !Workspace.is_pristine(done)
+        and !Workspace.is_pristine(Workspace.initial(5))
+        and Workspace.is_single_calculation(done, "12 m")
+        and !Workspace.is_single_calculation(done, "13 m")
+        and !Workspace.is_single_calculation(base, "")
+}

@@ -513,26 +513,11 @@ compare_slots = |model| {
     }
 }
 
-is_empty_ws : Workspace.State -> Bool
-is_empty_ws = |ws| {
-    ws.active.input == "" and
-    ws.active.summary == "" and
-    List.is_empty(ws.presets) and
-    List.is_empty(ws.history) and
-    ws.next_seq == 1 and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.undo_stack) and
-    List.is_empty(ws.redo_stack) and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap
-}
-
 ## Canonical snapshot: empty when untouched; otherwise ws1\n... encoding
 ## active input, saved entries, presets, history, pinned slots, and undo/redo.
 snapshot : Model -> Str
 snapshot = |model| {
-    if model.input == "" and List.is_empty(model.saved) and is_empty_ws(model.workspace) {
+    if model.input == "" and List.is_empty(model.saved) and Workspace.is_pristine(model.workspace) {
         ""
     } else {
         encode_ws_snapshot(model.input, model.saved, model.workspace)
