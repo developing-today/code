@@ -85,12 +85,12 @@ Failure behaviour for these variables is warn-and-continue: an unrecognised `ID_
 
 Pick the output format documented for the subcommand. JSON logging configures diagnostics, not the format of command results.
 
-| Command or setting | What a script receives |
-| --- | --- |
-| `id graph snapshot` | A JSON descriptor map on stdout. Parse it as one JSON document, not as NDJSON. |
-| `id graph query` | A graph query read as JSON from stdin. Supply the query explicitly (for example, `id graph query <query.json`) instead of leaving stdin open. |
-| `id get --stdout`, `id cat` | File bytes on stdout. Multiple sources concatenate without a record delimiter; fetch individually when boundaries matter. |
-| `ID_LOG_FORMAT=json` | JSON-line tracing events on stderr. Startup warnings and command errors can still be text; do not assume every stderr line is JSON. |
+| Command or setting          | What a script receives                                                                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id graph snapshot`         | A JSON descriptor map on stdout. Parse it as one JSON document, not as NDJSON.                                                                |
+| `id graph query`            | A graph query read as JSON from stdin. Supply the query explicitly (for example, `id graph query <query.json`) instead of leaving stdin open. |
+| `id get --stdout`, `id cat` | File bytes on stdout. Multiple sources concatenate without a record delimiter; fetch individually when boundaries matter.                     |
+| `ID_LOG_FORMAT=json`        | JSON-line tracing events on stderr. Startup warnings and command errors can still be text; do not assume every stderr line is JSON.           |
 
 For example, on a node with a graph store, keep the snapshot payload separate from logs:
 

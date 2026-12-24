@@ -194,9 +194,7 @@ impl SnapshotServing {
         self.gate.end_owner_fetch(context.owner);
         let mut fetch = planned?;
         fetch.start = from;
-        fetch.resume_from = fetch
-            .resume_from
-            .map(|offset| from.saturating_add(offset));
+        fetch.resume_from = fetch.resume_from.map(|offset| from.saturating_add(offset));
         let count = usize::try_from(fetch.objects).unwrap_or(remaining);
         let end_idx = start_idx.saturating_add(count).min(snapshot.len());
         Ok(SnapshotPage {
