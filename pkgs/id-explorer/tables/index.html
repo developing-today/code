@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
@@ -15,17 +18,15 @@
   <body>
     <header>
       <strong><b>ID</b> Explorer</strong>
-      <a href="/try/store/" target="_blank" rel="noopener noreferrer"
-        >Open Launchpad ↗</a
-      >
+      <a href="/try/store/">Open Launchpad</a>
     </header>
     <main>
       <h1>Table Workshop</h1>
       <p class="intro">
         Clean a spreadsheet, keep the columns you need and download a new copy.
-        Pasted text and filters autosave on this browser profile. Anyone using
-        the profile can read them. Files stay in this tab unless you choose to
-        save them.
+        Pasted text and filters are cached locally offline and sync privately to
+        Cloudflare when opened on Launchpad while signed in. Imported files stay
+        in this tab unless you choose to save them.
       </p>
       <div class="buttons">
         <input
@@ -42,7 +43,7 @@
       <div class="workspace">
         <p id="storage" role="status"></p>
         <div class="buttons">
-          <button id="keep-file" hidden>Save file in this browser</button>
+          <button id="keep-file" hidden>Cache file locally</button>
           <button id="resume" hidden>Open saved workspace</button>
         </div>
       </div>

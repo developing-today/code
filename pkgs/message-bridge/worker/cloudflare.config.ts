@@ -4,7 +4,8 @@ import * as entrypoint from "./src/index.js" with { type: "cf-worker" };
 // message-bridge Worker: deployment source of truth for the cf versions
 // flow (deploy.mjs). Mirrors wrangler.jsonc, which only drives local
 // `wrangler dev` now; keep the two in step. The Worker's secrets,
-// ACCESS_TOKEN and CHATGPT_TOKEN, are never here: deploy.mjs uploads
+// ACCESS_TOKEN, CHATGPT_TOKEN and the backup Drive leg's GOOGLE_*
+// trio, are never here: deploy.mjs uploads
 // them with the version (full deploy) or carries the deployed ones
 // forward (--code-only). PUBLIC_URL's host is a Workers custom domain
 // that deploy.mjs attaches through the Workers domains API.

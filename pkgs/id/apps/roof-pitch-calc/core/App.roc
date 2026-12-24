@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 Model : { words : List(Str), message : Str, ok : Bool }
 
 init : U64 -> Model
@@ -87,11 +84,11 @@ example = |model| apply(model, ["pitch", "6", "12"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) == "pitch" {
+    if Commands.arg(words, 0) == "pitch" {
         apply_pitch(model, words)
-    } else if arg(words, 0) == "rafter" {
+    } else if Commands.arg(words, 0) == "rafter" {
         apply_rafter(model, words)
-    } else if arg(words, 0) == "area" {
+    } else if Commands.arg(words, 0) == "area" {
         apply_area(model, words)
     } else {
         { ..model, ok: Bool.False, message: "Try pitch 6 12, rafter 6 12 2 or area 15.65 10 10." }
@@ -103,8 +100,8 @@ whole = |text| Portions.amount(text, 0)
 
 apply_pitch : Model, List(Str) -> Model
 apply_pitch = |model, words| {
-    rise = whole(arg(words, 1))
-    run = whole(arg(words, 2))
+    rise = whole(Commands.arg(words, 1))
+    run = whole(Commands.arg(words, 2))
     if List.len(words) != 3 {
         { ..model, ok: Bool.False, message: "Enter pitch, then a rise and a run as whole numbers." }
     } else if rise == Portions.invalid or rise > 10000 {
@@ -118,9 +115,9 @@ apply_pitch = |model, words| {
 
 apply_rafter : Model, List(Str) -> Model
 apply_rafter = |model, words| {
-    rise = whole(arg(words, 1))
-    run = whole(arg(words, 2))
-    overhang = whole(arg(words, 3))
+    rise = whole(Commands.arg(words, 1))
+    run = whole(Commands.arg(words, 2))
+    overhang = whole(Commands.arg(words, 3))
     if List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Enter rafter, then rise, run and horizontal overhang as whole numbers." }
     } else if rise == Portions.invalid or rise > 1000 {
@@ -136,9 +133,9 @@ apply_rafter = |model, words| {
 
 apply_area : Model, List(Str) -> Model
 apply_area = |model, words| {
-    slope = Portions.amount(arg(words, 1), 2)
-    len = Portions.amount(arg(words, 2), 1)
-    waste = whole(arg(words, 3))
+    slope = Portions.amount(Commands.arg(words, 1), 2)
+    len = Portions.amount(Commands.arg(words, 2), 1)
+    waste = whole(Commands.arg(words, 3))
     if List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Enter area, then slope length, building length and a whole waste percent." }
     } else if slope == Portions.invalid or slope < 1 {
@@ -156,9 +153,9 @@ lines : Model -> List(Str)
 lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "pitch" {
+    } else if Commands.arg(model.words, 0) == "pitch" {
         pitch_lines(model.words)
-    } else if arg(model.words, 0) == "rafter" {
+    } else if Commands.arg(model.words, 0) == "rafter" {
         rafter_lines(model.words)
     } else {
         area_lines(model.words)
@@ -167,8 +164,8 @@ lines = |model| {
 
 pitch_lines : List(Str) -> List(Str)
 pitch_lines = |words| {
-    rise = whole(arg(words, 1))
-    run = whole(arg(words, 2))
+    rise = whole(Commands.arg(words, 1))
+    run = whole(Commands.arg(words, 2))
     micro = angle_micro(rise, run)
     angle_hundredths = (micro + 5000) / 10000
     grade_tenths = (rise * 1000 + run / 2) / run
@@ -254,9 +251,9 @@ newton = |x, guess| {
 
 rafter_lines : List(Str) -> List(Str)
 rafter_lines = |words| {
-    rise = whole(arg(words, 1))
-    run = whole(arg(words, 2))
-    overhang = whole(arg(words, 3))
+    rise = whole(Commands.arg(words, 1))
+    run = whole(Commands.arg(words, 2))
+    overhang = whole(Commands.arg(words, 3))
     slope_scaled = isqrt((rise * rise + run * run) * 10000000000)
     rafter_scaled = (run + overhang) * slope_scaled / run
     hundredths = (rafter_scaled + 500) / 1000
@@ -268,9 +265,9 @@ rafter_lines = |words| {
 
 area_lines : List(Str) -> List(Str)
 area_lines = |words| {
-    slope = Portions.amount(arg(words, 1), 2)
-    len = Portions.amount(arg(words, 2), 1)
-    waste = whole(arg(words, 3))
+    slope = Portions.amount(Commands.arg(words, 1), 2)
+    len = Portions.amount(Commands.arg(words, 2), 1)
+    waste = whole(Commands.arg(words, 3))
     area_thousandths = slope * len
     area_hundredths = (area_thousandths + 5) / 10
     total_hundredths = (area_thousandths * (100 + waste) + 500) / 1000

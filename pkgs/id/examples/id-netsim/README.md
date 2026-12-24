@@ -14,7 +14,7 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
   --dispatch --json
 ```
 
-Omit the argument to run all 41 tests across the 5 test modules (`tests`: 23,
+Omit the argument to run all 42 tests across the 5 test modules (`tests`: 24,
 `clock::tests`: 6, `journal::tests`: 6, `ticket_compaction`: 2,
 `placement_trial`: 4). To reproduce one failure, append its fully qualified
 `module::test_name` (validated against `^[[:alpha:]_][[:alnum:]_]*(::[[:alpha:]_][[:alnum:]_]*)+$`):
@@ -86,6 +86,8 @@ though its first decision passes the sustained-demand rule.
 
 These are deterministic request counts for toy traces, not observed
 latency, production cost, a shipped planner, or authorization to move data.
+
+For a directed link drill, use `Plan::observe_direction_between` to inspect only that direction in an inclusive arrival window without consuming the plan. Observations retain their global insertion sequence and arrival-time partition outcome.
 
 ## Public modules, errors, and bounds
 

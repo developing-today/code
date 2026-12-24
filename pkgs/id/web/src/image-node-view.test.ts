@@ -19,7 +19,22 @@ import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { afterEach, describe, expect, it } from "vitest";
 import { richSchema } from "./editor";
-import { ImageNodeView } from "./image-node-view";
+import { altTextFromFileName, ImageNodeView } from "./image-node-view";
+
+describe("altTextFromFileName (#26259)", () => {
+  it("humanizes file names into meaningful alt text", () => {
+    expect(altTextFromFileName("sunset-over-lake.png")).toBe("sunset over lake");
+    expect(altTextFromFileName("IMG_2041.JPG")).toBe("IMG 2041");
+    expect(altTextFromFileName("myCatOnPorch.webp")).toBe("my Cat On Porch");
+    expect(altTextFromFileName("photos/2026/family_dinner.jpg")).toBe("family dinner");
+    expect(altTextFromFileName("cat.png")).toBe("cat");
+  });
+
+  it("returns empty only when the name carries no words", () => {
+    expect(altTextFromFileName(".png")).toBe("");
+    expect(altTextFromFileName("")).toBe("");
+  });
+});
 
 const START_W = 200;
 const START_H = 100;

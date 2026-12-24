@@ -244,3 +244,34 @@ batch is checked before it merges.
 - #29943 added the book chapter "Roc app conventions". It covers the app
   layout, the fixed web and program hosts, how to choose a stdio adapter,
   saves, records and the remote checks.
+
+## 2026-12-24T07-56-00Z Update: host checks, terminal views and starter templates
+
+- #29973 added `scripts/roc_app_host_shape.py` to `roc-test.sh`. Every web
+  and program host must stay the four-line standard the conventions chapter
+  describes.
+- #29982 moved four more utility apps onto `Commands.dispatch`.
+- #29989 added `Panel.table_text`, the terminal view of 19 table and board
+  games.
+- #29997 and #30003 added `roc-kit.py new --template game` and
+  `--template tool`. They start a seeded game on `Rng`, `Tape` and `Record`,
+  or a calculator on the workspace kit. A remote run built each for web,
+  terminal and world.
+- #29970 fixed id-color's new `invert` expects, which a full sweep of main
+  caught.
+
+## 2026-12-24T12-37-00Z Update: pointer input, quick checks and a board starter
+
+- #30028 fixed id-semver and id-sync expects that compared values with no
+  `==`, and the Midway controls test, after a full sweep of main caught
+  them. The next sweep was green: 1,496 entrypoints and 449 suites.
+- #30041 added `roc-check-apps.sh --changed REF`. It checks only the apps
+  and packages a branch changed, and everything that imports them, through
+  `scripts/roc_changed_scope.py`.
+- #30207 added `Pointer.read` to `lib`. It reads a mouse or touch release
+  once, and 29 board and puzzle games dropped their field-by-field copies.
+  Games that already read pointers through `RocJson.get_*_or` with their
+  own fallbacks are unchanged.
+- #30214 added `roc-kit.py new --template board`, the packaged Lights Out
+  game renamed. It is the first starter shaped like the 210 apps that are
+  board or puzzle games.

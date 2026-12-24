@@ -8,8 +8,11 @@
 //! module at its historical `id::` path, so no call site outside the
 //! moved modules changed.
 //!
-//! This crate depends on `id-core` for [`id_core::json_unique`] only;
-//! the dependency points one way — `id-core` never names this crate.
+//! This crate depends on `id-core` for shared leaf primitives
+//! (`abuse`, `canonical_cbor`, `freshness`, `graph`, `id_shape`,
+//! `jini_lease`, [`id_core::json_unique`], `presentation_policy`, and
+//! `signed_envelope`); the dependency points one way — `id-core` never
+//! names this crate.
 
 pub mod abuse_terms;
 pub mod account_quota;

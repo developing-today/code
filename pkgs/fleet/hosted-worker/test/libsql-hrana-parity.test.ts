@@ -501,10 +501,18 @@ test("hrana: a bounded priority recheck respects the lease table and then releas
     const id = (enq["row"] as JsonObject)["id"] as number;
     await store.updateTask(id, { status: "blocked", last_error: "quarantined by claim path: stale" });
     await store.appendEvent(null, id, "blocked", { via: "claim_payload_quarantine" }, iso(clock));
-    store.allTasks = async () => { throw new Error("unexpected full scan"); };
-    await store.upsertLease({
-      task_id: id, worker_id: "holder", lease_until: iso(clock + 120), heartbeat_at: iso(clock),
-    }, { keepWorker: false });
+    store.allTasks = async () => {
+      throw new Error("unexpected full scan");
+    };
+    await store.upsertLease(
+      {
+        task_id: id,
+        worker_id: "holder",
+        lease_until: iso(clock + 120),
+        heartbeat_at: iso(clock),
+      },
+      { keepWorker: false },
+    );
     const check = async () => (await verb(store, hostedEnv(), "quarantine-recheck", { limit: 1 }))["row"] as JsonObject;
     assert.equal((await check())["raced"], 1);
     await store.deleteLease(id);

@@ -1,3 +1,4 @@
+import lib.RocApart
 import lib.RocJson
 import sector.Sector
 import econ.Currency
@@ -561,6 +562,14 @@ init = |raw_seed| {
     }
 }
 
+## Answer a command in the notice line and close any open report.
+reply : Model, Str -> Model
+reply = |m, notice| { ..m, notice, inspect: "" }
+
+## Open a report, such as the map or the market.
+show : Model, Str, Str -> Model
+show = |m, inspect, notice| { ..m, inspect, notice }
+
 append_log : List(Str), Str -> List(Str)
 append_log = |entries, msg| {
     next = List.append(entries, msg)
@@ -609,20 +618,20 @@ require_turn = |m|
 
 handle_warp : Model, Str -> Model
 handle_warp = |m, raw_target| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => match U64.from_str(raw_target) {
-        Err(_) => { ..m, notice: "Usage: warp <sector 1-${sector_count.to_str()}>", inspect: "" }
+        Err(_) => reply(m, "Usage: warp <sector 1-${sector_count.to_str()}>")
         Ok(dest) => {
             links = sector_links(m.seed, m.sector)
             fuel_cost = warp_fuel_cost(m.upgrades)
             if dest < 1 or dest > sector_count {
-                { ..m, notice: "No sector S${dest.to_str()}. Valid range: 1..${sector_count.to_str()}.", inspect: "" }
+                reply(m, "No sector S${dest.to_str()}. Valid range: 1..${sector_count.to_str()}.")
             } else if dest == m.sector {
-                { ..m, notice: "Already in Sector S${dest.to_str()}.", inspect: "" }
+                reply(m, "Already in Sector S${dest.to_str()}.")
             } else if !has_u64(links, dest) {
-                { ..m, notice: "No direct warp lane S${m.sector.to_str()} -> S${dest.to_str()}. Try: route ${dest.to_str()}", inspect: "" }
+                reply(m, "No direct warp lane S${m.sector.to_str()} -> S${dest.to_str()}. Try: route ${dest.to_str()}")
             } else if m.fuel < fuel_cost {
-                { ..m, notice: "Low fuel (${m.fuel.to_str()}/${fuel_cost.to_str()} needed). Run refuel.", inspect: "" }
+                reply(m, "Low fuel (${m.fuel.to_str()}/${fuel_cost.to_str()} needed). Run refuel.")
             } else {
                 def = sector_def(m.seed, dest)
                 # First-visit beacon salvage bonus from treasury (conserved transfer).
@@ -679,28 +688,28 @@ handle_warp = |m, raw_target| match require_turn(m) {
 
 handle_buy : Model, Str, Str -> Model
 handle_buy = |m, raw_good, raw_qty| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => match normalize_good(raw_good) {
-        Err(BadGood) => { ..m, notice: "Unknown commodity '${raw_good}'. Use: ore | organics | equipment", inspect: "" }
+        Err(BadGood) => reply(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
         Ok(good) => match U64.from_str(raw_qty) {
-            Err(_) => { ..m, notice: "Usage: buy <ore|organics|equipment> <qty>", inspect: "" }
+            Err(_) => reply(m, "Usage: buy <ore|organics|equipment> <qty>")
             Ok(qty) => {
                 cap = cargo_cap(m.upgrades)
                 used = cargo_used(m.cargo)
                 if qty == 0 {
-                    { ..m, notice: "Quantity must be at least 1.", inspect: "" }
+                    reply(m, "Quantity must be at least 1.")
                 } else if used + qty > cap {
                     free = cap - used
-                    { ..m, notice: "Cargo hold too small (${free.to_str()} free of ${cap.to_str()}).", inspect: "" }
+                    reply(m, "Cargo hold too small (${free.to_str()} free of ${cap.to_str()}).")
                 } else {
                     q = sector_quotes(m.seed, m.day, m.sector)
                     price = buy_price(q, good)
                     total = price * qty
                     if pilot_credits(m) < total {
-                        { ..m, notice: "Need ${total.to_str()} CR (${qty.to_str()} x ${price.to_str()}). Have ${pilot_credits(m).to_str()} CR.", inspect: "" }
+                        reply(m, "Need ${total.to_str()} CR (${qty.to_str()} x ${price.to_str()}). Have ${pilot_credits(m).to_str()} CR.")
                     } else {
                         match Currency.transfer(m.bank, currency_code, acct_pilot, acct_market, total, "buy ${qty.to_str()} ${good} S${m.sector.to_str()}") {
-                            Err(_) => { ..m, notice: "Trade declined by bank ledger.", inspect: "" }
+                            Err(_) => reply(m, "Trade declined by bank ledger.")
                             Ok(next_bank) => {
                                 trade : TradeRecord
                                 trade = { day: m.day, sector: m.sector, side: "buy", good, qty, unit_price: price, total }
@@ -727,23 +736,23 @@ handle_buy = |m, raw_good, raw_qty| match require_turn(m) {
 
 handle_sell : Model, Str, Str -> Model
 handle_sell = |m, raw_good, raw_qty| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => match normalize_good(raw_good) {
-        Err(BadGood) => { ..m, notice: "Unknown commodity '${raw_good}'. Use: ore | organics | equipment", inspect: "" }
+        Err(BadGood) => reply(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
         Ok(good) => match U64.from_str(raw_qty) {
-            Err(_) => { ..m, notice: "Usage: sell <ore|organics|equipment> <qty>", inspect: "" }
+            Err(_) => reply(m, "Usage: sell <ore|organics|equipment> <qty>")
             Ok(qty) => {
                 held = cargo_of(m.cargo, good)
                 if qty == 0 {
-                    { ..m, notice: "Quantity must be at least 1.", inspect: "" }
+                    reply(m, "Quantity must be at least 1.")
                 } else if held < qty {
-                    { ..m, notice: "Only carrying ${held.to_str()} ${good}.", inspect: "" }
+                    reply(m, "Only carrying ${held.to_str()} ${good}.")
                 } else {
                     q = sector_quotes(m.seed, m.day, m.sector)
                     price = sell_price(q, good)
                     total = price * qty
                     match Currency.transfer(m.bank, currency_code, acct_market, acct_pilot, total, "sell ${qty.to_str()} ${good} S${m.sector.to_str()}") {
-                        Err(_) => { ..m, notice: "Port liquidity insufficient.", inspect: "" }
+                        Err(_) => reply(m, "Port liquidity insufficient.")
                         Ok(next_bank) => {
                             trade : TradeRecord
                             trade = { day: m.day, sector: m.sector, side: "sell", good, qty, unit_price: price, total }
@@ -786,28 +795,28 @@ sync_core_trade = |m, side, good, qty| {
 
 handle_refuel : Model, Str -> Model
 handle_refuel = |m, raw_qty| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => {
         cap = max_fuel(m.upgrades)
         missing = cap - m.fuel
         if missing == 0 {
-            { ..m, notice: "Fuel tank already full (${m.fuel.to_str()}/${cap.to_str()}).", inspect: "" }
+            reply(m, "Fuel tank already full (${m.fuel.to_str()}/${cap.to_str()}).")
         } else {
             want_res = if raw_qty == "" { Ok(missing) } else { U64.from_str(raw_qty) }
             match want_res {
-                Err(_) => { ..m, notice: "Usage: refuel [qty]", inspect: "" }
+                Err(_) => reply(m, "Usage: refuel [qty]")
                 Ok(want) => {
                     units = if want > missing { missing } else { want }
                     if units == 0 {
-                        { ..m, notice: "Refuel quantity must be at least 1.", inspect: "" }
+                        reply(m, "Refuel quantity must be at least 1.")
                     } else {
                         price = sector_def(m.seed, m.sector).fuel_price
                         cost = units * price
                         if pilot_credits(m) < cost {
-                            { ..m, notice: "Need ${cost.to_str()} CR for ${units.to_str()} fuel (@${price.to_str()} CR).", inspect: "" }
+                            reply(m, "Need ${cost.to_str()} CR for ${units.to_str()} fuel (@${price.to_str()} CR).")
                         } else {
                             match Currency.transfer(m.bank, currency_code, acct_pilot, acct_stardock, cost, "refuel ${units.to_str()} S${m.sector.to_str()}") {
-                                Err(_) => { ..m, notice: "Refuel payment rejected.", inspect: "" }
+                                Err(_) => reply(m, "Refuel payment rejected.")
                                 Ok(next_bank) => {
                                     core_u = if units > 9 { 9 } else { units }
                                     refilled = {
@@ -836,29 +845,29 @@ handle_refuel = |m, raw_qty| match require_turn(m) {
 
 handle_repair : Model, Str -> Model
 handle_repair = |m, raw_qty| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => {
         cap = max_hull(m.upgrades)
         missing = cap - m.hull
         if missing == 0 {
-            { ..m, notice: "Hull integrity already 100% (${m.hull.to_str()}/${cap.to_str()}).", inspect: "" }
+            reply(m, "Hull integrity already 100% (${m.hull.to_str()}/${cap.to_str()}).")
         } else {
             want_res = if raw_qty == "" { Ok(missing) } else { U64.from_str(raw_qty) }
             match want_res {
-                Err(_) => { ..m, notice: "Usage: repair [hp]", inspect: "" }
+                Err(_) => reply(m, "Usage: repair [hp]")
                 Ok(want) => {
                     units = if want > missing { missing } else { want }
                     if units == 0 {
-                        { ..m, notice: "Repair amount must be at least 1.", inspect: "" }
+                        reply(m, "Repair amount must be at least 1.")
                     } else {
                         # Repair costs 2 CR/HP at Stardock (S4), 3 CR/HP elsewhere.
                         rate = if m.sector == 4 { 2 } else { 3 }
                         cost = units * rate
                         if pilot_credits(m) < cost {
-                            { ..m, notice: "Need ${cost.to_str()} CR to repair ${units.to_str()} HP (@${rate.to_str()} CR/HP).", inspect: "" }
+                            reply(m, "Need ${cost.to_str()} CR to repair ${units.to_str()} HP (@${rate.to_str()} CR/HP).")
                         } else {
                             match Currency.transfer(m.bank, currency_code, acct_pilot, acct_stardock, cost, "repair ${units.to_str()} S${m.sector.to_str()}") {
-                                Err(_) => { ..m, notice: "Repair payment rejected.", inspect: "" }
+                                Err(_) => reply(m, "Repair payment rejected.")
                                 Ok(next_bank) => {
                                     repaired = {
                                         ..m,
@@ -882,22 +891,22 @@ handle_repair = |m, raw_qty| match require_turn(m) {
 
 handle_upgrade : Model, Str -> Model
 handle_upgrade = |m, raw_part| match require_turn(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => {
         part = lower_ascii(raw_part)
         lvl = upgrade_level(m.upgrades, part)
         if lvl == 0 {
-            { ..m, notice: "Usage: upgrade <cargo|hull|engine|shields>", inspect: "" }
+            reply(m, "Usage: upgrade <cargo|hull|engine|shields>")
         } else if lvl >= max_upgrade_level {
-            { ..m, notice: "${part} already at max level ${max_upgrade_level.to_str()}.", inspect: "" }
+            reply(m, "${part} already at max level ${max_upgrade_level.to_str()}.")
         } else {
             cost = upgrade_cost(m.sector, lvl, part)
             if pilot_credits(m) < cost {
                 dock_tip = if m.sector == 4 { "" } else { " (25% cheaper at Stardock S4!)" }
-                { ..m, notice: "Need ${cost.to_str()} CR for ${part} L${(lvl + 1).to_str()}${dock_tip}", inspect: "" }
+                reply(m, "Need ${cost.to_str()} CR for ${part} L${(lvl + 1).to_str()}${dock_tip}")
             } else {
                 match Currency.transfer(m.bank, currency_code, acct_pilot, acct_stardock, cost, "upgrade ${part} L${(lvl + 1).to_str()}") {
-                    Err(_) => { ..m, notice: "Upgrade payment rejected.", inspect: "" }
+                    Err(_) => reply(m, "Upgrade payment rejected.")
                     Ok(next_bank) => {
                         u = m.upgrades
                         next_u : ShipUpgrades
@@ -929,26 +938,26 @@ handle_upgrade = |m, raw_part| match require_turn(m) {
 
 handle_bank : Model, List(Str) -> Model
 handle_bank = |m, args| match require_active(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => match args {
         [] => {
             cash = pilot_credits(m)
             sav = savings_balance(m)
-            { ..m, notice: "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 2%/day interest. Use: bank deposit|withdraw <amt>", inspect: "" }
+            reply(m, "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 2%/day interest. Use: bank deposit|withdraw <amt>")
         }
         [op_raw, amt_raw] => {
             op = lower_ascii(op_raw)
             match U64.from_str(amt_raw) {
-                Err(_) => { ..m, notice: "Usage: bank deposit|withdraw <amt>", inspect: "" }
+                Err(_) => reply(m, "Usage: bank deposit|withdraw <amt>")
                 Ok(amt) =>
                     if amt == 0 {
-                        { ..m, notice: "Amount must be at least 1 CR.", inspect: "" }
+                        reply(m, "Amount must be at least 1 CR.")
                     } else if op == "deposit" {
                         if pilot_credits(m) < amt {
-                            { ..m, notice: "Insufficient cash (${pilot_credits(m).to_str()} CR).", inspect: "" }
+                            reply(m, "Insufficient cash (${pilot_credits(m).to_str()} CR).")
                         } else {
                             match Currency.transfer(m.bank, currency_code, acct_pilot, acct_savings, amt, "bank deposit") {
-                                Err(_) => { ..m, notice: "Deposit failed.", inspect: "" }
+                                Err(_) => reply(m, "Deposit failed.")
                                 Ok(next_bank) => {
                                     next = {
                                         ..m,
@@ -962,10 +971,10 @@ handle_bank = |m, args| match require_active(m) {
                         }
                     } else if op == "withdraw" {
                         if savings_balance(m) < amt {
-                            { ..m, notice: "Insufficient savings (${savings_balance(m).to_str()} CR).", inspect: "" }
+                            reply(m, "Insufficient savings (${savings_balance(m).to_str()} CR).")
                         } else {
                             match Currency.transfer(m.bank, currency_code, acct_savings, acct_pilot, amt, "bank withdraw") {
-                                Err(_) => { ..m, notice: "Withdraw failed.", inspect: "" }
+                                Err(_) => reply(m, "Withdraw failed.")
                                 Ok(next_bank) => {
                                     next = {
                                         ..m,
@@ -978,17 +987,17 @@ handle_bank = |m, args| match require_active(m) {
                             }
                         }
                     } else {
-                        { ..m, notice: "Usage: bank deposit|withdraw <amt>", inspect: "" }
+                        reply(m, "Usage: bank deposit|withdraw <amt>")
                     }
             }
         }
-        _ => { ..m, notice: "Usage: bank deposit|withdraw <amt>", inspect: "" }
+        _ => reply(m, "Usage: bank deposit|withdraw <amt>")
     }
 }
 
 handle_callsign : Model, Str -> Model
 handle_callsign = |m, raw_name| match require_active(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => match Identity.validate_handle(raw_name) {
         Ok(valid) => {
             next = {
@@ -1009,14 +1018,14 @@ handle_callsign = |m, raw_name| match require_active(m) {
                 ConsecutiveSeparators => "no repeated _ or -"
                 ReservedHandle => "reserved handle"
             }
-            { ..m, notice: "Invalid callsign (${reason}).", inspect: "" }
+            reply(m, "Invalid callsign (${reason}).")
         }
     }
 }
 
 handle_say : Model, Str -> Model
 handle_say = |m, raw_msg| match require_active(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => {
         body = Str.trim(raw_msg)
         ts = m.chat_clock + 1500
@@ -1037,17 +1046,17 @@ handle_say = |m, raw_msg| match require_active(m) {
                 }
                 record_cmd(next, "say ${res.message.body}")
             }
-            Err(EmptyBody) => { ..m, notice: "Usage: say <message>", inspect: "" }
-            Err(BodyTooLong) => { ..m, notice: "Message too long (max 500 bytes).", inspect: "" }
-            Err(RateLimited) => { ..m, notice: "Comms rate-limited. Wait a turn.", inspect: "" }
-            Err(_) => { ..m, notice: "Comms transmission failed.", inspect: "" }
+            Err(EmptyBody) => reply(m, "Usage: say <message>")
+            Err(BodyTooLong) => reply(m, "Message too long (max 500 bytes).")
+            Err(RateLimited) => reply(m, "Comms rate-limited. Wait a turn.")
+            Err(_) => reply(m, "Comms transmission failed.")
         }
     }
 }
 
 handle_nextday : Model -> Model
 handle_nextday = |m| match require_active(m) {
-    Err(msg) => { ..m, notice: msg, inspect: "" }
+    Err(msg) => reply(m, msg)
     Ok({}) => {
         sav = savings_balance(m)
         interest = match Currency.checked_mul_bps(sav, bank_interest_bps) {
@@ -1087,34 +1096,38 @@ update = |m, _player, raw_input| {
         parts = List.keep_if(Str.split_on(line, " "), |p| p != "")
         cmd = lower_ascii(List.first(parts) ?? "")
         args = List.drop_first(parts, 1)
+        # Each handler is kept a function of its own: copied into `update`, as the
+        # compiler does with a function that has one caller, they made 4.6 MB of
+        # code in one piece, and the browser ran out of memory on the first command.
+        apart = |step| RocApart.run(m.day == 1, m, step)
         match cmd {
             "reset" => init(m.seed)
             "records" => { ..m, inspect: "records" }
-            "map" | "m" => { ..m, inspect: "map", notice: "Star sector map (12 sectors)." }
-            "scan" | "sc" => { ..m, inspect: "scan", notice: "Sector S${m.sector.to_str()} long-range scan." }
-            "market" | "mkt" | "prices" | "port" => { ..m, inspect: "market", notice: "Market board for S${m.sector.to_str()}." }
-            "status" | "st" => { ..m, inspect: "status", notice: "Ship status & comms log." }
-            "graph" => { ..m, inspect: "graph", notice: "Graph triples (id.star-sector-bbs/v1)." }
-            "help" | "?" => { ..m, inspect: "help", notice: "Command reference." }
-            "legend" => { ..m, inspect: "legend", notice: "Map & symbol legend." }
+            "map" | "m" => show(m, "map", "Star sector map (12 sectors).")
+            "scan" | "sc" => show(m, "scan", "Sector S${m.sector.to_str()} long-range scan.")
+            "market" | "mkt" | "prices" | "port" => show(m, "market", "Market board for S${m.sector.to_str()}.")
+            "status" | "st" => show(m, "status", "Ship status & comms log.")
+            "graph" => show(m, "graph", "Graph triples (id.star-sector-bbs/v1).")
+            "help" | "?" => show(m, "help", "Command reference.")
+            "legend" => show(m, "legend", "Map & symbol legend.")
             "route" | "r" => match List.first(args) {
                 Ok(t_str) => match U64.from_str(t_str) {
                     Ok(t) if t >= 1 and t <= sector_count => { ..m, inspect: "route", route_target: t, notice: "Route plotted to S${t.to_str()}." }
-                    _ => { ..m, inspect: "", notice: "Usage: route <sector 1-${sector_count.to_str()}>" }
+                    _ => reply(m, "Usage: route <sector 1-${sector_count.to_str()}>")
                 }
-                Err(_) => { ..m, inspect: "", notice: "Usage: route <sector 1-${sector_count.to_str()}>" }
+                Err(_) => reply(m, "Usage: route <sector 1-${sector_count.to_str()}>")
             }
-            "warp" | "w" | "jump" | "go" => handle_warp(m, List.first(args) ?? "")
-            "buy" | "b" => handle_buy(m, List.get(args, 0) ?? "", List.get(args, 1) ?? "")
-            "sell" | "s" => handle_sell(m, List.get(args, 0) ?? "", List.get(args, 1) ?? "")
-            "refuel" | "fuel" => handle_refuel(m, List.first(args) ?? "")
-            "repair" | "rep" => handle_repair(m, List.first(args) ?? "")
-            "upgrade" | "up" => handle_upgrade(m, List.first(args) ?? "")
-            "bank" => handle_bank(m, args)
-            "callsign" | "nick" => handle_callsign(m, List.first(args) ?? "")
-            "say" | "chat" => handle_say(m, drop_first_word(line))
-            "nextday" | "day" => handle_nextday(m)
-            _ => { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type help." }
+            "warp" | "w" | "jump" | "go" => apart(|x| handle_warp(x, List.first(args) ?? ""))
+            "buy" | "b" => apart(|x| handle_buy(x, List.get(args, 0) ?? "", List.get(args, 1) ?? ""))
+            "sell" | "s" => apart(|x| handle_sell(x, List.get(args, 0) ?? "", List.get(args, 1) ?? ""))
+            "refuel" | "fuel" => apart(|x| handle_refuel(x, List.first(args) ?? ""))
+            "repair" | "rep" => apart(|x| handle_repair(x, List.first(args) ?? ""))
+            "upgrade" | "up" => apart(|x| handle_upgrade(x, List.first(args) ?? ""))
+            "bank" => apart(|x| handle_bank(x, args))
+            "callsign" | "nick" => apart(|x| handle_callsign(x, List.first(args) ?? ""))
+            "say" | "chat" => apart(|x| handle_say(x, drop_first_word(line)))
+            "nextday" | "day" => apart(|x| handle_nextday(x))
+            _ => reply(m, "Unknown command '${cmd}'. Type help.")
         }
     }
 }

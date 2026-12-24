@@ -77,6 +77,20 @@ pub enum ObjectKind {
     Other,
 }
 
+impl ObjectKind {
+    /// Stable snake_case label for structured logs and telemetry.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Schema => "schema",
+            Self::Relation => "relation",
+            Self::Function => "function",
+            Self::Sequence => "sequence",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// A Postgres privilege, as reported by the probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -121,6 +135,12 @@ impl Privilege {
             Self::Create => "CREATE",
             Self::Maintain => "MAINTAIN",
         }
+    }
+
+    /// Whether this privilege is strictly read-only (`SELECT` or `USAGE`).
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::Select | Self::Usage)
     }
 }
 
@@ -287,6 +307,50 @@ impl fmt::Display for RegistrationError {
                  only SELECT on configured collections is allowed"
             ),
         }
+    }
+}
+
+impl RegistrationError {
+    /// Stable machine-readable error code for structured logs and metrics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidAlias => "invalid_alias",
+            Self::InvalidSchema => "invalid_schema",
+            Self::InsecureBaseUrl => "insecure_base_url",
+            Self::MalformedBaseUrl(_) => "malformed_base_url",
+            Self::BaseUrlUserinfo => "base_url_userinfo",
+            Self::BaseUrlQueryOrFragment => "base_url_query_or_fragment",
+            Self::MissingCredentialRef => "missing_credential_ref",
+            Self::NoCollections => "no_collections",
+            Self::InvalidCollection { .. } => "invalid_collection",
+            Self::CollectionSchemaMismatch { .. } => "collection_schema_mismatch",
+            Self::DuplicateCollection { .. } => "duplicate_collection",
+            Self::ZeroLimit { .. } => "zero_limit",
+            Self::ExposedSchemaNotServed => "exposed_schema_not_served",
+            Self::ExtraSchemas { .. } => "extra_schemas",
+            Self::ForbiddenPrivilege { .. } => "forbidden_privilege",
+            Self::UnlistedRelationSelect { .. } => "unlisted_relation_select",
+        }
+    }
+
+    /// Whether this error originated in local owner configuration validation
+    /// before any live endpoint probe ran.
+    #[must_use]
+    pub const fn is_config_error(&self) -> bool {
+        !self.is_probe_error()
+    }
+
+    /// Whether this error originated from the live endpoint probe check.
+    #[must_use]
+    pub const fn is_probe_error(&self) -> bool {
+        matches!(
+            self,
+            Self::ExposedSchemaNotServed
+                | Self::ExtraSchemas { .. }
+                | Self::ForbiddenPrivilege { .. }
+                | Self::UnlistedRelationSelect { .. }
+        )
     }
 }
 
@@ -497,6 +561,21 @@ impl RegisteredEndpoint {
         self.config.collections.as_slice()
     }
 
+    /// Number of registered collection allowlists.
+    #[must_use]
+    pub const fn collection_count(&self) -> usize {
+        self.config.collections.len()
+    }
+
+    /// Look up a registered collection allowlist by relation name.
+    #[must_use]
+    pub fn collection(&self, relation: &str) -> Option<&CollectionAllowlist> {
+        self.config
+            .collections
+            .iter()
+            .find(|collection| collection.relation == relation)
+    }
+
     /// A query translator over the registered collections.
     pub fn translator(&self) -> Translator {
         Translator::new(self.config.collections.clone())
@@ -513,4 +592,91 @@ pub fn register(
     config.validate()?;
     check_probe(&config.schema, &config.collections, probe)?;
     Ok(RegisteredEndpoint { config })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::allowlist::ColumnDecl;
+
+    fn sample_collection(relation: &str) -> CollectionAllowlist {
+        CollectionAllowlist {
+            schema: "api".to_owned(),
+            relation: relation.to_owned(),
+            columns: vec![ColumnDecl {
+                name: "id".to_owned(),
+                filterable: true,
+                orderable: true,
+            }],
+            unique_key: vec!["id".to_owned()],
+            max_limit: Some(50),
+        }
+    }
+
+    #[test]
+    fn object_kind_and_privilege_helpers_are_stable() {
+        assert_eq!(ObjectKind::Schema.as_str(), "schema");
+        assert_eq!(ObjectKind::Relation.as_str(), "relation");
+        assert_eq!(ObjectKind::Function.as_str(), "function");
+        assert_eq!(ObjectKind::Sequence.as_str(), "sequence");
+        assert_eq!(ObjectKind::Other.as_str(), "other");
+
+        assert!(Privilege::Select.is_read_only());
+        assert!(Privilege::Usage.is_read_only());
+        assert!(!Privilege::Insert.is_read_only());
+        assert!(!Privilege::Update.is_read_only());
+        assert!(!Privilege::Delete.is_read_only());
+        assert!(!Privilege::Execute.is_read_only());
+    }
+
+    #[test]
+    fn registration_error_codes_and_stage_classification() {
+        let cfg_err = RegistrationError::InsecureBaseUrl;
+        assert_eq!(cfg_err.code(), "insecure_base_url");
+        assert!(cfg_err.is_config_error());
+        assert!(!cfg_err.is_probe_error());
+
+        let probe_err = RegistrationError::UnlistedRelationSelect {
+            relation: "secrets".to_owned(),
+        };
+        assert_eq!(probe_err.code(), "unlisted_relation_select");
+        assert!(probe_err.is_probe_error());
+        assert!(!probe_err.is_config_error());
+    }
+
+    #[test]
+    fn registered_endpoint_collection_lookup_and_count() {
+        let config = EndpointConfig {
+            alias: "books-db".to_owned(),
+            base_url: "https://pg.example.com".to_owned(),
+            schema: "api".to_owned(),
+            credential_ref: "vault://pg/books".to_owned(),
+            collections: vec![sample_collection("books"), sample_collection("authors")],
+        };
+        let probe = EndpointProbe {
+            db_schemas: vec!["api".to_owned()],
+            role_grants: vec![
+                RoleGrant {
+                    kind: ObjectKind::Schema,
+                    object: "api".to_owned(),
+                    privilege: Privilege::Usage,
+                },
+                RoleGrant {
+                    kind: ObjectKind::Relation,
+                    object: "books".to_owned(),
+                    privilege: Privilege::Select,
+                },
+                RoleGrant {
+                    kind: ObjectKind::Relation,
+                    object: "authors".to_owned(),
+                    privilege: Privilege::Select,
+                },
+            ],
+        };
+        let registered = register(config, &probe).unwrap();
+        assert_eq!(registered.collection_count(), 2);
+        assert_eq!(registered.collection("books").unwrap().relation, "books");
+        assert!(registered.collection("missing").is_none());
+    }
 }

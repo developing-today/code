@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
@@ -421,11 +422,11 @@ records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("akari-lightup") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "walls", value: RocJson.Array(List.map(wall_texts(model), |t| RocJson.String(t))) },
+        { key: "walls", value: RocJson.from_strings(wall_texts(model)) },
         { key: "cells", value: RocJson.String(cells) },
         { key: "lit", value: RocJson.Number(lit_count(model).to_str()) },
         { key: "white", value: RocJson.Number(white_count(model).to_str()) },
@@ -444,7 +445,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${lit_count(model).to_str()} of ${white_count(model).to_str()} cells lit, ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 cell_name : U64 -> Str
@@ -498,9 +499,10 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Toggle((y - 1) * side + (x - 4) / 2)
         } else {
@@ -534,17 +536,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 # --- tests -------------------------------------------------------------------------
 
@@ -611,12 +602,12 @@ expect {
 expect {
     m = play(3, ["bulb a1", "b2", "b2", "undo", "new", "d4", "mark e5"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step_text| RocJson.String(step_text))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["bulb A1", "bulb B2", "clear B2", "undo", "new", "bulb D4", "mark E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 

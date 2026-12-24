@@ -1119,7 +1119,7 @@ impl Clone for Arg {
     }
 }
 
-pub(crate) const SCHEMA: [&str; 49] = [
+pub(crate) const SCHEMA: [&str; 50] = [
     "CREATE TABLE IF NOT EXISTS tasks (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, \
         queue TEXT NOT NULL, manual_only INTEGER NOT NULL DEFAULT 0, title TEXT, body TEXT, \
@@ -1204,6 +1204,18 @@ pub(crate) const SCHEMA: [&str; 49] = [
     "CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id)",
     "CREATE INDEX IF NOT EXISTS events_kind_ts ON events(kind, created_at)",
     "CREATE INDEX IF NOT EXISTS events_created ON events(created_at)",
+    // #26841 item 3: durable claim-contention counters. The pick
+    // path adds its claims and race losses here once per claim
+    // call (never one event per lost race); coordinator_sweep
+    // drains the delta since reported_* into one claim_contention
+    // event per sweep interval with activity.
+    "CREATE TABLE IF NOT EXISTS claim_contention_counters (\
+        id INTEGER PRIMARY KEY CHECK (id = 1), \
+        claims INTEGER NOT NULL DEFAULT 0, \
+        losses INTEGER NOT NULL DEFAULT 0, \
+        reported_claims INTEGER NOT NULL DEFAULT 0, \
+        reported_losses INTEGER NOT NULL DEFAULT 0, \
+        reported_at TEXT, updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS task_history (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER UNIQUE, \
         task_id INTEGER NOT NULL, kind TEXT NOT NULL, \

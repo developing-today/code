@@ -30,7 +30,10 @@ FRONT_BANK = [
     "backgammon", "bridge", "battleship", "crank-castle", "burrow-bell", "dockyard-dash",
     "domino-topple", "falling-sand-lab", "garden", "freecell", "connect-four", "ant-colony-sim",
 ]
-EXTRA_WEB_APPS = ["flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph", "lanterns"]
+EXTRA_WEB_APPS = [
+    "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph", "lanterns",
+    "powder-gates", "skyline-roll", "summit-circuit", "windward",
+]
 
 ARRAY_RE = re.compile(r"export const CABINET_REGISTRY = Object\.freeze\((\[[\s\S]*?\])\);", re.M)
 

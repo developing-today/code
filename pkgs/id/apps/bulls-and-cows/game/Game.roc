@@ -282,8 +282,15 @@ parse_daily_day = |raw| {
     }
 }
 
+## A real date in 2026 for a seed: the day of the year is split into a month
+## and a day, so the date can be shown, shared and saved.
 default_daily_day : U64 -> U64
-default_daily_day = |seed| 20260101 + (seed % 365)
+default_daily_day = |seed| {
+    split = List.fold([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], { month: 1, left: seed % 365, found: Bool.False }, |acc, days|
+        if acc.found or acc.left < days { { ..acc, found: Bool.True } }
+        else { { month: acc.month + 1, left: acc.left - days, found: Bool.False } })
+    20260000 + split.month * 100 + split.left + 1
+}
 
 format_day : U64 -> Str
 format_day = |day_num| {
@@ -1083,11 +1090,18 @@ expect {
     Str.contains(v1, "Mask:") and Str.contains(v1, "_") and !Str.contains(v1, "3572")
 }
 
+## Every seed's daily date is a real date, so its save loads again.
+expect default_daily_day(0) == 20260101 and default_daily_day(31) == 20260201 and default_daily_day(58) == 20260228 and default_daily_day(59) == 20260301 and default_daily_day(364) == 20261231
+expect {
+    d = update(init(239), 1, "daily")
+    d.daily_day == 20260828 and restore(snapshot(d)) == d
+}
+
 ## Bare daily is deterministic per seed, and forfeiting mid-round resets streak
 expect {
     d1 = update(init(42), 1, "daily")
     d2 = update(init(42), 1, "daily")
-    d1.daily_day == 20260143 and d1 == d2
+    d1.daily_day == 20260212 and d1 == d2
 }
 expect {
     r1 = update(init(0), 1, init(0).secret)

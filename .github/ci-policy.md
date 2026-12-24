@@ -207,7 +207,7 @@ separately. Preserve focused local tests, property/model-based invariants,
 manual workflow dispatch and existing main/nightly coverage. Historical
 PR-tier coverage promises are superseded, not represented as passing.
 
-Concurrency, schedules and main failure reporting are unchanged. Existing
+Concurrency, schedules (cataloged across all scheduled workflows in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md), Surface 4), and main failure reporting are unchanged. Existing
 cache fallbacks remain performance optimizations, not correctness verdicts.
 The empty `.gitlab-ci.yml` defines no GitLab pipeline here; no cross-provider
 settings or other repositories were changed.
@@ -243,22 +243,24 @@ tag's commit to be the current `main` head and requires a completed
 judged by trigger class in `.github/scripts/release-gate.sh` (updated
 2026-11-16 under the nightly main CI ruling; verified at `65a4ce2`):
 
-- Unfiltered push workflows (currently none in `release-gate.sh`; formerly
-  `id`): the latest push-to-main run on the exact release SHA. An older
-  run never judges newer code (Codex P1 on PR #4636).
-- Path-filtered push workflows (`PATH_FILTERED_WORKFLOWS` is empty since
+- MCPX requires a successful push to main on the exact release SHA. Its
+  path filters include the dated ID Phase 12 exit audit used by the release
+  tool. Merge a fresh audit after the ID fixes so the candidate gets a
+  push run. If main advances, check the new head again. A manual dispatch
+  or an older green push cannot supply this evidence.
+- Workflows eligible for a path fallback (`PATH_FILTERED_WORKFLOWS` is empty since
   2026-11-16; formerly `mcpx`, `mcpx conformance`, `mcpx nix build`,
   `go modules build`, `identity build`, `map build`, `id bench`): an
   exact-SHA push run when one exists, else the latest push-to-main run —
   a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently all ten watched
-  workflows: `nix ci`, `id`, `mcpx`, `mcpx conformance`, `mcpx nix build`,
+- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently nine watched
+  workflows: `nix ci`, `id`, `mcpx conformance`, `mcpx nix build`,
   `go modules build`, `identity build`, `map build`, `id bench`,
   `pm-console nightly`): the latest completed run on main, of any event,
   whose head SHA is the release SHA or an ancestor of it (decision on
-  #1782, 2026-11-13, option (b) of issue note 6782949534). The two push
-  rules remain in `release-gate.sh` for any watched workflow that regains
-  a push trigger.
+  #1782, 2026-11-13, option (b) of issue note 6782949534). The MCPX test job
+  pins its checkout to the event commit so a queued push cannot validate
+  a later main revision.
 
 The script keeps its watched-workflow lists in sync with
 `main-broken.yml` and the workflow triggers explicitly; its

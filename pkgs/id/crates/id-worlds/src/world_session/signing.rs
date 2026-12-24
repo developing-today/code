@@ -64,3 +64,86 @@ pub(crate) fn verify_module_signature(
 pub fn secret_eq(expected: &[u8], supplied: &[u8]) -> bool {
     expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use proptest::prelude::*;
+
+    use super::super::hex::encode_hex;
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn prop_module_signing_message_has_domain_prefix_and_blake3_digest(
+            wasm in proptest::collection::vec(any::<u8>(), 0..512),
+        ) {
+            let msg = module_signing_message(&wasm);
+            let prefix = b"developing-today/id-world-module/v1\0";
+            prop_assert_eq!(msg.len(), prefix.len() + 32);
+            prop_assert!(msg.starts_with(prefix));
+            let digest = blake3::hash(&wasm);
+            prop_assert_eq!(&msg[prefix.len()..], digest.as_bytes());
+            prop_assert_eq!(msg, module_signing_message(&wasm));
+        }
+
+        #[test]
+        fn prop_secret_eq_matches_slice_equality(
+            a in proptest::collection::vec(any::<u8>(), 0..128),
+            b in proptest::collection::vec(any::<u8>(), 0..128),
+        ) {
+            prop_assert_eq!(secret_eq(&a, &b), a == b);
+            prop_assert!(secret_eq(&a, &a));
+        }
+
+        #[test]
+        fn prop_verify_module_signature_accepts_valid_and_rejects_tampered_or_untrusted(
+            seed in any::<[u8; 32]>(),
+            other_seed in any::<[u8; 32]>(),
+            wasm in proptest::collection::vec(any::<u8>(), 1..256),
+            flip_idx in any::<usize>(),
+        ) {
+            let signing_key = SigningKey::from_bytes(&seed);
+            let pub_bytes = signing_key.verifying_key().to_bytes();
+            let sig = signing_key.sign(&module_signing_message(&wasm));
+            let module_sig = ModuleSignature {
+                public_key: encode_hex(&pub_bytes),
+                signature: encode_hex(&sig.to_bytes()),
+            };
+
+            // Empty trust list permits unsigned and signed uploads alike.
+            prop_assert!(verify_module_signature(&[], &wasm, None).is_ok());
+            prop_assert!(verify_module_signature(&[], &wasm, Some(&module_sig)).is_ok());
+
+            // Non-empty trust list accepts matching key + valid signature.
+            prop_assert!(verify_module_signature(&[pub_bytes], &wasm, Some(&module_sig)).is_ok());
+            // Missing signature is refused when trust list is non-empty.
+            prop_assert!(verify_module_signature(&[pub_bytes], &wasm, None).is_err());
+
+            // Tampering any payload byte invalidates the signature.
+            let mut tampered = wasm.clone();
+            let idx = flip_idx % tampered.len();
+            tampered[idx] ^= 0x01;
+            prop_assert!(verify_module_signature(&[pub_bytes], &tampered, Some(&module_sig)).is_err());
+
+            // Untrusted key is refused when distinct from signer.
+            let other_pub = SigningKey::from_bytes(&other_seed).verifying_key().to_bytes();
+            if other_pub != pub_bytes {
+                prop_assert!(
+                    verify_module_signature(&[other_pub], &wasm, Some(&module_sig)).is_err()
+                );
+            }
+        }
+
+        #[test]
+        fn prop_module_hash_is_deterministic_and_non_empty(
+            wasm in proptest::collection::vec(any::<u8>(), 0..256),
+        ) {
+            let h1 = module_hash(&wasm);
+            let h2 = module_hash(&wasm);
+            prop_assert!(!h1.is_empty());
+            prop_assert_eq!(h1, h2);
+        }
+    }
+}

@@ -22,11 +22,27 @@ env:
 
 jobs:
   tap-demo:
-    name: "tap a live app from the Android shell"
+    name: "tap a live app from the Android shell (${{ matrix.pages }} pages)"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # Android 15 devices may run 16 KB memory pages; the 16k variant boots
+    # Google's 16 KB-page image so the native libraries are shown to load
+    # there, not only checked for alignment (#29451).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pages: 4k
+            api-level: 34
+            target: google_apis
+            page-size: "4096"
+          - pages: 16k
+            api-level: 35
+            target: google_apis_ps16k
+            page-size: "16384"
     env:
       ID_TAP_DEMO_OUT: ${{ github.workspace }}/id-android-tap-demo
+      ID_TAP_DEMO_PAGE_SIZE: ${{ matrix.page-size }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Keep Gradle's dependency downloads between runs: Maven Central
@@ -53,9 +69,9 @@ jobs:
       - name: Tap the live app from the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api-level }}
           cores: 4
-          target: google_apis
+          target: ${{ matrix.target }}
           arch: x86_64
           profile: pixel_7
           disable-animations: true
@@ -68,6 +84,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: id-android-tap-demo
+          name: id-android-tap-demo-${{ matrix.pages }}
           path: id-android-tap-demo/
           if-no-files-found: warn

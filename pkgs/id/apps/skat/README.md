@@ -47,6 +47,12 @@ Every view is a projection for one viewer, picked with `as p1` to `as p3` or `as
 | `new <seed> [hands]`       | Start a new match                                           |
 | `help` / `quit`            | Show the commands / leave                                   |
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `skat` (`name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`core/App.roc` emits the empty `wants` envelope `"{}"`.
+
 ## Surfaces
 
 - `program/` runs on `roc-world`.

@@ -84,7 +84,7 @@ fn liked() -> Query {
     }
 }
 
-fn config(credits: u32, max_queued: usize, retained: usize) -> SubConfig {
+const fn config(credits: u32, max_queued: usize, retained: usize) -> SubConfig {
     SubConfig {
         initial_credits: credits,
         max_queued,

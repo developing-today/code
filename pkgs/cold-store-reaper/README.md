@@ -161,7 +161,7 @@ CHECK change** (verified 2026-10-26, #984 — D1 already held real
 
 ### Scripts
 
-`scripts/` holds the two operator entry points (bash, `set -euo
+`scripts/` holds the operator entry points (bash, `set -euo
 pipefail`, no secrets stored or echoed — credentials arrive via the
 environment only):
 
@@ -179,6 +179,13 @@ environment only):
   `CLOUDFLARE_API_TOKEN` in the environment
   (materialize from Bitwarden into the cron env);
   `TURSO_PLATFORM_API_TOKEN` is optional (it gates the Turso step).
+- `scripts/nightly-from-main.sh` — the scheduled route (#6581): refreshes
+  a dedicated deployment checkout from the source clone's `origin/main`,
+  checks out the fetched commit detached, and only then executes that
+  tree's `scripts/nightly-backup.sh`. The shared development checkout's
+  branch never decides what the nightly runs; an unfetchable `origin/main`
+  is a loud non-zero exit, never a fallback to a stale script. Env seams:
+  `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
 - `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
   D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
   SQLite dump, requires `PRAGMA integrity_check = ok` and at least one
@@ -353,6 +360,9 @@ Requirements: Python 3.12, the `zstd` CLI, and `curl` (runtime only,
 for the S3 download fallback). Everything else is stdlib.
 
 CI runs these suites — plus the worker local proof (`npm test` in
-`worker/`) — on every pull request and push to `main` that touches
-`pkgs/cold-store-reaper/**`, via `.github/workflows/cold-store-reaper.yml`
-(#1427). The command above remains the way to run them locally.
+`worker/`) — on a nightly `schedule` (`17 7 * * *`, 07:17 UTC) and
+`workflow_dispatch`, via
+[`.github/workflows/cold-store-reaper.yml`](../../.github/workflows/cold-store-reaper.yml)
+(#1427; see [`.github/ci-policy.md`](../../.github/ci-policy.md) and
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md),
+Surface 4). The command above remains the way to run them locally.

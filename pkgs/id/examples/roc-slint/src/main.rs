@@ -32,6 +32,7 @@ fn sync_view(ui: &StudyWindow, study: &Study) {
 }
 
 fn bind_actions(ui: &StudyWindow, study: Rc<RefCell<Study>>) {
+    #[collapse_debuginfo(yes)]
     macro_rules! bind {
         ($callback:ident, $action:expr) => {{
             let weak = ui.as_weak();

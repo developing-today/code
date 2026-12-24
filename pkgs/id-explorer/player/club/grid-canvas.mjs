@@ -1672,7 +1672,7 @@ const tabletopGuides=new Map([
   ["peg-solitaire","Jump over one peg into a hole to remove the middle peg. Leave one in the centre for a perfect finish."],
   ["hashi-bridges","Join islands horizontally or vertically. Repeat a link to double it, then remove it. Match every number in one connected network without crossing."],
   ["mahjong-solitaire","Pair uncovered tiles with a free side. Flowers match any flower and seasons match any season. The large tray mirrors the free tiles above."],
-  ["mirror-lasers","Turn mirrors and splitters to light both crystals. Each tap rotates one piece. Follow the beam from the bright source."],
+  ["mirror-lasers","Light every crystal. Tap a mirror to redirect light. A splitter sends one ray straight ahead and one around the corner in the arrow’s direction."],
   ["set-daily","Choose three cards. For each trait, all three must match or all must differ. Check shape, colour, fill and count separately."],
 ]);
 
@@ -1728,6 +1728,28 @@ export function laserEdges({cells,beams}) {
     if(tile===5||tile===6)rays.push([next,(d+(tile===5?1:3))%4]);
   }
   return [...segments].map(pair=>pair.split(",").map(Number));
+}
+
+// Rotations toggle independent optics. A shortest route never repeats one,
+// so a breadth-first search only needs the subsets of turnable tiles.
+// Limit custom snapshots to prevent malformed levels blocking the player.
+export function laserPlan(cells){
+  if(cells?.length!==25)return null;
+  const beams=cells.map((_,i)=>i);
+  const targets=beams.filter(i=>cells[i]===2);
+  const controls=beams.filter(i=>cells[i]>=3);
+  if(!targets.length||controls.length>9)return null;
+  const queue=[{board:cells,moves:[],start:0}];
+  for(const {board,moves,start} of queue){
+    const reached=new Set(laserEdges({cells:board,beams}).flat());
+    if(targets.every(i=>reached.has(i)))return moves;
+    for(let j=start;j<controls.length;j++){
+      const i=controls[j],next=board.slice();
+      next[i]+=next[i]%2===1?1:-1;
+      queue.push({board:next,moves:[...moves,i],start:j+1});
+    }
+  }
+  return null;
 }
 
 export function matchingTiles(a,b){
@@ -1965,19 +1987,38 @@ function drawTabletop(root,id,r,send,state){
     action("Restart","reset");action("New islands","new");
   }else if(lasers){
     board.classList.add("laser-field");
-    status.textContent=r.lit.length+" / "+r.cells.filter(t=>t===2).length+" lit · "+r.tick+" rotations";
-    note.textContent=r.solved?"Both crystals lit! Experiment with a different route.":"Rotate the glowing controls";
-    const labels=["","Source","Crystal","Rising mirror","Falling mirror","Fork right","Fork left"];
-    const icons=["","➤","◆","╱","╲","↘","↗"];
+    const total=r.cells.filter(t=>t===2).length;
+    const stages=Number.isInteger(r.stage_count)&&r.stage_count>1;
+    status.textContent=stages?r.stage+" / "+r.stage_count+" · "+r.stage_name:"Mirror Lasers";
+    const progress=make("div","laser-progress");
+    progress.append(make("strong","",r.lit.length+" / "+total+" lit"),make("span","",r.tick+" rotations"));
+    tools.insertBefore(progress,note);
+    note.textContent=r.solved?"All crystals lit!":r.tick?"Turn another mirror or splitter.":"Follow the beam from the emitter.";
+    const labels=["","Source","Crystal","Rising mirror","Falling mirror","Clockwise splitter","Counterclockwise splitter"];
+    const icons=["","➤","◆","╱","╲","↻","↺"];
     for(const [i,t] of r.cells.entries()){
       const el=t>=3?cell(i,labels[t]+" "+position(5,i)):make("span","laser-space");
       if(t<3)board.append(el);
       el.dataset.optic=t;
       if(t)el.append(make("span","optic",icons[t]));
       if(r.lit.includes(i))el.classList.add("crystal-lit");
+      if(t>=3&&r.beams.includes(i))el.classList.add("beam-hit");
     }
     trace(laserEdges(r));
+    if(stages)action("Previous","previous");
+    if(!r.solved)action("Hint",()=>{
+      const route=laserPlan(r.cells);
+      if(!route?.length){note.textContent="Restart for a fresh route.";return}
+      state.hints=[route[0]];
+      highlight();
+      note.textContent="Turn the outlined "+(r.cells[route[0]]<5?"mirror":"splitter")+" · "+route.length+(route.length===1?" turn left":" turns left");
+    });
     action("Restart","reset");
+    if(stages){
+      const label=r.stage===r.stage_count?"First stage":"Next stage";
+      action(label,"next");
+      if(r.solved)actions.lastElementChild.classList.add("primary");
+    }
   }else if(mahjong){
     board.classList.add("tile-field");
     status.textContent=r.left+" tiles left · "+r.shuffles+" shuffles";

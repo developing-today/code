@@ -18,14 +18,16 @@ Use `example` to try the sample or `reset` to clear the calculation. A saved cop
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/sale-price-web.wasm"`.
+Declared in `app.toml` (`id = "sale-price"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/sale-price"`):
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/sale-price-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Build & test:** From `pkgs/id/apps/sale-price/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+roc test core/main.roc  # 21 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/sale-price.wasm
+bash web/build.sh       # outputs web/sale-price-web.wasm
+bash stdio/build.sh     # outputs stdio/sale-price-stdio
 node test-web.mjs
 ```

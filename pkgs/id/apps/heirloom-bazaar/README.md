@@ -17,6 +17,12 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 - `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted; every rendered line fits within 78 columns.
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+
 ## Economy & Accounts
 
 Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):

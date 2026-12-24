@@ -12,11 +12,11 @@ The `pg_publication_namespace` system catalog stores the **many-to-many mapping*
 
 In PostgreSQL's catalog definitions (`src/include/catalog/pg_publication_namespace.h`), the relation is registered with catalog OID `6237` (`PublicationNamespaceRelationId`) and primary key unique B-tree index `pg_publication_namespace_oid_index` (OID `6238`, `PublicationNamespaceObjectIndexId`) on `(oid)`.
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier (primary key) |
+| Column    | Type  | References           | Description                                      |
+| --------- | ----- | -------------------- | ------------------------------------------------ |
+| `oid`     | `oid` | --                   | Row identifier (primary key)                     |
 | `pnpubid` | `oid` | `pg_publication.oid` | Reference to the logical replication publication |
-| `pnnspid` | `oid` | `pg_namespace.oid` | Reference to the published database schema |
+| `pnnspid` | `oid` | `pg_namespace.oid`   | Reference to the published database schema       |
 
 ## 3. Operational and Query Takeaways
 

@@ -152,6 +152,93 @@ pub fn build_purge_dry_run_plan(report: &InventoryReport) -> Result<PurgeDryRunP
     })
 }
 
+/// Revalidate a dry-run plan against an immediate fresh inventory before an
+/// executor considers mutation. This function is intentionally read-only and
+/// does not authorize or perform a purge.
+pub fn validate_purge_dry_run_plan(
+    plan: &PurgeDryRunPlan,
+    fresh_report: &InventoryReport,
+) -> Result<Vec<i64>> {
+    let fresh_plan = build_purge_dry_run_plan(fresh_report)?;
+    if &fresh_plan != plan {
+        return Err(Error::fatal(
+            "purge dry-run plan is stale or does not match the fresh inventory",
+        ));
+    }
+
+    Ok(fresh_plan.candidate_source_ids)
+}
+
+/// Verified operational prerequisites for the #8479 mutation boundary.
+/// Each value must come from a fresh read of the linked issue's acceptance
+/// evidence; a closed issue without verified acceptance is not complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PurgeSafeguards {
+    /// #5670: live secret-class ingestion is active.
+    live_ingestion: bool,
+    /// #12406: monolith remediation and source-to-destination safeguards pass.
+    classification_remediation: bool,
+    /// #14131: the golden-311 parity check passes.
+    eval_parity: bool,
+    /// #14132: required archive and transfer artifacts are verified.
+    archive_transfer: bool,
+}
+
+impl PurgeSafeguards {
+    /// Build the gate only from issue numbers whose acceptance evidence was
+    /// freshly verified by the caller. Issue state alone is insufficient.
+    pub fn from_verified_issue_acceptance(issues: &[u32]) -> Result<Self> {
+        let verified: std::collections::BTreeSet<_> = issues.iter().copied().collect();
+        if ![5670, 12406, 14131, 14132]
+            .iter()
+            .all(|issue| verified.contains(issue))
+        {
+            return Err(Error::fatal(
+                "purge refused: required Atlas safeguard acceptance evidence is incomplete",
+            ));
+        }
+        Ok(Self {
+            live_ingestion: true,
+            classification_remediation: true,
+            eval_parity: true,
+            archive_transfer: true,
+        })
+    }
+
+    fn require_complete(self) -> Result<()> {
+        if self.live_ingestion
+            && self.classification_remediation
+            && self.eval_parity
+            && self.archive_transfer
+        {
+            return Ok(());
+        }
+        Err(Error::fatal(
+            "purge refused: one or more required Atlas safeguard checks are incomplete",
+        ))
+    }
+}
+
+/// Re-inventory at the mutation boundary, then invoke `apply` only when all
+/// prerequisite evidence is complete and the fresh inventory exactly matches
+/// the dry-run plan. The callback runs immediately after the read-only
+/// inventory and validation, with no intervening work in this function.
+///
+/// `fresh_inventory` must perform a no-write source and destination inventory
+/// against the canonical endpoints. `apply` is the caller's mutation or
+/// visibility switch; this helper never writes to either database itself.
+pub fn with_revalidated_purge_candidates<T>(
+    plan: &PurgeDryRunPlan,
+    safeguards: PurgeSafeguards,
+    fresh_inventory: impl FnOnce() -> Result<InventoryReport>,
+    apply: impl FnOnce(&[i64]) -> Result<T>,
+) -> Result<T> {
+    safeguards.require_complete()?;
+    let report = fresh_inventory()?;
+    let candidates = validate_purge_dry_run_plan(plan, &report)?;
+    apply(&candidates)
+}
+
 /// One source chunk and the destination record it maps to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingEntry {

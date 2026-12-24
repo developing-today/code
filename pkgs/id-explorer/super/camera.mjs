@@ -96,6 +96,10 @@ export function cameraFrame(previous,player,hotel,{
     const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
     rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle}
   }
+  if(rawBounds?.name==='Den'){
+    const denDoor=hotel.objects?.find?.(o=>o.kind==='shutter'&&o.key==='den')
+    if(!denDoor?.solid) rawBounds={...rawBounds,bottom:exterior.bottom}
+  }
   const pinBackroomEast=Boolean(rawBounds&&isBackroomBounds(rawBounds)&&w>rawBounds.right-rawBounds.left)
   const roomBounds=reduced&&!pinBackroomEast?null:rawBounds
   if(roomBounds){

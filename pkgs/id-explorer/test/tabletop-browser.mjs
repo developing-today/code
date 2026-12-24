@@ -2,7 +2,7 @@
 import {chromium} from "playwright-core";
 import {existsSync} from "node:fs";
 import assert from "node:assert/strict";
-import {pegJumps,bridgeLayout,matchingTiles,mixedTrait,setCards} from "../player/club/grid-canvas.mjs";
+import {pegJumps,bridgeLayout,laserPlan,matchingTiles,mixedTrait,setCards} from "../player/club/grid-canvas.mjs";
 const origin="https://id-launchpad.developing-today.workers.dev";
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try{
@@ -11,10 +11,15 @@ try{
   const errors=[],failures=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.setDefaultTimeout(5500);
+  let localMirrorLoaded=false;
   await page.route("**/*",route=>{
     const req=route.request(),url=new URL(req.url());
     if(req.method()!=="GET")return route.abort();
     const path=url.pathname.slice("/try/".length);
+    if(url.origin===origin&&path==="player/apps/mirror-lasers-web.wasm"&&process.env.MIRROR_LASERS_WASM){
+      localMirrorLoaded=true;
+      return route.fulfill({path:process.env.MIRROR_LASERS_WASM,contentType:"application/wasm"});
+    }
     if(url.origin===origin && /^player\/(?:club\/)?[a-z0-9-]+\.(?:mjs|css)$/.test(path) && existsSync(path)){
       return route.fulfill({path,contentType:path.endsWith(".css")?"text/css":"text/javascript"});
     }
@@ -102,14 +107,64 @@ try{
         await button("New islands").click();
         assert.notEqual((await record()).puzzle,first.puzzle);
       }else if(id==="mirror-lasers"){
-        await cell(2).tap();
-        assert.equal((await record()).tick,first.tick+1);
-        assert.notEqual((await record()).solved,first.solved);
-        await resize(wide);
-        await cell(2).focus();await page.keyboard.press("Enter");
-        if(!(await record()).solved)await cell(2).click();
-        assert.equal(await deck.locator(".crystal-lit").count(),2);
-        assert.equal(await deck.locator(".table-lines line").count(),8);
+        const plan=laserPlan(first.cells);
+        assert.ok(plan,"Opening must be solvable");
+        if(process.env.MIRROR_LASERS_WASM){
+          assert.ok(localMirrorLoaded,"Expected candidate WASM during guest verification");
+          assert.equal(first.stage_count,12);
+        }
+        if(!first.stage_count){
+          // Cached clients can still load the original one-board guest.
+          await cell(2).tap();
+          assert.notEqual((await record()).solved,first.solved);
+          await resize(wide);
+          await cell(2).focus();await page.keyboard.press("Enter");
+          assert.equal((await record()).solved,first.solved);
+        }else{
+          const layouts=new Set(),lengths=[];
+          for(let stage=0;stage<first.stage_count;stage++){
+            if(stage===6)await resize(wide);
+            const opening=await record();
+            assert.equal(opening.tick,0);
+            assert.ok(!opening.solved,"Stage "+opening.stage+" starts solved");
+            assert.ok((await deck.innerText()).includes(opening.stage_name));
+            layouts.add(opening.cells.map(t=>t>=5?"S":t>=3?"M":t).join(""));
+            const path=laserPlan(opening.cells);
+            assert.ok(path?.length>0,"Unsolvable stage "+opening.stage);
+            lengths.push(path.length);
+            if(stage===0){
+              await cell(path[0]).tap();
+              await button("Restart").tap();
+              assert.deepEqual((await record()).cells,opening.cells);
+            }
+            for(const [turn,index] of path.entries()){
+              if(stage<6)await button("Hint").tap();
+              else await button("Hint").click();
+              assert.equal(await deck.locator(".table-hint").count(),1);
+              assert.equal(await deck.locator(".table-hint").getAttribute("data-cell"),String(index));
+              assert.equal((await record()).tick,turn);
+              if(stage<6)await cell(index).tap();
+              else if(turn%2===0){await cell(index).focus();await page.keyboard.press("Enter")}
+              else await cell(index).click();
+              const next=await record();
+              assert.equal(next.tick,turn+1);
+              assert.equal(next.solved,turn+1===path.length);
+              assert.equal(await deck.locator(".crystal-lit").count(),next.lit.length);
+              const drawn=await deck.locator(".table-lines line").count();
+              assert.ok(drawn>0,"Expected lit beam on stage "+opening.stage);
+            }
+            assert.equal((await record()).app_result.outcome,"solved");
+            const advance=button(opening.stage===opening.stage_count?"First stage":"Next stage");
+            if(stage<6)await advance.tap();
+            else await advance.click();
+          }
+          assert.equal(layouts.size,first.stage_count);
+          assert.deepEqual((await record()).cells,first.cells);
+          await button("Previous").click();
+          assert.notEqual((await record()).stage,first.stage);
+          assert.ok(Math.max(...lengths)>=4);
+          console.log("PASS",layouts.size,"different layouts, shortest paths",lengths.join(","));
+        }
       }else if(id==="mahjong-solitaire"){
         assert.equal(await deck.locator(".tile-pile button").count(),144);
         const a=first.tiles.find(t=>first.tiles.some(s=>matchingTiles(s,t)));

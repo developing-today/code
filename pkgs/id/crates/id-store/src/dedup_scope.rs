@@ -116,6 +116,26 @@ impl SecretTable {
             .or_default()
             .insert(jurisdiction, secret);
     }
+
+    /// Number of `(tenant, jurisdiction)` scope secrets stored in the table.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.values().map(BTreeMap::len).sum()
+    }
+
+    /// Whether the table holds no scope secrets.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether a secret is stored for `tenant` in `jurisdiction`.
+    #[must_use]
+    pub fn contains(&self, tenant: &TenantId, jurisdiction: &Jurisdiction) -> bool {
+        self.0
+            .get(tenant)
+            .is_some_and(|by_jurisdiction| by_jurisdiction.contains_key(jurisdiction))
+    }
 }
 
 impl ScopeSecrets for SecretTable {
@@ -232,6 +252,18 @@ impl Admitted {
             Self::Stored(key) | Self::Deduplicated(key) => *key,
         }
     }
+
+    /// Whether admitting the content created a new physical object.
+    #[must_use]
+    pub const fn is_stored(&self) -> bool {
+        matches!(self, Self::Stored(_))
+    }
+
+    /// Whether admitting the content deduplicated against an existing object.
+    #[must_use]
+    pub const fn is_deduplicated(&self) -> bool {
+        matches!(self, Self::Deduplicated(_))
+    }
 }
 
 /// Physical objects by deduplication key, with a reference count each.
@@ -282,10 +314,38 @@ impl DedupIndex {
         self.objects.get(key).copied().unwrap_or(0)
     }
 
+    /// Which store kind this index serves.
+    #[must_use]
+    pub const fn kind(&self) -> StoreKind {
+        self.kind
+    }
+
     /// How many physical objects the index holds.
     #[must_use]
     pub fn objects(&self) -> usize {
         self.objects.len()
+    }
+
+    /// Whether the index holds no physical objects.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// Whether the index currently holds a physical object under `key`.
+    #[must_use]
+    pub fn contains(&self, key: &DedupKey) -> bool {
+        self.objects.contains_key(key)
+    }
+
+    /// Sum of reference counts across all physical objects in the index
+    /// (saturating at `u64::MAX`).
+    #[must_use]
+    pub fn total_references(&self) -> u64 {
+        self.objects
+            .values()
+            .copied()
+            .fold(0u64, u64::saturating_add)
     }
 
     /// Release one reference to `content` held under `scope`.
@@ -348,6 +408,24 @@ pub enum Released {
     },
 }
 
+impl Released {
+    /// Whether this release dropped the final reference to the object.
+    #[must_use]
+    pub const fn is_last_reference(&self) -> bool {
+        matches!(self, Self::LastReference { .. })
+    }
+
+    /// Number of references remaining after this release (`0` when the
+    /// last reference was dropped).
+    #[must_use]
+    pub const fn remaining(&self) -> u64 {
+        match self {
+            Self::StillReferenced { remaining } => *remaining,
+            Self::LastReference { .. } => 0,
+        }
+    }
+}
+
 /// Why a fully released object may not proceed to physical deletion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeletionBlock {
@@ -389,6 +467,21 @@ impl DeletionEligibility {
     #[must_use]
     pub const fn is_eligible(&self) -> bool {
         matches!(self, Self::Eligible)
+    }
+
+    /// Whether the plan is blocked from physical deletion.
+    #[must_use]
+    pub const fn is_blocked(&self) -> bool {
+        matches!(self, Self::Blocked(_))
+    }
+
+    /// The blocking reason, if deletion is blocked.
+    #[must_use]
+    pub const fn block(&self) -> Option<DeletionBlock> {
+        match self {
+            Self::Eligible => None,
+            Self::Blocked(reason) => Some(*reason),
+        }
     }
 }
 
@@ -599,5 +692,59 @@ mod tests {
         );
         assert_eq!(table.secret(&tenant('b'), &eu()), None);
         assert_eq!(table.secret(&tenant('a'), &Jurisdiction("jp".into())), None);
+    }
+
+    #[test]
+    fn observability_helpers_track_secret_table_index_and_outcomes() {
+        let mut table = SecretTable::default();
+        assert!(table.is_empty());
+        assert_eq!(table.len(), 0);
+        assert!(!table.contains(&tenant('a'), &eu()));
+
+        table.insert(tenant('a'), eu(), ScopeSecret::new([1; 32]));
+        table.insert(tenant('b'), eu(), ScopeSecret::new([2; 32]));
+        assert!(!table.is_empty());
+        assert_eq!(table.len(), 2);
+        assert!(table.contains(&tenant('a'), &eu()));
+
+        let mut index = DedupIndex::new(StoreKind::SharedBucket);
+        assert_eq!(index.kind(), StoreKind::SharedBucket);
+        assert!(index.is_empty());
+        assert_eq!(index.total_references(), 0);
+
+        let file = content("observability-blob");
+        let first = index.admit(&scoped('a'), &file, &table).unwrap();
+        assert!(first.is_stored());
+        assert!(!first.is_deduplicated());
+        assert!(!index.is_empty());
+        assert!(index.contains(&first.key()));
+        assert_eq!(index.total_references(), 1);
+
+        let second = index.admit(&scoped('a'), &file, &table).unwrap();
+        assert!(!second.is_stored());
+        assert!(second.is_deduplicated());
+        assert_eq!(index.total_references(), 2);
+
+        let authority = proven_authority(file);
+        let blocked = deletion_eligibility(&index, &first.key(), &authority, &canonical(file));
+        assert!(blocked.is_blocked());
+        assert_eq!(blocked.block(), Some(DeletionBlock::StillReferenced));
+
+        let still = index.release(&scoped('a'), &file, &table).unwrap();
+        assert!(!still.is_last_reference());
+        assert_eq!(still.remaining(), 1);
+        assert_eq!(index.total_references(), 1);
+
+        let last = index.release(&scoped('a'), &file, &table).unwrap();
+        assert!(last.is_last_reference());
+        assert_eq!(last.remaining(), 0);
+        assert!(index.is_empty());
+        assert!(!index.contains(&first.key()));
+        assert_eq!(index.total_references(), 0);
+
+        let eligible = deletion_eligibility(&index, &first.key(), &authority, &canonical(file));
+        assert!(eligible.is_eligible());
+        assert!(!eligible.is_blocked());
+        assert_eq!(eligible.block(), None);
     }
 }

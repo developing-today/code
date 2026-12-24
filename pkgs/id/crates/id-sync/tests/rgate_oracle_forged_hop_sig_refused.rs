@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -40,7 +42,7 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 }
 
 #[test]
-fn mutating_hop_timestamp_after_signing_returns_invalid_chain() {
+fn mutating_hop_timestamp_after_signing_returns_invalid_chain() -> Result<(), &'static str> {
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("group-1", &key_id(1));
     let mut gate_a = RelayGate::new(&key(7), frontier.clone());
@@ -48,7 +50,7 @@ fn mutating_hop_timestamp_after_signing_returns_invalid_chain() {
 
     let inbound = RelayedMessage::new(make_envelope(1, "group-1", 0));
     let GateDecision::Forward(mut after_a) = gate_a.decide(&inbound, 2_000) else {
-        panic!("gate_a forward");
+        return Err("gate_a forward");
     };
     after_a.hops[0].received_at += 1;
 
@@ -58,4 +60,6 @@ fn mutating_hop_timestamp_after_signing_returns_invalid_chain() {
         GateDecision::Refuse(GateRefusal::InvalidChain(_))
     ));
     assert_eq!(gate_b.forwarded(), 0);
+
+    Ok(())
 }

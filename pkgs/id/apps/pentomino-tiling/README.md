@@ -30,3 +30,10 @@ Views and records carry the board, the tray, the number of cells covered, the ta
 | `next`                                    | Deal the next puzzle once this one is tiled  |
 | `new <seed>`                              | Start a new match                            |
 | `help`, `quit`                            | Show the commands, or end the session        |
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/pentomino-tiling/app.toml` (`id = "pentomino-tiling"`, `version = "0.1.0"`, `route = "/pentomino-tiling"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pentomino-tiling-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/pentomino-tiling/core/main.roc`)

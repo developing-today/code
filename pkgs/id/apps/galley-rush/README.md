@@ -12,7 +12,7 @@ information in this first slice.
 Inputs are ASCII-trimmed before matching:
 
 - Choose `0` (`soup`/`Soup`), `1` (`stew`/`Stew`), or `2` (`tart`/`Tart`) for the active cook.
-- `tab`, `next`, or `p` swaps the active cook. A cook can lock only once per round.
+- `tab`, `next`, or `p` swaps the active cook until one of them locks a dish; then the other cook chooses. A cook can lock only once per round.
 - Explicit cook claims are accepted as `a 0`, `a 1`, `a 2`, `a soup`/`A soup`, `a stew`/`A stew`, `a tart`/`A tart`, and the matching `b`/`B` forms.
 - On touch, a primary pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":0..2,"y":2}`) selects Soup (`0`), Stew (`1`), or Tart (`2`) for the active cook. Press, drag, secondary clicks, and off-row taps are ignored.
 - At widths below 48 layout columns (`layout(model, width, height)`), the compact view keeps the ticket and all three recipe targets on short, stable rows for phone screens.

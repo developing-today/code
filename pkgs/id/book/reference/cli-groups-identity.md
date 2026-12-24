@@ -784,6 +784,16 @@ id hosted custody --url https://id.example --binding <HEX>
 
 Prints `custody binding=<HEX> saved=<N> pending=<N> accepted=<N> retained-until=<N> refused=<N>` followed by one `item id=<ID> state=<STATE> peer=<PEER|->` line per tracked record, or pretty-printed JSON with `--json`.
 
+### `hosted export`
+
+Exports everything the hosted store holds (#29830): every signed object and every blob the objects cite, read a page at a time so a store of any size can leave. It writes `objects.json` (the objects in the `ExportObject` wire shape, sorted by hash) and one file per cited blob under `blobs/`, named by its SHA-256, into `--out`. If the store changes between pages, the export starts again, up to three times. Every object and blob is checked against its hash.
+
+```
+id hosted export --url https://id.example --binding <HEX> --out <DIR>
+```
+
+Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
+
 Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
 ## `id`

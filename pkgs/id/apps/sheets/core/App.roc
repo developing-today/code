@@ -1503,14 +1503,14 @@ records = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "expr", value: RocJson.String(c.expr) },
             { key: "value", value: val_to_json(c.val) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
         ])
     })
     RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("sheets") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
-            { key: "eval_order", value: RocJson.Array(List.map(model.eval_order, |s| RocJson.String(s))) },
+            { key: "eval_order", value: RocJson.from_strings(model.eval_order) },
             { key: "values", value: RocJson.Object(values_obj) },
             { key: "cells", value: RocJson.Array(cells_arr) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
@@ -1533,7 +1533,7 @@ snapshot = |model| {
             { key: "cells", value: RocJson.Array(cells_arr) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }

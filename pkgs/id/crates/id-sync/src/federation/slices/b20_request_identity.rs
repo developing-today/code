@@ -397,3 +397,175 @@ impl DedupLedger {
         removed
     }
 }
+
+/// Point-in-time observability snapshot of a [`DedupLedger`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DedupLedgerSnapshot {
+    /// Configured maximum number of retained request entries.
+    pub capacity: usize,
+    /// Total currently retained request entries (in-flight, completed, and tombstones).
+    pub total_entries: usize,
+    /// Total currently retained origin-nonce mappings.
+    pub nonce_entries: usize,
+    /// Number of entries currently in flight.
+    pub in_flight: usize,
+    /// Number of entries with a cached completed outcome.
+    pub completed: usize,
+    /// Number of expired entries retained as tombstones.
+    pub tombstones: usize,
+    /// Number of entries past `expires_at + cleanup_grace_secs` at `now`.
+    pub prunable_at: usize,
+    /// Free entry slots remaining before capacity is reached.
+    pub remaining_capacity: usize,
+    /// Capacity utilization in basis points (`0..=10_000`; `0` when capacity is 0).
+    pub utilization_bps: u16,
+}
+
+impl DedupLedger {
+    /// Configured maximum number of retained request entries.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Configured grace window (seconds) past origin expiry before pruning.
+    #[must_use]
+    pub const fn cleanup_grace_secs(&self) -> u64 {
+        self.cleanup_grace_secs
+    }
+
+    /// Number of currently retained `(origin, nonce)` replay-detection entries.
+    #[must_use]
+    pub fn nonce_len(&self) -> usize {
+        self.nonces.len()
+    }
+
+    /// Number of entries eligible for pruning at `now` without mutating state.
+    #[must_use]
+    pub fn prunable_count(&self, now: u64) -> usize {
+        let grace = self.cleanup_grace_secs;
+        self.entries
+            .values()
+            .filter(|entry| now >= entry.expires_at.saturating_add(grace))
+            .count()
+    }
+
+    /// Build a point-in-time capacity and state snapshot at `now`.
+    #[must_use]
+    pub fn snapshot_at(&self, now: u64) -> DedupLedgerSnapshot {
+        let mut in_flight = 0usize;
+        let mut completed = 0usize;
+        let mut tombstones = 0usize;
+        let mut prunable_at = 0usize;
+        let grace = self.cleanup_grace_secs;
+
+        for entry in self.entries.values() {
+            match entry.state {
+                EntryState::InFlight => in_flight += 1,
+                EntryState::Completed(_) => completed += 1,
+                EntryState::Tombstone => tombstones += 1,
+            }
+            if now >= entry.expires_at.saturating_add(grace) {
+                prunable_at += 1;
+            }
+        }
+
+        let total_entries = self.entries.len();
+        let remaining_capacity = self.capacity.saturating_sub(total_entries);
+        let utilization_bps = if self.capacity == 0 {
+            0
+        } else {
+            let scaled = (total_entries as u128).saturating_mul(10_000) / (self.capacity as u128);
+            u16::try_from(scaled.min(10_000)).unwrap_or(10_000)
+        };
+
+        DedupLedgerSnapshot {
+            capacity: self.capacity,
+            total_entries,
+            nonce_entries: self.nonces.len(),
+            in_flight,
+            completed,
+            tombstones,
+            prunable_at,
+            remaining_capacity,
+            utilization_bps,
+        }
+    }
+}
+
+#[cfg(test)]
+mod observability_tests {
+    use super::*;
+
+    fn make_identity(nonce_byte: u8, expires_at: u64) -> RequestIdentity {
+        RequestIdentity::new(
+            [1u8; 32],
+            [nonce_byte; 32],
+            QueryBinding {
+                query_digest: [2u8; 32],
+                scope: b"scope:test".to_vec(),
+                issued_at: 10,
+                expires_at,
+                initial_max_hops: 3,
+            },
+        )
+    }
+
+    #[test]
+    fn zero_capacity_ledger_snapshot_is_safe() {
+        let ledger = DedupLedger::new(0, 30);
+        assert_eq!(ledger.capacity(), 0);
+        assert_eq!(ledger.cleanup_grace_secs(), 30);
+        assert_eq!(ledger.nonce_len(), 0);
+        assert_eq!(ledger.prunable_count(100), 0);
+        assert_eq!(
+            ledger.snapshot_at(100),
+            DedupLedgerSnapshot {
+                capacity: 0,
+                total_entries: 0,
+                nonce_entries: 0,
+                in_flight: 0,
+                completed: 0,
+                tombstones: 0,
+                prunable_at: 0,
+                remaining_capacity: 0,
+                utilization_bps: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn snapshot_tracks_in_flight_completed_tombstones_and_prunable() {
+        let mut ledger = DedupLedger::new(4, 20);
+        let id1 = make_identity(1, 100);
+        let id2 = make_identity(2, 200);
+        let id3 = make_identity(3, 50);
+
+        assert_eq!(ledger.observe(&id1, 20), Classification::New);
+        assert_eq!(ledger.observe(&id2, 20), Classification::New);
+        assert_eq!(ledger.observe(&id3, 20), Classification::New);
+        assert_eq!(ledger.complete(&id2, [9u8; 32]), Ok(()));
+        // Trigger tombstone transition on id3 at t=60 (>= 50, < 50+20)
+        assert_eq!(ledger.observe(&id3, 60), Classification::Expired);
+
+        assert_eq!(ledger.prunable_count(60), 0);
+        assert_eq!(
+            ledger.snapshot_at(60),
+            DedupLedgerSnapshot {
+                capacity: 4,
+                total_entries: 3,
+                nonce_entries: 3,
+                in_flight: 1,
+                completed: 1,
+                tombstones: 1,
+                prunable_at: 0,
+                remaining_capacity: 1,
+                utilization_bps: 7_500,
+            }
+        );
+
+        // At t=70, id3 (expires_at=50 + grace=20) becomes prunable
+        assert_eq!(ledger.prunable_count(70), 1);
+        assert_eq!(ledger.snapshot_at(70).prunable_at, 1);
+    }
+}

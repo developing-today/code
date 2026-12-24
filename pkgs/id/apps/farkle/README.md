@@ -41,10 +41,12 @@ with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
 `permissions = []` (web bundle: `web/farkle-web.wasm`).
 
 ```sh
+# Unit tests (from pkgs/id/apps/farkle/: 45 expects in game/Game.roc + 5 in stdio/main.roc)
+roc test game/main.roc
+roc test stdio/main.roc
+
 # roc-world host
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+bash program/build.sh
 
 # roc-web-wasm and roc-stdio hosts (from pkgs/id/apps/farkle/)
 bash web/build.sh

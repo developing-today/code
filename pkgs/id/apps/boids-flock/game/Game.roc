@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 
 # Boids Flock: an emergent flocking sandbox. Every boid steers by separation,
@@ -275,12 +276,13 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) =>
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             Tick
         } else {
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            press = Pointer.read(doc)
+            valid = press.release and press.button == "primary" and press.is_click
+            x = press.x
+            y = press.y
             if valid and x < 48 and y < 24 { Goal(x.to_i64_wrap(), y.to_i64_wrap()) } else { Invalid }
         }
     Err(_) => Invalid
@@ -487,7 +489,7 @@ records = |model| {
     } else {
         RocJson.Null
     }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("boids-flock") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
@@ -514,32 +516,32 @@ records = |model| {
             { key: "outcome", value: RocJson.String("in_progress") },
             { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command. The tick and
 ## hash are stored too and must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "tick", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "tick")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == number_field(doc, "tick") and hash(rebuilt).to_str() == string_field(doc, "hash")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -576,20 +578,8 @@ parse_u64 = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100000 }
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
 

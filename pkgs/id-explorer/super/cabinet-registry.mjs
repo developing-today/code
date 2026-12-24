@@ -385,7 +385,13 @@ export const CABINET_REGISTRY = Object.freeze([
   "hnefatafl",
   "mirror-market",
   "missile-command",
-  "quiet-march"
+  "quiet-march",
+  "cart-runner",
+  "hex-tactics",
+  "powder-gates",
+  "skyline-roll",
+  "summit-circuit",
+  "windward"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

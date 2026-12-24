@@ -96,3 +96,28 @@ pattern) so later pages skip that lookup once the first page has learned them.
 The KV key limit also reads the usage meter's count instead of counting every
 key (#29946). The UserDO's own per-request reads (about ten single-row
 `meta` reads a request) are local SQLite and were left as they are.
+
+## 2026-12-24T12-20-00Z Update: forks, runs, readiness and reads
+
+- A fork record reads its state in one query, with the run worked out as one past the highest sequence (#29969), so the fork cliff above is gone.
+- An in-order run may span many authors: the other authors' chain heads are read in one `VALUES` query, and each author gets its own guard in the write (#29979).
+- An ingest batch reads readiness and the expired held ids in one query (#29994).
+- A D1 bridge session reads 33 range buckets a query (#30013), and a pull page reads 49 authors a query instead of 12 (#30048). Both bind each value once as a numbered parameter.
+- Small writes now route on the front door's cached registry row (#30042), so a busy tenant reads the central registry about once a second, not once per write.
+
+## 2026-12-24T13-20-00Z Update: the live Durable Object store
+
+Production binds neither the tenant D1 store nor tenant Workers, so live tenants run on the UserDO's own SQLite store. That store's reads are in-process, with no round trip to save, so the D1 batching above does not carry over. Batching 25 authors into one `UNION ALL` pull query ran slower than querying each author on its own. Three reads were cut instead:
+
+- A pull page reads kept per-author tops instead of three `MAX(seq)` probes per author, and an author's proof headers through a new `bridge_proof_ids(author)` index (#30213). A full pull over 3,000 forked authors went from 2.1 s to 1.0 s locally. Over 20,000 one-event authors it went from 4.0 s to 3.4 s.
+- A range flight reads only the buckets of the author spans it compares, not every bucket (#30223). A near-synced session over 20,000 authors went from 476 to 609 ms down to 322 to 337 ms locally. The opening full-range flight still reads every bucket.
+- A batch push that asks for its own heads gets only its own fork reports, and custody checks for an applied chain with one row (#30233).
+
+Measured locally on node:sqlite, the same engine. One accepted event costs about 15 statements, about 0.4 ms in all, and the `bridge_events` insert with its triggers is the largest share. That is roughly 2,500 events a second through one tenant's object. The WebSocket HELLO frame still carries every author's head both ways, and each WebSocket batch ack still lists every fork. Both are protocol shapes, left for a design that changes the protocol.
+
+## 2026-12-24T17-50-00Z Update: WebSocket sessions at scale
+
+- Named authors' heads are read by key (#30248), so a batch push asking for its own heads, or a RESUME, no longer scans every chain. Locally, two named authors over 20,000 chains took 38 ms before and 0.05 ms after.
+- A WebSocket session used to rewrite its sync watermark after every message, with every author in it: 83 ms and a 3.3 MB row per message at 20,000 authors. It now rewrites only when the heads changed, using a trigger-kept heads version, and otherwise only refreshes its timestamp (#30570). The watermark is stored one row per author, and a persist writes only the authors that changed (#30594), so the 8 MB row limit, which would have stopped sync at about 48,000 authors, no longer applies.
+- The server refused a HELLO or RESUME naming more than 256 heads, so a device holding more authors could not sync over WebSocket at all. The 1 MiB message cap is now the bound, and the peer's announced heads, which nothing read, are no longer stored in the session state (#30580).
+- Still open: the server's own HELLO frame lists every author. At about 165 bytes a head it reaches the native client's 16 MiB frame limit near 100,000 authors. Each WebSocket batch ack also still lists every fork.

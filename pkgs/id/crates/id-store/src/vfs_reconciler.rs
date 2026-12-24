@@ -12,14 +12,18 @@
 //!    generation under the scope's snapshot prefix is the chain
 //!    head. If its generation is above the cursor's
 //!    `head_generation`, walk `parent_snapshot_id` back from the
-//!    head to the folded head and fold the missing snapshots in
-//!    generation order. A walk that cannot reach the folded head
-//!    is a broken chain and stops the pass before anything folds.
+//!    head to the folded head to find the missing snapshots. A walk
+//!    that cannot reach the folded head is a broken chain and stops
+//!    the pass before anything folds.
 //! 2. **Missed tombstones.** List the scope's tombstone prefix.
-//!    Fold any not yet folded whose order follows the cursor, in
-//!    fold order. Report any unfolded tombstone whose order is at
-//!    or before the cursor: it can no longer fold, so its producer
-//!    must re-issue it (H3 §2).
+//!    Any not yet folded whose order follows the cursor is folded
+//!    together with the missed snapshots, in one fold order. So a
+//!    pass that catches up on several generations ends with the
+//!    same rows as a pass after each of them: a tombstone issued
+//!    against generation 3 folds before snapshot 4 moves the cursor
+//!    past it (#29406). Report any unfolded tombstone whose order is
+//!    at or before the cursor the pass started from: it can no
+//!    longer fold, so its producer must re-issue it (H3 §2).
 //! 3. **Seal.** If the unsealed records reach the H2 §4.4 record
 //!    threshold ([`DEFAULT_SEAL_THRESHOLD`]), seal a generation
 //!    (§4.1, via [`seal_scope`]).
@@ -101,9 +105,9 @@ pub enum AuditOutcome {
 /// What one reconcile pass did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileReport {
-    /// Missed snapshots folded in step 1.
+    /// Missed snapshots folded.
     pub snapshots_folded: usize,
-    /// Missed tombstones folded in step 2.
+    /// Missed tombstones folded.
     pub tombstones_folded: usize,
     /// Signals queued by the records this pass folded.
     pub signals: usize,
@@ -174,38 +178,38 @@ pub fn reconcile(
         audit: AuditOutcome::NoSealedManifest,
     };
 
-    // Step 1: missed snapshots, walked back from the chain head.
-    let missed = missed_snapshots(store, bucket, &layout)?;
-    if !missed.is_empty() {
-        let outcome = run(
-            store,
-            namespace,
-            tenant_scope,
-            &missed,
-            missed.len(),
-            dispatch,
-        )
-        .map_err(ReconcileError::Run)?;
-        report.snapshots_folded = outcome.folded;
-        report.signals += outcome.signals;
-    }
-
-    // Step 2: missed tombstones; the ones behind the cursor are
-    // reported, never folded.
+    // Steps 1 and 2: the missed snapshots, walked back from the chain
+    // head, and the missed tombstones, folded together in fold order.
+    // The tombstones behind the cursor are reported, never folded.
+    let mut missed = missed_snapshots(store, bucket, &layout)?;
     let (foldable, behind) = missed_tombstones(store, bucket, &layout);
     report.behind_cursor = behind;
-    if !foldable.is_empty() {
-        let outcome = run(
-            store,
-            namespace,
-            tenant_scope,
-            &foldable,
-            foldable.len(),
-            dispatch,
-        )
-        .map_err(ReconcileError::Run)?;
-        report.tombstones_folded = outcome.folded;
-        report.signals += outcome.signals;
+    missed.extend(foldable);
+    missed.sort_by_key(FoldRecord::order);
+    let mut rest = missed.as_slice();
+    while !rest.is_empty() {
+        let outcome = run(store, namespace, tenant_scope, rest, rest.len(), dispatch)
+            .map_err(ReconcileError::Run)?;
+        let done = outcome.folded.saturating_add(outcome.skipped);
+        let (seen, left) = rest.split_at(done.min(rest.len()));
+        let tombstones = seen
+            .iter()
+            .filter(|record| matches!(record, FoldRecord::Tombstone(_)))
+            .count()
+            .min(outcome.folded);
+        report.tombstones_folded = report.tombstones_folded.saturating_add(tombstones);
+        report.snapshots_folded = report
+            .snapshots_folded
+            .saturating_add(outcome.folded.saturating_sub(tombstones));
+        report.signals = report.signals.saturating_add(outcome.signals);
+        // A rejected tombstone must not hold back the snapshots after
+        // it: step over it, and a later pass reports it as behind the
+        // cursor. A rejected snapshot stops the fold, because every
+        // later record builds on it.
+        rest = match left {
+            [FoldRecord::Tombstone(_), after @ ..] if outcome.rejected.is_some() => after,
+            _ => &[],
+        };
     }
 
     // Step 3: seal when the unsealed records reach the threshold.
@@ -249,9 +253,9 @@ fn missed_snapshots(
         };
         by_id.insert(id.content_id().to_string(), envelope);
     }
-    let Some(head) = by_id
-        .values()
-        .max_by_key(|envelope| envelope.body.generation)
+    let Some((head_id, head)) = by_id
+        .iter()
+        .max_by_key(|(_, envelope)| envelope.body.generation)
     else {
         return Ok(Vec::new());
     };
@@ -261,7 +265,11 @@ fn missed_snapshots(
     let head_generation = head.body.generation;
 
     // Walk parents back from the head until the folded head (or
-    // genesis, when nothing has folded).
+    // genesis, when nothing has folded). Track visited snapshot IDs
+    // so a cyclic parent chain fails closed as `BrokenChain` rather
+    // than looping until OOM.
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    visited.insert(head_id.clone());
     let mut missing: Vec<SidecarEnvelopeV1> = Vec::new();
     let mut current = head.clone();
     loop {
@@ -278,6 +286,9 @@ fn missed_snapshots(
                 let parent_text = parent_id.content_id().to_string();
                 if folded_head.as_deref() == Some(parent_text.as_str()) {
                     break;
+                }
+                if !visited.insert(parent_text.clone()) {
+                    return Err(ReconcileError::BrokenChain { head_generation });
                 }
                 let Some(parent_envelope) = by_id.get(&parent_text) else {
                     return Err(ReconcileError::BrokenChain { head_generation });
@@ -333,7 +344,7 @@ fn missed_tombstones(
             foldable.push(record);
         }
     }
-    foldable.sort_by_key(|record| record.order());
+    foldable.sort_by_key(FoldRecord::order);
     behind.sort_by_key(|record| record.order);
     (foldable, behind)
 }

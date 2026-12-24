@@ -31,7 +31,7 @@ pub(crate) const MODULE_UPLOAD_MIN_BYTES_PER_SEC: usize = 16 * 1024;
 #[cfg(feature = "sandbox-exec")]
 pub(crate) fn module_upload_deadline(total_bytes: usize) -> Duration {
     let secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC);
-    MODULE_UPLOAD_IDLE + Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX))
+    MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX)))
 }
 
 /// Wait for the next upload frame: at most [`MODULE_UPLOAD_IDLE`], and
@@ -403,7 +403,7 @@ async fn send_module_bytes<I: SessionIo>(
             service.frame_meter(),
             io,
             &ServerFrame::ModuleChunk {
-                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
+                offset: index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES),
                 data_hex: encode_hex(chunk),
             },
         )
@@ -422,4 +422,77 @@ async fn send_module_bytes<I: SessionIo>(
         return Err("connection closed");
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn module_upload_deadline_handles_zero_and_max_without_panicking() {
+        assert_eq!(module_upload_deadline(0), MODULE_UPLOAD_IDLE);
+        assert_eq!(
+            module_upload_deadline(1),
+            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(1))
+        );
+        assert_eq!(
+            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC),
+            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(1))
+        );
+        assert_eq!(
+            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC + 1),
+            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(2))
+        );
+        let max_deadline = module_upload_deadline(usize::MAX);
+        assert!(max_deadline >= MODULE_UPLOAD_IDLE);
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    proptest::proptest! {
+        #[test]
+        fn prop_module_upload_deadline_is_monotonic_and_bounded_below(
+            a in proptest::prelude::any::<usize>(),
+            b in proptest::prelude::any::<usize>(),
+        ) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let d_lo = module_upload_deadline(lo);
+            let d_hi = module_upload_deadline(hi);
+            proptest::prop_assert!(d_lo >= MODULE_UPLOAD_IDLE);
+            proptest::prop_assert!(d_lo <= d_hi);
+            let expected_secs = u64::try_from(lo.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC))
+                .unwrap_or(u64::MAX);
+            proptest::prop_assert_eq!(
+                d_lo,
+                MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(expected_secs))
+            );
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_module_chunk_offsets_are_contiguous_and_lossless(
+            payload in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=20_000),
+        ) {
+            let mut reassembled = Vec::with_capacity(payload.len());
+            for (index, chunk) in payload.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
+                let offset = index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES);
+                proptest::prop_assert_eq!(offset, reassembled.len());
+                proptest::prop_assert!(chunk.len() <= MAX_WORLD_MODULE_CHUNK_BYTES);
+                reassembled.extend_from_slice(chunk);
+            }
+            proptest::prop_assert_eq!(reassembled, payload);
+        }
+
+        #[test]
+        fn prop_saturating_chunk_offset_never_overflows(index in proptest::prelude::any::<usize>()) {
+            let offset = index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES);
+            if index == 0 {
+                proptest::prop_assert_eq!(offset, 0);
+            } else {
+                proptest::prop_assert!(offset >= MAX_WORLD_MODULE_CHUNK_BYTES);
+            }
+        }
+    }
 }

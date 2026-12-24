@@ -232,7 +232,7 @@ pub fn validate_spec(spec: &CompileSpec) -> Result<()> {
             "{name} exceeds {MAX_COMPILE_FILE_BYTES} bytes"
         );
         std::str::from_utf8(content.as_bytes()).context("files must be UTF-8")?;
-        total += content.len();
+        total = total.saturating_add(content.len());
     }
     ensure!(
         total <= MAX_COMPILE_TOTAL_BYTES,
@@ -3647,5 +3647,100 @@ mod state_only_tests {
 
         let error = locate_roc().unwrap_err();
         assert!(error.to_string().contains("world execution is unavailable"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn safe_extra_name() -> impl Strategy<Value = String> {
+        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,20}\.roc"
+            .prop_filter("not main.roc", |name| name != "main.roc")
+    }
+
+    proptest! {
+        #[test]
+        fn prop_validate_spec_enforces_main_roc_uniqueness_and_safe_names(
+            main_src in "[a-zA-Z0-9 \n]{0,128}",
+            extra_name in safe_extra_name(),
+            extra_src in "[a-zA-Z0-9 \n]{0,128}",
+            seed in any::<u64>(),
+            native in any::<bool>(),
+        ) {
+            let valid = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (extra_name.clone(), extra_src.clone()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&valid).is_ok());
+
+            let empty = CompileSpec { files: vec![], seed, native };
+            prop_assert!(validate_spec(&empty).is_err());
+
+            let wrong_first = CompileSpec {
+                files: vec![(extra_name.clone(), extra_src.clone())],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&wrong_first).is_err());
+
+            let dup = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (extra_name.clone(), extra_src.clone()),
+                    (extra_name, extra_src),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&dup).is_err());
+
+            let dot_name = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (".hidden.roc".to_owned(), "x".to_owned()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&dot_name).is_err());
+
+            let slash_name = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src),
+                    ("sub/mod.roc".to_owned(), "x".to_owned()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&slash_name).is_err());
+        }
+
+        #[test]
+        fn prop_check_imports_blocks_ungranted_platform_modules_and_allows_granted_or_wildcard(
+            module in "[A-Z][a-zA-Z0-9]{1,12}",
+            other in "[A-Z][a-zA-Z0-9]{1,12}",
+            spaces in "[ \t]{1,4}",
+        ) {
+            prop_assume!(module != other);
+            let spec = CompileSpec {
+                files: vec![("main.roc".to_owned(), format!("import{spaces}pf.{module}"))],
+                seed: 1,
+                native: false,
+            };
+            let modules = vec![module.clone()];
+
+            prop_assert!(check_imports(&spec, &modules, &[]).is_err());
+            prop_assert!(check_imports(&spec, &modules, &[other]).is_err());
+            prop_assert!(check_imports(&spec, &modules, &[module.clone()]).is_ok());
+            prop_assert!(check_imports(&spec, &modules, &["*".to_owned()]).is_ok());
+            prop_assert!(check_imports(&spec, &[], &[]).is_ok());
+        }
     }
 }

@@ -108,3 +108,61 @@ returns whether both dates fall in the same inclusive seven-day week anchored on
 `WeekRange` (`{ first : Recurrence.Date, last : Recurrence.Date }`),
 `MonthGrid` (`{ first : Recurrence.Date, last : Recurrence.Date, weeks : U64 }`),
 `MonthCell` (`{ date : Recurrence.Date, in_month : Bool }`), and `MonthPosition`.
+
+## `DateSet` helpers
+
+`DateSet` combines already-materialized civil dates in chronological, distinct
+order with exclusion-wins semantics and a 366-date cap per input list:
+
+- `DateSet.compose(generated, added, excluded)` returns
+  `Try(List(Recurrence.Date), [TooManyDates, InvalidDate])`.
+- `DateSet.compose_with_limit(generated, added, excluded, limit)` enforces an
+  output budget without counting duplicates or excluded dates, returning
+  `Err(OverDateBudget)` when the composed result exceeds `limit`.
+- `DateSet.union(left, right)` and `DateSet.difference(base, excluded)`
+  delegate to `compose` for chronological, distinct union and set difference
+  (`Try(List(Recurrence.Date), [TooManyDates, InvalidDate])`).
+- `DateSet.contains(dates, target)` checks membership after validating every
+  supplied date (`Try(Bool, [InvalidDate])`).
+- `DateSet.in_range(dates, start, end)` filters and orders distinct valid
+  dates within the inclusive `[start, end]` civil range
+  (`Try(List(Recurrence.Date), [InvalidDate, InvertedRange])`).
+
+## Core recurrence, anniversary, and journal helpers
+
+The package also exports the following top-level entry points across its core
+modules (see `DAILY.md`, `YEARLY.md`, and `INTERVALS.md` for `Daily`, `Monthly`,
+and `Yearly` interval helpers):
+
+- `Recurrence.is_valid_date(date)` (`Bool`) validates a civil date without
+  selecting a recurrence rule; `Recurrence.occurs_on(date, rule)` (`Bool`)
+  reports whether a valid civil date itself matches `rule`; and
+  `Recurrence.next_weekly(after, weekdays)` (`Try(Date, WeeklyFailure)`)
+  returns the first selected weekday strictly after `after`.
+- `Anniversary.is_valid_rule(rule)` (`Bool`) validates a month/day pair
+  (including Feb 29); `Anniversary.on_year(year, rule)`
+  (`Try(Recurrence.Date, Failure)`) returns the observed civil date in year
+  `1..=9999` (returning `Err(NoLaterDate)` for `LeapDayOnly` on a non-leap
+  year); `Anniversary.occurs_on(today, rule)` (`Try(Bool, Failure)`) reports
+  whether `today` is an observed occurrence; and
+  `Anniversary.days_until(today, rule)` (`Try(U64, Failure)`) returns the
+  non-negative civil-day countdown until the next occurrence.
+- `Journal.empty` (`State`) is the initial empty journal state, and
+  `Journal.replay(edits)` (`Try(State, ReplayFailure)`) rebuilds state from
+  sequence zero, returning the first refusal at its one-based edit position
+  rather than skipping it or applying the tail.
+- `Agenda.between(state, after, through, limit)` (`Try(Page, Failure)`)
+  projects up to `limit` (`1..=366`) journal occurrences in the `[after,
+  through]` window, and `AgendaText.render(page)` (`Str`) formats an
+  `Agenda.Page` as stable plain text.
+- `Icalendar.export_tasks(stamp, tasks)` (`Try(Str, TaskFailure)`) emits an
+  RFC 5545 snapshot of visible, reconciled tasks using the caller-supplied
+  UTC export stamp without inferring completion dates.
+- `Merge.reconcile(base, left, right)` (`Try(Snapshot, Conflict)`) performs
+  pure three-way reconciliation for a single event ID, and
+  `BatchMerge.reconcile(base, left, right)`
+  (`Try(List(Journal.Event), Failure)`) reconciles bounded snapshots (at most
+  128 events each) in lexical UTF-8 ID order.
+- `ImportAccept.accept(current, wire, selected)` (`Try(Applied, Failure)`)
+  accepts explicitly selected portable calendar additions against a fresh
+  wire preview without mutating `current`.

@@ -4,6 +4,11 @@
 //! behave identically under either name, so mirror every change
 //! there. Drift guard: .github/scripts/check-fleet-search-parity.sh.
 //!
+//! UnwindSafe justification (#25959): `execute_computation` catches
+//! panics from a read-only engine search; the outcome is discarded
+//! on `Err` and job state is only mutated afterwards under its
+//! mutex, so no broken invariant survives an unwind.
+//!
 //! One process holds the shared query embedder, a Turso backend
 //! carrying a read-only token, a bounded job scheduler, and an
 //! in-memory temp store. Nothing about a job is written to disk:

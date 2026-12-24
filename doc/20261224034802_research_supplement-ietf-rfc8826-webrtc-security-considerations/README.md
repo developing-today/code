@@ -6,7 +6,7 @@
 
 ## Overview
 
-IETF RFC 8826 (*Security Considerations for WebRTC*, E. Rescorla, January 2021, Proposed Standard) defines the threat model for Web Real-Time Communication (WebRTC) deployed in web browsers and analyzes the security threats arising from allowing untrusted web origins to establish real-time peer-to-peer media and data flows. It serves as the foundational threat analysis paired with RFC 8827 (*WebRTC Security Architecture*).
+IETF RFC 8826 (_Security Considerations for WebRTC_, E. Rescorla, January 2021, Proposed Standard) defines the threat model for Web Real-Time Communication (WebRTC) deployed in web browsers and analyzes the security threats arising from allowing untrusted web origins to establish real-time peer-to-peer media and data flows. It serves as the foundational threat analysis paired with RFC 8827 (_WebRTC Security Architecture_).
 
 ## Core Threat Model & Security Analysis
 

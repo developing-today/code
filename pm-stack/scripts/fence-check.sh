@@ -7,10 +7,14 @@
 # writers can still accept writes. An unreachable old host is fenced by
 # definition, and it must stay disabled before it is allowed to rejoin.
 #
-# FENCED means: none of the named writer containers is running and none
-# of the named writer units is active. Anything unreadable reports
-# UNFENCED (fail closed): this checker never reports FENCED when it
-# cannot tell. It changes nothing; it only reads.
+# FENCED means: none of the named writer containers is running and no
+# named writer unit is in a settled safe state (`inactive` or `failed`).
+# Transitioning states (`activating`, `reloading`, `deactivating`) are not
+# fenced: a deactivating unit may still be shutting down with its main
+# process alive and able to accept writes, so only a settled state proves
+# the writer cannot write. Anything unreadable or unrecognised reports
+# UNFENCED (fail closed): this checker never reports FENCED when it cannot
+# tell. It changes nothing; it only reads.
 #
 # Writer set (runbook step 1 + the 2026-11-05 ownership inventory):
 #   containers: pm-stack-kaneo-1, pm-stack-postgres-1, pm-grist, pm-pad
@@ -241,8 +245,8 @@ elif [ -n "$UNITS_DIR" ]; then
     fi
     state="$(tr -d '[:space:]' <"$UNITS_DIR/$unit")"
     case "$state" in
-    active | activating | reloading) offenders="${offenders} unit:$unit" ;;
-    inactive | failed | deactivating) ;;
+    active | activating | reloading | deactivating) offenders="${offenders} unit:$unit" ;;
+    inactive | failed) ;;
     *)
       echo "UNFENCED: unrecognised state '$state' for unit $unit — refusing to report fenced when it cannot tell"
       exit 1
@@ -265,8 +269,8 @@ else
       exit 1
     fi
     case "$state" in
-    active | activating | reloading) offenders="${offenders} unit:$unit" ;;
-    inactive | failed | deactivating) ;;
+    active | activating | reloading | deactivating) offenders="${offenders} unit:$unit" ;;
+    inactive | failed) ;;
     *)
       echo "UNFENCED: unrecognised state '$state' for unit $unit — refusing to report fenced when it cannot tell"
       exit 1

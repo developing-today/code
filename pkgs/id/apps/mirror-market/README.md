@@ -14,7 +14,7 @@ A solve scores 500, plus 25 for every trade under twice the par. Saves hold the 
 
 `app.toml` declares `id = "mirror-market"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/mirror-market` (`mode = "adapter"`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mirror-market-web.wasm`), `roc-stdio` (`stdio/main.roc`, where sending `records` prints the JSON `records` output)
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mirror-market-web.wasm`), `roc-stdio` (`stdio/main.roc`, where sending `records` prints the JSON `records` output), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`)
 - **Snapshots:** `MM1` tape format (`Tape.write` / `Tape.replay`, up to 600 inputs, falling back to `init(0)` on invalid input)
 

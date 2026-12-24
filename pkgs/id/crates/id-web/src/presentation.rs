@@ -364,10 +364,10 @@ async fn bundle_handler(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    response_headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition).expect("bundle filename is encoded for a header"),
-    );
+    let Ok(disposition) = HeaderValue::from_str(&disposition) else {
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "invalid bundle filename");
+    };
+    response_headers.insert(header::CONTENT_DISPOSITION, disposition);
     response
 }
 
@@ -402,7 +402,10 @@ fn encode_rfc5987(filename: &str) -> String {
         if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
             encoded.push(char::from(byte));
         } else {
-            write!(encoded, "%{byte:02X}").expect("writing to a String cannot fail");
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
         }
     }
     encoded

@@ -472,50 +472,27 @@ ensure_sorted_frames = |frames| {
     }
 }
 
+## Insert by tick, after any equal tick, by splitting the sorted list in two.
+## Written without a recursive index search: the pinned compiler's dev backend
+## (which Chomper Maze and Bloodline Ascent need) builds that search wrongly,
+## and opening the replay trace crashed with an out-of-bounds read.
 insert_frame_stable : List(Overlay.Frame), Overlay.Frame -> List(Overlay.Frame)
 insert_frame_stable = |sorted, frame| {
-    split = find_frame_insert_idx(sorted, frame.tick, 0)
-    prefix = List.sublist(sorted, { start: 0, len: split })
-    suffix = List.sublist(sorted, { start: split, len: List.len(sorted) - split })
-    List.concat(List.append(prefix, frame), suffix)
-}
-
-find_frame_insert_idx : List(Overlay.Frame), U64, U64 -> U64
-find_frame_insert_idx = |sorted, tick, idx| {
-    match List.get(sorted, idx) {
-        Err(_) => idx
-        Ok(item) =>
-            if item.tick > tick {
-                idx
-            } else {
-                find_frame_insert_idx(sorted, tick, idx + 1)
-            }
-    }
+    before = List.keep_if(sorted, |item| item.tick <= frame.tick)
+    after = List.keep_if(sorted, |item| item.tick > frame.tick)
+    List.concat(List.append(before, frame), after)
 }
 
 sort_markers_by_tick : List(Overlay.FailureMarker) -> List(Overlay.FailureMarker)
 sort_markers_by_tick = |markers|
     List.fold(markers, [], insert_marker_stable)
 
+## The same split as insert_frame_stable, for the same reason.
 insert_marker_stable : List(Overlay.FailureMarker), Overlay.FailureMarker -> List(Overlay.FailureMarker)
 insert_marker_stable = |sorted, marker| {
-    split = find_marker_insert_idx(sorted, marker.tick, 0)
-    prefix = List.sublist(sorted, { start: 0, len: split })
-    suffix = List.sublist(sorted, { start: split, len: List.len(sorted) - split })
-    List.concat(List.append(prefix, marker), suffix)
-}
-
-find_marker_insert_idx : List(Overlay.FailureMarker), U64, U64 -> U64
-find_marker_insert_idx = |sorted, tick, idx| {
-    match List.get(sorted, idx) {
-        Err(_) => idx
-        Ok(item) =>
-            if item.tick > tick {
-                idx
-            } else {
-                find_marker_insert_idx(sorted, tick, idx + 1)
-            }
-    }
+    before = List.keep_if(sorted, |item| item.tick <= marker.tick)
+    after = List.keep_if(sorted, |item| item.tick > marker.tick)
+    List.concat(List.append(before, marker), after)
 }
 
 attempt_duration : Overlay.Attempt -> U64

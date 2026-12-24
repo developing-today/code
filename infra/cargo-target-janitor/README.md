@@ -91,6 +91,7 @@ The cap and stale threshold can be overridden for a manual run with
 ```sh
 python3 ~/git/code/infra/cargo-target-janitor/tests/test_cargo_target_janitor.py
 ```
+
 ## Schedule Registry
 
 Recurring schedules for `cargo-target-janitor` are inventoried in

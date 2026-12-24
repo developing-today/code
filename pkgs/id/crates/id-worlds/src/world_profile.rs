@@ -99,6 +99,11 @@ pub struct RichReplicaTracker {
 
 impl RichReplicaTracker {
     /// Create a fresh tracker for `room_id` awaiting its first snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::InvalidRoomId`] if `room_id` is invalid, or
+    /// [`WorldProfileError::Rich`] if `interpolation` fails cadence validation.
     pub fn new(
         room_id: String,
         interpolation: InterpolationCadence,
@@ -193,6 +198,12 @@ impl RichReplicaTracker {
     }
 
     /// Apply a validated [`RichReplicaEnvelope`] (snapshot or monotonic delta).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError`] if the envelope fails validation, targets a
+    /// different room, regresses or jumps epochs without a snapshot, or breaks
+    /// delta sequence contiguity.
     pub fn apply_replica(&mut self, env: RichReplicaEnvelope) -> Result<(), WorldProfileError> {
         env.validate()?;
         if env.room_id != self.room_id {
@@ -272,6 +283,10 @@ impl RichReplicaTracker {
 
     /// Merge a validated [`PrefetchHint`] into bounded room/cabinet queues.
     /// When full, deterministically evicts the lowest-priority then oldest entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::Rich`] if `hint` fails validation.
     pub fn enqueue_prefetch(&mut self, hint: PrefetchHint) -> Result<(), WorldProfileError> {
         hint.validate()?;
         for id in hint.room_ids {
@@ -297,6 +312,13 @@ impl RichReplicaTracker {
 
     /// Validate and cache an R2/CDN [`AssetDescriptor`], rejecting immutable digest
     /// changes, immutability downgrades, and eviction of immutable entries at capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::Rich`] if `asset` fails validation,
+    /// [`WorldProfileError::ImmutableAssetConflict`] on immutable digest/flag
+    /// conflicts, or [`WorldProfileError::AssetCacheFull`] when the cache is
+    /// full of immutable entries.
     pub fn register_asset(&mut self, asset: AssetDescriptor) -> Result<(), WorldProfileError> {
         asset.validate()?;
         if let Some(existing) = self.asset_cache.get(&asset.asset_id) {
@@ -355,12 +377,11 @@ fn insert_bounded(
         return;
     }
     if queue.len() >= cap
-        && let Some((evict_idx, _)) = queue
+        && let Some((evict_idx, victim)) = queue
             .iter()
             .enumerate()
             .min_by_key(|(_, entry)| (entry.priority, entry.order))
     {
-        let victim = &queue[evict_idx];
         if (priority, order) < (victim.priority, victim.order) {
             return;
         }
@@ -371,4 +392,205 @@ fn insert_bounded(
         priority,
         order,
     });
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn valid_cadence(target_hz: u16) -> InterpolationCadence {
+        InterpolationCadence {
+            target_hz,
+            tick_rate_hz: 60,
+            max_extrapolation_ms: 100,
+            jitter_buffer_frames: 2,
+        }
+    }
+
+    fn make_asset(id: String, digest: [u8; 32], immutable: bool) -> AssetDescriptor {
+        AssetDescriptor {
+            url: format!("https://cdn.example.com/assets/{id}"),
+            asset_id: id,
+            blake3_digest: digest,
+            byte_len: 1024,
+            content_type: "application/octet-stream".to_owned(),
+            immutable,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn snapshot_and_contiguous_deltas_update_rolling_hash(
+            epoch in 1_u64..=100,
+            snap_seq in 0_u64..=100,
+            steps in prop::collection::vec((1_u64..=10, prop::collection::vec(any::<u8>(), 1..=32)), 1..=12),
+            hz in 30_u16..=60,
+        ) {
+            let cadence = valid_cadence(hz);
+            let mut tracker = RichReplicaTracker::new("room-alpha".to_owned(), cadence).unwrap();
+            prop_assert!(!tracker.has_snapshot());
+
+            let snap_payload = vec![0xAB; 8];
+            let snap = RichReplicaEnvelope::new(
+                "room-alpha".to_owned(),
+                epoch,
+                0,
+                snap_seq,
+                true,
+                SyncState::Live,
+                cadence,
+                4,
+                snap_payload.clone(),
+            )
+            .unwrap();
+            tracker.apply_replica(snap).unwrap();
+            prop_assert!(tracker.has_snapshot());
+            prop_assert_eq!(tracker.epoch(), epoch);
+            prop_assert_eq!(tracker.head_seq(), snap_seq);
+
+            let mut expected_hash = *blake3::hash(&snap_payload).as_bytes();
+            let mut seq = snap_seq;
+            for (delta_step, payload) in steps {
+                let next_seq = seq + delta_step;
+                let payload_hash = *blake3::hash(&payload).as_bytes();
+                let env = RichReplicaEnvelope::new(
+                    "room-alpha".to_owned(),
+                    epoch,
+                    seq,
+                    next_seq,
+                    false,
+                    SyncState::Live,
+                    cadence,
+                    5,
+                    payload,
+                )
+                .unwrap();
+                tracker.apply_replica(env).unwrap();
+
+                let mut hasher = blake3::Hasher::new();
+                hasher.update(&expected_hash);
+                hasher.update(&payload_hash);
+                expected_hash = *hasher.finalize().as_bytes();
+                seq = next_seq;
+            }
+            prop_assert_eq!(tracker.head_seq(), seq);
+            prop_assert_eq!(tracker.state_blake3(), expected_hash);
+        }
+
+        #[test]
+        fn delta_before_snapshot_and_room_mismatch_are_rejected(
+            other_room in "room-[a-z]{3,8}",
+            epoch in 1_u64..=50,
+            payload in prop::collection::vec(any::<u8>(), 1..=16),
+        ) {
+            prop_assume!(other_room != "room-main");
+            let cadence = valid_cadence(60);
+            let mut tracker = RichReplicaTracker::new("room-main".to_owned(), cadence).unwrap();
+
+            let delta = RichReplicaEnvelope::new(
+                "room-main".to_owned(),
+                epoch,
+                0,
+                1,
+                false,
+                SyncState::Live,
+                cadence,
+                1,
+                payload.clone(),
+            )
+            .unwrap();
+            prop_assert_eq!(tracker.apply_replica(delta), Err(WorldProfileError::NoSnapshot));
+
+            let wrong_room = RichReplicaEnvelope::new(
+                other_room.clone(),
+                epoch,
+                0,
+                1,
+                true,
+                SyncState::Live,
+                cadence,
+                1,
+                payload,
+            )
+            .unwrap();
+            prop_assert_eq!(
+                tracker.apply_replica(wrong_room),
+                Err(WorldProfileError::RoomMismatch {
+                    expected: "room-main".to_owned(),
+                    got: other_room,
+                })
+            );
+        }
+
+        #[test]
+        fn prefetch_queue_respects_max_bounds_and_keeps_highest_priority(
+            items in prop::collection::vec(("[a-z]{1,6}", any::<u8>()), 1..=40),
+        ) {
+            let cadence = valid_cadence(60);
+            let mut tracker = RichReplicaTracker::new("room-pref".to_owned(), cadence).unwrap();
+            let mut max_priority = 0_u8;
+            for (idx, (prefix, priority)) in items.into_iter().enumerate() {
+                max_priority = max_priority.max(priority);
+                let hint = PrefetchHint {
+                    room_ids: vec![format!("r-{prefix}-{idx}")],
+                    cabinet_ids: vec![format!("c-{prefix}-{idx}")],
+                    priority,
+                };
+                tracker.enqueue_prefetch(hint).unwrap();
+                prop_assert!(tracker.prefetch_rooms().len() <= MAX_PREFETCH_ROOMS);
+                prop_assert!(tracker.prefetch_cabinets().len() <= MAX_PREFETCH_CABINETS);
+            }
+            prop_assert!(
+                tracker
+                    .prefetch_rooms()
+                    .iter()
+                    .any(|entry| entry.priority == max_priority)
+            );
+        }
+
+        #[test]
+        fn immutable_asset_rejects_digest_change_and_downgrade(
+            id in "[a-z][a-z0-9_-]{1,12}",
+            digest_a in any::<[u8; 32]>(),
+            digest_b in any::<[u8; 32]>(),
+        ) {
+            prop_assume!(digest_a != digest_b);
+            let cadence = valid_cadence(60);
+            let mut tracker = RichReplicaTracker::new("room-asset".to_owned(), cadence).unwrap();
+
+            tracker
+                .register_asset(make_asset(id.clone(), digest_a, true))
+                .unwrap();
+            // Re-registering identical immutable asset is allowed.
+            tracker
+                .register_asset(make_asset(id.clone(), digest_a, true))
+                .unwrap();
+            // Changing digest is rejected.
+            prop_assert_eq!(
+                tracker.register_asset(make_asset(id.clone(), digest_b, true)),
+                Err(WorldProfileError::ImmutableAssetConflict(id.clone()))
+            );
+            // Downgrading immutability is rejected.
+            prop_assert_eq!(
+                tracker.register_asset(make_asset(id.clone(), digest_a, false)),
+                Err(WorldProfileError::ImmutableAssetConflict(id))
+            );
+        }
+
+        #[test]
+        fn should_interpolate_step_matches_cadence_interval(
+            hz in 30_u16..=60,
+            elapsed_ms in 0.0_f64..=100.0_f64,
+        ) {
+            let cadence = valid_cadence(hz);
+            let tracker = RichReplicaTracker::new("room-hz".to_owned(), cadence).unwrap();
+            prop_assert_eq!(
+                tracker.should_interpolate_step(elapsed_ms),
+                elapsed_ms >= cadence.frame_interval_ms()
+            );
+        }
+    }
 }

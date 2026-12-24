@@ -1128,29 +1128,27 @@ fn multipart_byteranges_stream(
         if st.errored {
             return None;
         }
-        loop {
-            if let Some(cur) = st.current.as_mut() {
-                if let Some(item) = cur.next().await {
-                    if item.is_err() {
-                        st.errored = true;
-                        st.current = None;
-                    }
-                    return Some((item, st));
+        if let Some(cur) = st.current.as_mut() {
+            if let Some(item) = cur.next().await {
+                if item.is_err() {
+                    st.errored = true;
+                    st.current = None;
                 }
-                st.current = None;
+                return Some((item, st));
             }
-            if let Some((hdr, spec)) = st.parts.pop_front() {
-                st.current = Some(id_store::store::export_bao_range_stream(
-                    &st.blobs,
-                    st.hash,
-                    spec.start,
-                    spec.end_inclusive.saturating_add(1),
-                ));
-                return Some((Ok(Bytes::from(hdr)), st));
-            }
-            let tail = st.closing.take()?;
-            return Some((Ok(Bytes::from(tail)), st));
+            st.current = None;
         }
+        if let Some((hdr, spec)) = st.parts.pop_front() {
+            st.current = Some(id_store::store::export_bao_range_stream(
+                &st.blobs,
+                st.hash,
+                spec.start,
+                spec.end_inclusive.saturating_add(1),
+            ));
+            return Some((Ok(Bytes::from(hdr)), st));
+        }
+        let tail = st.closing.take()?;
+        Some((Ok(Bytes::from(tail)), st))
     });
     (content_length, stream)
 }

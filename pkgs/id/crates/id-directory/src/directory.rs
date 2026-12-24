@@ -112,12 +112,14 @@ pub use id_core::Refusal;
 /// the historical one callers use.
 pub use id_sync::envelope::{Envelope, EnvelopeKind};
 
+#[collapse_debuginfo(yes)]
 macro_rules! refuse {
     ($kind:ident, $($arg:tt)*) => {
         return Err(Refusal::$kind(format!($($arg)*)).into())
     };
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! refuse_unless {
     ($cond:expr, $kind:ident, $($arg:tt)*) => {
         if !$cond {

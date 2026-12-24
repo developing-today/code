@@ -487,6 +487,13 @@ jobs:
                           d.setdefault("bucket_name", bname)
                           r2_custom_domains.append(d)
 
+          workers_custom_domains = probe_list(
+              f"/accounts/{account_id}/workers/domains", allow_404=True
+          )
+          for d in workers_custom_domains:
+              if isinstance(d, dict):
+                  d.setdefault("account_id", account_id)
+
           # Probe additional account-level read-only endpoints for full permission matrix
           probe_list(f"/accounts/{account_id}/d1/database", allow_404=True)
           probe_list(f"/accounts/{account_id}/storage/kv/namespaces", allow_404=True)
@@ -500,6 +507,7 @@ jobs:
               "zone_settings": zone_settings,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
+              "workers_custom_domains": workers_custom_domains,
               "certificate_packs": cert_packs,
               "permission_denied": permission_denied,
           }

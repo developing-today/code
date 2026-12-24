@@ -26,16 +26,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -89,7 +79,7 @@ bet = |c, p| {
 
 spin : Model -> Model
 spin = |m| {
-    draw = sample(m.rng, 37)
+    draw = Rng.park_miller_sample(m.rng, 37)
     n = draw.index
     hit = covers(m.choice, m.pick, n)
     gain = profit(m.choice)

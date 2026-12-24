@@ -1,3 +1,4 @@
+import {accountSuffix} from "../player/club/identity.mjs";
 // A signed-in profile has a separate directory and a private, account-bound
 // composer. Its drafts and messages never enter public rooms or share links.
 import {personID,shortID} from "../player/club/identity.mjs";
@@ -268,7 +269,7 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
           const item=node("div",null,row.sender===viewer?"id-dm-out":"id-dm-in");
           const text=node("p",row.text);
           text.dir="auto";
-          item.append(node("small",(row.sender===viewer?"You":shortID(subject))+" · "+new Date(row.created).toLocaleString()),text);
+          item.append(node("small",(row.sender===viewer?"You":"Member"+accountSuffix(subject))+" · "+new Date(row.created).toLocaleString()),text);
           history.append(item);
         }
         if(!data.messages.length)history.append(node("p","No messages yet."));

@@ -304,7 +304,7 @@ describe("Insert dismissal", () => {
     const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
     const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
     const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
-    expect(alt.value).toBe("cat.png");
+    expect(alt.value).toBe("cat");
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);

@@ -712,6 +712,7 @@ mod tests {
     /// absent `--sort-dir` from explicit `--sort-dir`, rejects `--sort-dir`
     /// without `--sort-by`, and keeps existing `GraphCommand` variants intact.
     #[test]
+    #[expect(clippy::panic)]
     fn cli_parses_graph_query_ir_subcommand_and_flags() {
         let g = hex_encode(&[0xAB; 32]);
         let g_expected = g.clone();

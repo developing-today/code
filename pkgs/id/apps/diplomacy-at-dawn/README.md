@@ -17,6 +17,12 @@ Pure, zero-I/O, escape-free (`0x1B`-free), <= 78-column ASCII line-mode design s
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` native line-mode entrypoint (`Game.stdio_program`, with `"records"` toggle).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `diplomacy-at-dawn` (`name = "Diplomacy at Dawn"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "diplomacy", "espionage"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/diplomacy-at-dawn` (`mode = "adapter"`, `wasm_bundle = "web/diplomacy-at-dawn-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## 12-Province Realm
 
 - **Aurelia (`A`)**: `solace` (`SOL`, 3, +25), `goldfen` (`GFN`, 2, +15)

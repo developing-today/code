@@ -32,16 +32,23 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (web route `/guildhall-frontier`):
+Declared in `app.toml` and `game/Game.roc`:
 
-- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/guildhall-frontier-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`
-- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle)
+- **Identity & genres**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
+- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/guildhall-frontier"`), `wasm_bundle = "web/guildhall-frontier-web.wasm"`
+- **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
+- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":["players","chat"],"requests":[]}"`
+- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle; no `program/build.sh` or `stdio/build.sh` scripts exist)
 
 ## Verification
 
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`); `game/Game.roc` defines 8 inline `expect` tests:
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/guildhall-frontier/game/main.roc
+roc check pkgs/id/apps/guildhall-frontier/program/main.roc
+roc check pkgs/id/apps/guildhall-frontier/web/main.roc
+roc check pkgs/id/apps/guildhall-frontier/stdio/main.roc
+bash pkgs/id/apps/guildhall-frontier/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app guildhall-frontier
 ```

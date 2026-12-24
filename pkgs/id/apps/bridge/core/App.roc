@@ -351,16 +351,16 @@ turn_actor : Model, U64 -> U64
 turn_actor = |m, table_seat| if m.dummy_visible and table_seat == (m.declarer + 2) % 4 { m.declarer } else { table_seat }
 
 replace_at : List(List(U64)), U64, List(U64) -> List(List(U64))
-replace_at = |items, index, value| List.map(seq(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
+replace_at = |items, index, value| List.map(RocList.indices(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
 
 increment_at : List(U64), U64 -> List(U64)
-increment_at = |items, index| List.map(seq(List.len(items)), |i| (List.get(items, i) ?? 0) + if i == index { 1 } else { 0 })
+increment_at = |items, index| List.map(RocList.indices(List.len(items)), |i| (List.get(items, i) ?? 0) + if i == index { 1 } else { 0 })
 
 trick_winner : List(U64), List(U64), U64, U64 -> U64
 trick_winner = |cards, players, first_card, contract| {
     lead_suit = first_card / 13
     trump_suit = (contract - 1) % 5
-    best = List.fold(seq(List.len(cards)), { index: 0, strength: 0 }, |acc, i| {
+    best = List.fold(RocList.indices(List.len(cards)), { index: 0, strength: 0 }, |acc, i| {
         card = List.get(cards, i) ?? 0
         suit = card / 13
         rank = card % 13
@@ -418,7 +418,7 @@ visible_hand = |m, seat, own| {
 auction_text : Model -> Str
 auction_text = |m| {
     dealer = (m.hand_no + 3) % 4
-    Str.join_with(List.map(seq(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
+    Str.join_with(List.map(RocList.indices(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
 }
 
 hand_complete : Model -> Bool
@@ -437,7 +437,7 @@ records = |m| {
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
     { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
     { key: "deck_commitment", value: RocJson.String(m.commitment) },
-    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+    { key: "auction_calls", value: RocJson.from_strings(m.auction_calls) },
     { key: "contract", value: RocJson.String(if m.highest_contract == 0 { "" } else { call_text(m.highest_contract) }) },
     { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
@@ -485,8 +485,8 @@ snapshot = |m| {
         { key: "v", value: RocJson.String("BRIDGE2") },
         { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
         { key: "viewer", value: RocJson.String(m.viewer) },
-        { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
-        { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
+        { key: "auction_calls", value: RocJson.from_strings(m.auction_calls) },
+        { key: "play_calls", value: RocJson.from_strings(m.play_calls) },
     ]
     saved = if is_notice(m.viewer, m.last_msg) {
         List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })
@@ -513,13 +513,13 @@ restore = |raw| {
                     # init(0) has a different meaning: choose the default deal.
                     first = init(if seed == 0 { 1000000007 } else { seed })
                     replayed = List.fold(RocJson.get_array_or(obj, "auction_calls", []), { model: first, valid: Bool.True }, |acc, value| {
-                        call = json_as_str(value)
+                        call = RocJson.as_string_or(value, "")
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
                         next = update(acting, 0, "bid ${call}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
                     played = List.fold(RocJson.get_array_or(obj, "play_calls", []), { model: replayed.model, valid: replayed.valid }, |acc, value| {
-                        command = Line.parse_line(json_as_str(value))
+                        command = Line.parse_line(RocJson.as_string_or(value, ""))
                         acting = { ..acc.model, viewer: List.get(command.args, 0) ?? "" }
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
@@ -570,9 +570,6 @@ rank_from_byte = |b| {
 
 seat_index : Str -> U64
 seat_index = |s| if s == "n" { 0 } else if s == "e" { 1 } else if s == "s" { 2 } else if s == "w" { 3 } else { 4 }
-
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 parse_u64 : Str -> U64
 parse_u64 = |s| RocText.digits_u64_or(s, 12, 0)
@@ -642,9 +639,6 @@ expect {
     and view(legacy) == view(init(41))
     and view(unknown) == view(legacy)
 }
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -777,7 +771,7 @@ expect {
     completed_state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[], [], [], []], trick_cards: [], trick_players: [], played_cards: dealt.deck, played_players: List.repeat(0, 52) }
     complete_record = records(completed_state)
     completed_projection = Str.join_with(projection({ ..completed_state, viewer: "spectator" }), "\n")
-    tampered_deck = List.map(seq(52), |i| if i == 0 { (List.get(dealt.deck, i) ?? 0) + 1 } else { List.get(dealt.deck, i) ?? 0 })
+    tampered_deck = List.map(RocList.indices(52), |i| if i == 0 { (List.get(dealt.deck, i) ?? 0) + 1 } else { List.get(dealt.deck, i) ?? 0 })
     tampered_record = records({ ..completed_state, deck: tampered_deck })
     state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
     completed = update(state, 0, "play 5C")

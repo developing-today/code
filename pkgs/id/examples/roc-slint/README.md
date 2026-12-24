@@ -2,8 +2,15 @@
 
 This is an optional declarative Slint presenter for the same
 `study-web.wasm` guest used by the browser and the egui/Iced examples. It
-uses the shared `id_roc_web_guest` adapter from `roc-egui`, runs the guest
-in-process through Wasmi, and selects Slint 1.19.1's software renderer.
+uses the shared `id_roc_web_guest` adapter from `roc-egui`
+([`../roc-egui/src/guest.rs`](../roc-egui/src/guest.rs)), which binds 9
+exports from [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md) (`memory`,
+`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+`web_records`, `web_view`, and `web_out_len`) with 64 MiB memory, 500
+million fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
+`web_layout`, `web_wants`, `web_snapshot`, `web_restore`, `web_error_ptr`,
+and `web_error_len` unused), runs the guest in-process through Wasmi, and
+selects Slint 1.19.1's software renderer.
 Slint, its window backend, and the clipboard crate are isolated to this
 standalone example; the default ID workspace and CLI do not depend on them.
 Its `shell.nix` extends the pinned ID development shell with fontconfig for

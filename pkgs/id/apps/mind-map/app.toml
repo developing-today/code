@@ -2,7 +2,7 @@
 id = "mind-map"
 name = "Mind Map"
 version = "0.1.0"
-description = "Stable-ID hierarchical mind map with cycle-rejecting reparenting, typed cross-links, and outline/semantic views."
+description = "Stable-ID hierarchical mind map with cycle-rejecting reparenting, untyped cross-links, and outline/semantic views."
 primary_genre = "productivity"
 genres = ["productivity", "dev-tool"]
 

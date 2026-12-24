@@ -8,13 +8,8 @@ export function isStreamerMode(){
     return raw==='1'||raw==='true'
   }catch{return false}
 }
-export function maskId(id){
-  if(typeof id!=='string'||!id)return '••••'
-  return '••••'+id.slice(-4)
-}
-export function maskName(_name,id=''){
-  return id?'Streamer · '+maskId(id):'Streamer'
-}
+export function maskId(){return ''}
+export function maskName(nickname){return nickname||'Player'}
 
 export const OBSCURED_INSTANCE_PLACEHOLDER='••••••••'
 export function generateObscuredInstanceName(bytes=null){
@@ -376,7 +371,7 @@ export function rooms(api,notice=''){
       const row=node(list,'div')
       const rawLabel=api.contacts?.label?.({id,name:publicName})||publicName
       const shown=formatRoomIdentity(id,rawLabel,streamer)
-      node(row,'span',shown.masked?shown.name+' ':(shown.name+' · '+id.slice(-8)+' '))
+      node(row,'span',shown.name+' ')
       for(const [title,input] of [['Allow',allow],['Block',block]]){
         button(row,title,()=>{
           const values=new Set(input.value.split(/[\s,]+/).filter(Boolean))

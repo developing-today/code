@@ -92,6 +92,7 @@ pub(super) fn take_pending_form_answer(pending: &mut Option<String>) -> Option<I
     pending.take().map(Inbound::Text)
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum FormInputProgress {
     Pending {
         echo: Vec<u8>,
@@ -128,10 +129,10 @@ fn echo_form_byte(byte: u8, pending: &mut Vec<u8>, echo: &mut Vec<u8>) {
         return;
     }
     pending.push(byte);
-    let expected = match pending[0] {
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
+    let expected = match pending.first().copied() {
+        Some(0xc2..=0xdf) => 2,
+        Some(0xe0..=0xef) => 3,
+        Some(0xf0..=0xf4) => 4,
         _ => {
             pending.clear();
             return;
@@ -301,6 +302,152 @@ pub(super) async fn recv_bytes_through_probe(
                     return FormBytes::Bytes(held);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn form_retry_alias_preserves_original_view_token_across_repeated_rejections(
+            form_id in "[a-z0-9_-]{1,16}",
+            tokens in proptest::collection::vec("[a-z0-9]{1,12}", 2..8),
+        ) {
+            let mut alias: Option<(String, String, String)> = None;
+            let original_view = tokens[0].clone();
+            for pair in tokens.windows(2) {
+                let next = form_retry_alias(alias.as_ref(), &form_id, &pair[0], &pair[1]);
+                prop_assert_eq!(&next.0, &form_id);
+                prop_assert_eq!(&next.1, &original_view);
+                prop_assert_eq!(&next.2, &pair[1]);
+                alias = Some(next);
+            }
+        }
+
+        #[test]
+        fn form_closed_aliases_contains_unique_tokens_and_ignores_other_forms(
+            form_id in "[a-z0-9]{1,10}",
+            other_form in "[a-z0-9]{1,10}",
+            current in "[a-z0-9]{1,10}",
+            view in "[a-z0-9]{1,10}",
+            retry in "[a-z0-9]{1,10}",
+        ) {
+            let matching = (form_id.clone(), view.clone(), retry.clone());
+            let closed = form_closed_aliases(&form_id, &current, Some(&matching));
+            prop_assert!(closed.contains(&current));
+            prop_assert!(closed.contains(&view));
+            prop_assert!(closed.contains(&retry));
+            let unique: std::collections::BTreeSet<&String> = closed.iter().collect();
+            prop_assert_eq!(unique.len(), closed.len());
+
+            if other_form != form_id {
+                let foreign = (other_form, view, retry);
+                let foreign_closed = form_closed_aliases(&form_id, &current, Some(&foreign));
+                prop_assert_eq!(foreign_closed, vec![current]);
+            }
+        }
+
+        #[test]
+        fn discard_form_lf_after_cr_swallows_at_most_one_lf(
+            tail in proptest::collection::vec(any::<u8>(), 0..32),
+            prefix_lf in any::<bool>(),
+        ) {
+            let mut backlog = VecDeque::new();
+            if prefix_lf {
+                backlog.push_back(b'\n');
+            }
+            backlog.extend(&tail);
+            let mut after_cr = true;
+            let resolved = discard_form_lf_after_cr(&mut backlog, &mut after_cr);
+            if !prefix_lf && tail.is_empty() {
+                prop_assert!(!resolved);
+                prop_assert!(after_cr);
+            } else {
+                prop_assert!(resolved);
+                prop_assert!(!after_cr);
+                if prefix_lf {
+                    let expected: Vec<u8> = tail;
+                    prop_assert_eq!(backlog.into_iter().collect::<Vec<u8>>(), expected);
+                }
+            }
+        }
+
+        #[test]
+        fn consume_form_input_completes_printable_ascii_lines_and_preserves_trailing_backlog(
+            payload in "[ -~]{0,128}",
+            crlf in any::<bool>(),
+            trailing in proptest::collection::vec(any::<u8>(), 0..16),
+        ) {
+            prop_assume!(payload.len() <= MAX_FORM_RESPONSE_BYTES);
+            let mut backlog = VecDeque::from(payload.as_bytes().to_vec());
+            if crlf {
+                backlog.push_back(b'\r');
+                backlog.push_back(b'\n');
+            } else {
+                backlog.push_back(b'\n');
+            }
+            backlog.extend(&trailing);
+
+            let mut line = Vec::new();
+            let mut after_cr = false;
+            let mut echo_pending = Vec::new();
+            let progress = consume_form_input(&mut backlog, &mut line, &mut after_cr, &mut echo_pending);
+            match progress {
+                FormInputProgress::Complete { line: out, echo } => {
+                    prop_assert_eq!(out, payload.as_bytes());
+                    prop_assert!(echo.ends_with(b"\r\n"));
+                    prop_assert!(line.is_empty());
+                    prop_assert!(echo_pending.is_empty());
+                    if crlf {
+                        prop_assert!(after_cr);
+                        let _ = discard_form_lf_after_cr(&mut backlog, &mut after_cr);
+                    }
+                    prop_assert_eq!(backlog.into_iter().collect::<Vec<u8>>(), trailing);
+                }
+                other => prop_assert!(false, "expected Complete, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn consume_form_input_rejects_non_terminating_ascii_controls(
+            prefix in "[a-zA-Z0-9 ]{0,32}",
+            ctrl in (0_u8..0x20).prop_filter("non-cr-lf-bs", |&b| !matches!(b, b'\r' | b'\n' | 0x08)),
+        ) {
+            let mut backlog = VecDeque::from(prefix.into_bytes());
+            backlog.push_back(ctrl);
+            let mut line = Vec::new();
+            let mut after_cr = false;
+            let mut echo_pending = Vec::new();
+            let progress = consume_form_input(&mut backlog, &mut line, &mut after_cr, &mut echo_pending);
+            prop_assert!(
+                matches!(progress, FormInputProgress::Invalid { .. }),
+                "non-terminating ASCII controls must invalidate form input"
+            );
+            prop_assert!(line.is_empty());
+            prop_assert!(echo_pending.is_empty());
+        }
+
+        #[test]
+        fn consume_form_input_rejects_lines_over_max_response_bytes(extra in 1_usize..16) {
+            let mut backlog = VecDeque::from(vec![b'a'; MAX_FORM_RESPONSE_BYTES.saturating_add(extra)]);
+            let mut line = Vec::new();
+            let mut after_cr = false;
+            let mut echo_pending = Vec::new();
+            let progress = consume_form_input(&mut backlog, &mut line, &mut after_cr, &mut echo_pending);
+            prop_assert!(
+                matches!(progress, FormInputProgress::Invalid { .. }),
+                "oversized form input must be invalid"
+            );
+            prop_assert!(line.is_empty());
+            prop_assert!(echo_pending.is_empty());
         }
     }
 }

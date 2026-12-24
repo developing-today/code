@@ -18,6 +18,15 @@ name: pm docs
 on:
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/pm-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      - "pm-stack/book/**"
+      - "pm-stack/book.toml"
+      - "pm-stack/docs.nix"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:

@@ -64,9 +64,9 @@ impl Surface {
     /// The surface's stable name, as recorded in the decision log.
     pub const fn name(self) -> &'static str {
         match self {
-            Surface::SignupLogin => "signup_login",
-            Surface::WorldMembershipBlobs => "world_membership_blobs",
-            Surface::BridgeFederationRelay => "bridge_federation_relay",
+            Self::SignupLogin => "signup_login",
+            Self::WorldMembershipBlobs => "world_membership_blobs",
+            Self::BridgeFederationRelay => "bridge_federation_relay",
         }
     }
 
@@ -75,12 +75,12 @@ impl Surface {
     /// surface, and the adapter allows without evaluating.
     pub const fn enforcement_points(self) -> &'static [EnforcementPoint] {
         match self {
-            Surface::SignupLogin => &[EnforcementPoint::AccountCreation, EnforcementPoint::Login],
-            Surface::WorldMembershipBlobs => &[
+            Self::SignupLogin => &[EnforcementPoint::AccountCreation, EnforcementPoint::Login],
+            Self::WorldMembershipBlobs => &[
                 EnforcementPoint::WorldMembership,
                 EnforcementPoint::BlobStorage,
             ],
-            Surface::BridgeFederationRelay => &[
+            Self::BridgeFederationRelay => &[
                 EnforcementPoint::BridgeFederation,
                 EnforcementPoint::RelayTransit,
             ],
@@ -92,25 +92,23 @@ impl Surface {
     /// addition to any planes the operator's policy itself requires.
     pub const fn hop_planes(self) -> &'static [Plane] {
         match self {
-            Surface::SignupLogin => &[Plane::Transport, Plane::Storage],
-            Surface::WorldMembershipBlobs => &[Plane::Storage, Plane::Processing],
-            Surface::BridgeFederationRelay => &[Plane::Transport],
+            Self::SignupLogin => &[Plane::Transport, Plane::Storage],
+            Self::WorldMembershipBlobs => &[Plane::Storage, Plane::Processing],
+            Self::BridgeFederationRelay => &[Plane::Transport],
         }
     }
 
     /// The surface a specific enforcement point belongs to. `None` for
     /// points outside this step's scope table (capability grants are a
     /// separate, minimal surface in §8, not part of issue #7787's three).
-    pub const fn for_point(point: EnforcementPoint) -> Option<Surface> {
+    pub const fn for_point(point: EnforcementPoint) -> Option<Self> {
         match point {
-            EnforcementPoint::AccountCreation | EnforcementPoint::Login => {
-                Some(Surface::SignupLogin)
-            }
+            EnforcementPoint::AccountCreation | EnforcementPoint::Login => Some(Self::SignupLogin),
             EnforcementPoint::WorldMembership | EnforcementPoint::BlobStorage => {
-                Some(Surface::WorldMembershipBlobs)
+                Some(Self::WorldMembershipBlobs)
             }
             EnforcementPoint::BridgeFederation | EnforcementPoint::RelayTransit => {
-                Some(Surface::BridgeFederationRelay)
+                Some(Self::BridgeFederationRelay)
             }
             EnforcementPoint::CapabilityGrant => None,
         }
@@ -159,20 +157,17 @@ impl FrameworkOutcome {
     /// proceeds (the user is told; the decision is logged); `StepUp` and
     /// `Quarantine` are not plain access, and `Deny` refuses.
     pub const fn is_allow(&self) -> bool {
-        matches!(
-            self,
-            FrameworkOutcome::Allow | FrameworkOutcome::Warn { .. }
-        )
+        matches!(self, Self::Allow | Self::Warn { .. })
     }
 
     /// The outcome's stable name, as recorded in the decision log.
     pub const fn name(&self) -> &'static str {
         match self {
-            FrameworkOutcome::Allow => "allow",
-            FrameworkOutcome::Warn { .. } => "warn",
-            FrameworkOutcome::StepUp { .. } => "step_up",
-            FrameworkOutcome::Quarantine { .. } => "quarantine",
-            FrameworkOutcome::Deny { .. } => "deny",
+            Self::Allow => "allow",
+            Self::Warn { .. } => "warn",
+            Self::StepUp { .. } => "step_up",
+            Self::Quarantine { .. } => "quarantine",
+            Self::Deny { .. } => "deny",
         }
     }
 }
@@ -181,6 +176,7 @@ impl FrameworkOutcome {
 /// source category, at which assurance level. Deliberately has no field
 /// that could carry a raw evidence value (§3.3, §8 audit rule).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvidenceClass {
     /// The boundary plane the evidence was offered for.
     pub plane: String,
@@ -196,6 +192,7 @@ pub struct EvidenceClass {
 /// actor. Raw evidence values are not logged — no field of this struct
 /// can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionLogEntry {
     /// The surface that rendered the decision.
     pub surface: String,
@@ -275,7 +272,7 @@ pub fn peer_asserted_claim(
     claim
 }
 
-fn plane_name(plane: Plane) -> &'static str {
+const fn plane_name(plane: Plane) -> &'static str {
     match plane {
         Plane::Storage => "storage",
         Plane::Processing => "processing",
@@ -284,7 +281,7 @@ fn plane_name(plane: Plane) -> &'static str {
     }
 }
 
-fn deny_reason_class(reason: &DenyReason) -> &'static str {
+const fn deny_reason_class(reason: &DenyReason) -> &'static str {
     match reason {
         DenyReason::NoRequiredPlanes => "no_required_planes",
         DenyReason::PlaneUnknown(_) => "plane_unknown",
@@ -298,7 +295,7 @@ fn deny_reason_class(reason: &DenyReason) -> &'static str {
     }
 }
 
-fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
+const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
     match reason {
         AssuranceDenyReason::BelowAssuranceBar { .. } => "below_assurance_bar",
         AssuranceDenyReason::NoSubjectEvidence(_) => "no_subject_evidence",
@@ -373,7 +370,7 @@ pub fn check_surface(
     };
     let declaration = Declaration {
         scope: scoped,
-        subject: subject.to_string(),
+        subject: subject.to_owned(),
         min_assurance: effective
             .minimum_assurance
             .map(assurance_to_residency)
@@ -425,11 +422,11 @@ pub fn check_surface(
     };
     let mut reasons: Vec<String> = placement
         .iter()
-        .map(|r| deny_reason_class(r).to_string())
+        .map(|r| deny_reason_class(r).to_owned())
         .chain(
             assurance
                 .iter()
-                .map(|r| assurance_reason_class(r).to_string()),
+                .map(|r| assurance_reason_class(r).to_owned()),
         )
         .collect();
     reasons.sort();
@@ -439,7 +436,7 @@ pub fn check_surface(
         .iter()
         .filter(|claim| claim.subject == subject)
         .map(|claim| EvidenceClass {
-            plane: plane_name(claim.placement_evidence.plane).to_string(),
+            plane: plane_name(claim.placement_evidence.plane).to_owned(),
             source: claim.placement_evidence.source.clone(),
             assurance: assurance_to_boundary(claim.assurance),
         })
@@ -447,12 +444,12 @@ pub fn check_surface(
 
     SurfaceCheck {
         log_entry: Some(DecisionLogEntry {
-            surface: surface.name().to_string(),
+            surface: surface.name().to_owned(),
             scope: scope_ref.clone(),
             boundary_version,
             evidence_classes: evidence_classes.into_iter().collect(),
             minimum_assurance: effective.minimum_assurance,
-            outcome: outcome.name().to_string(),
+            outcome: outcome.name().to_owned(),
             reasons,
             actor: actor.clone(),
             at: now,
@@ -485,7 +482,7 @@ mod tests {
     const NOW: u64 = 50;
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -706,7 +703,7 @@ mod tests {
         // declaration restricts accepted sources to one of them, so
         // otherwise-valid claims from the other source deny, while the
         // same claims allow when the declaration names no restriction.
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -751,7 +748,7 @@ mod tests {
         };
         let unrestricted = run(BTreeSet::new());
         assert_eq!(unrestricted.outcome, FrameworkOutcome::Allow);
-        let restricted = run(["control-plane".to_string()].into_iter().collect());
+        let restricted = run(["control-plane".to_owned()].into_iter().collect());
         assert!(
             matches!(restricted.outcome, FrameworkOutcome::Deny { .. }),
             "source outside the effective restriction must deny, got {:?}",
@@ -804,7 +801,7 @@ mod tests {
             "untrusted peer claims are capped at Self"
         );
 
-        let roots: BTreeSet<String> = [peer.to_string()].into_iter().collect();
+        let roots: BTreeSet<String> = [peer.to_owned()].into_iter().collect();
         let kept: Vec<SubjectEvidence> = asserted
             .iter()
             .cloned()
@@ -819,7 +816,7 @@ mod tests {
         // And the graded claims actually decide: with the peer as the
         // policy's only trust root, the Self-graded set is denied at the
         // bar while the trust-root set is decided by placement alone.
-        let mut p = Policy::new([peer.to_string()]);
+        let mut p = Policy::new([peer.to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -922,5 +919,44 @@ mod tests {
             Some(BoundaryAssurance::OrgAttested)
         );
         assert_eq!(entry.actor, ActorId("admin".into()));
+    }
+
+    #[test]
+    fn evidence_class_and_decision_log_entry_reject_unknown_fields() {
+        let d = declaration(&[EnforcementPoint::Login], FailureBehaviour::Deny, 7);
+        let eff = crate::boundary::effective(Some(&d), None, None).expect("composes");
+        let result = check(
+            EnforcementPoint::Login,
+            &eff,
+            &claims("alice", ResidencyAssurance::SelfDeclared),
+        );
+        let entry = result.log_entry.expect("logged");
+
+        let mut entry_val = serde_json::to_value(&entry).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DecisionLogEntry>(entry_val.clone()).unwrap(),
+            entry
+        );
+        entry_val
+            .as_object_mut()
+            .unwrap()
+            .insert("raw_evidence".to_owned(), serde_json::json!("pii"));
+        assert!(serde_json::from_value::<DecisionLogEntry>(entry_val).is_err());
+
+        let cls = EvidenceClass {
+            plane: "residency".to_owned(),
+            source: "provider".to_owned(),
+            assurance: BoundaryAssurance::OrgAttested,
+        };
+        let mut cls_val = serde_json::to_value(&cls).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EvidenceClass>(cls_val.clone()).unwrap(),
+            cls
+        );
+        cls_val
+            .as_object_mut()
+            .unwrap()
+            .insert("raw_value".to_owned(), serde_json::json!("secret"));
+        assert!(serde_json::from_value::<EvidenceClass>(cls_val).is_err());
     }
 }

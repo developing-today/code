@@ -66,7 +66,16 @@ VersionRange := {}.{
     }
 
     ComparedCandidate := { candidate : Str, before_matches : Bool, after_matches : Bool }.{}
-    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{}
+    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{
+        is_eq : CompareFailure, CompareFailure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (InvalidBefore, InvalidBefore) => Bool.True
+            (InvalidAfter, InvalidAfter) => Bool.True
+            (InvalidCandidate, InvalidCandidate) => Bool.True
+            (CandidateLimit, CandidateLimit) => Bool.True
+            _ => Bool.False
+        }
+    }
 
     ## Compare acceptance over the supplied candidates, not over the space
     ## of all possible versions. Never return a partial comparison.
@@ -212,6 +221,48 @@ VersionRange := {}.{
     alternative_count = |range| match parse_alternatives(range) {
         Ok(rules) => Ok(List.len(rules))
         Err(InvalidRange) => Err(InvalidRange)
+    }
+
+    ## Validate range and candidate budget first, then return matching candidates in input order.
+    matching_bounded : Str, List(Str), U64 -> Try(List(Str), CandidateBudgetFailure)
+    matching_bounded = |range, candidates, maximum| match partition_bounded(range, candidates, maximum) {
+        Ok(groups) => Ok(groups.matching)
+        Err(problem) => Err(problem)
+    }
+
+    ## Validate range and candidate budget first, then return excluded candidates in input order.
+    excluding_bounded : Str, List(Str), U64 -> Try(List(Str), CandidateBudgetFailure)
+    excluding_bounded = |range, candidates, maximum| match partition_bounded(range, candidates, maximum) {
+        Ok(groups) => Ok(groups.excluded)
+        Err(problem) => Err(problem)
+    }
+
+    ## Count matching candidates after enforcing the range syntax and candidate budget.
+    count_matching_bounded : Str, List(Str), U64 -> Try(U64, CandidateBudgetFailure)
+    count_matching_bounded = |range, candidates, maximum| match partition_bounded(range, candidates, maximum) {
+        Ok(groups) => Ok(List.len(groups.matching))
+        Err(problem) => Err(problem)
+    }
+
+    ## True when `before` and `after` accept the exact same subset of `candidates` within `maximum`.
+    ranges_agree_bounded : Str, Str, List(Str), U64 -> Try(Bool, CompareFailure)
+    ranges_agree_bounded = |before, after, candidates, maximum| match compare_counts_bounded(before, after, candidates, maximum) {
+        Ok(counts) => Ok(counts.added == 0 and counts.removed == 0)
+        Err(reason) => Err(reason)
+    }
+
+    ## True when `after` adds zero candidates compared to `before` over the bounded candidate set.
+    is_narrowing_bounded : Str, Str, List(Str), U64 -> Try(Bool, CompareFailure)
+    is_narrowing_bounded = |before, after, candidates, maximum| match compare_counts_bounded(before, after, candidates, maximum) {
+        Ok(counts) => Ok(counts.added == 0)
+        Err(reason) => Err(reason)
+    }
+
+    ## True when `after` removes zero candidates compared to `before` over the bounded candidate set.
+    is_widening_bounded : Str, Str, List(Str), U64 -> Try(Bool, CompareFailure)
+    is_widening_bounded = |before, after, candidates, maximum| match compare_counts_bounded(before, after, candidates, maximum) {
+        Ok(counts) => Ok(counts.removed == 0)
+        Err(reason) => Err(reason)
     }
 }
 
@@ -496,3 +547,28 @@ expect VersionRange.all_match("not-a-range", []) == Err(InvalidRange)
 expect VersionRange.excluding_any("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"]) == Ok(["0.9.0", "2.0.0"])
 expect VersionRange.alternative_count("^1.0.0 || ~2.1.0 || >=3.0.0") == Ok(3)
 expect VersionRange.alternative_count("bad || ^1.0.0") == Err(InvalidRange)
+
+expect VersionRange.matching_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 5) == Ok(["1.2.0"])
+expect VersionRange.matching_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 2) == Err(CandidateBudgetExceeded)
+expect VersionRange.excluding_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 5) == Ok(["0.9.0", "2.0.0"])
+expect VersionRange.count_matching_bounded("^1.0.0", ["0.9.0", "1.0.0", "1.5.0", "2.0.0"], 5) == Ok(2)
+expect match VersionRange.ranges_agree_bounded("^1.0.0", ">=1.0.0 <2.0.0", ["0.9.0", "1.0.0", "1.9.9", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.ranges_agree_bounded("^1.0.0", "^1.2.0", ["1.0.0", "1.2.0"], 10) {
+    Ok(answer) => answer == Bool.False
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_narrowing_bounded("^1.0.0", "^1.2.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_widening_bounded("^1.2.0", "^1.0.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_narrowing_bounded("^1.2.0", "^1.0.0", ["1.0.0", "1.2.0"], 10) {
+    Ok(answer) => answer == Bool.False
+    Err(_) => Bool.False
+}

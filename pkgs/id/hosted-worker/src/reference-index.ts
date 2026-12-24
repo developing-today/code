@@ -172,6 +172,14 @@ export interface DriftReport {
   repaired: boolean;
 }
 
+export interface DriftSummary {
+  runs: number;
+  maxDriftRatio: number;
+  avgDriftRatio: number;
+  totalRepairedRuns: number;
+  latestDriftRatio: number | null;
+}
+
 export interface DriftHistoryRow {
   runId: number;
   reconciledAt: string;
@@ -750,23 +758,92 @@ export class ReferenceIndex {
     };
   }
 
+  private static rowToDriftHistory(r: Record<string, unknown>): DriftHistoryRow {
+    return {
+      runId: Number(r.run_id),
+      reconciledAt: String(r.reconciled_at),
+      dbsScanned: Number(r.dbs_scanned),
+      authoritative: Number(r.authoritative),
+      indexed: Number(r.indexed),
+      missing: Number(r.missing),
+      stale: Number(r.stale),
+      mismatched: Number(r.mismatched),
+      driftRatio: Number(r.drift_ratio),
+      repaired: Number(r.repaired) === 1,
+    };
+  }
+
   /** Recorded reconciliation runs, oldest first: the drift
-   *  measurement the design asks for before grace defaults tighten. */
-  driftHistory(): DriftHistoryRow[] {
+   *  measurement the design asks for before grace defaults tighten.
+   *  Pass `limit` to bound the query to the most recent N runs while
+   *  preserving chronological oldest-first order. */
+  driftHistory(opts: { limit?: number } = {}): DriftHistoryRow[] {
+    if (opts.limit !== undefined) {
+      if (!Number.isSafeInteger(opts.limit) || opts.limit < 1) {
+        throw new FailClosed(400, "invalid_drift_limit", "drift history limit must be a positive safe integer");
+      }
+      return this.sql
+        .exec(
+          `SELECT * FROM (
+             SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT ?
+           ) ORDER BY run_id ASC`,
+          opts.limit,
+        )
+        .toArray()
+        .map((r) => ReferenceIndex.rowToDriftHistory(r));
+    }
     return this.sql
       .exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id")
       .toArray()
-      .map((r) => ({
-        runId: Number(r.run_id),
-        reconciledAt: String(r.reconciled_at),
-        dbsScanned: Number(r.dbs_scanned),
-        authoritative: Number(r.authoritative),
-        indexed: Number(r.indexed),
-        missing: Number(r.missing),
-        stale: Number(r.stale),
-        mismatched: Number(r.mismatched),
-        driftRatio: Number(r.drift_ratio),
-        repaired: Number(r.repaired) === 1,
-      }));
+      .map((r) => ReferenceIndex.rowToDriftHistory(r));
+  }
+
+  /** O(1) lookup of the most recent reconciliation run for SLO/health probes. */
+  latestDrift(): DriftHistoryRow | null {
+    const row = this.sql.exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1").toArray()[0];
+    return row ? ReferenceIndex.rowToDriftHistory(row) : null;
+  }
+
+  /** Single-pass aggregate drift summary across all runs or the latest `window` runs. */
+  driftSummary(opts: { window?: number } = {}): DriftSummary {
+    if (opts.window !== undefined && (!Number.isSafeInteger(opts.window) || opts.window < 1)) {
+      throw new FailClosed(400, "invalid_drift_window", "drift summary window must be a positive safe integer");
+    }
+    const agg =
+      opts.window !== undefined
+        ? this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM (
+                 SELECT drift_ratio, repaired
+                 FROM reference_index_reconciliation
+                 ORDER BY run_id DESC
+                 LIMIT ?
+               )`,
+              opts.window,
+            )
+            .toArray()[0]
+        : this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM reference_index_reconciliation`,
+            )
+            .toArray()[0];
+    const latest = this.latestDrift();
+    return {
+      runs: Number(agg?.runs ?? 0),
+      maxDriftRatio: Number(agg?.max_drift ?? 0),
+      avgDriftRatio: Number(agg?.avg_drift ?? 0),
+      totalRepairedRuns: Number(agg?.repaired_runs ?? 0),
+      latestDriftRatio: latest ? latest.driftRatio : null,
+    };
   }
 }

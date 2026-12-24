@@ -130,6 +130,7 @@ def turso_pipeline(statements):
             or (kind == "execute" and not isinstance(response.get("result"), dict))
         ):
             raise RuntimeError(f"D1 gateway {kind} failed at index {index}")
+    return [item["response"]["result"] for item in results[:-1]]
 
 
 def turso_events_append(kind, detail, at_iso):
@@ -256,7 +257,7 @@ def fetch_repo(repo):
 def write_sql(statements):
     """Statements run against the fleet-queue D1 database
     (agent_repo_snapshots / agent_watermarks / events)."""
-    turso_pipeline(statements)
+    return turso_pipeline(statements)
 
 
 def snapshot_statements(repo, snap, started):
@@ -348,7 +349,12 @@ def main(argv=None):
             write_errors.append(f"{repo}: {str(exc)[:200]}")
 
     ok_repos = [r for r, v in results.items() if v.get("write_ok")]
-    ev_detail = {"at": started, "repos": results}
+    ev_detail = {
+        "at": started,
+        "repos": results,
+        "watermark_current": False,
+        "systemd_invocation": bool(os.environ.get("INVOCATION_ID")),
+    }
     final_stmts = [
         "insert into agent_watermarks (key, value, updated_at) values ("
         f"'fetcher:last_run', {q(json.dumps({'at': started, 'repos_ok': ok_repos, 'repos_failed': [r for r, v in results.items() if not v.get('write_ok')]}))}, "
@@ -356,9 +362,16 @@ def main(argv=None):
         " value = excluded.value, updated_at = excluded.updated_at"
         " WHERE julianday(agent_watermarks.updated_at) IS NULL"
         " OR julianday(agent_watermarks.updated_at) <= julianday(excluded.updated_at);",
+        "SELECT updated_at FROM agent_watermarks WHERE key = 'fetcher:last_run'",
     ]
     try:
-        write_sql(final_stmts)
+        # A successful conditional upsert can be a no-op if another run won.
+        # Verify the durable watermark before publishing this run as current.
+        _, readback = write_sql(final_stmts)
+        ((cell,),) = readback["rows"]
+        if cell.get("type") != "text" or cell.get("value") != started:
+            raise RuntimeError("D1 fetcher:last_run does not match this run")
+        ev_detail["watermark_current"] = True
         db_ok = not write_errors
     except Exception as exc:
         db_ok = False

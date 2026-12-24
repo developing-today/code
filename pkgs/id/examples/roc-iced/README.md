@@ -68,7 +68,8 @@ day. Duplicate button callbacks carry the old view revision and are ignored.
 Repeated view construction never mutates the guest. The test also checks
 hidden answers, bad imports and the shared library's semantic view output.
 
-This is the Iced experiment in [#22770](https://github.com/developing-today/code/issues/22770).
-Slint, committed IME text, assistive technology and timed measurements on
-physical devices remain separate work. Software display evidence covers
-the tested configuration only.
+This is the Iced experiment in [#22770](https://github.com/developing-today/code/issues/22770);
+the software-rendered Slint comparison slice lives alongside it in
+[`../roc-slint/README.md`](../roc-slint/README.md). Committed IME text,
+assistive technology and timed measurements on physical devices remain
+separate work. Software display evidence covers the tested configuration only.

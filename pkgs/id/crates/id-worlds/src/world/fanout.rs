@@ -54,6 +54,56 @@ impl EventFanout {
             .subscribe()
     }
 
+    /// Ring capacity configured for each lazily allocated broadcast feed.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) const fn capacity() -> usize {
+        Self::CAPACITY
+    }
+
+    /// Active subscriber count on the owned `WorldEvent` broadcast ring
+    /// without allocating the ring if no owned subscriber has joined yet.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn owned_receiver_count(&self) -> usize {
+        self.0
+            .owned
+            .get()
+            .map_or(0, broadcast::Sender::receiver_count)
+    }
+
+    /// Active subscriber count on the shared `LiveEvent` broadcast ring
+    /// without allocating the ring if no live subscriber has joined yet.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn live_receiver_count(&self) -> usize {
+        self.0
+            .live
+            .get()
+            .map_or(0, broadcast::Sender::receiver_count)
+    }
+
+    /// Combined active subscriber count across both owned and live feeds.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn total_receiver_count(&self) -> usize {
+        self.owned_receiver_count() + self.live_receiver_count()
+    }
+
+    /// Whether at least one receiver is currently attached to either feed.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn has_subscribers(&self) -> bool {
+        self.total_receiver_count() > 0
+    }
+
+    /// Whether the `(owned, live)` broadcast rings have been lazily allocated.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(super) fn rings_allocated(&self) -> (bool, bool) {
+        (self.0.owned.get().is_some(), self.0.live.get().is_some())
+    }
+
     /// Send from the single world actor. A session subscribes before
     /// asking that same actor for its snapshot, closing the join race.
     pub(super) fn send(&self, event: WorldEvent) -> usize {
@@ -64,7 +114,7 @@ impl EventFanout {
         let recipients = owned
             .filter(|tx| tx.receiver_count() > 0)
             .map_or(0, |tx| tx.send(event.clone()).unwrap_or(0));
-        recipients + live.send(Arc::new(LiveEvent::new(event))).unwrap_or(0)
+        recipients.saturating_add(live.send(Arc::new(LiveEvent::new(event))).unwrap_or(0))
     }
 }
 
@@ -91,6 +141,36 @@ mod tests {
         assert_eq!(actor.send(event.clone()), 1);
         assert!(actor.0.owned.get().is_none());
         assert_eq!(live.try_recv().ok().map(|v| v.event.clone()), Some(event));
+    }
+
+    #[test]
+    fn observability_helpers_reflect_lazy_rings_and_subscriber_counts() {
+        let fanout = EventFanout::new();
+        assert_eq!(EventFanout::capacity(), 256);
+        assert_eq!(fanout.rings_allocated(), (false, false));
+        assert_eq!(fanout.owned_receiver_count(), 0);
+        assert_eq!(fanout.live_receiver_count(), 0);
+        assert_eq!(fanout.total_receiver_count(), 0);
+        assert!(!fanout.has_subscribers());
+
+        let live_rx = fanout.subscribe_live();
+        assert_eq!(fanout.rings_allocated(), (false, true));
+        assert_eq!(fanout.owned_receiver_count(), 0);
+        assert_eq!(fanout.live_receiver_count(), 1);
+        assert_eq!(fanout.total_receiver_count(), 1);
+        assert!(fanout.has_subscribers());
+
+        let owned_rx = fanout.subscribe();
+        assert_eq!(fanout.rings_allocated(), (true, true));
+        assert_eq!(fanout.owned_receiver_count(), 1);
+        assert_eq!(fanout.live_receiver_count(), 1);
+        assert_eq!(fanout.total_receiver_count(), 2);
+
+        drop(live_rx);
+        drop(owned_rx);
+        assert_eq!(fanout.total_receiver_count(), 0);
+        assert!(!fanout.has_subscribers());
+        assert_eq!(fanout.rings_allocated(), (true, true));
     }
 
     proptest! {
@@ -126,6 +206,138 @@ mod tests {
             let closed = broadcast::error::TryRecvError::Closed;
             prop_assert_eq!(owned.try_recv().err(), Some(closed.clone()));
             prop_assert_eq!(live.try_recv().err(), Some(closed));
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::world::WorldEventKind;
+
+    fn chat_event(sequence: u64, body: &str) -> WorldEvent {
+        WorldEvent {
+            sequence,
+            participant_id: 1,
+            kind: WorldEventKind::Chat(body.to_owned()),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn lazy_allocation_keeps_unused_rings_unallocated(
+            n_sends in 0usize..16,
+            owned_only in any::<bool>(),
+            body in "[a-z0-9 ]{0,24}",
+        ) {
+            let fanout = EventFanout::new();
+            for seq in 1..=(n_sends as u64) {
+                prop_assert_eq!(fanout.send(chat_event(seq, &body)), 0);
+                prop_assert!(fanout.0.owned.get().is_none());
+                prop_assert!(fanout.0.live.get().is_none());
+            }
+
+            if owned_only {
+                let mut rx = fanout.subscribe();
+                prop_assert!(fanout.0.owned.get().is_some());
+                prop_assert!(fanout.0.live.get().is_none());
+                prop_assert_eq!(fanout.send(chat_event(100, &body)), 1);
+                prop_assert!(fanout.0.live.get().is_none());
+                let got = rx.try_recv().expect("owned subscriber receives event");
+                prop_assert_eq!(got.sequence, 100);
+            } else {
+                let mut rx = fanout.subscribe_live();
+                prop_assert!(fanout.0.live.get().is_some());
+                prop_assert!(fanout.0.owned.get().is_none());
+                prop_assert_eq!(fanout.send(chat_event(100, &body)), 1);
+                prop_assert!(fanout.0.owned.get().is_none());
+                let got = rx.try_recv().expect("live subscriber receives event");
+                prop_assert_eq!(got.event.sequence, 100);
+            }
+        }
+
+        #[test]
+        fn multi_subscriber_counts_ptr_sharing_and_drops_stay_exact(
+            n_owned in 0usize..6,
+            n_live in 0usize..6,
+            drop_owned in 0usize..6,
+            drop_live in 0usize..6,
+            seq in 1u64..10_000,
+            body in "[a-z0-9 ]{0,24}",
+        ) {
+            let fanout = EventFanout::new();
+            let mut owned_rxs: Vec<_> = (0..n_owned)
+                .map(|_| fanout.clone().subscribe())
+                .collect();
+            let mut live_rxs: Vec<_> = (0..n_live)
+                .map(|_| fanout.clone().subscribe_live())
+                .collect();
+
+            let ev1 = chat_event(seq, &body);
+            prop_assert_eq!(fanout.send(ev1.clone()), n_owned + n_live);
+
+            for rx in &mut owned_rxs {
+                let got = rx.try_recv().expect("owned rx receives ev1");
+                prop_assert_eq!(got, ev1.clone());
+            }
+            let mut first_live: Option<Arc<LiveEvent>> = None;
+            for rx in &mut live_rxs {
+                let got = rx.try_recv().expect("live rx receives ev1");
+                prop_assert_eq!(&got.event, &ev1);
+                if let Some(ref first) = first_live {
+                    prop_assert!(Arc::ptr_eq(first, &got));
+                } else {
+                    first_live = Some(got);
+                }
+            }
+
+            let d_owned = drop_owned.min(n_owned);
+            let d_live = drop_live.min(n_live);
+            owned_rxs.truncate(n_owned - d_owned);
+            live_rxs.truncate(n_live - d_live);
+
+            let ev2 = chat_event(seq.saturating_add(1), &body);
+            prop_assert_eq!(
+                fanout.send(ev2.clone()),
+                (n_owned - d_owned) + (n_live - d_live)
+            );
+            for rx in &mut owned_rxs {
+                let got = rx.try_recv().expect("remaining owned rx receives ev2");
+                prop_assert_eq!(got, ev2.clone());
+            }
+            for rx in &mut live_rxs {
+                let got = rx.try_recv().expect("remaining live rx receives ev2");
+                prop_assert_eq!(&got.event, &ev2);
+            }
+        }
+
+        #[test]
+        fn live_event_encoded_oncelock_preserves_first_write_across_shared_clones(
+            first in proptest::option::of("[a-z0-9]{0,16}"),
+            second in proptest::option::of("[a-z0-9]{0,16}"),
+        ) {
+            let fanout = EventFanout::new();
+            let mut rx1 = fanout.subscribe_live();
+            let mut rx2 = fanout.subscribe_live();
+            prop_assert_eq!(fanout.send(chat_event(1, "msg")), 2);
+
+            let ev1 = rx1.try_recv().expect("rx1 receives");
+            let ev2 = rx2.try_recv().expect("rx2 receives");
+            prop_assert!(Arc::ptr_eq(&ev1, &ev2));
+
+            let v1 = ev1
+                .encoded
+                .get_or_init(|| first.clone().map(String::into_boxed_str))
+                .as_deref();
+            let v2 = ev2
+                .encoded
+                .get_or_init(|| second.clone().map(String::into_boxed_str))
+                .as_deref();
+            prop_assert_eq!(v1, first.as_deref());
+            prop_assert_eq!(v2, first.as_deref());
         }
     }
 }

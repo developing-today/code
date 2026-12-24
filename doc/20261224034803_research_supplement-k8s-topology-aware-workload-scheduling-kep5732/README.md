@@ -6,7 +6,7 @@
 
 ## Overview
 
-Kubernetes KEP-5732 (*Topology-aware workload scheduling*) extends `kube-scheduler` and the Kubernetes Workload API (`scheduling.k8s.io/v1beta1`, graduated to Beta in Kubernetes v1.38 alongside `CompositePodGroup`) to co-locate pods belonging to a `PodGroup` within a shared topological domain (such as a rack, switch fabric, or NVLink island) defined by a node label. It integrates directly with the scheduler's pod-level filtering, scoring, and Workload-Aware Preemption (WAP) pipelines without requiring external scheduler controllers.
+Kubernetes KEP-5732 (_Topology-aware workload scheduling_) extends `kube-scheduler` and the Kubernetes Workload API (`scheduling.k8s.io/v1beta1`, graduated to Beta in Kubernetes v1.38 alongside `CompositePodGroup`) to co-locate pods belonging to a `PodGroup` within a shared topological domain (such as a rack, switch fabric, or NVLink island) defined by a node label. It integrates directly with the scheduler's pod-level filtering, scoring, and Workload-Aware Preemption (WAP) pipelines without requiring external scheduler controllers.
 
 ## Three-Phase Scheduling Algorithm
 

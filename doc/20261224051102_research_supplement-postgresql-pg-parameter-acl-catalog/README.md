@@ -10,11 +10,11 @@ The PostgreSQL system catalog `pg_parameter_acl` (Section 52.36 of the PostgreSQ
 
 ## Schema & Storage Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier for the parameter ACL entry. |
-| `parname` | `text` | Name of the configuration parameter for which privileges are granted. |
-| `paracl` | `aclitem[]` | Access privilege list (Section 5.9 ACL format) detailing granted `SET` / `ALTER SYSTEM` permissions. |
+| Column    | Type        | Meaning                                                                                              |
+| --------- | ----------- | ---------------------------------------------------------------------------------------------------- |
+| `oid`     | `oid`       | Row identifier for the parameter ACL entry.                                                          |
+| `parname` | `text`      | Name of the configuration parameter for which privileges are granted.                                |
+| `paracl`  | `aclitem[]` | Access privilege list (Section 5.9 ACL format) detailing granted `SET` / `ALTER SYSTEM` permissions. |
 
 ## Key Properties & Operational Guidance
 

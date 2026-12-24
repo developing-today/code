@@ -54,9 +54,10 @@ The derived asset has no digest until the host hashes its new pixels. Its source
 
 ## Build and verify
 
-Use the pinned ID toolchain on a Fleet runner. From `pkgs/id`, with the shared catalog present, run
+Use the pinned ID toolchain on a Fleet runner. `core/App.roc` includes 3 inline `expect` tests. From `pkgs/id`, with the shared catalog present, run
 
 ```sh
+roc test apps/sprite-studio/core/main.roc
 bash apps/sprite-studio/program/build.sh
 bash apps/sprite-studio/web/build.sh
 bash apps/sprite-studio/stdio/build.sh
@@ -131,7 +132,7 @@ Public descriptors carry a content-addressed blob, dimensions, frame count, slot
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `sprite-studio` (web adapter route `/sprite-studio`):
+`app.toml` declares the runtime contract for `sprite-studio` (`name = "Sprite Studio"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sprite-studio`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "screen"`, `line_mode = true`

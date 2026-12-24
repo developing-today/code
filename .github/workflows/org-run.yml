@@ -164,6 +164,11 @@ on:
         type: string
         required: false
         default: ""
+      producer:
+        description: "Who/what produced this dispatch (lane, script, or service name); echoed in setup attribution and named in empty-command failures so a malformed dispatch identifies its source (#30376)"
+        type: string
+        required: false
+        default: ""
 permissions:
   contents: read
 
@@ -188,6 +193,10 @@ jobs:
           SINGLE_REPO: ${{ inputs.repo }}
           SINGLE_REF: ${{ inputs.ref }}
           SINGLE_COMMAND: ${{ inputs.command }}
+          PRODUCER_INPUT: ${{ inputs.producer }}
+          DISPATCH_ID_INPUT: ${{ inputs.dispatch_id }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
           set -euo pipefail
 
@@ -195,6 +204,16 @@ jobs:
             echo "::error::$1"
             exit 1
           }
+
+          # Producer attribution (#30376): the whitespace-command
+          # dispatches that filed that issue could not be traced to
+          # their producer. Name it on every run, and in the
+          # empty-command errors below.
+          attribution="producer=${PRODUCER_INPUT:-<unset>} actor=${ACTOR:-<unknown>} triggering_actor=${TRIGGERING_ACTOR:-<unknown>} dispatch_id=${DISPATCH_ID_INPUT:-<unset>}"
+          echo "org-run dispatch attribution: $attribution (#30376)"
+          if [ -n "$(tr -d '[:space:]' <<<"$JOBS_INPUT")" ] && [ -z "$(tr -d '[:space:]' <<<"$PRODUCER_INPUT")" ]; then
+            echo "::warning::matrix org-run dispatch without a producer input - set producer= so malformed dispatches name their source (#30376)"
+          fi
 
           allowlist='["developing-today/code", "developing-today-forks/opencode", "developing-today-forks/openchamber", "developing-today/.github", "developing-today/hardware-doc", "developing-today/zulip-archive"]'
 
@@ -207,7 +226,7 @@ jobs:
             # GitHub permits a manual dispatch without populated inputs.
             # Treat that as a successful no-op rather than failing setup
             # before any matrix leg can run.
-            if [ -z "$SINGLE_COMMAND" ]; then
+            if [ -z "$(tr -d '[:space:]' <<<"$SINGLE_COMMAND")" ]; then
               echo "::warning::empty org-run dispatch; no jobs were requested"
               # GitHub rejects a matrix with no combinations, so emit one
               # sentinel entry and gate the run job on this exact value.
@@ -226,7 +245,7 @@ jobs:
           #   repos:    fan-out  — {command, repos: [{repo, ref?}, ...]}, one leg per repo
           #   together: co-resident — {command, together: [{repo, ref?}, ...]}, exactly one leg
           #   repo:     flat     — {repo, ref?, command}, exactly one leg
-          legs=$(jq -ce '
+          legs=$(jq -ce --arg attribution "$attribution" '
             [ to_entries[] |
               .key as $i | .value as $e
               | if ($e | type) != "object" then
@@ -234,8 +253,8 @@ jobs:
                 elif (([($e | has("repos")), ($e | has("together")), ($e | has("repo"))] | map(select(.)) | length) != 1) then
                   error("entry \($i) must carry exactly one of repos (fan-out), together, or repo (flat)")
                 elif ($e | has("repos")) then
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (fan-out) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (fan-out) has an empty command — the dispatch producer must supply a non-empty command (#30376) [\($attribution)]")
                   elif (($e.repos | type) != "array") or (($e.repos | length) == 0) then
                     error("entry \($i) (fan-out) needs a non-empty repos array")
                   else
@@ -249,8 +268,8 @@ jobs:
                     end
                   end
                 elif ($e | has("together")) then
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (together) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (together) has an empty command — the dispatch producer must supply a non-empty command (#30376) [\($attribution)]")
                   elif (($e.together | type) != "array") or (($e.together | length) < 2) then
                     error("entry \($i) (together) needs at least 2 repos — a single repo is the flat form")
                   elif any($e.together[]; (type != "object") or ((.repo // "") == "")) then
@@ -270,8 +289,8 @@ jobs:
                       end
                   end
                 else
-                  if (($e.command | type) != "string") or ($e.command == "") then
-                    error("entry \($i) (flat) has an empty command")
+                  if (($e.command | type) != "string") or ($e.command | test("^\\s*$")) then
+                    error("entry \($i) (flat) has an empty command — the dispatch producer must supply a non-empty command (#30376) [\($attribution)]")
                   elif (($e | has("depth")) and ((($e.depth | type) != "number") or ($e.depth != ($e.depth | floor)) or ($e.depth < 0))) then
                     error("entry \($i) (flat) has invalid depth \($e.depth) — must be an integer >= 0")
                   else
