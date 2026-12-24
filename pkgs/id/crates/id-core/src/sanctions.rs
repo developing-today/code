@@ -31,7 +31,7 @@ use crate::boundary::{EnforcementPoint, ListVersionRef};
 /// boundary; the framework asserts no derivation is complete or
 /// legally sufficient.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum ListSource {
     /// Supplied by the operator who owns the boundary, with the
     /// derivation recorded (what external list it was derived from,
@@ -66,7 +66,7 @@ impl ListSource {
 /// person entries carry the source list's own entry id plus the
 /// identifiers the source publishes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum SanctionsEntry {
     /// A country, by ISO 3166-1 alpha-2 code (e.g. `"CU"`).
     Country {
@@ -119,6 +119,7 @@ impl SanctionsEntry {
 /// version; versions are never edited in place, so a decision taken
 /// under version *n* stays reproducible against version *n*.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListVersion {
     /// The list, named by its supplier.
     pub id: String,
@@ -187,6 +188,7 @@ pub enum MatchBasis {
 
 /// A subject's match against one entry of the list being evaluated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubjectMatch {
     /// Match key of the entry that matched ([`SanctionsEntry::key`]).
     pub entry_key: String,
@@ -241,6 +243,7 @@ pub fn find_matches(
 /// one boundary — which interactions it covers, how a denied
 /// subject appeals — lives here, never on the list (#5878 D4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SanctionsBoundary {
     /// The list this boundary reads, by id. Evaluation refuses a
     /// [`ListVersion`] whose id differs, or that is not in force at
@@ -376,6 +379,7 @@ pub enum DecisionOutcome {
 /// version applied, so the decision is reproducible (§5.1); the
 /// decision log is a sequence of these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SanctionsDecision {
     /// The exact list version applied.
     pub list: ListVersionRef,
