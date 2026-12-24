@@ -591,7 +591,8 @@ mod tests {
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
-        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None, None).await;
+        let (capability, issued_revision) =
+            submit_form_to_durable_host(&journal_path, None, None).await;
         retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
     }
 
@@ -652,10 +653,7 @@ mod tests {
             .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
             cmd
         };
-        let mut original = command("crash")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut original = command("crash").stdout(Stdio::piped()).spawn().unwrap();
         let output = original.stdout.take().unwrap();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let reader = std::thread::spawn(move || {
@@ -796,10 +794,7 @@ mod tests {
             lost_ack["reason"]
         );
         assert_eq!(results.lock().unwrap().len(), 1);
-        assert_eq!(
-            results.lock().unwrap()[0]["attempt_id"],
-            attempt_id
-        );
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], attempt_id);
         if let Some(attempt_path) = crash_attempt_path {
             // The harness keeps the synthetic client's retry input. It never
             // delivers the server's result frame to an external client.
@@ -862,15 +857,17 @@ mod tests {
             .await;
         assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
 
-        let mut retried = browser_frame.unwrap_or_else(|| serde_json::json!({
-            "type": "form_result",
-            "form_id": "session-form",
-            "presentation_token": "00000000000000000000000000000000",
-            "attempt_id": "host-restart-attempt-0001",
-            "revision": issued_revision,
-            "action": "submit",
-            "values": {"name": "Ada"},
-        }));
+        let mut retried = browser_frame.unwrap_or_else(|| {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        });
         let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
         assert_eq!(retried["values"]["name"], "Ada");
         retry_peer.say(retried.clone()).await;
@@ -918,7 +915,10 @@ mod tests {
             match std::fs::read(path) {
                 Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    assert!(std::time::Instant::now() < deadline, "browser frame timed out");
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "browser frame timed out"
+                    );
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 Err(error) => panic!("reading test-only browser frame: {error}"),

@@ -16,3 +16,5 @@ mv hash-checksum-web.wasm.opt hash-checksum-web.wasm
 $WASM_TOOLS strip hash-checksum-web.wasm -o hash-checksum-web.wasm.stripped
 mv hash-checksum-web.wasm.stripped hash-checksum-web.wasm
 $WASM_TOOLS validate hash-checksum-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hash-checksum hash-checksum-web.wasm

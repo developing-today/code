@@ -458,7 +458,9 @@ mod tests {
         let sink = CollectSink::default();
         let protocol = ChainedRelayProtocol::new(RelayGate::new(&key(7), frontier), sink.clone());
         assert!(!protocol.has_boundary_gate());
-        let with_boundary = protocol.clone().with_boundary_gate(Arc::new(DenyRelayBoundary));
+        let with_boundary = protocol
+            .clone()
+            .with_boundary_gate(Arc::new(DenyRelayBoundary));
         assert!(with_boundary.has_boundary_gate());
 
         // Malformed JSON -> decode_refused

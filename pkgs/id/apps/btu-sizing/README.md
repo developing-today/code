@@ -10,7 +10,7 @@ A 5 by 4 by 2.6 m room is 52 m³. With standard insulation and a 20 °C differen
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/btu-sizing"`
 - **WASM bundle:** `web/btu-sizing-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
 - **Runtime `wants` (`core/App.roc`):** emits `{}`.

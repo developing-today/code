@@ -17,3 +17,5 @@ $WASM_TOOLS strip cube-drills-web.wasm -o cube-drills-web.wasm.stripped
 mv cube-drills-web.wasm.stripped cube-drills-web.wasm
 $WASM_TOOLS validate cube-drills-web.wasm
 echo "Built cube-drills-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cube-drills cube-drills-web.wasm

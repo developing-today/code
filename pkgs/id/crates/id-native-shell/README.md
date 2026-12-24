@@ -3,9 +3,10 @@
 Native reference shell for `id` — F13.6, design
 `doc/2026-11-01_design_id788.md` (issue #788). A Bevy client speaking
 the F13.1 shell contract (`pkgs/id/contract/shell-contract.v1.json`):
-it renders the host's `view` frames and emits only the client frames
-the contract already names (`input`, `paste`, `resize`, `chat`). It
-adds no frame kinds and needs no host change.
+it renders the host's `view` frames and emits only client frames the
+contract already names (`join`, `screen_subscribe`, `input`, `paste`,
+`resize`, `chat`, `form_result`, `provider_offer`, `provider_reply`).
+It adds no frame kinds and needs no host change.
 
 This crate is a workspace member but deliberately **not** a default
 member, so the ordinary `id` build never acquires Bevy or

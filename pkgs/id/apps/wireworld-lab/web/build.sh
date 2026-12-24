@@ -17,3 +17,5 @@ $WASM_TOOLS strip wireworld-lab-web.wasm -o wireworld-lab-web.wasm.stripped
 mv wireworld-lab-web.wasm.stripped wireworld-lab-web.wasm
 $WASM_TOOLS validate wireworld-lab-web.wasm
 echo "Built wireworld-lab-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget wireworld-lab wireworld-lab-web.wasm

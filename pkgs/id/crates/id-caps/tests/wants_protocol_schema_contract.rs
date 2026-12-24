@@ -147,7 +147,12 @@ fn subscription_dedup_tick_and_loc_watch_bounds_are_enforced() {
 
     // Exactly MAX_LOC_WATCHES distinct loc.watch intervals (bare + explicit dedup) succeeds.
     let mut loc_specs: Vec<String> = (0..MAX_LOC_WATCHES)
-        .map(|i| format!("loc.watch:{}", MIN_LOC_WATCH_INTERVAL_MS + u64::try_from(i).unwrap_or(0) * 1000))
+        .map(|i| {
+            format!(
+                "loc.watch:{}",
+                MIN_LOC_WATCH_INTERVAL_MS + u64::try_from(i).unwrap_or(0) * 1000
+            )
+        })
         .collect();
     loc_specs.push(String::from("loc.watch"));
     let ok_locs = json!({ "v": 1, "subscribe": loc_specs }).to_string();
@@ -155,7 +160,12 @@ fn subscription_dedup_tick_and_loc_watch_bounds_are_enforced() {
 
     // MAX_LOC_WATCHES + 1 distinct loc.watch intervals is rejected.
     let too_many_locs: Vec<String> = (0..=MAX_LOC_WATCHES)
-        .map(|i| format!("loc.watch:{}", MIN_LOC_WATCH_INTERVAL_MS + u64::try_from(i).unwrap_or(0) * 1000))
+        .map(|i| {
+            format!(
+                "loc.watch:{}",
+                MIN_LOC_WATCH_INTERVAL_MS + u64::try_from(i).unwrap_or(0) * 1000
+            )
+        })
         .collect();
     let bad_locs = json!({ "v": 1, "subscribe": too_many_locs }).to_string();
     assert!(parse_wants(&bad_locs).is_err());
@@ -237,14 +247,28 @@ fn request_id_cap_args_type_and_size_bounds_are_enforced() {
 
     // Exact MAX_ARGS_BYTES boundary (`{"k":"<payload>"}` has 8 bytes of JSON framing).
     let exact_args = json!({ "k": "x".repeat(MAX_ARGS_BYTES - 8) });
-    assert_eq!(serde_json::to_vec(&exact_args).map_or(0, |b| b.len()), MAX_ARGS_BYTES);
+    assert_eq!(
+        serde_json::to_vec(&exact_args).map_or(0, |b| b.len()),
+        MAX_ARGS_BYTES
+    );
     assert!(
-        parse_wants(&json!({ "requests": [{ "id": "r1", "cap": "kv.set", "args": exact_args }] }).to_string()).is_ok()
+        parse_wants(
+            &json!({ "requests": [{ "id": "r1", "cap": "kv.set", "args": exact_args }] })
+                .to_string()
+        )
+        .is_ok()
     );
     let over_args = json!({ "k": "x".repeat(MAX_ARGS_BYTES - 7) });
-    assert_eq!(serde_json::to_vec(&over_args).map_or(0, |b| b.len()), MAX_ARGS_BYTES + 1);
+    assert_eq!(
+        serde_json::to_vec(&over_args).map_or(0, |b| b.len()),
+        MAX_ARGS_BYTES + 1
+    );
     assert!(
-        parse_wants(&json!({ "requests": [{ "id": "r1", "cap": "kv.set", "args": over_args }] }).to_string()).is_err()
+        parse_wants(
+            &json!({ "requests": [{ "id": "r1", "cap": "kv.set", "args": over_args }] })
+                .to_string()
+        )
+        .is_err()
     );
 
     // Exact MAX_WANTS_BYTES boundary (whitespace padding inside a valid JSON object).

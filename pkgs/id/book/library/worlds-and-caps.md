@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 404 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (1,373). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 404 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (1,374). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -14,7 +14,7 @@ Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtim
 
 About 20 further names are alias re-exports, so code moved during the split keeps its historical `crate::` paths inside this crate: `world_caps` and `world_limits` from `id-caps`; `abuse`, `connectivity`, `frames`, `petname`, and `world_presentation` from `id-core`; `directory`, `directory_auth`, `directory_mail`, and `directory_view` from `id-directory`; `event_store` from `id-events`; `chain`, `store`, and `tags` from `id-store`; `artifact` and `envelope_outbox` from `id-sync`; plus `pub use id_core::port`.
 
-Two disagreements attach to this crate's documentation. First, the `id-worlds` `lib.rs` Contents section used to list the directory cluster — `directory`, `directory_auth`, `directory_view`, `directory_mail` — as this crate's own contents and state that step 6's extraction must still invert or re-home `WorldCore`'s hold on the directory. Step 6b (#4409) has landed and the header has caught up: it now states the cluster is owned by `id-directory`, and those four names are re-exports from `id-directory` (`pub use id_directory::directory;` and its siblings at `crates/id-worlds/src/lib.rs:191-194`), and `crates/id-directory/src/lib.rs` records the move. The code behaviour is that the directory lives in `id-directory` and `id-worlds` re-exports it (disagreement LIB-8, resolved). Second, the `id-groups` `lib.rs` states that the `FoldedWorlds` implementation of the blob-gate trait stays in the facade until step 5 extracts `id-worlds`. Step 5 has landed: `FoldedWorlds` is defined at `crates/id-worlds/src/blob_gate.rs:36`, and no `FoldedWorlds` definition exists in the facade's `src/` (disagreement LIB-9). The `id-cli` bridge module re-exports both halves of the gate for command code: `id_groups::blob_gate::{BlobPolicy, Request, decide}` and `id_worlds::blob_gate::{FoldedWorlds, RefreshingWorlds}`.
+Two disagreements attach to this crate's documentation. First, the `id-worlds` `lib.rs` Contents section used to list the directory cluster — `directory`, `directory_auth`, `directory_view`, `directory_mail` — as this crate's own contents and state that step 6's extraction must still invert or re-home `WorldCore`'s hold on the directory. Step 6b (#4409) has landed and the header has caught up: it now states the cluster is owned by `id-directory`, and those four names are re-exports from `id-directory` (`pub use id_directory::directory;` and its siblings at `crates/id-worlds/src/lib.rs:191-194`), and `crates/id-directory/src/lib.rs` records the move. The code behaviour is that the directory lives in `id-directory` and `id-worlds` re-exports it (disagreement LIB-8, resolved). Second, `crates/id-groups/src/lib.rs` previously stated that `FoldedWorlds` stayed in the facade until step 5 extracted `id-worlds`; that header has since been updated to state that `FoldedWorlds` lives in `id-worlds` (`id_worlds::blob_gate`, defined at `crates/id-worlds/src/blob_gate.rs:36`) and is re-exported at the facade path (disagreement LIB-9, resolved). The `id-cli` bridge module re-exports both halves of the gate for command code: `id_groups::blob_gate::{BlobPolicy, Request, decide}` and `id_worlds::blob_gate::{FoldedWorlds, RefreshingWorlds}`.
 
 ### Key types and functions
 
@@ -46,9 +46,9 @@ let sandbox = crate::sandbox::Sandbox::compile(
 
 ## id-caps
 
-Purpose (from its `Cargo.toml`): "Capability catalog, execution limits and world manifest of the id crate (pkgs/id crate split step 1, #4403)". Its `lib.rs` describes the crate as the capability data model of `id`: the capability catalog, execution limits, and the declarative world manifest. It depends on `id-core` for `id_core::json_unique` only.
+Purpose (from its `Cargo.toml`): "Capability catalog, execution limits and world manifest of the id crate (pkgs/id crate split step 1, #4403)". Its `lib.rs` describes the crate as the capability and policy layer of `id`: capability catalog, execution limits, declarative world manifest, library gates, and MCP bridge and policy modules. Across `crates/id-caps/src/`, it depends on nine `id-core` modules: `abuse`, `canonical_cbor`, `freshness`, `graph`, `id_shape`, `jini_lease`, `json_unique`, `presentation_policy`, and `signed_envelope`.
 
-The `lib.rs` doc header is stale in the same pattern as the facade's: it describes only the original three moved modules — `world_caps` and `world_limits` from `id-core`, `world_manifest` from the facade package. The crate publishes 75 public modules, not three (disagreement LIB-14).
+Survey disagreement LIB-14 is mostly resolved in `crates/id-caps/src/lib.rs`: its top-level doc header now names library gates and the MCP bridge/policy modules and notes that the crate has grown beyond the original three moved modules (`world_caps`, `world_limits`, `world_manifest`) to 75 public modules, though line 11 of `crates/id-caps/src/lib.rs` still carries the narrower `id_core::json_unique` only dependency note.
 
 ### Public modules
 

@@ -17,3 +17,5 @@ $WASM_TOOLS strip fillomino-web.wasm -o fillomino-web.wasm.stripped
 mv fillomino-web.wasm.stripped fillomino-web.wasm
 $WASM_TOOLS validate fillomino-web.wasm
 echo "Built fillomino-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget fillomino fillomino-web.wasm

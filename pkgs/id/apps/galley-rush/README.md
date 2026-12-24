@@ -30,9 +30,9 @@ Inputs are ASCII-trimmed before matching:
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `galley-rush` (`version = "0.1.0"`, web adapter route `/galley-rush`, `wasm_bundle = "web/galley-rush-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **App ID / Route**: `galley-rush` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/galley-rush`, `wasm_bundle = "web/galley-rush-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
 
 Build and test commands:
 

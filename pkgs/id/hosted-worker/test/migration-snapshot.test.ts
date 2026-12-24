@@ -223,6 +223,9 @@ for (const fence of ["frozen", "sealed"] as const) {
     if (fence === "frozen") {
       assert.equal((await step(src, "unfreeze", "m-1", 2)).status, 200);
       assert.equal((await call(src, routed(src, "/v1/state"))).status, 200);
+      // The request counter is written within a second, or before any
+      // migration step: a step brings it up to date before this read.
+      await step(src, "snapshot");
       const resumed = readMigrationContinuity(src.sql);
       assert.equal(Number(resumed.requests), Number(snap.continuity?.requests) + 1, "unfreeze resumes metering");
       assert.equal(Number(resumed.request_window_count), Number(snap.continuity?.request_window_count) + 1);

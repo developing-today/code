@@ -25,7 +25,10 @@ python3 -I summarize.py < samples.ndjson
 
 The arguments are store (`table`, `sparse`, `shipyard`, `flecs`), population
 (1,000 or 10,000 without punctuation), replacement percentage (0, 1, 10) and
-group count (2, 8, 32; optional for a single run, default 8). The sampler pins
+group count (2, 8, 32; optional for a single run, default 8). For `flecs`, a
+six-argument form (`id-flock-churn flecs <1000|10000> <0|1|10> <2|8|32>
+<per-call|held> <none|auto|all>`) selects query lifetime and cache kind.
+Invalid arguments print usage to stderr and exit with code 2. The sampler pins
 each process to one available logical CPU. It rotates four independent trials
 per case, so every store runs first once. A failed process invalidates the run.
 Reject a truncated file (one header and 288 samples expected).
@@ -55,9 +58,10 @@ Reject a truncated file (one header and 288 samples expected).
   tested with the pinned `flecs_ecs` 0.2.2 cache kinds `none`, `auto` and `all`.
   The sorted-map oracle checks every tagged `(slot, generation)` result on every
   tick, including empty groups, replacement and replay. Per-call query creation
-  and destruction are inside the query phase; held-query construction,
-  first-iteration warmup and destruction are reported as `query_setup_ns`,
-  `query_warmup_ns` and `query_destroy_ns`. Cache maintenance caused by
+  and destruction are inside the query phase (with creation also broken out as
+  `query_create_ns`); held-query construction, first-iteration warmup and
+  destruction are reported as `query_setup_ns`, `query_warmup_ns` and
+  `query_destroy_ns`. Cache maintenance caused by
   structural edits remains in `apply_ns`; none of these costs is attributed to
   relationship storage.
 - Measure construction separately. Per tick, time mutations including index
@@ -83,8 +87,13 @@ tick median, tick p95, low and high median ticks (all in µs) and peak KiB.
 Values except the range use the median across processes.
 
 The header identifies the source revision, CPU, affinity and compiler.
-Each process reports accepted entities, replacement percentage, replay target,
-worker count, build nanoseconds, and Linux peak resident KiB through the first
+Each process reports store (`host`), replay target (`reopen`), accepted
+entities (`accepted`), replacement percentage (`replace_percent`), group count
+(`groups`), worker count (`workers`), query plan (`query_lifetime` as
+`per_call` or `held`, `query_cache` as `none`, `auto`, or `all`), build
+nanoseconds (`build_ns`), query lifecycle counters (`query_setup_ns`,
+`query_warmup_ns`, `query_create_ns`, `query_destroy_ns`), and Linux peak
+resident KiB (`peak_kib`) through the first
 run. Peak includes the precomputed oracle, action tape, allocator and adapter.
 It cannot be read as component bytes alone. `tick_ns` keeps the five raw times
 in header order. The median and nearest-rank p95 vectors add a sixth entry
@@ -171,3 +180,30 @@ included in `query` and are also broken out for diagnosis. All cache kinds are
 run for both lifetimes; if a pinned binding or query-shape combination fails,
 keep the error in the raw record and do not substitute a different cache
 policy.
+
+## Package pins, CLI contract, and query harness schema
+
+Verified against `Cargo.toml` (`id-flock-churn`, Rust edition 2024),
+`src/main.rs`, `measure.py`, `summarize.py`, `measure-query.py`, and
+`summarize-query.py`:
+
+- **Pinned dependencies**: `bevy_ecs = "=0.19.1"` (`default-features = false`,
+  `features = ["std"]`), `shipyard = "=0.11.5"` (`default-features = false`,
+  `features = ["std", "proc"]`), and `flecs_ecs = "=0.2.2"`.
+- **CLI forms (`src/main.rs`)**:
+  - `id-flock-churn <table|sparse|shipyard|flecs> <1000|10000> <0|1|10> [2|8|32]`
+  - `id-flock-churn flecs <1000|10000> <0|1|10> <2|8|32> <per-call|held> <none|auto|all>`
+  - Note that the CLI takes hyphenated `per-call`, while emitted JSON records
+    `"query_lifetime": "per_call"` (or `"held"`).
+- **Phase vector (`fields_ns`)**: `["apply", "update", "query",
+  "export_sorted", "export_dense"]` (5 entries per tick across 120 ticks;
+  `median_ns` and `p95_ns` append a 6th entry for the per-tick sum).
+- **Query harness (`measure-query.py` / `summarize-query.py`)**: emits 1 header
+  (`"experiment": "flecs-query-lifetime-cache"`) plus 432 samples (2
+  populations × 3 replacement rates × 3 group counts × 4 trials × 6
+  `(lifetime, cache)` plans). Failed child runs are emitted with
+  `"status": "failed"`, `exit_code`, and `error`; `summarize-query.py` prints
+  any failed records and exits `1`. On full success, `summarize-query.py`
+  prints columns `population replace groups lifetime cache build setup warmup
+  create apply update query export_sorted export_dense destroy tick tick_p95
+  peak_kib`.

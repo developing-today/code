@@ -30,7 +30,7 @@ are thin adapters over the same deterministic program.
 Declared in `app.toml` and `game/Game.roc`:
 
 - **Route:** `/mirror-lasers`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/mirror-lasers-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)

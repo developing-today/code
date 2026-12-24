@@ -16,3 +16,5 @@ mv craps-web.wasm.opt craps-web.wasm
 $WASM_TOOLS strip craps-web.wasm -o craps-web.wasm.stripped
 mv craps-web.wasm.stripped craps-web.wasm
 $WASM_TOOLS validate craps-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget craps craps-web.wasm

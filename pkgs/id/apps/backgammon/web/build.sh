@@ -16,3 +16,5 @@ mv backgammon-web.wasm.opt backgammon-web.wasm
 $WASM_TOOLS strip backgammon-web.wasm -o backgammon-web.wasm.stripped
 mv backgammon-web.wasm.stripped backgammon-web.wasm
 $WASM_TOOLS validate backgammon-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget backgammon backgammon-web.wasm

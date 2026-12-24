@@ -22,6 +22,10 @@ const uploadTtlMs = 30 * 60_000;
 export const MIN_REPLAY_GRACE_MS = 300_000;
 export const DEFAULT_TOMBSTONE_GRACE_MS = 7 * 86400_000;
 const TOMBSTONE_ALARM_THRESHOLD = 16;
+// One alarm reclaims at most this many tombstones. A single sweep of 65,536
+// took 19.5 to 25.6 s, close to the 30 s alarm budget; 4,096 is about 1.2 s.
+// The alarm re-arms a minute later while more remain (#27758).
+export const TOMBSTONE_SWEEP_STEP = 4096;
 
 const noDataHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -528,7 +532,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
   }
 
   const graceMs = Math.max(MIN_REPLAY_GRACE_MS, options.graceMs ?? DEFAULT_TOMBSTONE_GRACE_MS);
-  const maxCompact = options.maxCompact ?? 65536;
+  const maxCompact = options.maxCompact ?? TOMBSTONE_SWEEP_STEP;
   let compactedTotal = 0;
   while (compactedTotal < maxCompact) {
     const step = storage.transactionSync(() =>
@@ -545,7 +549,10 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
   const alarmThreshold = options.alarmThreshold ?? TOMBSTONE_ALARM_THRESHOLD;
   const nextGc = (tombInfo?.n ?? 0) >= alarmThreshold && tombInfo?.oldest != null ? tombInfo.oldest + graceMs : null;
 
-  const candidates = [nextRetired, nextRetiredChunk, nextUploadExp, nextGc].filter(v => v != null);
+  // A sweep that used its whole budget may have left eligible tombstones,
+  // even below the alarm threshold, so come back for them.
+  const budgetSpent = compactedTotal >= maxCompact ? now + 60000 : null;
+  const candidates = [nextRetired, nextRetiredChunk, nextUploadExp, nextGc, budgetSpent].filter(v => v != null);
   if (candidates.length) {
     await storage.setAlarm(Math.max(now + 60000, Math.min(...candidates)));
   } else {

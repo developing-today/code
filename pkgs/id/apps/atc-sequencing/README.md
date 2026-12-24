@@ -8,9 +8,9 @@ A deterministic single-runway air-traffic sequencing puzzle written in Roc. Plan
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/atc-sequencing"`
 - **WASM bundle:** `web/atc-sequencing-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = ["time.tick"]`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Runtime `wants` (`game/Game.roc`):** emits `{"v":1,"subscribe":["time.tick:1000"],"requests":[]}` while `outcome == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` once `"won"` or `"lost"`.
 
 ## Schedule & Scoring

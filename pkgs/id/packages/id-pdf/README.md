@@ -110,3 +110,11 @@ one-based inclusive ranges to `render_pages` indices. With five pages,
 ranges `2–3` and `5–5` produce `[1, 2, 4]`. It rejects overlaps,
 reversed or zero-based ranges, and selections over 64 pages. Ranges
 outside the source report the source page count.
+
+## Exported page-selection and limit types
+
+- `Pdf.PageRange := { first : U64, last : U64 }` — one-based inclusive page range passed to `Pdf.indices_from_ranges`.
+- `Pdf.RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)]` — error type returned by `Pdf.render_with_page_limit`.
+- `Pdf.PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)]` — error type returned by `Pdf.render_page_window`.
+- `Pdf.PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)]` — error type returned by `Pdf.indices_from_ranges`.
+- `Pdf.PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)]` — error type returned by `Pdf.render_pages`.

@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocList
 
 # Akari (Light Up): a seeded 7x7 lighting puzzle. The seed scatters walls in a
 # symmetric pattern, lights the board with bulbs placed in a shuffled order and
@@ -149,11 +151,11 @@ shuffle : U64, U64 -> { order : List(U64), r : U64 }
 shuffle = |n, start| {
     steps = List.map_with_index(List.repeat(0, n - 1), |_zero, k| n - 1 - k)
     List.fold(steps, { order: List.map_with_index(List.repeat(0, n), |_zero, i| i), r: start }, |acc, i| {
-        r = xorshift(acc.r)
+        r = Rng.step(acc.r)
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
+        { order: RocList.replace_at(RocList.replace_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -162,8 +164,8 @@ shuffle = |n, start| {
 make_puzzle : U64 -> Puzzle
 make_puzzle = |number| {
     walls = List.fold(List.map_with_index(List.repeat(0, 25), |_zero, i| i), { black: List.repeat(Bool.False, cell_count), r: U64.bitwise_xor(number, 7046029254386353131) }, |acc, c| {
-        r = xorshift(acc.r)
-        if r % 4 == 0 { { black: set_at(set_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
+        r = Rng.step(acc.r)
+        if r % 4 == 0 { { black: RocList.replace_at(RocList.replace_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
     })
     black = walls.black
     rays = List.map(all_cells, |c| if List.get(black, c) ?? Bool.True { [] } else { rays_from(black, c) })
@@ -171,8 +173,8 @@ make_puzzle = |number| {
     lighting = List.fold(order.order, { bulbs: List.repeat(Bool.False, cell_count), lit: List.repeat(Bool.False, cell_count) }, |acc, c| {
         dark = !(List.get(black, c) ?? Bool.True) and !(List.get(acc.lit, c) ?? Bool.True)
         if dark {
-            shone = List.fold(List.get(rays, c) ?? [], set_at(acc.lit, c, Bool.True), |lit, k| set_at(lit, k, Bool.True))
-            { bulbs: set_at(acc.bulbs, c, Bool.True), lit: shone }
+            shone = List.fold(List.get(rays, c) ?? [], RocList.replace_at(acc.lit, c, Bool.True), |lit, k| RocList.replace_at(lit, k, Bool.True))
+            { bulbs: RocList.replace_at(acc.bulbs, c, Bool.True), lit: shone }
         } else {
             acc
         }
@@ -187,7 +189,7 @@ make_puzzle = |number| {
 unique_puzzle : U64, U64 -> Puzzle
 unique_puzzle = |number, tries| {
     made = make_puzzle(number)
-    if tries >= 39 or solution_count(made) == 1 { made } else { unique_puzzle(xorshift(number), tries + 1) }
+    if tries >= 39 or solution_count(made) == 1 { made } else { unique_puzzle(Rng.step(number), tries + 1) }
 }
 
 ## Counts the answers up to two, deciding the white cells in index order as a
@@ -211,10 +213,10 @@ count_from = |made, white, state, i, found| {
                     if seen {
                         found
                     } else {
-                        lit_state = set_at(state, c, 1)
+                        lit_state = RocList.replace_at(state, c, 1)
                         if feasible(made, white, lit_state, i + 1) { count_from(made, white, lit_state, i + 1, found) } else { found }
                     }
-                empty_state = set_at(state, c, 2)
+                empty_state = RocList.replace_at(state, c, 2)
                 if feasible(made, white, empty_state, i + 1) { count_from(made, white, empty_state, i + 1, with_bulb) } else { with_bulb }
             }
         }
@@ -306,7 +308,7 @@ apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
     NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
+        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
     SetMark(cell, mark) => set_mark(model, cell, mark)
@@ -320,7 +322,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
+                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -337,7 +339,7 @@ set_mark = |model, cell, mark| {
     if model.won or is_wall(model, cell) or old == mark {
         model
     } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
@@ -411,7 +413,7 @@ hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
     words = List.append(model.marks, won_flag)
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w.to_u64())))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w.to_u64())))
 }
 
 ## Public records hold the walls and the player's marks, never the answer.
@@ -550,14 +552,6 @@ restore = |text| match RocJson.decode(text) {
 # --- small helpers -------------------------------------------------------------------
 
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
@@ -590,8 +584,6 @@ answer_text = |model| Str.join_with(List.map(model.bulbs, |b| if b { "@" } else 
 
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

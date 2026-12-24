@@ -16,3 +16,5 @@ mv paddle-ball-web.wasm.opt paddle-ball-web.wasm
 $WASM_TOOLS strip paddle-ball-web.wasm -o paddle-ball-web.wasm.stripped
 mv paddle-ball-web.wasm.stripped paddle-ball-web.wasm
 $WASM_TOOLS validate paddle-ball-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget paddle-ball paddle-ball-web.wasm

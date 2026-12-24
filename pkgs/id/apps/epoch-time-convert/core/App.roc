@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -296,7 +297,7 @@ parse_iso = |text| {
 }
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 three : U64 -> Str
 three = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }

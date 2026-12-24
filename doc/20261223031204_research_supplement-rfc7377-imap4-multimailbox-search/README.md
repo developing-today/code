@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 7377 (*"IMAP4 Multimailbox SEARCH Extension"*, authored by Barry Leiba and Alexey Melnikov, published October 2014 as a Proposed Standard, obsoleting Experimental RFC 6237) extends IMAP4 (RFC 3501) with the **`ESEARCH`** command and the **`MULTISEARCH`** capability, allowing clients to search across multiple mailboxes in a single command without repeatedly issuing `SELECT` and `SEARCH`.
+RFC 7377 (_"IMAP4 Multimailbox SEARCH Extension"_, authored by Barry Leiba and Alexey Melnikov, published October 2014 as a Proposed Standard, obsoleting Experimental RFC 6237) extends IMAP4 (RFC 3501) with the **`ESEARCH`** command and the **`MULTISEARCH`** capability, allowing clients to search across multiple mailboxes in a single command without repeatedly issuing `SELECT` and `SEARCH`.
 
 ## The `ESEARCH` Command & Correlators
 

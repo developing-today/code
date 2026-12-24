@@ -27,10 +27,10 @@ recorded move path; malformed snapshots fall back to `init(0)`).
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "vault-dice"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`):
 
 - Route: `/vault-dice` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/vault-dice-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)

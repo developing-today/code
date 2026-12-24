@@ -137,7 +137,10 @@ fn from_outcome_handles_satisfied_degraded_and_unsatisfied() {
         return;
     };
     assert_eq!(
-        client_event.optional.get("cache-write").and_then(|o| o.reason),
+        client_event
+            .optional
+            .get("cache-write")
+            .and_then(|o| o.reason),
         Some(ShortfallReason::NotOfferedByClient)
     );
 
@@ -149,7 +152,10 @@ fn from_outcome_handles_satisfied_degraded_and_unsatisfied() {
         return;
     };
     assert_eq!(
-        denied_event.optional.get("cache-write").and_then(|o| o.reason),
+        denied_event
+            .optional
+            .get("cache-write")
+            .and_then(|o| o.reason),
         Some(ShortfallReason::DeniedByUser)
     );
 }

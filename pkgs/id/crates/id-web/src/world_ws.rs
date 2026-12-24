@@ -625,6 +625,19 @@ pub(super) struct DirectoryRequest {
     action: DirectoryAction,
 }
 
+/// A histogram bound in microseconds as a Prometheus `le` value in seconds.
+/// Decimal digits are written exactly, so sub-millisecond bounds keep
+/// distinct labels (#29514).
+fn prometheus_seconds_bound(bound_us: u64) -> String {
+    let whole = bound_us / 1_000_000;
+    let fraction = bound_us % 1_000_000;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{fraction:06}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
 async fn metrics_handler(
     State(state): State<WorldWebState>,
     headers: HeaderMap,
@@ -675,10 +688,11 @@ async fn metrics_handler(
             for (i, &count) in hist.buckets.iter().enumerate() {
                 cumulative += count;
                 if i < hist.bucket_bounds_us.len() {
-                    let bound_sec = hist.bucket_bounds_us[i] as f64 / 1_000_000.0;
                     out.push_str(&format!(
-                        "{}_bucket{{le=\"{:.3}\"}} {}\n",
-                        name, bound_sec, cumulative
+                        "{}_bucket{{le=\"{}\"}} {}\n",
+                        name,
+                        prometheus_seconds_bound(hist.bucket_bounds_us[i]),
+                        cumulative
                     ));
                 } else {
                     out.push_str(&format!("{}_bucket{{le=\"+Inf\"}} {}\n", name, cumulative));
@@ -1887,6 +1901,16 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message as ClientMessage;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     use tower::ServiceExt as _;
+
+    #[test]
+    fn prometheus_bounds_keep_sub_millisecond_labels_distinct() {
+        assert_eq!(prometheus_seconds_bound(10), "0.00001");
+        assert_eq!(prometheus_seconds_bound(100), "0.0001");
+        assert_eq!(prometheus_seconds_bound(500), "0.0005");
+        assert_eq!(prometheus_seconds_bound(2_500), "0.0025");
+        assert_eq!(prometheus_seconds_bound(1_000_000), "1");
+        assert_eq!(prometheus_seconds_bound(2_500_000), "2.5");
+    }
 
     fn lobby() -> WorldHandle {
         WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap())
@@ -4283,8 +4307,7 @@ mod tests {
             max_frame_bytes: 65_536,
             min_frame_bytes: 256,
         };
-        let mut client =
-            ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
+        let mut client = ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
         let hello = client
             .start_hello([8; 32], None, 0, [0x77; 16])
             .unwrap()

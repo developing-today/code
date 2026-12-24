@@ -17,3 +17,5 @@ $WASM_TOOLS strip falling-sand-lab-web.wasm -o falling-sand-lab-web.wasm.strippe
 mv falling-sand-lab-web.wasm.stripped falling-sand-lab-web.wasm
 $WASM_TOOLS validate falling-sand-lab-web.wasm
 echo "Built falling-sand-lab-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget falling-sand-lab falling-sand-lab-web.wasm

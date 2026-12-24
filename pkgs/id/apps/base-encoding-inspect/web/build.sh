@@ -16,3 +16,5 @@ mv base-encoding-inspect-web.wasm.opt base-encoding-inspect-web.wasm
 $WASM_TOOLS strip base-encoding-inspect-web.wasm -o base-encoding-inspect-web.wasm.stripped
 mv base-encoding-inspect-web.wasm.stripped base-encoding-inspect-web.wasm
 $WASM_TOOLS validate base-encoding-inspect-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget base-encoding-inspect base-encoding-inspect-web.wasm

@@ -16,3 +16,5 @@ mv text-counter-web.wasm.opt text-counter-web.wasm
 $WASM_TOOLS strip text-counter-web.wasm -o text-counter-web.wasm.stripped
 mv text-counter-web.wasm.stripped text-counter-web.wasm
 $WASM_TOOLS validate text-counter-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget text-counter text-counter-web.wasm

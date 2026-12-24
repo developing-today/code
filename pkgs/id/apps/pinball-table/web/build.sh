@@ -17,3 +17,5 @@ $WASM_TOOLS strip pinball-table-web.wasm -o pinball-table-web.wasm.stripped
 mv pinball-table-web.wasm.stripped pinball-table-web.wasm
 $WASM_TOOLS validate pinball-table-web.wasm
 echo "Built pinball-table-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pinball-table pinball-table-web.wasm
