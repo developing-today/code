@@ -1,7 +1,7 @@
 # Research Supplement: RFC 5827 -- Early Retransmit for TCP and SCTP
 
 - **Batch**: `21513-b498` (`code-producer-seat`, Track B `B661-B663`)
-- **Primary Source**: M. Allman, K. Avrachenkov, U. Ayesta, J. Blanton, P. Hurtig, *Early Retransmit for TCP and Stream Control Transmission Protocol (SCTP)*, IETF RFC 5827, Experimental, April 2010 ([RFC Editor](https://www.rfc-editor.org/info/rfc5827/)).
+- **Primary Source**: M. Allman, K. Avrachenkov, U. Ayesta, J. Blanton, P. Hurtig, _Early Retransmit for TCP and Stream Control Transmission Protocol (SCTP)_, IETF RFC 5827, Experimental, April 2010 ([RFC Editor](https://www.rfc-editor.org/info/rfc5827/)).
 - **Related Standards**: RFC 5681 (TCP Congestion Control), RFC 3522 (Eifel Detection Algorithm), RFC 3782 (NewReno), RFC 3042 (Limited Transmit).
 
 ## 1. Problem Statement and Motivation
@@ -65,6 +65,6 @@ RFC 5827 inherits the security considerations of RFC 5681 and identifies no new 
 
 ## 5. References
 
-1. M. Allman et al., *RFC 5827: Early Retransmit for TCP and Stream Control Transmission Protocol (SCTP)*, April 2010: https://www.rfc-editor.org/info/rfc5827/
-2. M. Allman, V. Paxson, E. Blanton, *RFC 5681: TCP Congestion Control*, September 2009: https://www.rfc-editor.org/info/rfc5681/
-3. R. Ludwig, M. Meyer, *RFC 3522: The Eifel Detection Algorithm for TCP*, April 2003: https://www.rfc-editor.org/info/rfc3522/
+1. M. Allman et al., _RFC 5827: Early Retransmit for TCP and Stream Control Transmission Protocol (SCTP)_, April 2010: https://www.rfc-editor.org/info/rfc5827/
+2. M. Allman, V. Paxson, E. Blanton, _RFC 5681: TCP Congestion Control_, September 2009: https://www.rfc-editor.org/info/rfc5681/
+3. R. Ludwig, M. Meyer, _RFC 3522: The Eifel Detection Algorithm for TCP_, April 2003: https://www.rfc-editor.org/info/rfc3522/

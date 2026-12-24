@@ -14,11 +14,11 @@ The unstable compiler flag **`-Z dylib-lto`** lifts this restriction, enabling L
 
 ## 2. LTO Modes and Build-Pipeline Trade-Offs
 
-| Mode | Scope | Characteristics |
-| --- | --- | --- |
-| Crate-local ThinLTO | Within one crate's codegen units | Default for release builds; fast incremental/parallel builds |
-| Cross-crate ThinLTO (`-Z dylib-lto` + `-C lto=thin`) | Across statically linked upstream crates into a `dylib` | Delivers cross-crate inlining and dead-code elimination without requiring `lld` linker-plugin LTO |
-| Fat LTO (`-C lto=fat`) | Whole-program monolithic LLVM module | Marginally better optimization in theory, but substantially slower CI build times for large graphs like `librustc_driver.so` |
+| Mode                                                 | Scope                                                   | Characteristics                                                                                                              |
+| ---------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Crate-local ThinLTO                                  | Within one crate's codegen units                        | Default for release builds; fast incremental/parallel builds                                                                 |
+| Cross-crate ThinLTO (`-Z dylib-lto` + `-C lto=thin`) | Across statically linked upstream crates into a `dylib` | Delivers cross-crate inlining and dead-code elimination without requiring `lld` linker-plugin LTO                            |
+| Fat LTO (`-C lto=fat`)                               | Whole-program monolithic LLVM module                    | Marginally better optimization in theory, but substantially slower CI build times for large graphs like `librustc_driver.so` |
 
 ### Why `-Z dylib-lto` Over Linker-Plugin LTO (`#101524`)
 

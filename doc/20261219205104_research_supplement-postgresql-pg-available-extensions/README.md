@@ -12,13 +12,13 @@ The read-only `pg_available_extensions` system view lists all PostgreSQL extensi
 
 ## View Schema
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `name` | `name` | Extension name |
-| `default_version` | `text` | Name of the default version, or `NULL` if none is specified |
-| `installed_version` | `text` | Currently installed version of the extension, or `NULL` if not installed |
-| `location` | `text` | Installation location: `$system` for the standard system location, or the full path from `extension_control_path` GUC (visible only to superusers) |
-| `comment` | `text` | Comment string from the extension's control file |
+| Column              | Type   | Description                                                                                                                                        |
+| ------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | `name` | Extension name                                                                                                                                     |
+| `default_version`   | `text` | Name of the default version, or `NULL` if none is specified                                                                                        |
+| `installed_version` | `text` | Currently installed version of the extension, or `NULL` if not installed                                                                           |
+| `location`          | `text` | Installation location: `$system` for the standard system location, or the full path from `extension_control_path` GUC (visible only to superusers) |
+| `comment`           | `text` | Comment string from the extension's control file                                                                                                   |
 
 ## Operational and Specification Takeaways
 

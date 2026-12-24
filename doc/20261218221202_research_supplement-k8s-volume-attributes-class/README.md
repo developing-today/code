@@ -3,7 +3,7 @@
 - **Batch**: `21513-b366` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F484`-`F486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Volume Attributes Classes* (`storage.k8s.io/v1`) -- https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
+- **Primary Source**: Kubernetes Documentation, _Volume Attributes Classes_ (`storage.k8s.io/v1`) -- https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
 
 ## 1. Resource Model, Immutability, and Limits (F484)
 

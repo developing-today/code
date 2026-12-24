@@ -3,7 +3,7 @@
 - **Batch / Track**: `21513-b459` / Track A (`A610-A612`)
 - **Tracking Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Peter J. Landin, "The Next 700 Programming Languages", *Communications of the ACM*, Vol. 9, No. 3, March 1966, pp. 157-166: https://doi.org/10.1145/365230.365257
+  - Peter J. Landin, "The Next 700 Programming Languages", _Communications of the ACM_, Vol. 9, No. 3, March 1966, pp. 157-166: https://doi.org/10.1145/365230.365257
   - Reference PDF (CMU): https://www.cs.cmu.edu/~crary/819-f09/Landin66.pdf
 
 ## 1. Core Thesis and Motivation

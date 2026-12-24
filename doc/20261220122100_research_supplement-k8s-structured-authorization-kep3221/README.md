@@ -11,11 +11,11 @@
 
 Prior to KEP-3221, `kube-apiserver` authorization was configured via flat CLI flags (`--authorization-mode`, `--authorization-webhook-config-file`), which permitted at most one authorization webhook and offered no per-webhook request filtering or dynamic reload. KEP-3221 introduces a structured `AuthorizationConfiguration` file passed via `--authorization-config` (mutually exclusive with legacy `--authorization-mode` / webhook flags).
 
-| Milestone | Kubernetes Version | Status |
-| --- | --- | --- |
-| Alpha | v1.29 | Initial `AuthorizationConfiguration` types, `--authorization-config` flag, and CEL integration |
-| Beta | v1.30 (continued v1.31) | Enabled by default; production readiness review and metrics added |
-| Stable (GA) | v1.32 | Promoted to `v1` configuration API; feature gate graduated |
+| Milestone   | Kubernetes Version      | Status                                                                                         |
+| ----------- | ----------------------- | ---------------------------------------------------------------------------------------------- |
+| Alpha       | v1.29                   | Initial `AuthorizationConfiguration` types, `--authorization-config` flag, and CEL integration |
+| Beta        | v1.30 (continued v1.31) | Enabled by default; production readiness review and metrics added                              |
+| Stable (GA) | v1.32                   | Promoted to `v1` configuration API; feature gate graduated                                     |
 
 ## 2. Core Architectural Capabilities
 

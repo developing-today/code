@@ -17,15 +17,16 @@ interference (`FOR NO KEY UPDATE`).
 
 ## 2. Row Lock Strengths & Modifiers (`H79`)
 
-| Clause / Option | Locking Behavior | Intended Use Case |
-| --- | --- | --- |
-| **`FOR UPDATE`** | Strongest row lock; blocks other `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`, `UPDATE`, and `DELETE` | Row deletion or updates that modify primary/unique key columns |
-| **`FOR NO KEY UPDATE`** | Weaker than `FOR UPDATE`; allows concurrent `FOR KEY SHARE` (e.g., foreign-key reference checks on child tables) | Default row lock for non-key column updates without blocking child inserts |
-| **`FOR SHARE` / `FOR KEY SHARE`** | Shared row locks permitting concurrent readers while blocking conflicting updates/deletes | Preventing parent/reference rows from changing during multi-step checks |
-| **`SKIP LOCKED`** | Silently skips any candidate row whose row-level lock cannot be acquired immediately | Concurrent multi-worker job queues (`SELECT ... ORDER BY id LIMIT N FOR UPDATE SKIP LOCKED`) |
-| **`NOWAIT`** | Immediately raises an error (`55P03` lock_not_available) instead of blocking if a row is locked | Interactive reservations or API mutations that must fail fast rather than pile up connections |
+| Clause / Option                   | Locking Behavior                                                                                                         | Intended Use Case                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| **`FOR UPDATE`**                  | Strongest row lock; blocks other `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`, `UPDATE`, and `DELETE` | Row deletion or updates that modify primary/unique key columns                                |
+| **`FOR NO KEY UPDATE`**           | Weaker than `FOR UPDATE`; allows concurrent `FOR KEY SHARE` (e.g., foreign-key reference checks on child tables)         | Default row lock for non-key column updates without blocking child inserts                    |
+| **`FOR SHARE` / `FOR KEY SHARE`** | Shared row locks permitting concurrent readers while blocking conflicting updates/deletes                                | Preventing parent/reference rows from changing during multi-step checks                       |
+| **`SKIP LOCKED`**                 | Silently skips any candidate row whose row-level lock cannot be acquired immediately                                     | Concurrent multi-worker job queues (`SELECT ... ORDER BY id LIMIT N FOR UPDATE SKIP LOCKED`)  |
+| **`NOWAIT`**                      | Immediately raises an error (`55P03` lock_not_available) instead of blocking if a row is locked                          | Interactive reservations or API mutations that must fail fast rather than pile up connections |
 
 Key PostgreSQL scoping rules (`SELECT` locking clause):
+
 - **Table-Level `ROW SHARE` Lock Still Waits**: `NOWAIT` and `SKIP LOCKED`
   apply **only** to row-level locks; PostgreSQL still acquires the standard
   table-level `ROW SHARE` lock (which can block behind an `ACCESS EXCLUSIVE`
@@ -33,12 +34,13 @@ Key PostgreSQL scoping rules (`SELECT` locking clause):
 - **`WITH` CTE Boundary**: A locking clause on the outer query does **not**
   propagate into `WITH` CTEs; place `FOR UPDATE SKIP LOCKED` directly inside
   the CTE when using `WITH claimed AS (SELECT ... FOR UPDATE SKIP LOCKED)
-  UPDATE ...`.
+UPDATE ...`.
 - **Multi-Table `OF table_name`**: Omitting `OF` locks rows from every table in
   the `FROM` clause; specify `OF jobs` on joins so read-only lookup tables are
   not needlessly locked.
 
 Primary references:
+
 - PostgreSQL Official Documentation -- `SELECT` (The Locking Clause: `FOR UPDATE`, `FOR NO KEY UPDATE`, `NOWAIT`, `SKIP LOCKED`): https://www.postgresql.org/docs/current/sql-select.html
 
 ## 3. Common Concurrency Pitfalls (`H80`)
@@ -58,7 +60,7 @@ Primary references:
 
 1. **Use Short Claim-and-Commit Transactions With `FOR UPDATE SKIP LOCKED`**:
    Pair `WITH next_job AS (SELECT id FROM jobs WHERE ... ORDER BY ... LIMIT 1
-   FOR UPDATE SKIP LOCKED) UPDATE jobs SET status = 'running' ...` with a
+FOR UPDATE SKIP LOCKED) UPDATE jobs SET status = 'running' ...` with a
    lease timeout for crash recovery.
 2. **Scope Multi-Table Locks With `OF <alias>` and Prefer `FOR NO KEY UPDATE`**:
    Lock only the mutated target table and avoid blocking child foreign-key

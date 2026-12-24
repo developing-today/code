@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b466` / Track B (TCP/IP & Transport Standards) / `B619-B621`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: F. Gont, *ICMP Attacks against TCP*, RFC 5927, Informational, July 2010.
+- **Primary Source**: F. Gont, _ICMP Attacks against TCP_, RFC 5927, Informational, July 2010.
   - RFC Editor: <https://www.rfc-editor.org/info/rfc5927/>
   - Final Internet-Draft archive: <https://datatracker.ietf.org/doc/html/draft-ietf-tcpm-icmp-attacks-12>
 

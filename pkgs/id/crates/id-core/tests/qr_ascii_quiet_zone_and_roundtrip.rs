@@ -16,10 +16,11 @@ fn ascii_dimensions_cells_and_custom_quiet_zones() {
         assert_eq!(lines.len(), total);
         for line in &lines {
             assert_eq!(line.len(), total * 2);
-            assert!(line
-                .as_bytes()
-                .chunks_exact(2)
-                .all(|pair| pair == b"##" || pair == b"  "));
+            assert!(
+                line.as_bytes()
+                    .chunks_exact(2)
+                    .all(|pair| pair == b"##" || pair == b"  ")
+            );
         }
         assert_eq!(decode_ascii(&rendered).unwrap(), "ascii-test");
     }

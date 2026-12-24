@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A574-A576`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - D. L. Parnas, "On the Criteria To Be Used in Decomposing Systems into Modules," *Communications of the ACM*, Vol. 15, No. 12, December 1972, pp. 1053-1058, DOI `10.1145/361598.361623` (https://dl.acm.org/doi/10.1145/361598.361623)
+  - D. L. Parnas, "On the Criteria To Be Used in Decomposing Systems into Modules," _Communications of the ACM_, Vol. 15, No. 12, December 1972, pp. 1053-1058, DOI `10.1145/361598.361623` (https://dl.acm.org/doi/10.1145/361598.361623)
   - Public archival PDF: https://wstomv.win.tue.nl/edu/2ip30/references/criteria_for_modularization.pdf
 
 ## 1. Core Thesis

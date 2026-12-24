@@ -15,11 +15,11 @@ Worked example: from Tue 2026-12-01 up to Tue 2026-12-15 the weekdays are the 1s
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` and `core/App.roc`:
+Declared in `app.toml` (`id = "date-business-days"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `core/App.roc`:
 
-- **Route:** `/date-business-days`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Route:** `/date-business-days` (`[interfaces.web]`, `mode = "adapter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web WASM bundle:** `web/date-business-days-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
-- **Build & test scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`
+- **Build & test scripts:** `roc test core/main.roc` (51 inline `expect` checks in `core/App.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`

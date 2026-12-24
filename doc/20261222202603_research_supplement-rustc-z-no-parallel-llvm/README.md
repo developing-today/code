@@ -8,7 +8,7 @@
 
 This supplement summarizes the behavior and diagnostic use cases of the unstable `rustc` flag `-Z no-parallel-llvm`, grounded in:
 
-1. Guide to Rustc Development (*Debugging LLVM*): `http://salewski.email/rustc-guide/backend/debugging.html`.
+1. Guide to Rustc Development (_Debugging LLVM_): `http://salewski.email/rustc-guide/backend/debugging.html`.
 2. `rust-lang/rust` Issue #92109 (inspecting LLVM pass pipelines with `-Z no-parallel-llvm`): `https://github.com/rust-lang/rust/issues/92109`.
 3. `rust-lang/rust` Issue #54878 (deterministic reproducer builds using `-Z no-parallel-llvm`): `https://github.com/rust-lang/rust/issues/54878`.
 

@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track E (`E652-E654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Gieben and W. Mekking, *Authenticated Denial of Existence in the DNS*, RFC 7129 (Informational), February 2014, <https://www.rfc-editor.org/info/rfc7129/> (DOI: `10.17487/RFC7129`)
-- **Related Standards**: RFC 4033/4034/4035 (*DNSSEC*), RFC 5155 (*NSEC3*), RFC 4592 (*The Role of Wildcards in the DNS*)
+- **Primary Source**: R. Gieben and W. Mekking, _Authenticated Denial of Existence in the DNS_, RFC 7129 (Informational), February 2014, <https://www.rfc-editor.org/info/rfc7129/> (DOI: `10.17487/RFC7129`)
+- **Related Standards**: RFC 4033/4034/4035 (_DNSSEC_), RFC 5155 (_NSEC3_), RFC 4592 (_The Role of Wildcards in the DNS_)
 
 ## 1. Why Authenticated Denial of Existence Is Needed
 

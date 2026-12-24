@@ -113,7 +113,10 @@ fn disclosure_distinguishes_unknown_certified_empty_and_not_certified_wire_state
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(unknown.requested_not_observed(), None);
     let unknown_json = serde_json::to_value(&unknown)?;
-    assert_eq!(unknown_json["requested"]["caps"], serde_json::json!(["time.now"]));
+    assert_eq!(
+        unknown_json["requested"]["caps"],
+        serde_json::json!(["time.now"])
+    );
     assert_eq!(
         unknown_json["discovered_used"],
         serde_json::json!({ "state": "unknown" })
@@ -122,8 +125,9 @@ fn disclosure_distinguishes_unknown_certified_empty_and_not_certified_wire_state
     // 2. Certified empty scan -> state = "certified", caps = [], requested_not_observed = Some(requested).
     let empty_scan = certified_scan_for(&[])?;
     assert!(empty_scan.certified());
-    let certified_empty = CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&empty_scan))
-        .map_err(|e| format!("{e:?}"))?;
+    let certified_empty =
+        CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&empty_scan))
+            .map_err(|e| format!("{e:?}"))?;
     assert_eq!(
         certified_empty.requested_not_observed(),
         Some(cap_set(&["time.now"]))
@@ -167,9 +171,8 @@ fn disclosure_distinguishes_unknown_certified_empty_and_not_certified_wire_state
         false,
         BTreeSet::new(),
     )?;
-    let dynamic_disc =
-        CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&dynamic_scan))
-            .map_err(|e| format!("{e:?}"))?;
+    let dynamic_disc = CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&dynamic_scan))
+        .map_err(|e| format!("{e:?}"))?;
     assert_eq!(dynamic_disc.requested_not_observed(), None);
     let dynamic_json = serde_json::to_value(&dynamic_disc)?;
     assert_eq!(dynamic_json["discovered_used"]["state"], "not_certified");
@@ -188,10 +191,8 @@ fn disclosure_distinguishes_unknown_certified_empty_and_not_certified_wire_state
 #[test]
 fn disclosure_enforces_catalog_membership_and_certified_subset() -> Result<(), Box<dyn Error>> {
     // Unknown requested capability names are rejected before inspecting the scan.
-    let unknown_err = CapabilityDisclosure::from_scan(
-        cap_set(&["time.now", "bogus.cap.a", "bogus.cap.b"]),
-        None,
-    );
+    let unknown_err =
+        CapabilityDisclosure::from_scan(cap_set(&["time.now", "bogus.cap.a", "bogus.cap.b"]), None);
     assert_eq!(
         unknown_err,
         Err(DisclosureError::UnknownRequested(cap_set(&[
@@ -202,8 +203,7 @@ fn disclosure_enforces_catalog_membership_and_certified_subset() -> Result<(), B
 
     // Certified scan using capabilities outside requested fails with UndeclaredUsage.
     let used_two = certified_scan_for(&["time.now", "http.fetch"])?;
-    let undeclared_err =
-        CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&used_two));
+    let undeclared_err = CapabilityDisclosure::from_scan(cap_set(&["time.now"]), Some(&used_two));
     assert_eq!(
         undeclared_err,
         Err(DisclosureError::UndeclaredUsage(cap_set(&["http.fetch"])))
@@ -239,12 +239,9 @@ fn release_capability_disclosure_binds_digests_and_prioritizes_target_mismatch()
     };
 
     // Missing scan: format is pinned, analyzer_blake3 is null, disclosure is unknown.
-    let no_scan = ReleaseCapabilityDisclosure::from_bound_scan(
-        target,
-        cap_set(&["chat.say"]),
-        None,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let no_scan =
+        ReleaseCapabilityDisclosure::from_bound_scan(target, cap_set(&["chat.say"]), None)
+            .map_err(|e| format!("{e:?}"))?;
     let no_scan_json = serde_json::to_value(&no_scan)?;
     assert_eq!(no_scan_json["format"], "id.release-capability-audit.v1");
     assert_eq!(no_scan_json["release_blake3"], hex_digest(target.release));

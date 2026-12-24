@@ -8,6 +8,7 @@
 ## 1. Motivation: Avoiding Unpipelineable Client-Side Preview Fetches
 
 Modern email clients display short contextual text snippets for each message in a mailbox list. Generating those snippets client-side over standard IMAP (RFC 3501) is expensive and cannot be pipelined:
+
 1. The client must first issue `FETCH BODYSTRUCTURE` and wait for the response to determine which MIME body part(s) contain human-readable text.
 2. Only after parsing `BODYSTRUCTURE` can the client issue one or more `FETCH BODY[...]` requests.
 3. For `text/html` parts, stripping markup tags may leave far fewer visible characters than the raw byte slice requested, forcing clients either to over-fetch entire parts or to issue additional partial `FETCH` round trips.

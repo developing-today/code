@@ -16,12 +16,12 @@ RFC 5482 (March 2009, Standards Track, L. Eggert & F. Gont) defines the **TCP Us
 
 ## 2. Wire Format (IANA TCP Option Kind 28)
 
-| Field | Size | Specification |
-| --- | --- | --- |
-| `Kind` | 8 bits | MUST be `28` (allocated by IANA) |
-| `Length` | 8 bits | MUST be `4` octets |
-| `G` (Granularity) | 1 bit | `1` = minutes; `0` = seconds |
-| `User Timeout` | 15 bits | Unsigned integer specifying suggested timeout in units of `G` |
+| Field             | Size    | Specification                                                 |
+| ----------------- | ------- | ------------------------------------------------------------- |
+| `Kind`            | 8 bits  | MUST be `28` (allocated by IANA)                              |
+| `Length`          | 8 bits  | MUST be `4` octets                                            |
+| `G` (Granularity) | 1 bit   | `1` = minutes; `0` = seconds                                  |
+| `User Timeout`    | 15 bits | Unsigned integer specifying suggested timeout in units of `G` |
 
 **Reserved value**: A UTO option with `User Timeout = 0` (for either `G = 0` or `G = 1`) is reserved for future use; implementations MUST NOT send it and MUST ignore it on receipt.
 

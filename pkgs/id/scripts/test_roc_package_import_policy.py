@@ -14,6 +14,7 @@ if SCRIPT_DIR not in sys.path:
 
 from roc_package_import_policy import (
     REQUIRED_ZERO_DEPENDENCY, ZERO_DEPENDENCY_KIT, inspect_packages, main,
+    package_tier,
 )
 
 
@@ -41,6 +42,16 @@ class PackageImportPolicy(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn(("id-layout", "zero-dependency", []), rows)
 
+    def test_an_exposed_generated_module_is_local(self):
+        # id-sprites exposes Gallery, which ensure-gallery.sh generates and
+        # git ignores, so a checkout has no Gallery.roc beside Sprites.roc.
+        self.write("id-layout", "package.roc",
+                   "## Pure, zero-dependency layout engine.\npackage [Model, Generated] {}\n")
+        self.write("id-layout", "Model.roc", "import Generated\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-layout", "zero-dependency", []), rows)
+
     def test_claimed_package_cannot_import_platform(self):
         self.write("id-layout", "package.roc", "## Zero-dependency\n"
                    'package [Model] { world: "../../examples/roc-world/package.roc" }\n')
@@ -51,6 +62,27 @@ class PackageImportPolicy(unittest.TestCase):
             "id-layout [zero-dependency]: Model.roc:1: import world.RocCap",
             "id-layout [zero-dependency]: Model.roc:2: import Key",
         ])
+
+    def test_invalid_utf8_is_a_named_violation_without_losing_the_report(self):
+        self.write("id-a-broken", "package.roc", "package [Model] {}")
+        (self.root / "id-a-broken/package.roc").write_bytes(b"\xff")
+        self.write("id-b-broken", "package.roc", "## Zero-dependency\npackage [Model] {}\n")
+        self.write("id-b-broken", "src/Bad.roc", "")
+        (self.root / "id-b-broken/src/Bad.roc").write_bytes(b"\xff")
+        self.write("id-b-broken", "src/Good.roc", "import world.RocCap\n")
+        self.write("id-sim-sdk", "package.roc", "## Zero-dependency\npackage [Model] {}\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertFalse(any(row[0] == "id-a-broken" for row in rows))
+        self.assertIn("id-a-broken/package.roc: invalid UTF-8", errors)
+        self.assertIn("id-b-broken/src/Bad.roc: invalid UTF-8", errors)
+        self.assertIn("id-b-broken [zero-dependency]: src/Good.roc:1: import world.RocCap", errors)
+        scan = inspect_packages
+        with patch("roc_package_import_policy.inspect_packages",
+                   side_effect=lambda _: scan(self.root)), \
+             redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(main(["--json"]), 1)
+            self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(output.getvalue())["violations"], errors)
 
     def test_header_alias_is_visible_without_purity_claim(self):
         self.write("id-feed-reader", "main.roc",
@@ -88,14 +120,36 @@ class PackageImportPolicy(unittest.TestCase):
                     "package_count": 3,
                     "packages": [
                         {"name": "id-a", "classification": "unclassified",
+                         "tier": "external",
                          "dependencies": ["main.roc: package alias lib"]},
                         {"name": "id-b", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                         {"name": "id-sim-sdk", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                     ],
                     "violations": findings,
                 })
+
+    def test_package_tier_classifies_capability_tiers(self):
+        self.assertEqual(package_tier("zero-dependency", []), "zero-dependency")
+        # A documented pure package with a dependency is still reported in
+        # its claimed tier; the dependency itself is the violation.
+        self.assertEqual(
+            package_tier("zero-dependency", ["Model.roc:1: import world.RocCap"]),
+            "zero-dependency")
+        self.assertEqual(package_tier("unclassified", []), "pure")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:1: import world.RocCap"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["package.roc: package alias pf"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["main.roc: package alias lib"]),
+            "external")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:2: import Key"]),
+            "external")
 
     def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
         rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", []),

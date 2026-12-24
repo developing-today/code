@@ -72,7 +72,11 @@ fn detail_resolves_short_prefix_and_rejects_bad_hex_or_missing() {
     reg.include(w, 1_100).unwrap();
     let list = reg.publish(1_200).unwrap();
 
-    let full_view = query(std::slice::from_ref(&list), &RegistryFilter::default(), 1_300);
+    let full_view = query(
+        std::slice::from_ref(&list),
+        &RegistryFilter::default(),
+        1_300,
+    );
     let short_id = &full_view.rows[0].world_id_short;
 
     let found = detail(std::slice::from_ref(&list), short_id, 1_300).unwrap();

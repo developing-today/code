@@ -15,7 +15,7 @@ final class AppSession {
     static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false);
     static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false);
     static final AppSession UNVERIFIED = new AppSession("Check ID", "App sign-in could not be verified.", false);
-    static final int MAX_RESPONSE_BYTES = 4096;
+    static final int MAX_RESPONSE_BYTES = 32768;
     static final int CONNECT_TIMEOUT_MS = 4500;
     static final int READ_TIMEOUT_MS = 4500;
     static final int ACCOUNT_TAIL_LENGTH = 8;
@@ -23,10 +23,16 @@ final class AppSession {
     static final String SESSION_COOKIE_NAME = "__Host-launchpad";
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
     private static final Pattern SESSION_TOKEN = Pattern.compile("[0-9a-f]{64}");
-    final String label, description;
+    final String label, description, svg, rgb;
     final boolean signedIn;
 
     private AppSession(String label, String description, boolean signedIn) {
+        this(label, description, signedIn, "", "");
+    }
+
+    private AppSession(String label, String description, boolean signedIn, String svg, String rgb) {
+        this.svg = svg;
+        this.rgb = rgb;
         this.label = label;
         this.description = description;
         this.signedIn = signedIn;
@@ -80,7 +86,12 @@ final class AppSession {
         if (!(id instanceof String)) return UNVERIFIED;
         String tail = accountTail((String) id);
         if (tail == null) return UNVERIFIED;
-        return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true);
+        String name = profile.optString("name", "").trim();
+        if (!name.matches("[\\p{L}\\p{N} ._-]{1,48}") || name.equals(id) || name.equals(tail)) name = "Player";
+        String symbol = profile.optString("symbol", "");
+        String label = symbol.matches("[🌱🦊🐙🦉🐝🐢🌻🪐🌙🌊🍄🦋]") ? symbol + " " + name : name;
+        return new AppSession(label, "Signed in to this app as " + name + ".", true,
+                profile.optString("svg", ""), profile.optString("rgb", ""));
     }
 
     static AppSession check(String session) {
@@ -96,7 +107,7 @@ final class AppSession {
                 connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 connection.setReadTimeout(READ_TIMEOUT_MS);
                 connection.setRequestProperty("Cookie", cookie);
-                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Accept", "application/vnd.launchpad.badge+json");
                 if (connection.getResponseCode() != 200) return UNVERIFIED;
                 try (InputStream input = connection.getInputStream()) {
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -127,6 +138,6 @@ final class AppSession {
     }
 
     @Override public String toString() {
-        return "AppSession{signedIn=" + signedIn + ", label=" + label.replace('\n', ' ') + "}";
+        return "AppSession{signedIn=" + signedIn + "}";
     }
 }

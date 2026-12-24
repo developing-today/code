@@ -23,6 +23,8 @@
 //! the copy after a statement changes.
 
 use crate::{archive, blob_central, central, grants};
+use std::collections::HashSet;
+use std::fmt;
 
 /// What a statement may do, for the door's authorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,11 +301,59 @@ pub fn find(sql: &str) -> Option<Entry> {
     entries().into_iter().find(|entry| entry.sql == sql)
 }
 
-/// True when `sql` is a catalog statement, a migration statement or the
-/// migration bookkeeping: everything that may reach a primary.
-pub fn is_known(sql: &str) -> bool {
-    find(sql).is_some()
-        || sql == DOOR_NAMESPACE_SCOPE
+/// Validation failure for client-facing catalog checks and catalog self-audits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CatalogValidationError {
+    /// Statement is a door-internal or migration-only query and must never be
+    /// accepted directly from a client pipeline or offline replay log.
+    InternalOnlyStatement,
+    /// Statement text is not present in the catalog.
+    UnknownStatement,
+    /// Supplied positional argument count does not match the statement's highest `?N`.
+    ArgCountMismatch {
+        /// Catalog entry name.
+        name: &'static str,
+        /// Exact argument count expected by the statement.
+        expected: usize,
+        /// Argument count supplied by the caller.
+        actual: usize,
+    },
+    /// Catalog invariant violation detected during self-audit.
+    InvariantViolation {
+        /// Human-readable description of the violated invariant.
+        detail: String,
+    },
+}
+
+impl fmt::Display for CatalogValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InternalOnlyStatement => {
+                write!(
+                    f,
+                    "statement is restricted to door-internal or migration use"
+                )
+            }
+            Self::UnknownStatement => write!(f, "statement is not in the central catalog"),
+            Self::ArgCountMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "statement {name} expects {expected} arguments, got {actual}"
+            ),
+            Self::InvariantViolation { detail } => {
+                write!(f, "catalog invariant violation: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CatalogValidationError {}
+
+fn is_internal_only(sql: &str) -> bool {
+    sql == DOOR_NAMESPACE_SCOPE
         || sql == DOOR_NAMESPACE_PLACEMENT
         || sql == DOOR_GROUP_GRANT
         || [
@@ -317,6 +367,104 @@ pub fn is_known(sql: &str) -> bool {
                 .iter()
                 .any(|s| s == sql)
         })
+}
+
+/// True when `sql` is a catalog statement, a migration statement or the
+/// migration bookkeeping: everything that may reach a primary.
+pub fn is_known(sql: &str) -> bool {
+    find(sql).is_some() || is_internal_only(sql)
+}
+
+/// Validate a client-submitted or offline-replayed SQL statement and its
+/// positional argument count against the central catalog.
+///
+/// Explicitly refuses door-internal queries and DDL migration statements even
+/// though [`is_known`] returns `true` for them, and requires exact argument
+/// count parity plus valid 1-based role indices.
+pub fn validate_client_statement(
+    sql: &str,
+    arg_count: usize,
+) -> Result<Entry, CatalogValidationError> {
+    if sql.is_empty() || sql.contains('\0') {
+        return Err(CatalogValidationError::UnknownStatement);
+    }
+    let Some(entry) = find(sql) else {
+        if is_internal_only(sql) {
+            return Err(CatalogValidationError::InternalOnlyStatement);
+        }
+        return Err(CatalogValidationError::UnknownStatement);
+    };
+    let expected = entry.args();
+    if arg_count != expected {
+        return Err(CatalogValidationError::ArgCountMismatch {
+            name: entry.name,
+            expected,
+            actual: arg_count,
+        });
+    }
+    validate_entry_roles(&entry)?;
+    Ok(entry)
+}
+
+fn validate_entry_roles(entry: &Entry) -> Result<(), CatalogValidationError> {
+    let roles = entry.roles;
+    let max_args = entry.args();
+    for index in [
+        roles.scope,
+        roles.registry,
+        roles.namespace,
+        roles.owner,
+        roles.writer,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if index == 0 || usize::from(index) > max_args {
+            return Err(CatalogValidationError::InvariantViolation {
+                detail: format!(
+                    "{} references out-of-range role ?{index} (max {max_args})",
+                    entry.name
+                ),
+            });
+        }
+    }
+    if roles.scope.is_some() != roles.registry.is_some()
+        || roles.scope.is_some() != roles.namespace.is_some()
+    {
+        return Err(CatalogValidationError::InvariantViolation {
+            detail: format!("{} has partial scope/registry/namespace roles", entry.name),
+        });
+    }
+    if entry.class == Class::Write && roles.scope.is_none() && roles.owner.is_none() {
+        return Err(CatalogValidationError::InvariantViolation {
+            detail: format!(
+                "{} is a Write entry without scope or owner binding",
+                entry.name
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Verify structural authorization invariants across all catalog entries.
+pub fn validate_catalog_invariants() -> Result<(), CatalogValidationError> {
+    let all = entries();
+    let mut names = HashSet::with_capacity(all.len());
+    let mut sqls = HashSet::with_capacity(all.len());
+    for entry in &all {
+        if !names.insert(entry.name) {
+            return Err(CatalogValidationError::InvariantViolation {
+                detail: format!("duplicate catalog entry name: {}", entry.name),
+            });
+        }
+        if !sqls.insert(entry.sql) {
+            return Err(CatalogValidationError::InvariantViolation {
+                detail: format!("duplicate catalog entry SQL: {}", entry.name),
+            });
+        }
+        validate_entry_roles(entry)?;
+    }
+    Ok(())
 }
 
 /// The catalog as the JSON document the hosted door reads.
@@ -428,11 +576,11 @@ mod tests {
     #[test]
     fn central_catalog_statements_prepare_on_a_migrated_primary() {
         let primary = SqlitePrimary::in_memory().unwrap();
-        for sql in entries()
-            .iter()
-            .map(|entry| entry.sql)
-            .chain([DOOR_NAMESPACE_SCOPE, DOOR_GROUP_GRANT])
-        {
+        for sql in entries().iter().map(|entry| entry.sql).chain([
+            DOOR_NAMESPACE_SCOPE,
+            DOOR_NAMESPACE_PLACEMENT,
+            DOOR_GROUP_GRANT,
+        ]) {
             let args = vec![Value::Null; central::highest_parameter(sql)];
             // Prepared and run inside a transaction the test then drops: a
             // statement that names a missing table or column fails here.
@@ -473,5 +621,59 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn validate_client_statement_rejects_internal_queries_ddl_and_arg_mismatches() {
+        assert_eq!(validate_catalog_invariants(), Ok(()));
+
+        // Door-internal and migration SQL are known to the primary, but never
+        // client-callable.
+        assert!(matches!(
+            validate_client_statement(DOOR_NAMESPACE_SCOPE, 2),
+            Err(CatalogValidationError::InternalOnlyStatement)
+        ));
+        assert!(matches!(
+            validate_client_statement(DOOR_NAMESPACE_PLACEMENT, 2),
+            Err(CatalogValidationError::InternalOnlyStatement)
+        ));
+        assert!(matches!(
+            validate_client_statement(DOOR_GROUP_GRANT, 3),
+            Err(CatalogValidationError::InternalOnlyStatement)
+        ));
+        assert!(matches!(
+            validate_client_statement(central::MIGRATIONS_TABLE, 0),
+            Err(CatalogValidationError::InternalOnlyStatement)
+        ));
+
+        // Unknown SQL, trailing whitespace mutations, and NUL bytes fail closed.
+        assert!(matches!(
+            validate_client_statement("SELECT 1", 0),
+            Err(CatalogValidationError::UnknownStatement)
+        ));
+        assert!(matches!(
+            validate_client_statement(&format!("{} ", central::HEAD_READ), 4),
+            Err(CatalogValidationError::UnknownStatement)
+        ));
+        assert!(matches!(
+            validate_client_statement("SELECT 1\0", 0),
+            Err(CatalogValidationError::UnknownStatement)
+        ));
+
+        // Exact argument count parity is enforced on valid client statements.
+        let head = find(central::HEAD_READ).unwrap();
+        let expected = head.args();
+        assert_eq!(
+            validate_client_statement(central::HEAD_READ, expected).map(|e| e.name),
+            Ok(head.name)
+        );
+        assert!(matches!(
+            validate_client_statement(central::HEAD_READ, expected + 1),
+            Err(CatalogValidationError::ArgCountMismatch {
+                name,
+                expected: exp,
+                actual,
+            }) if name == head.name && exp == expected && actual == expected + 1
+        ));
     }
 }

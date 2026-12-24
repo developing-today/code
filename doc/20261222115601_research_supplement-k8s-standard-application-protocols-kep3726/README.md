@@ -20,6 +20,7 @@ KEP-3726 defines three canonical `appProtocol` strings in the Kubernetes API spe
 ### Admission Criteria for Future Standard Protocols
 
 To prevent unbounded proliferation, KEP-3726 establishes four criteria for adding new `kubernetes.io/` protocol names:
+
 - Must NOT already be an IANA standard service name (which should be used unprefixed).
 - Must run on top of an L4 protocol supported by Kubernetes `Service` (TCP, UDP, SCTP).
 - Must be supported by two or more independent implementations.

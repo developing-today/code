@@ -3,7 +3,7 @@
 - Batch: `21513-b558` (Track A, items `A742-A744`)
 - Tracking: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - Primary Sources:
-  - David D. Clark, "The Structuring of Systems Using Upcalls", *Proceedings of the Tenth ACM Symposium on Operating Systems Principles (SOSP '85)*, *ACM SIGOPS Operating Systems Review*, Vol. 19, No. 5, pp. 171-180, December 1985: `https://dblp.org/rec/conf/sosp/Clark85`
+  - David D. Clark, "The Structuring of Systems Using Upcalls", _Proceedings of the Tenth ACM Symposium on Operating Systems Principles (SOSP '85)_, _ACM SIGOPS Operating Systems Review_, Vol. 19, No. 5, pp. 171-180, December 1985: `https://dblp.org/rec/conf/sosp/Clark85`
   - ACM SIGOPS SOSP Archive (1967-2015): `https://sigops.org/s/conferences/sosp/2015/archive/index.html`
 
 ## 1. Core Thesis: Upcalls and Multi-Task Modules

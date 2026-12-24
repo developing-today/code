@@ -15,18 +15,23 @@ Zig's toolchain replaces external build systems (CMake/Make/Ninja), cross-compil
 ## 2. Architecture, Mechanics & Specification
 
 ### 2.1 Three-Process Build Architecture (`zig build` → `maker` → `configurer`)
+
 Zig separates build-graph construction from artifact execution across an explicit process tree ([Zig Build System Docs](https://ziglang.org/documentation/master/build.html), [Zig Learn — Build System](https://ziglang.org/learn/build-system/)):
+
 1. **`zig build`** compiles the project's `build.zig` (and all dependency `build.zig` files) into a native **configurer** binary.
 2. **Configuration Phase**: The configurer constructs a **Directed Acyclic Graph (DAG)** of build steps (`Compile`, `Run`, `Install`, code-gen steps) without executing build work or hardcoding output paths (`--prefix` / `-p` controls `zig-out`, chosen by the user, never the script).
 3. **Make Phase (`maker`)**: Executes independent DAG steps in parallel with content-hashed caching (`.zig-cache` local cache and global cache overridden via `ZIG_LOCAL_CACHE_DIR` / `ZIG_GLOBAL_CACHE_DIR`), plus built-in file-system watching, incremental compilation, fuzzing, and foreign-architecture test execution via `-fqemu` ([Zig Build System Docs](https://ziglang.org/documentation/master/build.html)).
 
 ### 2.2 `build.zig.zon` Content-Addressed Package Graph & Lazy Dependencies
+
 - **Immutable content hashes & package fingerprints**: Each dependency in `build.zig.zon` is pinned by a cryptographic hash and package identity fingerprint, stored in the global Zig cache (`p/<hash>`). Multiple versions of a dependency can coexist cleanly via namespacing without global diamond-dependency lockouts ([Zig Build System Docs](https://ziglang.org/documentation/master/build.html)).
 - **Lazy dependencies**: Platform-specific SDKs, toolchains, or optional C libraries can be marked `.lazy = true` in `build.zig.zon` so `zig build` only fetches and hashes them when the active target actually requests `b.lazyDependency(...)`.
 - **System integration & Hermetic Nix**: Because `build.zig` never hardcodes `/usr` or output prefixes and supports `ZIG_GLOBAL_CACHE_DIR` + `--system <dir>` offline package directories, Nix derivations can pre-fetch all `build.zig.zon` URLs into the Nix store (via tools like `zon2nix`) and run `zig build` with zero network access.
 
 ### 2.3 Explicit Allocator Composition Patterns
+
 Zig's standard library accepts `std.mem.Allocator` explicitly at every allocating call site, enabling deterministic, zero-surprise memory lifetimes:
+
 - **`ArenaAllocator`**: Wraps a backing allocator for per-request, per-frame, or per-compilation-pass lifetimes; frees all memory in $O(1)$ via `.deinit()` or `.reset(.retain_capacity)` with zero individual `free()` overhead.
 - **`FixedBufferAllocator`**: Carves allocations out of a caller-provided stack or static `[N]u8` buffer — ideal for `no_std`/Wasm/audio-callback code where OS syscalls and heap fragmentation are forbidden.
 - **Debug / Leak-checking allocators**: Wrapping tests in Zig's `std.testing.allocator` (or `GeneralPurposeAllocator` / `DebugAllocator`) catches memory leaks, double-frees, and use-after-free bugs deterministically during `zig test` without external Valgrind/ASan setup.

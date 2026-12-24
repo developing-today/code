@@ -1,8 +1,8 @@
 # Research Supplement: Eswaran et al. (1976) -- The Notions of Consistency and Predicate Locks in a Database System
 
 - **Batch**: `21513-b500` (`code-producer-seat`, Track A `A664-A666`)
-- **Primary Source**: K. P. Eswaran, J. N. Gray, R. A. Lorie, I. L. Traiger, *The Notions of Consistency and Predicate Locks in a Database System*, Communications of the ACM, Vol. 19, No. 11, pp. 624-633, November 1976, DOI `10.1145/360363.360369` ([IBM Research](https://research.ibm.com/publications/the-notions-of-consistency-and-predicate-locks-in-a-database-system)).
-- **Related Literature**: J. Gray (1978), *Notes on Data Base Operating Systems*; H. Berenson et al. (1995), *A Critique of ANSI SQL Isolation Levels*; P. A. Bernstein et al. (1987), *Concurrency Control and Recovery in Database Systems*.
+- **Primary Source**: K. P. Eswaran, J. N. Gray, R. A. Lorie, I. L. Traiger, _The Notions of Consistency and Predicate Locks in a Database System_, Communications of the ACM, Vol. 19, No. 11, pp. 624-633, November 1976, DOI `10.1145/360363.360369` ([IBM Research](https://research.ibm.com/publications/the-notions-of-consistency-and-predicate-locks-in-a-database-system)).
+- **Related Literature**: J. Gray (1978), _Notes on Data Base Operating Systems_; H. Berenson et al. (1995), _A Critique of ANSI SQL Isolation Levels_; P. A. Bernstein et al. (1987), _Concurrency Control and Recovery in Database Systems_.
 
 ## 1. Historical Significance and Core Contributions
 
@@ -39,4 +39,4 @@ Eswaran et al. argue that transactions must therefore lock a **logical subset** 
 
 ## 5. References
 
-1. K. P. Eswaran, J. N. Gray, R. A. Lorie, I. L. Traiger, *The Notions of Consistency and Predicate Locks in a Database System*, CACM 19(11), November 1976: https://research.ibm.com/publications/the-notions-of-consistency-and-predicate-locks-in-a-database-system
+1. K. P. Eswaran, J. N. Gray, R. A. Lorie, I. L. Traiger, _The Notions of Consistency and Predicate Locks in a Database System_, CACM 19(11), November 1976: https://research.ibm.com/publications/the-notions-of-consistency-and-predicate-locks-in-a-database-system

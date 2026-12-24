@@ -124,7 +124,7 @@ Run `id --help` for command list, `id <command> --help` for options. See `crates
 
 ```
 src/                           # Root facade crate (`id`): main.rs, lib.rs re-exports, fileops.rs, graph/, groups/
-crates/                        # 31 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-events,
+crates/                        # 32 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-events,
 │                              #   id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
 │                              #   id-platform-{html,gopher,gemini}, id-client, id-config, id-grants,
 │                              #   id-native-shell, id-hw-shell, id-tui-shell, importers, bridges)
@@ -154,7 +154,7 @@ When tests fail: ensure failure relates to your change, make tests _correct_ not
 
 ## Documenting Design & Architecture Decisions
 
-For significant changes, **document first, then implement**. See [`docs/DOCUMENTATION_PROTOCOL.md`](docs/DOCUMENTATION_PROTOCOL.md) for the full protocol.
+For significant changes, **document first, then implement**. See [`doc/DOCUMENTATION_PROTOCOL.md`](../../doc/DOCUMENTATION_PROTOCOL.md) for the full protocol.
 
 **When to create docs** (load the protocol if any apply):
 

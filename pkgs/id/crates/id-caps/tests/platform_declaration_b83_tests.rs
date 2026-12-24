@@ -23,7 +23,10 @@ fn sample_declaration(key: &SigningKey, epoch: u64) -> PlatformDeclaration {
         expires_at: Some(2_000),
         components: vec!["core-ui".to_owned()],
         offered_capabilities: vec![cap],
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 
@@ -62,5 +65,8 @@ fn tampered_signature_is_refused() {
     let decl = sample_declaration(&key, 1);
     let mut signed = SignedPlatformDeclaration::sign(decl, &key);
     signed.signature[0] ^= 0xff;
-    assert_eq!(signed.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        signed.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 }

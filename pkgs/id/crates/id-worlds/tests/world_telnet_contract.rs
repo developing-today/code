@@ -10,13 +10,25 @@ use id_worlds::world_telnet::{
 #[test]
 fn telnet_security_policy_allows_loopback_and_blocks_public_by_default() {
     let default_policy = TelnetSecurityPolicy::default();
-    assert!(default_policy.check_peer(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok());
-    assert!(default_policy.check_peer(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))).is_err());
+    assert!(
+        default_policy
+            .check_peer(IpAddr::V4(Ipv4Addr::LOCALHOST))
+            .is_ok()
+    );
+    assert!(
+        default_policy
+            .check_peer(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)))
+            .is_err()
+    );
 
     let overlay_policy = TelnetSecurityPolicy {
         allow_encrypted_overlay_plaintext: true,
     };
-    assert!(overlay_policy.check_peer(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))).is_ok());
+    assert!(
+        overlay_policy
+            .check_peer(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -25,9 +37,8 @@ fn iac_stream_parses_naws_ttype_and_escapes_doubled_iac() {
 
     let mut state = TelnetClientState::default();
     let mut stream = vec![
-        IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE,
-        IAC, SB, OPT_TTYPE, TTYPE_IS, b'x', b't', b'e', b'r', b'm', IAC, SE,
-        b'h', b'i', IAC, IAC,
+        IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE, IAC, SB, OPT_TTYPE, TTYPE_IS, b'x', b't', b'e',
+        b'r', b'm', IAC, SE, b'h', b'i', IAC, IAC,
     ];
     let payload = parse_iac_stream(&stream, &mut state);
     assert_eq!(state.width, 120);
@@ -36,8 +47,11 @@ fn iac_stream_parses_naws_ttype_and_escapes_doubled_iac() {
     assert_eq!(payload, vec![b'h', b'i', IAC]);
 
     stream.clear();
-    let plain = format_telnet_view("hello
-world", true);
+    let plain = format_telnet_view(
+        "hello
+world",
+        true,
+    );
     assert!(plain.contains("hello"));
     assert!(plain.contains("world"));
 }

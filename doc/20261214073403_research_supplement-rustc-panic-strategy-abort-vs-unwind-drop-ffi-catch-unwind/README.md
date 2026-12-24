@@ -13,11 +13,11 @@ This supplement synthesizes [The rustc Book: Codegen Options (`-C panic`)](https
 
 `rustc` exposes the panic strategy via `-C panic=<strategy>` (and Cargo via `[profile.<name>] panic = "unwind" | "abort"`):
 
-| Strategy | Behavior on Panic | Stack Unwinding / `Drop` | Panic Hook Invoked | `catch_unwind` |
-| --- | --- | --- | --- | --- |
-| `unwind` (default on most targets) | Unwinds the panicking thread's stack frame by frame | Runs `Drop` destructors on all live values in the unwinding thread | Yes | Can intercept panics (returns `Err`) |
-| `abort` | Terminates the entire process immediately | No unwinding; `Drop` destructors do **not** run | Yes (before aborting) | Never catches; process aborts |
-| `immediate-abort` (`rustc` flag) | Terminates the process immediately | No unwinding; `Drop` destructors do **not** run | No (skips panic hooks) | Never catches; process aborts |
+| Strategy                           | Behavior on Panic                                   | Stack Unwinding / `Drop`                                           | Panic Hook Invoked     | `catch_unwind`                       |
+| ---------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------ | ---------------------- | ------------------------------------ |
+| `unwind` (default on most targets) | Unwinds the panicking thread's stack frame by frame | Runs `Drop` destructors on all live values in the unwinding thread | Yes                    | Can intercept panics (returns `Err`) |
+| `abort`                            | Terminates the entire process immediately           | No unwinding; `Drop` destructors do **not** run                    | Yes (before aborting)  | Never catches; process aborts        |
+| `immediate-abort` (`rustc` flag)   | Terminates the process immediately                  | No unwinding; `Drop` destructors do **not** run                    | No (skips panic hooks) | Never catches; process aborts        |
 
 - **Target defaults**: Even when Cargo specifies `panic = "unwind"`, targets that do not support unwinding (such as NVPTX or many bare-metal targets) always fall back to `abort`.
 - **Binary size and codegen**: `panic = "abort"` eliminates landing pads and unwinding tables (`.eh_frame` / LSDA metadata for Rust frames), shrinking release binaries and enabling slightly more aggressive LLVM optimizations across calls that would otherwise have unwind edges.

@@ -23,16 +23,18 @@ Proving that a claimed leaderboard score or simulation outcome resulted honestly
 
 ## 2. Architecture & Performance Comparison (2025–2026)
 
-| Dimension | Deterministic Lockstep Replay (`id.run/v1` / Wasm) | RISC-V zkVMs (RISC Zero, Succinct SP1) |
-| --- | --- | --- |
-| **Target ISA** | Native / Wasm32 (`score-verifier.mjs`, Roc/Rust pure core) | `riscv32im` (neither SP1 nor RISC Zero natively proves Wasm; Rust/C game cores must cross-compile to RISC-V, or use separate zkWASM projects like Delphinus) |
-| **Prover / Client Cost** | Zero extra proving cost — recording input ticks is `O(1)` bytes/frame | High: seconds to minutes on dedicated GPUs (e.g., RTX 4090 / NVIDIA `cuPQC` integrated into SP1 in Sept 2026) or 64-vCPU cloud instances |
-| **Verifier Cost** | `O(ticks)` fast-forward re-execution (milliseconds for 1–10 minute arcade runs; bounded by `workerd` CPU caps for multi-hour runs) | Constant `O(1)` milliseconds for recursive SNARK verification (`O(100 KB)` STARK / `<1 KB` Groth16 receipt) |
-| **Spectator & Ghost Utility** | **Full** — input log directly drives `id-replay-overlay` multi-ghost playback, speedrun auditing, and TAS inspection | **None** — succinct proof hides execution trace unless inputs are published separately |
-| **Input Privacy (Hidden Solutions)** | None — verifier sees every input | **Yes** — proves a valid puzzle/Wordle/fog-of-war solution or high score without revealing the secret input sequence |
+| Dimension                            | Deterministic Lockstep Replay (`id.run/v1` / Wasm)                                                                                 | RISC-V zkVMs (RISC Zero, Succinct SP1)                                                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Target ISA**                       | Native / Wasm32 (`score-verifier.mjs`, Roc/Rust pure core)                                                                         | `riscv32im` (neither SP1 nor RISC Zero natively proves Wasm; Rust/C game cores must cross-compile to RISC-V, or use separate zkWASM projects like Delphinus) |
+| **Prover / Client Cost**             | Zero extra proving cost — recording input ticks is `O(1)` bytes/frame                                                              | High: seconds to minutes on dedicated GPUs (e.g., RTX 4090 / NVIDIA `cuPQC` integrated into SP1 in Sept 2026) or 64-vCPU cloud instances                     |
+| **Verifier Cost**                    | `O(ticks)` fast-forward re-execution (milliseconds for 1–10 minute arcade runs; bounded by `workerd` CPU caps for multi-hour runs) | Constant `O(1)` milliseconds for recursive SNARK verification (`O(100 KB)` STARK / `<1 KB` Groth16 receipt)                                                  |
+| **Spectator & Ghost Utility**        | **Full** — input log directly drives `id-replay-overlay` multi-ghost playback, speedrun auditing, and TAS inspection               | **None** — succinct proof hides execution trace unless inputs are published separately                                                                       |
+| **Input Privacy (Hidden Solutions)** | None — verifier sees every input                                                                                                   | **Yes** — proves a valid puzzle/Wordle/fog-of-war solution or high score without revealing the secret input sequence                                         |
 
 ### Surprising zkVM Compiler Pitfall (arXiv `2508.17518v1`, Aug 2025)
+
 Academic profiling of 64 LLVM passes across RISC Zero and SP1 on an NVIDIA RTX 4090 revealed that standard CPU optimizations can catastrophically hurt zkVM proving:
+
 - **Paging Penalty**: On RISC Zero, a single memory paging operation costs roughly **1,130 proving cycles**.
 - **`licm` Regression**: Standard LLVM Loop-Invariant Code Motion (`licm`) increased paging cycles by **+444% on RISC Zero** and **+69% on SP1** on `npb-lu`, slowing proving time by **2.7x on RISC Zero** and **1.7x on SP1**!
 - **Takeaway**: Compiling a standard Rust/C game engine with `-O3` for a zkVM without zk-aware compiler flags and tight memory-locality footprints wastes huge proving budgets.
@@ -55,8 +57,8 @@ Academic profiling of 64 LLVM passes across RISC Zero and SP1 on an NVIDIA RTX 4
 
 ## 6. Primary Sources & Citations
 
-- arXiv `2508.17518v1`, *Evaluating Compiler Optimization Impacts on zkVM Performance* (Aug 24, 2025): https://arxiv.org/html/2508.17518v1
-- Succinct Blog, *SP1 Testnet & Recursion Architecture* (plus Sept 2026 `cuPQC` updates): https://blog.succinct.xyz/sp1-testnet/
+- arXiv `2508.17518v1`, _Evaluating Compiler Optimization Impacts on zkVM Performance_ (Aug 24, 2025): https://arxiv.org/html/2508.17518v1
+- Succinct Blog, _SP1 Testnet & Recursion Architecture_ (plus Sept 2026 `cuPQC` updates): https://blog.succinct.xyz/sp1-testnet/
 - Comparative Analysis of SP1 and RISC Zero zkVMs (Aug 2025): https://medium.com/@gwrx2005/comparative-analysis-of-sp1-and-risc-zero-zero-knowledge-virtual-machines-4abf806daa70
 
 ## Change log

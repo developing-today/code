@@ -84,7 +84,10 @@ impl AppendAdmission {
         }
         let pending = PendingId::from(submission.id.as_str());
         if self.pending.contains_key(&pending)
-            || self.accepted.iter().any(|existing| existing == &submission.id)
+            || self
+                .accepted
+                .iter()
+                .any(|existing| existing == &submission.id)
         {
             return Err(AdmissionError::IdempotencyConflict);
         }

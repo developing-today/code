@@ -57,7 +57,9 @@ fn rebuilds_queue_and_moves_closed_report_from_open_to_closed() {
         &moderator,
     )
     .unwrap();
-    closures.close(good_close.clone(), &mods, &reports, 5_500, None).unwrap();
+    closures
+        .close(good_close.clone(), &mods, &reports, 5_500, None)
+        .unwrap();
     assert!(matches!(
         closures.close(good_close, &mods, &reports, 5_600, None),
         Err(QueueError::AlreadyClosed(_))

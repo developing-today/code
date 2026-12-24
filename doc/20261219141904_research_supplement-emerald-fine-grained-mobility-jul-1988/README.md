@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b398` (Track A, cells `A529-A531`)
 - **Primary Sources**:
-  - E. Jul, H. Levy, N. Hutchinson, and A. P. Black, "Fine-Grained Mobility in the Emerald System," *ACM Transactions on Computer Systems (TOCS)*, vol. 6, no. 1, pp. 109-133, February 1988 (DOI: <https://doi.org/10.1145/35037.42182>; extended abstract in 11th ACM SOSP, November 1987)
+  - E. Jul, H. Levy, N. Hutchinson, and A. P. Black, "Fine-Grained Mobility in the Emerald System," _ACM Transactions on Computer Systems (TOCS)_, vol. 6, no. 1, pp. 109-133, February 1988 (DOI: <https://doi.org/10.1145/35037.42182>; extended abstract in 11th ACM SOSP, November 1987)
   - The Emerald Programming Language archive (University of Washington): <https://www.emeraldprogramminglanguage.org/>
 
 ## 1. Single Object Model for Local and Distributed Objects

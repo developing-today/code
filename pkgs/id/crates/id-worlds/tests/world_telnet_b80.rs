@@ -13,7 +13,11 @@ fn telnet_security_policy_allows_loopback_and_refuses_public_ip() {
         allow_encrypted_overlay_plaintext: false,
     };
     assert!(policy.check_peer(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok());
-    assert!(policy.check_peer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))).is_err());
+    assert!(
+        policy
+            .check_peer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)))
+            .is_err()
+    );
 }
 
 #[test]
@@ -23,8 +27,7 @@ fn parses_naws_and_ttype_iac_subnegotiations_and_formats_view() {
 
     let mut state = TelnetClientState::default();
     let mut raw = vec![
-        IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE,
-        IAC, SB, OPT_TTYPE, TTYPE_IS,
+        IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE, IAC, SB, OPT_TTYPE, TTYPE_IS,
     ];
     raw.extend_from_slice(b"xterm-256color");
     raw.extend_from_slice(&[IAC, SE]);

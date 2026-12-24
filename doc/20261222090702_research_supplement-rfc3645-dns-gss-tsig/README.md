@@ -20,6 +20,7 @@ GSS-TSIG establishes a per-client-server GSS-API security context using DNS `TKE
 ## 3. Message Signing and Verification (`TSIG` with `gss-tsig`)
 
 Once the context is established, subsequent DNS transactions (especially RFC 2136 `UPDATE` requests and zone transfers) carry a standard `TSIG` RR in the Additional section with:
+
 - **Owner Name**: The negotiated `TKEY` key name.
 - **Algorithm Name**: `gss-tsig.` (canonical wire format).
 - **MAC**: Output of `GSS_GetMIC()` computed over the canonical TSIG signing input (DNS message bytes + TSIG variables, identical to RFC 2845/8945 framing).
@@ -28,12 +29,12 @@ On receipt, the verifier looks up the active GSS context by key name, validates 
 
 ## 4. Operational Trade-Offs and Security Considerations
 
-| Aspect | Behavior / Constraint |
-| --- | --- |
-| Transport | `TKEY` negotiation with Kerberos PAC/tickets frequently exceeds 512/1232 bytes; TCP is required in practice. |
-| Confidentiality | RFC 3645 provides integrity and origin authentication (`GSS_GetMIC`), **not** encryption of DNS payloads; pair with DoT/IPsec if confidentiality is needed. |
-| Authorization | GSS-TSIG authenticates the Kerberos principal (`GSS_Display_name`), which the DNS server maps to zone/owner update ACLs (for example, BIND `update-policy` `krb5-self` / `ms-self`). |
-| Context Cleanup | Clients may explicitly delete a context via `TKEY` Mode 5 (`Key deletion`), and servers garbage-collect expired contexts to prevent state exhaustion. |
+| Aspect          | Behavior / Constraint                                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Transport       | `TKEY` negotiation with Kerberos PAC/tickets frequently exceeds 512/1232 bytes; TCP is required in practice.                                                                         |
+| Confidentiality | RFC 3645 provides integrity and origin authentication (`GSS_GetMIC`), **not** encryption of DNS payloads; pair with DoT/IPsec if confidentiality is needed.                          |
+| Authorization   | GSS-TSIG authenticates the Kerberos principal (`GSS_Display_name`), which the DNS server maps to zone/owner update ACLs (for example, BIND `update-policy` `krb5-self` / `ms-self`). |
+| Context Cleanup | Clients may explicitly delete a context via `TKEY` Mode 5 (`Key deletion`), and servers garbage-collect expired contexts to prevent state exhaustion.                                |
 
 ## 5. Verification Notes
 

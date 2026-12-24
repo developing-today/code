@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::presentation_policy::{
-    Glyph, MAX_CELL_KIND_BYTES, PolicyError, PresentationPolicy,
-};
+use id_core::presentation_policy::{Glyph, MAX_CELL_KIND_BYTES, PolicyError, PresentationPolicy};
 
 #[test]
 fn validate_checks_world_glyph_cell_kind_bounds() {

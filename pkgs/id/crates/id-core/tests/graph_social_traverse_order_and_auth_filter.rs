@@ -6,7 +6,7 @@ use id_core::graph::social::{
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -58,7 +58,9 @@ fn traverse_orders_children_dedups_and_excludes_unauthorized_subtrees() {
     );
 
     // Unauthorized root returns empty complete traversal.
-    let empty = traverse(&objects, &obj_ref(1), &TraversalProfile::default(), |_| false);
+    let empty = traverse(&objects, &obj_ref(1), &TraversalProfile::default(), |_| {
+        false
+    });
     assert!(empty.complete);
     assert!(empty.entries.is_empty());
 }

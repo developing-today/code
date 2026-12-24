@@ -13,11 +13,14 @@ related_items:
 # Evaluating `subduction_hyper` (`axum`) & `Keyhive` (`BeeKEM`) for Embedded `id` Sync Relays
 
 ## Starter Summary
+
 Explores mounting [`subduction_hyper` inside an existing Rust `axum` server alongside `Keyhive` (`BeeKEM`)](automerge-35-samod-keyhive-beekem-and-subduction-hyper-2026.md) for authenticated, upstream-propagating CRDT sync.
 
 ## Key Questions for `r2` Promotion
+
 1. **`Keyhive` Threat Model Audit**: Review `Keyhive`'s written threat model for revocation gaps vs. `p2panda-encryption`.
 2. **`axum` Integration**: Benchmark `subduction_hyper` WebSocket fan-out memory under 100 concurrent peers.
 
 ## Primary Citations
+
 - [Automerge Blog — September '26 (`subduction_hyper` & `Keyhive`, Sep 24, 2026)](https://automerge.org/blog/2026-september/)

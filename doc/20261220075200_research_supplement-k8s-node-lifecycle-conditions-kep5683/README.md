@@ -13,15 +13,16 @@ KEP-5683 introduces a standardized vocabulary of well-known `NodeConditionType` 
 
 Kubernetes v1.37 reserves five well-known `NodeConditionType` names:
 
-| Condition Type | Semantic Role |
-| --- | --- |
-| `DrainInProgress` | Indicates the node is currently being drained of workloads. |
-| `Drained` | Indicates the node drain has completed. |
-| `MaintenancePlanned` | Signals upcoming scheduled maintenance on the node. |
-| `MaintenanceInProgress` | Signals active maintenance is underway on the node. |
-| `GracefulNodeShutdownInProgress` | Indicates graceful node shutdown is currently executing. |
+| Condition Type                   | Semantic Role                                               |
+| -------------------------------- | ----------------------------------------------------------- |
+| `DrainInProgress`                | Indicates the node is currently being drained of workloads. |
+| `Drained`                        | Indicates the node drain has completed.                     |
+| `MaintenancePlanned`             | Signals upcoming scheduled maintenance on the node.         |
+| `MaintenanceInProgress`          | Signals active maintenance is underway on the node.         |
+| `GracefulNodeShutdownInProgress` | Indicates graceful node shutdown is currently executing.    |
 
 Each condition follows standard Kubernetes `NodeCondition` status semantics:
+
 - `True`: the lifecycle state is currently observed.
 - `False`: the lifecycle state is not currently observed.
 - `Unknown`: Kubernetes cannot determine whether the lifecycle state is active.

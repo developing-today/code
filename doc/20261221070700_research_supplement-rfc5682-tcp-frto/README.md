@@ -3,7 +3,7 @@
 - **Track / Slice**: Track B (`B637-B639`)
 - **Batch**: `21513-b480` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Sarolahti, M. Kojo, K. Yamamoto, and M. Hata, *Forward RTO-Recovery (F-RTO): An Algorithm for Detecting Spurious Retransmission Timeouts with TCP*, IETF RFC 5682, Standards Track, September 2009 (updates experimental RFC 4138), `https://www.rfc-editor.org/info/rfc5682/`
+- **Primary Source**: P. Sarolahti, M. Kojo, K. Yamamoto, and M. Hata, _Forward RTO-Recovery (F-RTO): An Algorithm for Detecting Spurious Retransmission Timeouts with TCP_, IETF RFC 5682, Standards Track, September 2009 (updates experimental RFC 4138), `https://www.rfc-editor.org/info/rfc5682/`
 
 ## 1. Problem: Spurious Retransmission Timeouts
 

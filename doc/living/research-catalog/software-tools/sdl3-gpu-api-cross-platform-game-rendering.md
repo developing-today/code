@@ -22,29 +22,32 @@ For `developing-today/code`, `SDL_GPU` is a prime candidate for native desktop/A
 ## 2. Core Architecture & API Surface
 
 ### Device Creation & Backend Selection
+
 Applications initialize `SDL_GPU` via `SDL_CreateGPUDevice(format_flags, debug_mode, name)` or `SDL_CreateGPUDeviceWithProperties(props)`:
+
 - **Supported backend names** ([SDL3/SDL_CreateGPUDevice](https://wiki.libsdl.org/SDL3/SDL_CreateGPUDevice)): `"vulkan"`, `"direct3d12"`, `"metal"`, `"webgpu"`, or `NULL` to let SDL select the optimal platform driver.
 - **Explicit non-goal — No OpenGL backend**: Per [SDL3/FAQDevelopment](https://wiki.libsdl.org/SDL3/FAQDevelopment), `SDL_GPU` deliberately does **not** run on OpenGL/OpenGL ES/WebGL. Legacy hardware requires SDL's 2D `SDL_Renderer` or a separate OpenGL fallback.
 - **Vulkan feature tuning (SDL 3.4.0+)**: `SDL_GPUVulkanOptions` ([SDL3/SDL_GPUVulkanOptions](https://wiki.libsdl.org/SDL3/SDL_GPUVulkanOptions)) lets apps request Vulkan 1.1/1.2+ and opt into extra device/instance extensions beyond SDL's minimal Vulkan 1.0 baseline.
 - **Windows D3D12 Agility SDK**: `SDL_CreateGPUDeviceWithProperties` supports specifying a relative path to the D3D12 Agility SDK DLL (placed in a subdirectory, not alongside the `.exe` per Microsoft guidance) to unlock newer D3D12 features on older Windows builds ([SDL3/SDL_CreateGPUDeviceWithProperties](https://wiki.libsdl.org/SDL3/SDL_CreateGPUDeviceWithProperties)).
 
 ### Command Buffers, Passes & Synchronization
+
 1. **Command Buffer Lifecycle**: Acquire a command buffer (`SDL_AcquireGPUCommandBuffer`), record copy passes (`SDL_BeginGPUCopyPass`), render passes (`SDL_BeginGPURenderPass`), or compute passes (`SDL_BeginGPUComputePass`), and submit (`SDL_SubmitGPUCommandBuffer`).
 2. **Resource Hazards**: `SDL_GPU` automatically inserts backend barriers/transitions between passes, removing the most error-prone part of Vulkan (`vkCmdPipelineBarrier`) while preserving explicit pass boundaries.
 3. **Shader Formats**: `SDL_GPU` does not ship an embedded shader compiler in core SDL3; apps supply backend-native bytecode (`SPIR-V` for Vulkan, `DXIL` for D3D12, `MSL`/`metallib` for Metal) or pair with [`SDL_shadercross`](./sdl-shadercross-spirv-transpilation.md) to compile HLSL/SPIR-V offline or at runtime.
 
 ## 3. `SDL_GPU` vs. `wgpu` vs. Raw Vulkan/Metal/D3D12
 
-| Dimension | `SDL_GPU` (SDL 3.2+) | `wgpu` (Rust / `wgpu-native`) | Raw Vulkan / Metal / D3D12 |
-|---|---|---|---|
-| **ABI & Embedding** | Pure C ABI; trivial FFI from Roc, Zig, C, Rust | Rust-native; C ABI via `wgpu-native` | Platform-specific C/Obj-C++/COM |
-| **Shader Pipeline** | External (`SPIR-V` / `DXIL` / `MSL` via `SDL_shadercross`) | Built-in `naga` (`WGSL` / `SPIR-V` / `GLSL`) | Per-backend toolchains |
-| **Windowing & Input** | Unified in SDL3 (window, gamepad, audio, HID) | Requires `winit` + separate input/audio crates | Fully DIY |
-| **Web / Wasm Story** | `"webgpu"` driver emerging; Emscripten integration | First-class WebGPU + WebGL2 fallback | None |
-| **Android Reach** | Vulkan-only; disable optional features for wide reach | Vulkan + GLES3 fallback | Vulkan / GLES3 |
-| **Binary Footprint** | Small C library (~1–2 MB shared/static) | Larger Rust binary + `naga` compiler | Minimal runtime, huge app code |
+| Dimension             | `SDL_GPU` (SDL 3.2+)                                       | `wgpu` (Rust / `wgpu-native`)                  | Raw Vulkan / Metal / D3D12      |
+| --------------------- | ---------------------------------------------------------- | ---------------------------------------------- | ------------------------------- |
+| **ABI & Embedding**   | Pure C ABI; trivial FFI from Roc, Zig, C, Rust             | Rust-native; C ABI via `wgpu-native`           | Platform-specific C/Obj-C++/COM |
+| **Shader Pipeline**   | External (`SPIR-V` / `DXIL` / `MSL` via `SDL_shadercross`) | Built-in `naga` (`WGSL` / `SPIR-V` / `GLSL`)   | Per-backend toolchains          |
+| **Windowing & Input** | Unified in SDL3 (window, gamepad, audio, HID)              | Requires `winit` + separate input/audio crates | Fully DIY                       |
+| **Web / Wasm Story**  | `"webgpu"` driver emerging; Emscripten integration         | First-class WebGPU + WebGL2 fallback           | None                            |
+| **Android Reach**     | Vulkan-only; disable optional features for wide reach      | Vulkan + GLES3 fallback                        | Vulkan / GLES3                  |
+| **Binary Footprint**  | Small C library (~1–2 MB shared/static)                    | Larger Rust binary + `naga` compiler           | Minimal runtime, huge app code  |
 
-*Fact vs. assessment*: Backend lists, Android Vulkan feature flags, and the absence of an OpenGL backend are verified from official SDL3 wiki docs. Binary-size and FFI ergonomics comparisons are engineering assessments based on C vs. Rust/Naga packaging.
+_Fact vs. assessment_: Backend lists, Android Vulkan feature flags, and the absence of an OpenGL backend are verified from official SDL3 wiki docs. Binary-size and FFI ergonomics comparisons are engineering assessments based on C vs. Rust/Naga packaging.
 
 ## 4. Failure Modes & Platform Gotchas
 

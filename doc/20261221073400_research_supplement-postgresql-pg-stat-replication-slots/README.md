@@ -3,7 +3,7 @@
 - **Track / Slice**: Track H (`H637-H639`)
 - **Batch**: `21513-b481` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Section 27.2: The Cumulative Statistics System (`pg_stat_replication_slots`)*, `https://www.postgresql.org/docs/current/monitoring-stats.html` (supplemented by pgPedia `https://pgpedia.info/p/pg_stat_replication_slots.html`)
+- **Primary Source**: PostgreSQL Documentation, _Section 27.2: The Cumulative Statistics System (`pg_stat_replication_slots`)_, `https://www.postgresql.org/docs/current/monitoring-stats.html` (supplemented by pgPedia `https://pgpedia.info/p/pg_stat_replication_slots.html`)
 
 ## 1. Purpose and Scope
 
@@ -11,18 +11,18 @@ Introduced in PostgreSQL 14, `pg_stat_replication_slots` exposes one row per log
 
 ## 2. View Columns
 
-| Column | Semantics |
-| --- | --- |
-| `slot_name` | Name of the logical replication slot. |
-| `spill_txns` | Number of transactions spilled to disk after decoded changes exceeded `logical_decoding_work_mem`. |
-| `spill_count` | Number of individual spill events to disk while decoding transactions for this slot. |
-| `spill_bytes` | Total volume of decoded transaction data written to disk during spills. |
-| `stream_txns` | Number of in-progress transactions streamed to the output plugin when streaming mode is enabled. |
-| `stream_count` | Number of times in-progress transactions were streamed out of the `ReorderBuffer`. |
-| `stream_bytes` | Total volume of decoded transaction data streamed for in-progress transactions. |
-| `total_txns` | Total number of decoded transactions sent to the decoding output plugin. |
-| `total_bytes` | Total volume of decoded transaction data sent to the decoding output plugin. |
-| `stats_reset` | Timestamp when these slot statistics were last reset. |
+| Column         | Semantics                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `slot_name`    | Name of the logical replication slot.                                                              |
+| `spill_txns`   | Number of transactions spilled to disk after decoded changes exceeded `logical_decoding_work_mem`. |
+| `spill_count`  | Number of individual spill events to disk while decoding transactions for this slot.               |
+| `spill_bytes`  | Total volume of decoded transaction data written to disk during spills.                            |
+| `stream_txns`  | Number of in-progress transactions streamed to the output plugin when streaming mode is enabled.   |
+| `stream_count` | Number of times in-progress transactions were streamed out of the `ReorderBuffer`.                 |
+| `stream_bytes` | Total volume of decoded transaction data streamed for in-progress transactions.                    |
+| `total_txns`   | Total number of decoded transactions sent to the decoding output plugin.                           |
+| `total_bytes`  | Total volume of decoded transaction data sent to the decoding output plugin.                       |
+| `stats_reset`  | Timestamp when these slot statistics were last reset.                                              |
 
 ## 3. Tuning and Persistence Behavior
 

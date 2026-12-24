@@ -18,13 +18,13 @@ By default, no protocol listener is enabled; operators must explicitly configure
 
 `skywalkingreceiver` (together with the SkyWalking encoding extension) exposes the `--feature-gates translator.skywalking.useStableSemconv` flag to opt into OpenTelemetry stable semantic conventions (v1.38.0), remapping legacy span/metric attribute names:
 
-| Legacy Attribute | Stable Semconv Attribute |
-| --- | --- |
-| `http.url` | `url.full` |
+| Legacy Attribute   | Stable Semconv Attribute    |
+| ------------------ | --------------------------- |
+| `http.url`         | `url.full`                  |
 | `http.status_code` | `http.response.status_code` |
-| `db.system` | `db.system.name` |
-| `db.name` | `db.namespace` |
-| `net.peer.name` | `server.address` |
+| `db.system`        | `db.system.name`            |
+| `db.name`          | `db.namespace`              |
+| `net.peer.name`    | `server.address`            |
 
 ## 3. Operational Considerations
 

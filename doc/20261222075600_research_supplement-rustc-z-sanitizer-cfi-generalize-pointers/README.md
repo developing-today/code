@@ -22,12 +22,12 @@ rustc -Z sanitizer=cfi -C lto -C codegen-units=1 \
 
 ## 3. Security vs. Compatibility Trade-Offs
 
-| Dimension | Strict Pointer Encoding (Default) | `-Z sanitizer-cfi-generalize-pointers` |
-| :--- | :--- | :--- |
-| C `void *` callback interop | Fails CFI check unless Rust signature also uses `*mut c_void` | Succeeds across `*mut T` / `*mut c_void` boundaries |
-| Equivalence class size | Minimal (narrowest valid indirect call target set) | Larger (functions differing only by pointee type share a jump table / hash) |
-| Cross-language Clang parity | Matches default Clang `-fsanitize=cfi-icall` | Matches Clang `-fsanitize-cfi-icall-generalize-pointers` |
-| Arity & non-pointer checks | Enforced | Still enforced (integers, floats, structs by value, and argument counts remain checked) |
+| Dimension                   | Strict Pointer Encoding (Default)                             | `-Z sanitizer-cfi-generalize-pointers`                                                  |
+| :-------------------------- | :------------------------------------------------------------ | :-------------------------------------------------------------------------------------- |
+| C `void *` callback interop | Fails CFI check unless Rust signature also uses `*mut c_void` | Succeeds across `*mut T` / `*mut c_void` boundaries                                     |
+| Equivalence class size      | Minimal (narrowest valid indirect call target set)            | Larger (functions differing only by pointee type share a jump table / hash)             |
+| Cross-language Clang parity | Matches default Clang `-fsanitize=cfi-icall`                  | Matches Clang `-fsanitize-cfi-icall-generalize-pointers`                                |
+| Arity & non-pointer checks  | Enforced                                                      | Still enforced (integers, floats, structs by value, and argument counts remain checked) |
 
 ## 4. Interaction with Other CFI Flags
 

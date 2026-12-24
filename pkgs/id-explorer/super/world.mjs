@@ -42,7 +42,7 @@ const ROOM_PLANS = [
   ['Atrium', -1460, 1840, 840, 2640],
   ['Reception', -1460, 2640, 840, 3792],
   ['Bar', -1460, 3792, 840, 5336],
-  ['Den', 1900, 220, 3072, 1300],
+  ['Den', 840, 220, 3072, 1300],
   ['Hall', 840, 220, 3072, 5336],
 ]
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
@@ -216,7 +216,7 @@ const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
   p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
   if(key==='arcade') return inside(p,-1472,208,-60,1852)
-  if(key==='den') return inside(p,1888,208,3084,1312)
+  if(key==='den') return inside(p,828,208,3084,1312)
   return false
 }
 export function allowedEdit(key,value,base,revision,people) {
@@ -299,7 +299,7 @@ function inAoi(pos,aoi){
 const FIXTURE_META={
   arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
   breakroom:{topic:'edit',rooms:['Arcade','Backroom'],pos:{x:-72,y:1310}},
-  den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
+  den:{topic:'edit',room:'Den',pos:{x:1956,y:1300}},
   pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1200}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
   fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
@@ -499,8 +499,8 @@ function spatialMap(read,objects,kindSet) {
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
     if(p.y<220) return p.y>=210&&Math.abs(p.x)>60
     return (
-      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
-      inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
+      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,840,208,3084,1312))||
+      inside(p,72,220,840,780)||
       obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid&&
         !(o.surfaceHeight&&Number.isFinite(p.jump)&&p.jump>=o.surfaceHeight&&p.jump<=58))
     )
@@ -1952,7 +1952,7 @@ export class SuperWorld {
           if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
           if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
-          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
           return {error:'Invalid friend request.'}
         })

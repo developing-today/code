@@ -10,16 +10,16 @@
 
 ## 2. Key Columns
 
-| Column | Purpose |
-| --- | --- |
-| `relid`, `schemaname`, `relname` | OID, schema name, and relation name of the system catalog table. |
-| `seq_scan`, `seq_tup_read` | Count of sequential scans initiated and live rows fetched by sequential scans. |
-| `idx_scan`, `idx_tup_fetch` | Count of index scans initiated and live rows fetched by index scans. |
-| `n_tup_ins`, `n_tup_upd`, `n_tup_del`, `n_tup_hot_upd` | Cumulative inserts, updates, deletes, and HOT updates on the catalog table. |
-| `n_live_tup`, `n_dead_tup` | Estimated live and dead tuple counts (key indicators of catalog bloat). |
-| `n_mod_since_analyze` | Estimated rows modified since the table was last analyzed. |
-| `last_vacuum`, `last_autovacuum`, `vacuum_count`, `autovacuum_count` | Timestamps and counts of manual and autovacuum runs. |
-| `last_analyze`, `last_autoanalyze`, `analyze_count`, `autoanalyze_count` | Timestamps and counts of manual and autoanalyze runs. |
+| Column                                                                   | Purpose                                                                        |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `relid`, `schemaname`, `relname`                                         | OID, schema name, and relation name of the system catalog table.               |
+| `seq_scan`, `seq_tup_read`                                               | Count of sequential scans initiated and live rows fetched by sequential scans. |
+| `idx_scan`, `idx_tup_fetch`                                              | Count of index scans initiated and live rows fetched by index scans.           |
+| `n_tup_ins`, `n_tup_upd`, `n_tup_del`, `n_tup_hot_upd`                   | Cumulative inserts, updates, deletes, and HOT updates on the catalog table.    |
+| `n_live_tup`, `n_dead_tup`                                               | Estimated live and dead tuple counts (key indicators of catalog bloat).        |
+| `n_mod_since_analyze`                                                    | Estimated rows modified since the table was last analyzed.                     |
+| `last_vacuum`, `last_autovacuum`, `vacuum_count`, `autovacuum_count`     | Timestamps and counts of manual and autovacuum runs.                           |
+| `last_analyze`, `last_autoanalyze`, `analyze_count`, `autoanalyze_count` | Timestamps and counts of manual and autoanalyze runs.                          |
 
 ## 3. Operational Diagnostics: Detecting System Catalog Bloat
 

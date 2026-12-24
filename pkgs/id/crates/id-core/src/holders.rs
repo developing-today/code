@@ -289,7 +289,7 @@ impl ProviderTable {
     /// Snapshot of holders for `(world, hash)`, freshest first.
     pub fn holders(&self, world: Option<&str>, hash: &Hash) -> Vec<HolderEntry> {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_string());
+        let world_key = world.map(|s| s.to_owned());
         guard
             .worlds
             .get(&world_key)
@@ -305,7 +305,7 @@ impl ProviderTable {
     /// Number of distinct hashes tracked for a world.
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_string());
+        let world_key = world.map(|s| s.to_owned());
         guard.worlds.get(&world_key).map(|m| m.len()).unwrap_or(0)
     }
 
