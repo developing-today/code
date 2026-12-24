@@ -3137,7 +3137,7 @@
     "id": "chord-scale-finder",
     "title": "Guitar Chord & Scale Finder",
     "version": "0.1.0",
-    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world.",
+    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -4959,7 +4959,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
@@ -8138,7 +8143,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "screen",
     "category": "game",
@@ -8950,7 +8960,7 @@
     "id": "kenken",
     "title": "KenKen",
     "version": "0.1.0",
-    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -11092,7 +11102,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "text",
     "category": "game",
@@ -11641,7 +11656,7 @@
     "id": "nurikabe",
     "title": "Nurikabe",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -13921,7 +13936,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "screen",
     "category": "game",
@@ -15849,7 +15869,7 @@
     "id": "skyscrapers-puzzle",
     "title": "Skyscrapers",
     "version": "0.1.0",
-    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
