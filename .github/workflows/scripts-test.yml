@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run routine-task/queue-claim-contention/serve-proxy/interrupted-effect tests (#8824 #13602 #22390 #22384 lane-PT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_routine_task_architecture_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_claim_contention_fixture_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_serve_proxy_later_slices_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_interrupted_effect_authority_guard.py' -v
+          python3 scripts/routine_task_architecture_guard.py
+          python3 scripts/queue_claim_contention_fixture_guard.py
+          python3 scripts/serve_proxy_later_slices_guard.py
+          python3 scripts/interrupted_effect_authority_guard.py
       - name: lane-PS kind/bug tranche 44 guards (#28813 #26732 #22028 #16088)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_release_retry_guard.py' -v
