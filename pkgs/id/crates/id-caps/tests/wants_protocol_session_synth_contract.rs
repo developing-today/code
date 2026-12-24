@@ -19,14 +19,13 @@ use std::error::Error as StdError;
 use id_caps::session_synth::{
     BuiltinSurface, COMPOUND_EXFIL_USER_FS_PLUS_HTTP, MAX_PLATFORMS_PER_MANIFEST,
     MAX_PREFLIGHT_MANIFEST_BYTES, MAX_RELEASE_DIGEST_BYTES, MAX_WORLD_ID_BYTES,
-    PREFLIGHT_MANIFEST_DIGEST_DOMAIN, PREFLIGHT_MANIFEST_SIGNING_DOMAIN,
-    PREFLIGHT_MEDIA_TYPE, PREFLIGHT_PROTOCOL_VERSION, PreflightManifestError,
-    SESSION_BUNDLE_DIGEST_DOMAIN, SESSION_RECEIPT_DIGEST_DOMAIN,
-    SESSION_STORAGE_SCOPE_DOMAIN, SessionSynthError, StorageAccessMode, StorageScopeKind,
-    StorageScopePolicy, SynthVerdict, WORLD_PREFLIGHT_SCHEMA_VERSION,
-    all_builtin_surface_declarations, ct_eq_32, default_surface_identity, hex_decode_32,
-    hex_decode_64, hex_encode, platform_aliases_match, validate_bounded_label,
-    verify_all_builtin_surfaces_conformance,
+    PREFLIGHT_MANIFEST_DIGEST_DOMAIN, PREFLIGHT_MANIFEST_SIGNING_DOMAIN, PREFLIGHT_MEDIA_TYPE,
+    PREFLIGHT_PROTOCOL_VERSION, PreflightManifestError, SESSION_BUNDLE_DIGEST_DOMAIN,
+    SESSION_RECEIPT_DIGEST_DOMAIN, SESSION_STORAGE_SCOPE_DOMAIN, SessionSynthError,
+    StorageAccessMode, StorageScopeKind, StorageScopePolicy, SynthVerdict,
+    WORLD_PREFLIGHT_SCHEMA_VERSION, all_builtin_surface_declarations, ct_eq_32,
+    default_surface_identity, hex_decode_32, hex_decode_64, hex_encode, platform_aliases_match,
+    validate_bounded_label, verify_all_builtin_surfaces_conformance,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
@@ -78,11 +77,17 @@ fn hex_codecs_enforce_lowercase_and_exact_lengths() {
     let upper_32 = encoded_32.to_ascii_uppercase();
     assert!(matches!(
         hex_decode_32(&upper_32, "digest"),
-        Err(PreflightManifestError::InvalidField { field: "digest", .. })
+        Err(PreflightManifestError::InvalidField {
+            field: "digest",
+            ..
+        })
     ));
     assert!(matches!(
         hex_decode_32("deadbeef", "digest"),
-        Err(PreflightManifestError::InvalidField { field: "digest", .. })
+        Err(PreflightManifestError::InvalidField {
+            field: "digest",
+            ..
+        })
     ));
 
     let bytes_64 = [0xcd_u8; 64];
@@ -176,12 +181,7 @@ fn storage_scope_ordering_wire_names_and_partition_isolation() {
         pw.partition_digest("world-2", &user_a)
     );
 
-    let pu = StorageScopePolicy::new(
-        StorageScopeKind::PerUser,
-        StorageAccessMode::Ro,
-        None,
-        None,
-    );
+    let pu = StorageScopePolicy::new(StorageScopeKind::PerUser, StorageAccessMode::Ro, None, None);
     assert_eq!(
         pu.partition_digest("world-1", &user_a),
         pu.partition_digest("world-2", &user_a)

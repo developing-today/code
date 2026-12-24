@@ -38,8 +38,8 @@ proptest! {
             Reply::Retry { message: msg.clone() },
         ];
         for reply in variants {
-            let encoded = serde_json::to_string(&reply).expect("serialize Reply");
-            let decoded: Reply = serde_json::from_str(&encoded).expect("deserialize Reply");
+            let encoded = serde_json::to_string(&reply)?;
+            let decoded: Reply = serde_json::from_str(&encoded)?;
             match (&reply, &decoded) {
                 (Reply::Applied, Reply::Applied) | (Reply::Duplicate, Reply::Duplicate) => {}
                 (Reply::Refused { message: a }, Reply::Refused { message: b })
@@ -59,8 +59,8 @@ proptest! {
             1 => Finish::Refused,
             _ => Finish::GaveUp,
         };
-        let json = serde_json::to_string(&finish).expect("serialize Finish");
-        let parsed: Finish = serde_json::from_str(&json).expect("deserialize Finish");
+        let json = serde_json::to_string(&finish)?;
+        let parsed: Finish = serde_json::from_str(&json)?;
         prop_assert_eq!(parsed, finish);
     }
 
@@ -70,7 +70,7 @@ proptest! {
         bad in "[^a-zA-Z0-9]{1,24}"
     ) {
         let valid = valid_target_from_seed(seed);
-        let addr = check_target(&valid).expect("valid EndpointId must parse");
+        let addr = check_target(&valid).map_err(|err| TestCaseError::fail(format!("valid EndpointId must parse: {err:?}")))?;
         prop_assert_eq!(addr.id.to_string(), valid);
         prop_assert!(check_target(&bad).is_err());
     }
@@ -98,7 +98,7 @@ proptest! {
         env_id in "[a-z0-9]{6,20}",
         now in 1_000u64..1_000_000_000
     ) {
-        let dir = tempdir().expect("tempdir");
+        let dir = tempdir()?;
         let journal = dir.path().join("outbox.jsonl");
         let target = valid_target_from_seed(seed);
         let env = sample_envelope(
@@ -109,19 +109,19 @@ proptest! {
             now,
         );
 
-        let mut outbox = Outbox::open(&journal).expect("open empty outbox");
-        outbox.enqueue(&target, env).expect("enqueue valid envelope");
+        let mut outbox = Outbox::open(&journal).map_err(|err| TestCaseError::fail(format!("open empty outbox: {err:?}")))?;
+        outbox.enqueue(&target, env).map_err(|err| TestCaseError::fail(format!("enqueue valid envelope: {err:?}")))?;
         let due = outbox.due(now);
         prop_assert!(due.contains(&env_id));
 
-        let entry = outbox.entry(&env_id).expect("queued entry must exist");
+        let entry = outbox.entry(&env_id).ok_or_else(|| TestCaseError::fail("queued entry must exist"))?;
         prop_assert_eq!(entry.attempts, 0);
         prop_assert_eq!(entry.finish, None);
 
-        outbox.withdraw(&env_id).expect("unattempted entry can be withdrawn");
+        outbox.withdraw(&env_id).map_err(|err| TestCaseError::fail(format!("unattempted entry can be withdrawn: {err:?}")))?;
         prop_assert!(outbox.entry(&env_id).is_none());
 
-        let reopened = Outbox::open(&journal).expect("reopen outbox");
+        let reopened = Outbox::open(&journal).map_err(|err| TestCaseError::fail(format!("reopen outbox: {err:?}")))?;
         prop_assert!(reopened.entry(&env_id).is_none());
     }
 
@@ -132,7 +132,7 @@ proptest! {
         base_now in 1_000_000u64..10_000_000,
         err_msg in "[a-z ]{1,24}"
     ) {
-        let dir = tempdir().expect("tempdir");
+        let dir = tempdir()?;
         let journal = dir.path().join("outbox.jsonl");
         let target = valid_target_from_seed(seed);
         let env = sample_envelope(
@@ -143,15 +143,15 @@ proptest! {
             base_now,
         );
 
-        let mut outbox = Outbox::open(&journal).expect("open");
-        outbox.enqueue(&target, env).expect("enqueue");
+        let mut outbox = Outbox::open(&journal).map_err(|err| TestCaseError::fail(format!("open: {err:?}")))?;
+        outbox.enqueue(&target, env).map_err(|err| TestCaseError::fail(format!("enqueue: {err:?}")))?;
 
         let mut now = base_now;
         for attempt in 1..=MAX_ATTEMPTS {
             outbox
                 .record(&env_id, now, Outcome::Retry(err_msg.clone()))
-                .expect("record retry");
-            let entry = outbox.entry(&env_id).expect("entry present");
+                .map_err(|err| TestCaseError::fail(format!("record retry: {err:?}")))?;
+            let entry = outbox.entry(&env_id).ok_or_else(|| TestCaseError::fail("entry present"))?;
             prop_assert_eq!(entry.attempts, attempt);
             prop_assert_eq!(entry.last_error.as_deref(), Some(err_msg.as_str()));
             if attempt < MAX_ATTEMPTS {
@@ -166,8 +166,8 @@ proptest! {
             }
         }
 
-        let reopened = Outbox::open(&journal).expect("reopen");
-        let persisted = reopened.entry(&env_id).expect("finished entry persisted");
+        let reopened = Outbox::open(&journal).map_err(|err| TestCaseError::fail(format!("reopen: {err:?}")))?;
+        let persisted = reopened.entry(&env_id).ok_or_else(|| TestCaseError::fail("finished entry persisted"))?;
         prop_assert_eq!(persisted.finish, Some(Finish::GaveUp));
         prop_assert_eq!(persisted.attempts, MAX_ATTEMPTS);
         prop_assert!(MAX_FINISHED_ENTRIES > 0);

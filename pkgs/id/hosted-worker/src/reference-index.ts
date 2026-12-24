@@ -800,9 +800,7 @@ export class ReferenceIndex {
 
   /** O(1) lookup of the most recent reconciliation run for SLO/health probes. */
   latestDrift(): DriftHistoryRow | null {
-    const row = this.sql
-      .exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1")
-      .toArray()[0];
+    const row = this.sql.exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1").toArray()[0];
     return row ? ReferenceIndex.rowToDriftHistory(row) : null;
   }
 
