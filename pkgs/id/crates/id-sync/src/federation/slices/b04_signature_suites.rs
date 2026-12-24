@@ -195,7 +195,12 @@ impl SuiteRegistry {
 /// a zero separator, then the canonical body bytes. Signer and
 /// verifier both call this, so the construction has one home.
 pub fn signing_preimage(body_bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(SIGNATURE_DOMAIN_PREFIX.len() + 1 + body_bytes.len());
+    let mut out = Vec::with_capacity(
+        SIGNATURE_DOMAIN_PREFIX
+            .len()
+            .saturating_add(1)
+            .saturating_add(body_bytes.len()),
+    );
     out.extend_from_slice(SIGNATURE_DOMAIN_PREFIX);
     out.push(0);
     out.extend_from_slice(body_bytes);
@@ -205,16 +210,27 @@ pub fn signing_preimage(body_bytes: &[u8]) -> Vec<u8> {
 /// An envelope that verified: the fields the caller may act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedEnvelope {
+    /// Verified signature suite identifier.
     pub suite: u16,
+    /// Signer key identifier carried in the envelope body.
     pub key_id: String,
+    /// Optional logical signer identifier.
     pub signer_id: Option<String>,
+    /// Unique event identifier bytes.
     pub event_id: Vec<u8>,
+    /// Target object identifier bytes.
     pub object_id: Vec<u8>,
+    /// Optional per-signer sequence number.
     pub sequence: Option<u64>,
+    /// Parent event identifier list (empty when omitted).
     pub parent_ids: Vec<Vec<u8>>,
+    /// Logical issuance timestamp.
     pub issued_at: u64,
+    /// Digest of the associated payload.
     pub payload_digest: Vec<u8>,
+    /// Byte length of the associated payload.
     pub payload_len: u64,
+    /// Authorization scope string.
     pub scope: String,
 }
 

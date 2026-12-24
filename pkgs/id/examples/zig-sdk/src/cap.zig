@@ -2,7 +2,9 @@
 //! programs.
 //!
 //! A Zig port of the Roc `RocCap` module
-//! (`pkgs/id/examples/roc-world/RocCap.roc`). A world program answers
+//! (`pkgs/id/examples/roc-world/RocCap.roc`) implementing the Plaza ABI v1
+//! capability protocol (`pkgs/id/examples/roc-world/ABI.md`,
+//! `## Capability protocol`). A world program answers
 //! the server with `wants(model)`: a JSON object with `subscribe` and
 //! `requests`. Each request carries a program-chosen `id`; the server
 //! answers with `{"cap":"result","id":...,"ok":true,"value":...}` or
@@ -10,6 +12,17 @@
 //! re-derive the same bookkeeping — ids, pending lists, result
 //! matching, argument documents — in every program. This module keeps
 //! that in one place, on top of the SDK's `json` values.
+//!
+//! Protocol bounds (`pkgs/id/examples/roc-world/ABI.md`):
+//! - `wants` envelope: optional `"v": 1`, <= 64 KiB UTF-8 JSON, <= 64
+//!   subscriptions, <= 64 requests, <= 4 distinct `time.tick` intervals.
+//! - `id` and `cap` strings: 1..64 bytes (no control characters in `id`);
+//!   optional `args` <= 8 KiB serialized JSON (absent means `null`).
+//! - Stable refusal `error` codes: `cap_denied`, `unknown_cap`, `bad_args`,
+//!   `failed`, `actor_denied`, `outside_ceiling`, `result_too_large`.
+//! - Request builders in this module: `chatRequest`, `nowRequest`,
+//!   `playersRequest`, `worldRequest`, `historyRequest`, `recordsRequest`,
+//!   `scheduleAtRequest`, `scheduleCancelRequest`.
 //!
 //! Everything here is pure bookkeeping; the app owns its model and
 //! decides when to send.

@@ -3,6 +3,8 @@ id = "gin-rummy"
 name = "Gin Rummy"
 version = "0.1.0"
 description = "Two-player Gin Rummy to 100 with per-viewer hands, the upcard offer, automatic meld arrangement, knock, gin, layoffs, undercuts and washes, dealt from a seeded deck."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

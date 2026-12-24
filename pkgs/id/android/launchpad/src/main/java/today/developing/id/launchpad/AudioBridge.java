@@ -15,6 +15,7 @@ import org.json.JSONObject;
  */
 final class AudioBridge {
     static final String PROTOCOL = "id.audio/v1";
+    static final int MAX_MESSAGE_CHARS = 4096;
 
     private final Activity activity;
     private final LaunchpadAudio audio;
@@ -59,6 +60,10 @@ final class AudioBridge {
 
     static double finiteOrDefault(double value, double fallback) {
         return Double.isFinite(value) ? value : fallback;
+    }
+
+    static boolean isAcceptablePayload(String raw) {
+        return raw != null && !raw.isEmpty() && raw.length() <= MAX_MESSAGE_CHARS;
     }
 
     boolean isAttached() {
@@ -106,7 +111,7 @@ final class AudioBridge {
     }
 
     private void handleMessage(String raw) {
-        if (raw == null || raw.length() > 4096) return;
+        if (!isAcceptablePayload(raw)) return;
         try {
             JSONObject msg = new JSONObject(raw);
             String type = msg.optString("type", "");

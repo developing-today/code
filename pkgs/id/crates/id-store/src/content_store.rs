@@ -719,8 +719,8 @@ async fn stage_async<R: AsyncRead + Unpin>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::*;
     use super::super::content_id::raw_content_id;
+    use super::*;
     use iroh_blobs::store::fs::FsStore;
 
     #[tokio::test]
