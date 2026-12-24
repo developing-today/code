@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PO effort/m tranche 23 guards (#9475 #9476 #9490 #9493)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dependency_activity_view_receipt_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_desired_observed_reconcile_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_operational_recovery_runbook_telemetry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_exploration_profile_fixed_mass_sampler_guard.py' -v
+          python3 scripts/dependency_activity_view_receipt_guard.py
+          python3 scripts/desired_observed_reconcile_freshness_guard.py
+          python3 scripts/operational_recovery_runbook_telemetry_guard.py
+          python3 scripts/exploration_profile_fixed_mass_sampler_guard.py
+          echo LANE-PO-VERIFY-PASS
       - name: lane-PR priority/normal mid tranche 40 guards (#25898 #25901 #25905 #25912)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_deployed_census_registry_guard.py' -v
