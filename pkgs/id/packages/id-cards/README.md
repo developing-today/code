@@ -9,6 +9,12 @@ Pure 52-card deck helpers for Roc card games. It depends only on
   hearts (`1`) and diamonds (`2`), and `Cards.text(card)` gives two
   letters (rank `A, 2–9, T, J, Q, K` then suit `S, H, D, C`, such as
   `TC`), returning `"??"` for `card > 51`.
+- `Cards.name_in(card, ranks, suits)` formats a card as two letters from
+  caller-supplied rank and suit byte alphabets (`card % 13` into `ranks`,
+  `card / 13` into `suits`, falling back to `?` when out of range), such
+  as `"23456789TJQKA"` and `"CDSH"`. `Cards.parse_in(written, ranks,
+  suits)` parses a card in those alphabets case-insensitively (accepting
+  `10` for `T`), returning `Try(U64, [NotACard])`.
 - `Cards.shuffle(state)` is Patience's Fisher–Yates deal: positions 51
   down to 1, one `Rng.step` each, swapping with `next % (i + 1)`. Pass
   `Rng.initialize(seed)` for a fresh game.
