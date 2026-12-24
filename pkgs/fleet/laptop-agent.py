@@ -50,9 +50,13 @@ def _job_id_ok(job):
     # and, for poll, into a local offset-file path (<id>.json). A
     # slash, "?", "#" or ".." would escape both; a leading "-" or
     # "." reads as an option or a dotfile. Real ids (daemon-issued,
-    # sshfb-<hex>) are plain tokens.
+    # sshfb-<hex>) are plain ASCII tokens: str.isalnum() alone would
+    # admit Unicode letters/digits (which neither path expects),
+    # and an unbounded id overflows the offset filename long before
+    # it names a job.
     return (
-        bool(job)
+        0 < len(job) <= 128
+        and job.isascii()
         and job[0].isalnum()
         and ".." not in job
         and all(ch.isalnum() or ch in "._-" for ch in job)
