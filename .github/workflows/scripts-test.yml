@@ -74,6 +74,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
+      - name: Run ABNF/link/EKU/Lease conformance helper tests (#27189 #27149 #27087 #27151)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_abnf_case.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_link_attr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_eku_document.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_lease.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
