@@ -48,9 +48,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
     TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
@@ -128,22 +125,22 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "dice" and count == 2 {
-        choose_dice(model, arg(words, 1))
+        choose_dice(model, Commands.arg(words, 1))
     } else if command == "roll" and count == 1 {
         roll_times(model, 1)
     } else if command == "roll" and count == 2 {
-        times = digits(Str.to_utf8(arg(words, 1)), 7)
+        times = digits(Str.to_utf8(Commands.arg(words, 1)), 7)
         if times.ok {
             roll_times(model, times.value)
         } else {
-            chosen = choose_dice(model, arg(words, 1))
+            chosen = choose_dice(model, Commands.arg(words, 1))
             if chosen.ok { roll_times(chosen, 1) } else { chosen }
         }
     } else if command == "seed" and count == 2 {
-        seed = digits(Str.to_utf8(arg(words, 1)), 19)
+        seed = digits(Str.to_utf8(Commands.arg(words, 1)), 19)
         if seed.ok {
             settle({ ..model, seed: seed.value, rng: start_rng(seed.value), rolls: 0, last: [] })
         } else {

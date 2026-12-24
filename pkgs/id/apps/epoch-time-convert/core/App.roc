@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Epochs count seconds from 1970-01-01T00:00:00Z. ${help}", { reset: init, example, apply })
 
@@ -108,14 +105,14 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "epoch" and count == 2 {
-        instant(model, digits(Str.to_utf8(arg(words, 1)), 12), 1000)
+        instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 12), 1000)
     } else if command == "millis" and count == 2 {
-        instant(model, digits(Str.to_utf8(arg(words, 1)), 15), 1)
+        instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 15), 1)
     } else if command == "iso" and count == 2 {
-        parsed = parse_iso(arg(words, 1))
+        parsed = parse_iso(Commands.arg(words, 1))
         if parsed.ok { settle({ ..model, mode: 1, value: parsed.value }) } else { refuse(model, parsed.why) }
     } else if command == "duration" and count >= 2 and count <= 5 {
         span = parse_span(List.drop_first(words, 1))
@@ -127,7 +124,7 @@ apply = |model, words| {
             settle({ ..model, mode: 2, value: span.value })
         }
     } else if command == "zone" and count == 2 {
-        zone = parse_zone(arg(words, 1))
+        zone = parse_zone(Commands.arg(words, 1))
         if zone.ok { settle({ ..model, east: zone.east, offset: zone.offset }) } else { refuse(model, "Write an offset like +05:30, -08:00 or Z, at most 14 hours from UTC.") }
     } else {
         refuse(model, help)
@@ -319,7 +316,7 @@ span_text = |total| {
 ## Whole seconds, or parts like 1d 1h 1m 1s with each unit at most once.
 parse_span : List(Str) -> { ok : Bool, value : U64 }
 parse_span = |words| {
-    whole = digits(Str.to_utf8(arg(words, 0)), 12)
+    whole = digits(Str.to_utf8(Commands.arg(words, 0)), 12)
     if List.len(words) == 1 and whole.ok {
         whole
     } else {

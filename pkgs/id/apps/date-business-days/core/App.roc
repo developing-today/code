@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
 
@@ -105,16 +102,16 @@ bad_date = "Write dates as YYYY-MM-DD, from 1900-01-01 to 9999-12-31."
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "between" and count == 3 {
-        from = parse_date(arg(words, 1))
-        to = parse_date(arg(words, 2))
+        from = parse_date(Commands.arg(words, 1))
+        to = parse_date(Commands.arg(words, 2))
         if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { refuse(model, bad_date) }
-    } else if (command == "add" or command == "subtract") and (count == 3 or (count == 4 and arg(words, 3) == "business")) {
-        move(model, parse_date(arg(words, 1)), digits(Str.to_utf8(arg(words, 2)), 6), command == "subtract", count == 4)
+    } else if (command == "add" or command == "subtract") and (count == 3 or (count == 4 and Commands.arg(words, 3) == "business")) {
+        move(model, parse_date(Commands.arg(words, 1)), digits(Str.to_utf8(Commands.arg(words, 2)), 6), command == "subtract", count == 4)
     } else if command == "holiday" and count == 2 {
-        date = parse_date(arg(words, 1))
+        date = parse_date(Commands.arg(words, 1))
         if !date.ok {
             refuse(model, bad_date)
         } else if List.contains(model.holidays, date.value) {
@@ -125,7 +122,7 @@ apply = |model, words| {
             settle({ ..model, holidays: List.append(model.holidays, date.value) })
         }
     } else if command == "unholiday" and count == 2 {
-        date = parse_date(arg(words, 1))
+        date = parse_date(Commands.arg(words, 1))
         if !date.ok {
             refuse(model, bad_date)
         } else if !List.contains(model.holidays, date.value) {
@@ -133,7 +130,7 @@ apply = |model, words| {
         } else {
             settle({ ..model, holidays: List.keep_if(model.holidays, |h| h != date.value) })
         }
-    } else if command == "holidays" and count == 2 and arg(words, 1) == "clear" {
+    } else if command == "holidays" and count == 2 and Commands.arg(words, 1) == "clear" {
         settle({ ..model, holidays: [] })
     } else {
         refuse(model, help)

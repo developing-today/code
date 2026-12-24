@@ -226,7 +226,7 @@ real_edge = |model, k| {
 }
 
 all_edges : Model -> List(U64)
-all_edges = |model| List.keep_if(seq(model.rows * model.cols * 2), |k| real_edge(model, k))
+all_edges = |model| List.keep_if(RocList.indices(model.rows * model.cols * 2), |k| real_edge(model, k))
 
 wanted_edge : Model, U64 -> Bool
 wanted_edge = |model, k| {
@@ -273,7 +273,7 @@ straight = |model, i| {
 }
 
 cells_of : Model -> List(U64)
-cells_of = |model| seq(model.rows * model.cols)
+cells_of = |model| RocList.indices(model.rows * model.cols)
 
 pearls : Model -> List(U64)
 pearls = |model| List.keep_if(cells_of(model), |i| (List.get(model.clues, i) ?? 46) != 46)
@@ -296,7 +296,7 @@ pearl_met = |model, i| {
 loop_length : Model, U64 -> U64
 loop_length = |model, start| {
     n = model.rows * model.cols
-    walked = List.fold(seq(n), { prev: start, cur: start, back: 0 }, |acc, s| {
+    walked = List.fold(RocList.indices(n), { prev: start, cur: start, back: 0 }, |acc, s| {
         if acc.back > 0 {
             acc
         } else {
@@ -515,10 +515,10 @@ cell_text = |model, i| {
 ## The board at double size: cells with the lines between them.
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
-    cell_row = |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
-    gap_row = |r| "    ${Str.join_with(List.map(seq(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
-    rows_drawn = flat_map(seq(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
+    header = Str.join_with(List.map(RocList.indices(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    cell_row = |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(RocList.indices(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
+    gap_row = |r| "    ${Str.join_with(List.map(RocList.indices(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
+    rows_drawn = flat_map(RocList.indices(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
     List.prepend(rows_drawn, "   ${header}")
 }
 
@@ -581,8 +581,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "rows", value: num(model.rows) },
     { key: "cols", value: num(model.cols) },
-    { key: "pearls", value: RocJson.Array(List.map(seq(model.rows), |r| RocJson.String(RocText.text_of(List.sublist(model.clues, { start: r * model.cols, len: model.cols }))))) },
-    { key: "lines", value: RocJson.Array(List.map(seq(model.rows), |r| RocJson.String(RocText.text_of(List.map(seq(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
+    { key: "pearls", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.sublist(model.clues, { start: r * model.cols, len: model.cols }))))) },
+    { key: "lines", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.map(RocList.indices(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
@@ -652,10 +652,6 @@ flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
 backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -681,7 +677,7 @@ drawn = |model| List.fold(all_edges(model), model, |m, k| if wanted_edge(m, k) {
 
 # Every stored puzzle, in every flip, has a loop that meets all its rules,
 # and every pearl sits on it.
-expect List.all(seq(24), |s| {
+expect List.all(RocList.indices(24), |s| {
     m = init(s + 1)
     d = drawn(m)
     solved_now(d) and List.all(cells_of(m), |i| bits(d, i) == (List.get(m.solution, i) ?? 99))
@@ -697,7 +693,7 @@ expect {
     m = init(42)
     m.puzzle == 1 and m.phase == "draw" and init(42).clues == m.clues and init(42).solution == m.solution
     and Str.starts_with(m.last_msg, "DEAL puzzle 1") and List.all(all_edges(m), |k| !(has_edge(m, k)))
-    and List.len(List.keep_if(seq(12), |s| init(s + 1).clues != init(s + 2).clues)) > 0
+    and List.len(List.keep_if(RocList.indices(12), |s| init(s + 1).clues != init(s + 2).clues)) > 0
 }
 
 # Linking and erasing lines, and reset.

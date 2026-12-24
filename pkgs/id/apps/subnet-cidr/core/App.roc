@@ -72,9 +72,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
@@ -86,9 +83,9 @@ fail = |model, message| { ..model, ok: Bool.False, message }
 
 apply : Model, List(Str) -> Model
 apply = |model, words|
-    if List.len(words) == 1 and arg(words, 0) == "pin" {
+    if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
         { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
-    } else if List.len(words) == 1 and arg(words, 0) == "unpin" {
+    } else if List.len(words) == 1 and Commands.arg(words, 0) == "unpin" {
         { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
     } else {
         match run(words) {
@@ -99,28 +96,28 @@ apply = |model, words|
 
 run : List(Str) -> Try(Outcome, Str)
 run = |words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if count == 1 and Str.contains(command, ":") {
         ipv6(command)
     } else if count == 1 and Str.contains(command, ".") {
         network(command)
     } else if (command == "cidr" or command == "ipv4") and count == 2 {
-        network(arg(words, 1))
+        network(Commands.arg(words, 1))
     } else if command == "ipv6" and count == 2 {
-        ipv6(arg(words, 1))
+        ipv6(Commands.arg(words, 1))
     } else if command == "split" and count == 3 {
-        split(arg(words, 1), arg(words, 2))
+        split(Commands.arg(words, 1), Commands.arg(words, 2))
     } else if command == "aggregate" and count >= 2 and count <= 17 {
         aggregate(List.drop_first(words, 1))
     } else if command == "aggregate" and count > 17 {
         Err("Aggregate at most 16 networks at a time.")
     } else if command == "range" and count == 3 {
-        cover(arg(words, 1), arg(words, 2))
+        cover(Commands.arg(words, 1), Commands.arg(words, 2))
     } else if command == "mask" and count == 2 {
-        mask(arg(words, 1))
+        mask(Commands.arg(words, 1))
     } else if command == "hosts" and count == 2 {
-        hosts(arg(words, 1))
+        hosts(Commands.arg(words, 1))
     } else {
         Err(help)
     }
