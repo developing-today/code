@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run pm-core/serve-proxy/d1-turso/basement-cluster guard tests (#8570 #14918 #13458 #10697 lane-LE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_core_consolidation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_serve_proxy_leg_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_d1_turso_backup_leg_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_basement_cluster_deploy_guard.py' -v
+          python3 scripts/pm_core_consolidation_guard.py
+          python3 scripts/serve_proxy_leg_policy.py
+          python3 scripts/d1_turso_backup_leg_guard.py
+          python3 scripts/basement_cluster_deploy_guard.py
       - name: lane-KR priority/low tranche 24 guards
         run: python3 scripts/storage_pool_layout_guard.py && python3 scripts/mcpx_embedding_surface_guard.py && python3 scripts/mcpx_docs_testing_strategy_guard.py && python3 scripts/egress_admission_guard.py && python3 -m unittest discover -s scripts/tests -p 'test_storage_pool_layout_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_embedding_surface_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_testing_strategy_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_egress_admission_guard.py' -v && echo LANE-KR-VERIFY-PASS
       - name: Run chord-replica/pg-amcheck/otel-memory-limiter/k8s-psa tests (#25579 #25577 #25576 #25575 lane-KX)
