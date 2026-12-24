@@ -21,11 +21,10 @@ A row here records intent. It does not settle a product question and it is not a
 
 Order set on 2026-12-24 from the live state of the open issues. It replaces the order of the [results-first plan](planning/plans/2026-11-21_results-first.md), most of which has landed; the plan keeps the evidence and the progress log.
 
-1. **Make main believable.** `id` (#21916, #29429) and `mcpx` (#29470, #29501, #28540) are red, and fixes wait for runners. Every other verdict reads this signal.
-2. **Disk headroom on the laptop.** 70 GB of 3,371 GB is free (2.1%), against the watchdog's floor of 10% (#6797, #8988). A full disk stops the fleet.
-3. **Finish the queue's move to D1.** Production claims reach D1 (#22556, #14942). Verify three scheduled snapshot refreshes and the replica drill (#14987). Four priority-15 tasks remain blocked after the December 14–16 rejections (#23208).
-4. **Test `id` before it merges.** The batched gate has run 6 batches and has none of the 10 consecutive green ones it needs (#12229); the smoke path is #27652.
-5. **Re-run the Phase 12 exit audit and tag `id/v0.12.0`** (#12231). The last audit had 8 of 9 criteria met, and the ninth has passed since. Needs item 1.
+1. **Disk headroom on the laptop.** 70 GB of 3,371 GB is free (2.1%), against the watchdog's floor of 10% (#6797, #8988). A full disk stops the fleet.
+2. **Finish the queue's move to D1.** Production claims reach D1 (#22556, #14942). Verify three scheduled snapshot refreshes and the replica drill (#14987). Four priority-15 tasks remain blocked after the December 14–16 rejections (#23208).
+3. **Test `id` before it merges.** The batched gate has run 6 batches and has none of the 10 consecutive green ones it needs (#12229); the smoke path is #27652.
+4. **Re-run the Phase 12 exit audit and tag `id/v0.12.0`** (#12231). The last audit had 8 of 9 criteria met, and the ninth has passed since.
 
 ## Next
 
