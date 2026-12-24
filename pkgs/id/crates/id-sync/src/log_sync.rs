@@ -192,6 +192,20 @@ pub struct Outcome {
     pub metrics: LogSyncMetrics,
 }
 
+impl Outcome {
+    /// This session as [`id_core::sync_history::SyncHistory::complete`]
+    /// records it, so the next [`choose`] for the peer has an estimate.
+    #[must_use]
+    pub fn completed_session(&self, completed_ms: u64) -> id_core::sync_history::CompletedSession {
+        id_core::sync_history::CompletedSession {
+            completed_ms,
+            sent: u64::try_from(self.metrics.sent_operations).unwrap_or(u64::MAX),
+            received: u64::try_from(self.metrics.received_operations).unwrap_or(u64::MAX),
+            method: self.method,
+        }
+    }
+}
+
 /// Resolves the trusted admission context for an authenticated Iroh peer and sync topic.
 /// Implementations must derive identity and tenant scope from local policy; never from an
 /// envelope supplied by the peer.

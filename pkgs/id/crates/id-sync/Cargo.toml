@@ -43,6 +43,7 @@ id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-store = { path = "../id-store", default-features = false }
+id-wire = { path = "../id-wire", default-features = false, features = ["serde"] }
 iroh = "1"
 iroh-base = "1"
 iroh-blobs = "0.103"

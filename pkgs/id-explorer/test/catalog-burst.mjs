@@ -72,8 +72,10 @@ try {
   });
   const cold=await measure(true,64);
   const warm=await measure(false,users);
-  assert.equal(cold.visits,128);
-  assert.equal(warm.visits,2);
+  // One live-lease read per projection. Lifetime users come from the
+  // trigger-kept visit_users table, not from counting every visit (#29589).
+  assert.equal(cold.visits,64);
+  assert.equal(warm.visits,1);
   assert.equal(warm.schema,cold.schema/64);
   // Three viewer queries per signed-in user plus one fixed public read.
   assert.ok(warm.sql<users*3+32);

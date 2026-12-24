@@ -11,10 +11,18 @@ the requested time is not proof that a capture exists at that time. Any
 future display should show the actual archived time and the selected revision.
 
 ID's current [local world replay command](../../../pkgs/id/book/reference/cli-worlds-admin.md)
-takes explicit module, fixture and seed inputs. Reproducing a transition
-from those inputs does not select a hosted capture, attest wall-clock time
-or grant access to a historical world. Likewise a current world preflight
-manifest is metadata about a known world, not a time selector.
+(`id world replay --module <FILE> --fixture <FILE> --seed <N> [--allow-partial]`,
+defined by `WorldReplayArgs` in
+[`pkgs/id/crates/id-cli/src/cli/world.rs`](../../../pkgs/id/crates/id-cli/src/cli/world.rs),
+requiring `sandbox-exec`) takes explicit module, fixture, and seed inputs
+without contacting a host. Reproducing a transition from those inputs does not
+select a hosted capture, attest wall-clock time, or grant access to a
+historical world. Likewise, the offline world preflight manifest check in
+[`pkgs/id/crates/id-cli/src/commands/world/preflight.rs`](../../../pkgs/id/crates/id-cli/src/commands/world/preflight.rs)
+(`WorldPreflightManifest::from_canonical_json`, bounded by
+`MAX_PREFLIGHT_MANIFEST_BYTES`, with optional 64-hex `manifest_digest`
+verification) previews capability and surface parity without joining a world;
+it is metadata about a known world, not a time selector.
 
 **Defer a network TimeGate.** First establish one real archive reader with
 stable per-version identity, explicit retention, and current policy checks

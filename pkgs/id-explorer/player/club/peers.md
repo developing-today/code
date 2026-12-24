@@ -3,9 +3,21 @@
 An invitation connects two browsers playing the same game. Open **Play with a friend** under the game controls, choose **Pair tabs** or **Host Iroh β**, then copy the invitation. The guest opens the link and selects **Join in this tab** or **Join via Iroh β**. Keep both pages open. Unused invites expire in five minutes. After disconnecting, the host can invite a friend to continue the round.
 
 - Local mode pairs two tabs on the same origin and in the same browser profile through BroadcastChannel. A private window or a different device will generally need Iroh.
-- Iroh mode creates an ephemeral endpoint in a dedicated worker. Both browsers need a secure context and outbound WebSocket access to n0 relays. The browser connection is peer-to-peer QUIC over a relay. The peers have no direct UDP path. Relay operators can observe connection metadata. This beta uses shared, rate-limited infrastructure intended for small tests. The host should use a trusted friend and share only a casual game.
+- Iroh mode creates an ephemeral endpoint in a dedicated worker. Both browsers need a secure context and outbound WebSocket access to relay.security.cab for new games. Older invitations use their original n0 relay. The browser connection is peer-to-peer QUIC over a relay. The peers have no direct UDP path. Relay operators can observe connection metadata. This beta uses shared, rate-limited infrastructure intended for small tests. The host should use a trusted friend and share only a casual game.
 - A peer invite grants participation to its holder. Peer endpoint IDs are temporary and distinct from Launchpad account IDs. Guest input requires validation by the game. An invitation is neither an account credential nor a verified ranking.
 - The download has no internet multiplayer. Playing locally or selecting a game does not load the Iroh runtime.
+
+## Public games
+
+From a supported hosted game, open **Play with a friend · Public games** and expand **Public games**. Select **Find games** to read up to 50 compatible offers. If a directory selector appears, choose the host to browse. Tap **Join** on one seat to connect. The short label is part of a temporary endpoint ID. It does not establish account identity, skill or leaderboard trust.
+
+Sign in and select **Host publicly** to open one fresh seat on your own site. This sends a temporary public Iroh ticket, game and version to your site's directory. Anyone can take that seat. Both sides send the name Guest. **Leave** withdraws the offer and restores local play. Listings renew every 25 seconds, expire after 60 seconds without a refresh, and stop when the five-minute invite expires or a connection opens. If a tab crashes or goes to sleep, a stale listing can briefly remain. A directory restart can clear offers until the next refresh.
+
+### Serving another Launchpad
+
+The public graph descriptor exposes `gameRooms`. Read `GET /try/player/rooms/v1?game=tic-tac-toe&version=1` with the exact game version. A room has a `p1` ticket and relative `ttlMs`. The handshake uses `id/midway/public/1/{game}/{label}` on operator slot 4. Private and resumed invites use a different handshake and cannot join this protocol. Treat all results as untrusted. Do not store or log seat codes.
+
+To let your deployment browse another host, set the Worker variable `ROOM_DIRECTORY_ORIGINS` to its exact HTTPS origin, for example `https://id-launchpad.developing-today.workers.dev`. Use commas without spaces or trailing slashes for up to eight origins. No external host is enabled by default. A selected `source` must match this list. Each lookup makes a single request with game and version only, rejects redirects and oversized responses, and reports failure without switching sites. Clearing the variable restores local-only browsing. This setting never authorizes deposits, account access or replication.
 
 ## Continue a round
 

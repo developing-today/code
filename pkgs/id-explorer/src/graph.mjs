@@ -1,6 +1,6 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
-import { blake3 } from "@noble/hashes/blake3.js";
+import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
 import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
@@ -545,7 +545,7 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   if (targetRoom != null) room(targetRoom);
 
   const concurrency = Math.max(1, Math.min(MAX_R2_CONCURRENCY, Number(maxConcurrency) || MAX_R2_CONCURRENCY));
-  const hasher = merkle ? null : blake3.create();
+  const hasher = merkle ? null : createBlake3();
   const chunksMeta = [];
   const seenHashes = new Set();
   const verifyByHash = new Map();
@@ -711,7 +711,7 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   }
 
   const contentId = hasher
-    ? "content/raw-blake3-256." + toHex(hasher.digest())
+    ? "content/raw-blake3-256." + hasher.digestHex()
     : digest(utf8.encode(JSON.stringify(chunksMeta.map(c => [c.chunkHash, c.size]))));
   const mode = useMultipart ? "multipart" : "chunked";
   const manifestJson = {
@@ -2999,7 +2999,7 @@ async function handleUploadRoute(request, env, viewer, url) {
 
   let contentId = row.expected_hash;
   if (parts.length <= MAX_VERIFIED_UPLOAD_PARTS) {
-    const h = blake3.create();
+    const h = createBlake3();
     for (const p of parts) {
       const obj = await env.GRAPH_BLOBS.get(p.r2_key);
       const buf = obj ? await obj.arrayBuffer() : null;
@@ -3008,7 +3008,7 @@ async function handleUploadRoute(request, env, viewer, url) {
       check(chunkBytes.length === p.size && digest(chunkBytes) === p.chunk_hash, "Uploaded chunk failed verification", 503);
       h.update(chunkBytes);
     }
-    const actualHash = "content/raw-blake3-256." + toHex(h.digest());
+    const actualHash = "content/raw-blake3-256." + h.digestHex();
     if (contentId) {
       check(actualHash === contentId, "Completed payload digest mismatch", 400);
     } else {
@@ -3085,7 +3085,46 @@ async function handleUploadRoute(request, env, viewer, url) {
   return json({ id: manifestId, contentId, byteLength: row.total_size, chunkBytes: row.chunk_bytes, chunkCount: parts.length });
 }
 
+// A directory row describes public conversation activity only. Never enumerate
+// registered users, private circles, game seats, import packs or object bodies.
+const systemRooms=["connections","sprites",...GRAPH_EXCLUDED_ROOMS];
+export async function discussionDirectory(env,p) {
+  const sections=p.get("directory")==="sections";
+  check(sections||p.get("directory")==="rooms","Unknown discussion directory");
+  for(const key of p.keys())check(["directory","limit","after",...(sections?["room"]:[])].includes(key)&&p.getAll(key).length===1,"Invalid directory parameters");
+  const channel=sections?room(p.get("room")):null;
+  check(!systemRooms.includes(channel),"Expected a discussion room");
+  const limit=number(p.get("limit")??"30",50);
+  const after=p.has("after")?(sections&&p.get("after")==="-"?"-":room(p.get("after"))):"";
+  const shards=sections?[resolveGraphShard(env,channel)]:(parseShardConfig(env)?.shards??[{db:env.GRAPH}]);
+  const merged=new Map();
+  await putPool(shards,MAX_R2_CONCURRENCY,async shard=>{
+    const db=shard.db;
+    if(!shard.preindexed)await init(db);
+    // '-' cannot be a category. A left join keeps posts from before the
+    // introduction of post_context visible in the General section.
+    const name=sections?"COALESCE(c.category,'-')":"e.room";
+    const sql=`SELECT ${name} AS name,COUNT(*) AS posts,
+      SUM(CASE WHEN e.reply IS NULL THEN 1 ELSE 0 END) AS topics
+      FROM events e LEFT JOIN publication_actions a ON a.seq=e.seq
+      ${sections?"LEFT JOIN post_context c ON c.seq=e.seq":""}
+      WHERE ${sections?"e.room=?":"e.room NOT IN ("+systemRooms.map(()=>"?").join(",")+")"}
+      AND ${name}>? AND (a.verb IS NULL OR a.verb IN ('post','reply','comment','quote'))
+      GROUP BY ${name} ORDER BY ${name} LIMIT ?`;
+    const {results}=await db.prepare(sql).bind(...(sections?[channel]:systemRooms),after,limit+1).all();
+    for(const {name,posts,topics} of results){
+      const prior=merged.get(name);
+      merged.set(name,{name,posts:posts+(prior?.posts??0),topics:topics+(prior?.topics??0)});
+    }
+  });
+  const items=[...merged.keys()].sort().slice(0,limit).map(key=>merged.get(key));
+  return {items,next:merged.size>limit?items.at(-1).name:null};
+}
+
 async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
+  const unfiled=p.has("unfiled");
+  if(unfiled)check(p.getAll("unfiled").length===1&&p.get("unfiled")==="1"&&p.has("room")&&
+    p.get("room")!=="sprites"&&p.get("details")==="1"&&!p.has("category")&&!p.has("thread")&&!p.has("q"),"Expected a room without a category");
   const keys=["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"];
   const hasSearch=p.has("q") && p.get("room")!=="sprites";
   const modes=keys.filter(k=>p.has(k));
@@ -3213,6 +3252,7 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   }
   if (mode==="room") {
     let sql=roomRows(details,filtered);
+    if(unfiled)sql+=" AND c.category IS NULL";
     const args=[query];
     for (const [name,parse] of [["target",normalizeTarget],["category",normalizeCategory]]) {
       if (!p.has(name)) continue;
@@ -3300,6 +3340,11 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       }
     }
     check(env.GRAPH,"Public graph unavailable",503);
+    if (url.searchParams.has("directory")) {
+      check(!write,"Use GET to browse public discussions",405);
+      const result=json(await discussionDirectory(env,url.searchParams));
+      return actor?result:anonymous(result);
+    }
     if (url.searchParams.has("feed")) {
       const result=json(await federatedFeed(env,url.searchParams,viewer));
       return actor?result:anonymous(result);

@@ -1,6 +1,6 @@
 # Wire Gauge Ampacity & Voltage-Drop Calculator
 
-Look up a wire size and see what a run of it does at a given current.
+Choose a wire size and metal, enter the one-way length, current, supply voltage and drop limit, then tap **Calculate**. You can also enter commands one at a time.
 
 ```text
 wire 12
@@ -34,3 +34,17 @@ Check your local code before you wire anything; this is a planning aid.
 | `current <amps>`             | Sets the load current.                       |
 | `volts <supply>`             | Sets the supply voltage for the percentage.  |
 | `max <percent>`              | Sets the out-and-back drop to size for.      |
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, web route `/awg-wire-drop`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"`).
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
