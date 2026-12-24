@@ -4,12 +4,12 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Manifest & Platforms (`app.toml`)
 
-- **App ID / Version**: `default-view` (`0.1.0`)
-- **Program**: `roc-world` (`source = "program/"`), `default_composition_mode = "embed"`
+- **App ID / Metadata**: `default-view` (`name = "Default View"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[app].purity = "pure"`, `default_composition_mode = "embed"`)
+- **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/default-view"`, `wasm_bundle = "web/default-view-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports empty `wants = "{}"`)
+- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports empty `wants = "{}"`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` in `core/App.roc`)
 
 ## Workspace Regions
 
@@ -25,7 +25,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `1`..`5` (or `explore_graph`, `explore`, `center`, `stream`, `discover`, `apps`, `bg`, `qotd`) | Switch active page directly                                             |
 | `page <token>`                                                                                 | Switch active page by index or alias                                    |
-| `bp <xl                                                                                        | lg                                                                      | md  | sm>`/`breakpoint <bp>` | Set responsive layout breakpoint |
+| `bp <xl\|lg\|md\|sm>` / `breakpoint <bp>`                                                      | Set responsive layout breakpoint                                        |
 | `resize <width>`                                                                               | Derive breakpoint from pixel width (`>= 200`) or column width (`< 200`) |
 | `drawer`                                                                                       | Toggle navigation drawer open/closed                                    |
 | `launch [app_id]`                                                                              | Append a background live session (defaults to `decks`)                  |
@@ -41,7 +41,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Adapters & Build
 
-All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`):
+All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 3 inline `expect` tests):
 
 - `program/main.roc` — pure `roc-world` entrypoint (`platform-pure.roc`, `App.program_pure`)
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)
