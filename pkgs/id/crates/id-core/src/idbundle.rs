@@ -1284,4 +1284,23 @@ mod tests {
             Err(IdBundleError::DecodeError(_))
         ));
     }
+
+    #[test]
+    fn from_bytes_verified_rejects_unknown_fields_in_envelope_and_entry() {
+        let bundle = IdBundleV1::pack(
+            "world-1",
+            "alice",
+            vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
+        )
+        .unwrap();
+        let encoded = bundle.to_bytes().unwrap();
+
+        let mut extra_envelope = br#"{"unhashed_extra":"smuggled","#.to_vec();
+        extra_envelope.extend_from_slice(&encoded[1..]);
+        let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+
+        let bad_entry = r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
+    }
 }
