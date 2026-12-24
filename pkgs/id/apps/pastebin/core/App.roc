@@ -505,9 +505,6 @@ xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## One 64-byte block, read in place at `base` so long texts are not copied.
 
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 ## ---- views -----------------------------------------------------------------
 
 view : Model -> Str
@@ -627,7 +624,7 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        pastes = List.fold(array_field(doc, "pastes"), [], |acc, v| {
+        pastes = List.fold(RocJson.get_array_or(doc, "pastes", []), [], |acc, v| {
             body = clean_text(raw_str_field(v, "text"))
             hash = lower(raw_str_field(v, "hash"))
             bytes = List.len(Str.to_utf8(body))
@@ -645,9 +642,9 @@ restore = |text| match RocJson.decode(text) {
                 acc
             }
         })
-        drafts = List.fold(array_field(doc, "drafts"), [], |acc, v| {
+        drafts = List.fold(RocJson.get_array_or(doc, "drafts", []), [], |acc, v| {
             pid = num_field(v, "pid")
-            lines = List.take_first(List.map(array_field(v, "lines"), |l| match RocJson.as_string(l) {
+            lines = List.take_first(List.map(RocJson.get_array_or(v, "lines", []), |l| match RocJson.as_string(l) {
                 Ok(t) => Line.format_line(t)
                 Err(_) => ""
             }), max_paste_lines)
@@ -658,14 +655,14 @@ restore = |text| match RocJson.decode(text) {
                 List.append(acc, { pid, title: clip_bytes(str_field(v, "title"), max_title), lines, bytes: size })
             }
         })
-        pins = List.fold(array_field(doc, "pins"), [], |acc, v| match RocJson.as_string(v) {
+        pins = List.fold(RocJson.get_array_or(doc, "pins", []), [], |acc, v| match RocJson.as_string(v) {
             Ok(raw_h) => {
                 h = lower(raw_h)
                 if is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x == h) { List.append(acc, h) } else { acc }
             }
             Err(_) => acc
         })
-        ttls = List.fold(array_field(doc, "ttls"), [], |acc, v| {
+        ttls = List.fold(RocJson.get_array_or(doc, "ttls", []), [], |acc, v| {
             h = lower(raw_str_field(v, "hash"))
             s = num_field(v, "secs")
             if s >= 1 and s <= 31536000 and is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x.hash == h) {
@@ -696,15 +693,6 @@ is_found_paste = |r| match r {
 ## Paste text keeps its line breaks; each line is made escape-free.
 clean_text : Str -> Str
 clean_text = |t| Str.join_with(List.map(Str.split_on(t, "\n"), Line.format_line), "\n")
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 raw_str_field : RocJson, Str -> Str
 raw_str_field = |doc, key| match RocJson.get(doc, key) {

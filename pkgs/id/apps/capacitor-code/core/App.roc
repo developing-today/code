@@ -46,18 +46,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Decode a capacitor code with cap, or an inductor code with ind. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Decode a capacitor code with cap, or an inductor code with ind. ${help}", { reset: init, example, apply })
 
 ## The decoded base value is picofarads for a capacitor and microhenries
 ## for an inductor; both are exact integers for a three-digit code.
@@ -138,7 +128,7 @@ ind_unit = |uh| {
 }
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "cap" => decode(model, words, Bool.False)
     "ind" => decode(model, words, Bool.True)
     _ => { ..model, ok: Bool.False, message: "Try cap 104K or ind 221." }
@@ -149,7 +139,7 @@ decode = |model, words, is_ind| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Try cap 104K or ind 221." }
     } else {
-        code = arg(words, 1)
+        code = Commands.arg(words, 1)
         match parse_code(code) {
             Err(_) => { ..model, ok: Bool.False, message: "Enter exactly three digits plus an optional tolerance letter (F, G, J, K, M or Z), e.g. cap 104K." }
             Ok(parsed) => {

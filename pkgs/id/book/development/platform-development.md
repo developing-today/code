@@ -196,6 +196,14 @@ A zero-difference result only covers declared roles in these artifacts.
 It does not prove accessible names, action identity, keyboard focus, or what
 assistive technology announces.
 
+### Role parity is not theme parity
+
+The role preview compares the semantic roles declared by web and native preview artifacts. A matching button role does not establish that the two button styles have the same colors, visible focus, or usable contrast. The preview neither applies the portable theme cascade nor measures those visual properties.
+
+The [portable theme decision](https://github.com/developing-today/code/blob/main/doc/2026-11-10_design_id5858.md) describes themes as token data, not executable style code. It specifies a per-token priority order: viewer accessibility, viewer preference, post, board, then platform default. A layer that does not supply a token leaves lower-priority values available. For example, if a board supplies both `surface` and `on-surface`, a viewer preference can replace only `surface`; a viewer accessibility override can still replace `on-surface`. Unrecognized custom tokens are not portable roles and should not be treated as a render failure.
+
+Record the role preview and the theme check separately. For the latter, identify the actual host, resolved token values and the winning layer; then check focus visibility and foreground/background contrast in that rendered host. A green role preview alone is not evidence that the theme cascade is implemented on that host.
+
 ## Test accessibility as an interaction
 
 Use one small portable scene to compare hosts: give a heading, two actions,
@@ -204,11 +212,11 @@ Change one item in place, open and close a modal where the host supports it,
 and repeat at a size that forces the view to scroll. Check the content a
 person can reach, not just whether a frame rendered.
 
-| Host | Evidence we already have | Next check that could change the release verdict |
-| --- | --- | --- |
-| Web semantic surface | The [HTML lowerer](../../crates/id-render/src/lower_semantic.rs) tests document-only focus styles and preserves accessible names and roles in its emitted markup. | Tab through a 390-pixel browser view with the toolbar or keyboard occupying space. Verify the focused control stays visible, activation works, and closing a modal returns focus to its invoker. See [WCAG 2.2 focus visibility guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum). |
-| Native Bevy shell | The [headless renderer test](../../crates/id-native-shell/src/render.rs) verifies row order, stable entities, and plain text without duplicate fragments from visual styles. [Image descriptions](https://github.com/developing-today/code/pull/27313) have a separate native-name regression. | Capture the accessibility adapter's updates across one text change and one removal, then verify reading order, focus and names using a real desktop screen reader. A stable entity alone does not prove the OS adapter emitted a correct incremental update. |
-| Terminal shell | The [terminal text projection tests](../../crates/id-tui-shell/src/default_view.rs) confirm that content reaches a text-only view without escape controls. | Operate the scene with a keyboard in text mode and a screen reader or serial transcript. Require one meaningful status line after a change and keep the previous context audible or visible. A plain transcript does not prove assistive technology announces it correctly. |
+| Host                 | Evidence we already have                                                                                                                                                                                                                                                                       | Next check that could change the release verdict                                                                                                                                                                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web semantic surface | The [HTML lowerer](../../crates/id-render/src/lower_semantic.rs) tests document-only focus styles and preserves accessible names and roles in its emitted markup.                                                                                                                              | Tab through a 390-pixel browser view with the toolbar or keyboard occupying space. Verify the focused control stays visible, activation works, and closing a modal returns focus to its invoker. See [WCAG 2.2 focus visibility guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum). |
+| Native Bevy shell    | The [headless renderer test](../../crates/id-native-shell/src/render.rs) verifies row order, stable entities, and plain text without duplicate fragments from visual styles. [Image descriptions](https://github.com/developing-today/code/pull/27313) have a separate native-name regression. | Capture the accessibility adapter's updates across one text change and one removal, then verify reading order, focus and names using a real desktop screen reader. A stable entity alone does not prove the OS adapter emitted a correct incremental update.                                                       |
+| Terminal shell       | The [terminal text projection tests](../../crates/id-tui-shell/src/default_view.rs) confirm that content reaches a text-only view without escape controls.                                                                                                                                     | Operate the scene with a keyboard in text mode and a screen reader or serial transcript. Require one meaningful status line after a change and keep the previous context audible or visible. A plain transcript does not prove assistive technology announces it correctly.                                        |
 
 Keep snapshots for names, roles, order and change/removal. Use interaction
 checks for focus, keyboard activation and announcement behavior; matching an
@@ -235,12 +243,12 @@ interaction](https://developer.android.com/training/wearables/tiles/interactions
 Repeat separately on a [WidgetKit accessory or
 complication](https://developer.apple.com/documentation/widgetkit/creating-accessory-widgets-and-watch-complications).
 
-| Step | What to record |
-| --- | --- |
-| Pin the second item from the phone; tap while unlocked and paired | The phone resolves the exact selected ID after a fresh reader check. The watch face never shows item content. |
-| Lock or enter ambient mode; then interrupt pairing and restart | Record the displayed face, whether the shortcut offered an action, and what reached the phone. Expect a generic ambient or locked face and no unauthorized open. |
-| Reconnect after revoking the grant or replacing the pin | A retained launch can at most request a fresh check. It must not open the old item or change either item. Repeat with a currently permitted pin for a positive control. |
-| Try compact and enlarged text and the available focus input | Record visible labels, focus order, and the exact device outcome. Keep a phone-only route when device input or pairing is unavailable. |
+| Step                                                              | What to record                                                                                                                                                          |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pin the second item from the phone; tap while unlocked and paired | The phone resolves the exact selected ID after a fresh reader check. The watch face never shows item content.                                                           |
+| Lock or enter ambient mode; then interrupt pairing and restart    | Record the displayed face, whether the shortcut offered an action, and what reached the phone. Expect a generic ambient or locked face and no unauthorized open.        |
+| Reconnect after revoking the grant or replacing the pin           | A retained launch can at most request a fresh check. It must not open the old item or change either item. Repeat with a currently permitted pin for a positive control. |
+| Try compact and enlarged text and the available focus input       | Record visible labels, focus order, and the exact device outcome. Keep a phone-only route when device input or pairing is unavailable.                                  |
 
 Attach the commit, both OS builds, device or emulator, pairing state, payload
 bytes, and update count for the same sequence. Report adapter, emulator, and

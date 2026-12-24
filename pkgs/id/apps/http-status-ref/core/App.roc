@@ -46,18 +46,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Headers match without regard to case: ${header_names}. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Headers match without regard to case: ${header_names}. ${help}", { reset: init, example, apply })
 
 ## `kind` is 0 before any lookup, 1 for a status code, 2 for a header and 3
 ## for a list of one class of codes. `code` is the status code or the class
@@ -74,9 +64,6 @@ init = |_seed| { kind: 0, code: 0, header: "", value: "", message: help, ok: Boo
 example : Model -> Model
 example = |model| apply(model, ["status", "404"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Messages depend only on the state, so a restored snapshot reads the same.
 settle : Model -> Model
 settle = |model| {
@@ -91,30 +78,30 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "status" and count == 2 {
-        code = three_digits(arg(words, 1))
+        code = three_digits(Commands.arg(words, 1))
         if code == 0 {
-            refuse(model, "Enter a three-digit status code from 100 to 599, like 404.")
+            Commands.fail(model, "Enter a three-digit status code from 100 to 599, like 404.")
         } else {
             match find_status(code) {
                 Ok(_) => settle({ ..model, kind: 1, code, header: "", value: "" })
-                Err(_) => refuse(model, "${code.to_str()} is not a registered status code. ${class_hint(code)}")
+                Err(_) => Commands.fail(model, "${code.to_str()} is not a registered status code. ${class_hint(code)}")
             }
         }
     } else if command == "codes" and count == 2 {
-        digit = class_digit(arg(words, 1))
-        if digit == 0 { refuse(model, "Choose a class from 1xx to 5xx, like codes 4xx.") } else { settle({ ..model, kind: 3, code: digit, header: "", value: "" }) }
+        digit = class_digit(Commands.arg(words, 1))
+        if digit == 0 { Commands.fail(model, "Choose a class from 1xx to 5xx, like codes 4xx.") } else { settle({ ..model, kind: 3, code: digit, header: "", value: "" }) }
     } else if command == "header" and count >= 2 {
-        name = without_colon(arg(words, 1))
+        name = without_colon(Commands.arg(words, 1))
         value = Str.join_with(List.drop_first(words, 2), " ")
         match find_header(name) {
             Ok(found) => settle({ ..model, kind: 2, code: 0, header: found.name, value })
-            Err(_) => refuse(model, "That header is not in this reference. Try one of: ${header_names}.")
+            Err(_) => Commands.fail(model, "That header is not in this reference. Try one of: ${header_names}.")
         }
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 

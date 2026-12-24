@@ -72,7 +72,7 @@ test("oracle: Aurora Reach exposes /try/store/ from #surf (#live), #rescue, and 
 test("oracle: player profile.mjs renders a direct /try/store/ link without forcing ?signin=1 or inline <style>", () => {
   const src = read("pkgs/id-explorer/player/club/profile.mjs");
   assert.doesNotMatch(src, /<style\b/i, "profile.mjs must not inject inline <style>");
-  assert.match(src, /back\.href\s*=\s*["']\/try\/store\/["']/);
+  assert.match(src, /back\.href\s*=\s*fromSuper\s*\?\s*["']\/try\/super\/["']\s*:\s*["']\/try\/store\/["']/);
   assert.match(src, /host\.append\(back\)/);
   assert.match(src, /if\s*\(\s*hosted\s*\)/);
 });

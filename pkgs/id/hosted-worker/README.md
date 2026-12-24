@@ -11,8 +11,10 @@ Missing service or context configuration fails closed. The local-only
 declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
-(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the
-`23 */6 * * *` cron trigger while omitting account-entitled bindings
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
+plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
+metering rollup, #29651) while omitting account-entitled bindings
 (`TENANT_WORKERS`, `BLOBS_FEDRAMP`, `WORLD_BLOBS_FEDRAMP`).
 
 The Rust session adapter must verify `x-id-world-caller-context` before
@@ -46,10 +48,11 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
-  runtime-reported jurisdiction mismatch. Routes (27 paths,
-  30 method routes total: 15 client/bridge paths with 18 method routes,
+  runtime-reported jurisdiction mismatch. Routes (37 paths,
+  41 method routes total: 23 client/bridge/log paths with 27 method routes,
   11 internal `/v1/migration/*` paths with 11 method routes, plus
-  1 internal `POST /v1/blob-holders/sync` route):
+  3 internal operational routes — `POST /v1/blob-holders/sync`,
+  `GET /v1/meter/rollup`, and `POST /v1/registry/drop`):
   `GET /v1/state`; `GET /v1/custody`; `GET /v1/usage` (usage,
   ceiling, `at_cap`, `budget_step` and `watermark`); `GET
 /v1/storage` (contract version, head, backend manifest,
@@ -75,14 +78,22 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   delete); the signed-object bridge
   routes (`GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
-  `GET /v1/bridge/export`, `GET /v1/bridge/ws`), covered in the bridge
-  section below; and the 11 `/v1/migration/*` routes (`GET /v1/migration/target`,
-  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`),
-  plus `POST /v1/blob-holders/sync` (#29536, guarded by the internal
-  `x-blob-holder: 1` header stripped at the front door; paginates up
-  to `HOLDER_SYNC_PAGE = 500` plaintext hashes via `?after=&limit=`
-  to admit them and retries pending `holder_release_pending:*`
-  releases). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
+  `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,
+  `GET /v1/bridge/export/blob/<64-hex>`, `GET /v1/bridge/ws`), covered
+  in the bridge section below; the 6 `/v1/log` commit-order and
+  consumer-group routes (`src/log-routes.ts`, #22870: `GET /v1/log`,
+  `GET /v1/log/groups`, `PUT|GET /v1/log/groups/<group>`,
+  `POST /v1/log/groups/<group>/{poll,commit,seek}`); the 11
+  `/v1/migration/*` routes (`GET /v1/migration/target`,
+  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`);
+  plus 3 internal operational routes: `POST /v1/blob-holders/sync`
+  (#29536, guarded by the internal `x-blob-holder: 1` header stripped at
+  the front door; paginates up to `HOLDER_SYNC_PAGE = 500` plaintext
+  hashes via `?after=&limit=` to admit them and retries pending
+  `holder_release_pending:*` releases), `GET /v1/meter/rollup`
+  (`METER_ROLLUP_PATH`, guarded by `x-meter-rollup: 1`), and
+  `POST /v1/registry/drop` (`REGISTRY_DROP_PATH`, guarded by
+  `x-hosted-registry-drop: 1`). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
   two dry sweeps complete. Storage
@@ -376,10 +387,14 @@ serves no authoritative snapshot.
 - `src/bridge-session.ts` — the session protocol (challenge/auth,
   heads, resume tokens, range flights, bounded acknowledged
   batches, withholding detection), the server session, and a
-  reference client.
-- Routes: `GET /v1/bridge/challenge`, `GET /v1/bridge/heads`,
-  `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
-  `GET /v1/bridge/ws`. Push/ACK outcomes surface conflict reports
+  reference client. A client may open with HELLO_PAGED or
+  RESUME_PAGED and send no heads; the server answers with its heads
+  in HEADS pages of at most 2,048, so no opening frame grows with
+  the author count (#30609).
+- Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
+  `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
+  `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,
+  `GET /v1/bridge/export/blob/<64-hex>`, `GET /v1/bridge/ws`. Push/ACK outcomes surface conflict reports
   naming both forked event IDs; no branch is selected. `SyncCoord`
   persists one live owner and the latest tenant watermark per peer in
   the tenant DB; it stores no event content.
@@ -399,22 +414,34 @@ serves no authoritative snapshot.
   #13157): enumerates the DO's applied events and the R2 blobs
   they cite into the object/blob sets `build_export`
   (`pkgs/id/src/hosted_export.rs`) assembles, under the
-  object-model mapping recorded in the spec as §6.3. Route:
-  `GET /v1/bridge/export`, ID-key proof like the other bridge
-  HTTPS legs; a pure read, available at cap, and a referenced
-  blob R2 cannot produce fails it loudly (502 naming the hash).
+  object-model mapping recorded in the spec as §6.3. Routes:
+  `GET /v1/bridge/export` (full sets), `GET /v1/bridge/export/objects`
+  (object list), and `GET /v1/bridge/export/blob/<64-hex>` (individual
+  blob fetch), all with ID-key proof like the other bridge HTTPS legs;
+  pure reads, available at cap, and a referenced blob R2 cannot produce
+  fails loudly (502 naming the hash).
   The produced sets are pinned to
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
 
-## Scheduled GC sweep (#12807, #27686)
+## Scheduled triggers (#12807, #23109, #27686, #29536, #29651)
 
-`wrangler.toml` and `wrangler.deploy.toml` declare a Cloudflare Cron Trigger
-at `23 */6 * * *` (every six hours at `:23` UTC). On each tick, the Worker's
-`scheduled` handler (`src/worker.ts`) drives the `PublicPlaneDO` garbage
-collection sweep (`src/public-plane-do.ts`) across jurisdictions, ending in
-the CDN epoch advance. Tracked under Surface 7 in
-`doc/fleet-schedule-registry.md` (#17373, #27686).
+`wrangler.toml` and `wrangler.deploy.toml` declare two Cloudflare Cron
+Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
+(#17373, #27686, #29651):
+
+- `41 * * * *` (`BACKGROUND_CRON`, hourly at `:41` UTC): runs only the
+  bounded background steps — `holderTick` (`src/blob-holder-backfill.ts`,
+  #29536, plaintext blob holder backfill and sweeps) and `meterTick`
+  (`src/meter-rollup.ts`, #23109, daily content-free metering rollup) —
+  covering up to 200 bindings per tick (4,800/day) and returning before
+  the publication sweep.
+- `23 */6 * * *` (every six hours at `:23` UTC): runs those same two
+  isolated background steps alongside the `PublicPlaneDO` garbage
+  collection sweep (`POST /v1/internal/publications/gc-sweep` across
+  `SUPPORTED_JURISDICTIONS` in `src/public-plane-do.ts`), ending in the
+  CDN epoch advance. Failures in `holderTick` or `meterTick` are logged
+  and never block the publication sweep.
 
 ## Tests
 

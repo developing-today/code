@@ -99,15 +99,6 @@ value_at = |m, p| List.get(m.field, p) ?? 0
 
 ## ---- setup -------------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
@@ -128,7 +119,7 @@ lay = |m| {
     clear = List.append(neighbors(m, m.cursor), m.cursor)
     free = List.keep_if(RocList.indices(square_count(m)), |c| !List.any(clear, |k| k == c))
     dealt = List.fold(RocList.indices(mine_count(m.difficulty)), { rng: m.seed + 1, left: free, mines: [] }, |acc, _i| {
-        pick = sample(acc.rng, List.len(acc.left))
+        pick = Rng.park_miller_sample(acc.rng, List.len(acc.left))
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |c| c != chosen), mines: List.append(acc.mines, chosen) }
     })
@@ -245,7 +236,7 @@ steer = |m, key| {
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

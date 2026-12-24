@@ -1282,7 +1282,7 @@ encode_frame_json = |f| {
                 { key: "ring", value: RocJson.Number(U64.to_str(n.ring)) },
                 { key: "angle", value: RocJson.Number(U64.to_str(n.angle)) },
                 { key: "more", value: RocJson.Number(U64.to_str(n.more)) },
-                { key: "badges", value: RocJson.Array(List.map(n.badges, |b| RocJson.String(b))) },
+                { key: "badges", value: RocJson.from_strings(n.badges) },
             ])
         })
         edges_j = List.map(f.edges, |e| {
@@ -1308,7 +1308,7 @@ encode_frame_json = |f| {
                     { key: "radius", value: RocJson.Bool(f.cuts_radius) },
                 ]),
             },
-            { key: "ignored_supersedes", value: RocJson.Array(List.map(f.ignored_supersedes, |s| RocJson.String(s))) },
+            { key: "ignored_supersedes", value: RocJson.from_strings(f.ignored_supersedes) },
             { key: "skipped_unknown_verbs", value: RocJson.Number(U64.to_str(f.skipped_unknown_verbs)) },
             { key: "nodes", value: RocJson.Array(nodes_j) },
             { key: "edges", value: RocJson.Array(edges_j) },
@@ -1329,7 +1329,7 @@ records = |model| {
             { key: "budget", value: RocJson.Number(U64.to_str(model.budget)) },
             { key: "verb_filter", value: RocJson.String(model.verb_filter) },
             { key: "since", value: RocJson.String(model.since) },
-            { key: "history", value: RocJson.Array(List.map(model.history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.history) },
             { key: "frame", value: encode_frame_json(model.frame) },
             {
                 key: "last_intent",
@@ -1361,7 +1361,7 @@ snapshot = |model| {
             { key: "budget", value: RocJson.Number(U64.to_str(model.budget)) },
             { key: "verb_filter", value: RocJson.String(model.verb_filter) },
             { key: "since", value: RocJson.String(model.since) },
-            { key: "history", value: RocJson.Array(List.map(model.history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.history) },
             { key: "li_intent", value: RocJson.String(model.last_intent.intent) },
             { key: "li_target", value: RocJson.String(model.last_intent.target_id) },
             { key: "li_ok", value: RocJson.Bool(model.last_intent.ok) },
@@ -1372,7 +1372,7 @@ snapshot = |model| {
             { key: "last_error", value: RocJson.String(model.last_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }
@@ -1387,9 +1387,9 @@ restore = |raw| {
             } else {
                 viewer = RocJson.get_string_or(doc, "viewer", "bob")
                 focus = RocJson.get_string_or(doc, "focus", "obj-root")
-                r_raw = json_u64_or(doc, "radius", 2)
+                r_raw = RocJson.get_number_u64_or(doc, "radius", 2)
                 radius = if r_raw >= 1 and r_raw <= 4 { r_raw } else { 2 }
-                b_raw = json_u64_or(doc, "budget", 50)
+                b_raw = RocJson.get_number_u64_or(doc, "budget", 50)
                 budget = if b_raw >= 1 and b_raw <= 2000 { b_raw } else { 50 }
                 vf = RocJson.get_string_or(doc, "verb_filter", "")
                 since = RocJson.get_string_or(doc, "since", "")
@@ -1422,7 +1422,7 @@ restore = |raw| {
                         uri_shape: RocJson.get_string_or(doc, "li_uri", ""),
                     },
                     last_error: RocJson.get_string_or(doc, "last_error", ""),
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { split_lines_str(f.tree_floor) } else { lines },
                 }
@@ -1543,18 +1543,6 @@ bytes_lt = |a, b, idx| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {

@@ -16,13 +16,13 @@ A new game starts on **Normal** (`difficulty = 2`) using `seed % 90` (`seed_coun
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "centipede-trail"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/centipede-trail`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
+Declared in `app.toml` (`id = "centipede-trail"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/centipede-trail`, `wasm_bundle = "web/centipede-trail-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` defines 20 inline `expect` checks):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/centipede-trail.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/centipede-trail-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/centipede-trail-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                         |
+| -------------- | ------------------ | ----------------------- | ------------------------------ |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/centipede-trail.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/centipede-trail-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/centipede-trail-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
 

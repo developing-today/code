@@ -3,6 +3,7 @@ import kit.Panel
 import shared.Portions
 import circuits.Runtime
 import util.Workspace
+import util.WorkspaceModes
 
 App := {}.{
     State : Model
@@ -82,9 +83,6 @@ stdio_view = |model| sanitize_ascii_lines(Panel.text(panel(model)), 78)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     params: Err(Empty),
@@ -96,14 +94,7 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 400) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use charge for a charging session. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use charge for a charging session. ${help} ${workspace_help}", { reset: init, example, apply })
 
 example : Model -> Model
 example = |model| apply(model, ["charge", "60", "20", "80", "7.4", "30", "5"])
@@ -111,7 +102,7 @@ example = |model| apply(model, ["charge", "60", "20", "80", "7.4", "30", "5"])
 apply : Model, List(Str) -> Model
 apply = |model, words| match try_workspace(model, words) {
     Ok(next) => next
-    Err(NotWorkspace) => match arg(words, 0) {
+    Err(NotWorkspace) => match Commands.arg(words, 0) {
         "charge" => apply_charge(model, words)
         "need" => apply_need(model, words)
         "charger" => apply_charger(model, words)
@@ -121,13 +112,13 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_charge : List(Str) -> Try(ChargeParams, Str)
 parse_charge = |words| {
-    battery = Portions.amount(arg(words, 1), 1)
-    from_pct = Portions.amount(arg(words, 2), 0)
-    to_pct = Portions.amount(arg(words, 3), 0)
-    kw = Portions.amount(arg(words, 4), 1)
-    tariff = Portions.amount(arg(words, 5), 0)
-    efficiency = Portions.amount(arg(words, 6), 1)
-    if arg(words, 0) != "charge" or List.len(words) != 7 {
+    battery = Portions.amount(Commands.arg(words, 1), 1)
+    from_pct = Portions.amount(Commands.arg(words, 2), 0)
+    to_pct = Portions.amount(Commands.arg(words, 3), 0)
+    kw = Portions.amount(Commands.arg(words, 4), 1)
+    tariff = Portions.amount(Commands.arg(words, 5), 0)
+    efficiency = Portions.amount(Commands.arg(words, 6), 1)
+    if Commands.arg(words, 0) != "charge" or List.len(words) != 7 {
         Err("Enter charge, then battery kWh, from and to percent, charger kW, tariff cents per kWh and km per kWh.")
     } else if battery == Portions.invalid or battery < 1 or battery > 10000 {
         Err("Enter a battery size above 0 and at most 1000 kWh, up to one decimal place.")
@@ -170,9 +161,9 @@ apply_charge = |model, words| match parse_charge(words) {
 apply_need : Model, List(Str) -> Model
 apply_need = |model, words| {
     count = List.len(words)
-    mins = Portions.amount(arg(words, 1), 0)
-    kw = Portions.amount(arg(words, 2), 1)
-    eff = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 100 }
+    mins = Portions.amount(Commands.arg(words, 1), 0)
+    kw = Portions.amount(Commands.arg(words, 2), 1)
+    eff = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 100 }
     if count < 3 or count > 4 {
         { ..model, ok: Bool.False, message: "Usage: need <minutes> <kw> [eff_pct]" }
     } else if mins == Portions.invalid or mins == 0 or mins > 1000000 {
@@ -202,9 +193,9 @@ apply_need = |model, words| {
 apply_charger : Model, List(Str) -> Model
 apply_charger = |model, words| {
     count = List.len(words)
-    kwh = Portions.amount(arg(words, 1), 1)
-    mins = Portions.amount(arg(words, 2), 0)
-    eff = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 100 }
+    kwh = Portions.amount(Commands.arg(words, 1), 1)
+    mins = Portions.amount(Commands.arg(words, 2), 0)
+    eff = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 100 }
     if count < 3 or count > 4 {
         { ..model, ok: Bool.False, message: "Usage: charger <kwh> <minutes> [eff_pct]" }
     } else if kwh == Portions.invalid or kwh < 1 or kwh > 10000 {
@@ -243,7 +234,7 @@ load_active_fields = |model, ws, msg| {
 }
 
 try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
-try_workspace = |model, words| match arg(words, 0) {
+try_workspace = |model, words| match Commands.arg(words, 0) {
     "preset" => Ok(handle_preset(model, words))
     "presets" =>
         if List.len(words) == 1 {
@@ -254,7 +245,7 @@ try_workspace = |model, words| match arg(words, 0) {
     "history" => Ok(handle_history(model, words))
     "pin" => Ok(handle_pin(model, words))
     "pins" =>
-        if List.len(words) == 2 and arg(words, 1) == "clear" {
+        if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
             Ok({ ..model, workspace: Workspace.clear_slots(model.workspace), mode: Compare, ok: Bool.True, message: "Cleared pinned comparison slots A and B." })
         } else {
             Ok({ ..model, ok: Bool.False, message: "Usage: pins clear" })
@@ -320,9 +311,8 @@ seed_default_presets = |ws| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    match arg(words, 1) {
+handle_preset = |model, words|
+    match Commands.arg(words, 1) {
         "defaults" =>
             if List.len(words) == 2 {
                 ws = seed_default_presets(model.workspace)
@@ -330,73 +320,23 @@ handle_preset = |model, words| {
             } else {
                 { ..model, ok: Bool.False, message: "Usage: preset defaults" }
             }
-        "save" =>
-            if Str.is_empty(model.workspace.active.input) {
-                { ..model, ok: Bool.False, message: "Run a charge calculation before saving a preset." }
-            } else {
-                match Workspace.save_preset(model.workspace, name, model.workspace.active.input, model.workspace.active.summary) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Usage: preset save <name>" }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Saved preset '${Str.trim(name)}'." }
-                }
-            }
-        "load" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset load <name>" }
-            } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => load_active_fields(model, ws, "Loaded preset '${Str.trim(name)}'.")
-                }
-            }
-        "del" =>
-            if Str.is_empty(Str.trim(name)) {
-                { ..model, ok: Bool.False, message: "Usage: preset del <name>" }
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
-                    Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Deleted preset '${Str.trim(name)}'." }
-                }
-            }
-        _ => { ..model, ok: Bool.False, message: "Usage: preset save|load|del <name> | preset defaults" }
+        _ => WorkspaceModes.preset_with(model, words, "Run a charge calculation", load_active_fields, "Usage: preset save|load|del <name> | preset defaults")
     }
-}
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        { ..model, mode: History, ok: Bool.True, message: history_message(model.workspace) }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-        { ..model, workspace: Workspace.clear_history(model.workspace), mode: History, ok: Bool.True, message: "History cleared. Saved presets and pinned slots are kept." }
-    } else {
-        { ..model, ok: Bool.False, message: "Usage: history | history clear" }
-    }
-}
+handle_history = |model, words| WorkspaceModes.history(model, words)
 
 active_entry_for_pin : Workspace.State -> Try(Workspace.Entry, [NoActive])
-active_entry_for_pin = |ws| {
-    if Str.is_empty(ws.active.input) {
-        Err(NoActive)
-    } else {
-        match List.get(Workspace.recent_entries(ws), 0) {
-            Ok(latest) =>
-                if latest.input == ws.active.input {
-                    Ok(latest)
-                } else {
-                    Ok({ seq: ws.next_seq, label: "active", input: ws.active.input, summary: ws.active.summary })
-                }
-            Err(_) => Ok({ seq: ws.next_seq, label: "active", input: ws.active.input, summary: ws.active.summary })
-        }
-    }
-}
+active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     count = List.len(words)
     if (count != 2 and count != 3) or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, message: "Usage: pin a [seq] | pin b [seq]" }
     } else if count == 3 {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, message: "Enter a positive history sequence number." }
         } else {
@@ -420,19 +360,7 @@ handle_pin = |model, words| {
 }
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Usage: export csv | export md | export json | export graph" }
-    } else {
-        match arg(words, 1) {
-            "csv" => { ..model, mode: Export(Csv), ok: Bool.True, message: "CSV export ready." }
-            "md" => { ..model, mode: Export(Md), ok: Bool.True, message: "Markdown export ready." }
-            "json" => { ..model, mode: Export(Json), ok: Bool.True, message: "JSON export ready (id.utility-workspace/v1)." }
-            "graph" => { ..model, mode: Export(Graph), ok: Bool.True, message: "ID-graph triple export ready." }
-            _ => { ..model, ok: Bool.False, message: "Usage: export csv | export md | export json | export graph" }
-        }
-    }
-}
+handle_export = |model, words| WorkspaceModes.export(model, words)
 
 presets_message : Workspace.State -> Str
 presets_message = |ws| {
@@ -440,20 +368,8 @@ presets_message = |ws| {
     if count == 0 { "No presets saved. Try preset defaults or preset save <name>." } else { "Showing ${count.to_str()} saved preset(s)." }
 }
 
-history_message : Workspace.State -> Str
-history_message = |ws| {
-    count = List.len(Workspace.recent_entries(ws))
-    if count == 0 { "No history entries yet." } else { "Showing ${count.to_str()} recent history entry(s), newest first." }
-}
-
 compare_message : Workspace.State -> Str
-compare_message = |ws| {
-    if Workspace.has_comparison(ws) {
-        "Comparing pinned slots A and B."
-    } else {
-        "Pin both slots with pin a and pin b to compare."
-    }
-}
+compare_message = |ws| WorkspaceModes.compare_message(ws)
 
 metrics_for : ChargeParams -> { energy_tenths : U64, minutes : U64, time_tenths : U64, cost_cents : U64, per100_tenths : U64, per100_cents : U64 }
 metrics_for = |p| {

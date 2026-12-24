@@ -49,14 +49,6 @@ max_path = 600
 seed_count : U64
 seed_count = 90
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
 
 ## ---- reflections ---------------------------------------------------------------
 
@@ -91,7 +83,7 @@ shuffle = |pool, rng, acc|
     if List.is_empty(pool) {
         { rng, row: acc }
     } else {
-        d = sample(rng, List.len(pool))
+        d = Rng.park_miller_sample(rng, List.len(pool))
         picked = List.get(pool, d.index) ?? 0
         rest = List.concat(List.take_first(pool, d.index), List.drop_first(pool, d.index + 1))
         shuffle(rest, d.rng, List.append(acc, picked))
@@ -102,7 +94,7 @@ face = |wares, i, rng, acc|
     if i >= List.len(wares) {
         { rng, row: acc }
     } else {
-        d = sample(rng, 2)
+        d = Rng.park_miller_sample(rng, 2)
         face(wares, i + 1, d.rng, List.append(acc, (List.get(wares, i) ?? 0) * 2 + d.index))
     }
 
@@ -116,8 +108,8 @@ scramble = |row, goal, rng, left, last_lo, last_hi|
         { row, used: 0 }
     } else {
         n = List.len(row)
-        a = sample(rng, n)
-        b = sample(a.rng, n)
+        a = Rng.park_miller_sample(rng, n)
+        b = Rng.park_miller_sample(a.rng, n)
         lo = if a.index < b.index { a.index } else { b.index }
         hi = if a.index < b.index { b.index } else { a.index }
         if lo == last_lo and hi == last_hi {
@@ -220,7 +212,7 @@ undo = |m|
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

@@ -10,7 +10,7 @@ import lib.RocText
 ##   (e.g., `U` and `V` both initially named `"Archive"` under root `"R"`).
 ## - Cycle-rejecting reparenting (`refused-cycle` on self or descendant cycles,
 ##   leaving the tree unchanged) and non-mutating positions.
-## - Persistent typed cross-links across reparent and rename operations.
+## - Persistent untyped cross-links (`{ from, to }`) across reparent and rename operations.
 ## - Indented outline + Semantic JSON v1 view and escape-free `roc-stdio` CLI.
 
 Node : {
@@ -409,10 +409,7 @@ decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") 
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {

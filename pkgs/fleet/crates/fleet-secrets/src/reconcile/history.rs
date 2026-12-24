@@ -905,19 +905,21 @@ impl<'a> HistoryMirror<'a> {
         if state.journaled.contains(&event_id) {
             return Ok(());
         }
-        let mut meta = EventMeta::default();
-        meta.evidence_refs = vec![format!(
-            "artifact:{}",
-            snapshot
-                .artifact_id
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                    c
-                } else {
-                    '-'
-                })
-                .collect::<String>()
-        )];
+        let mut meta = EventMeta {
+            evidence_refs: vec![format!(
+                "artifact:{}",
+                snapshot
+                    .artifact_id
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                        c
+                    } else {
+                        '-'
+                    })
+                    .collect::<String>()
+            )],
+            ..Default::default()
+        };
         if !kind.is_observational() {
             meta.plan_digest = Some(synthetic_plan_digest(&self.run_id));
         }

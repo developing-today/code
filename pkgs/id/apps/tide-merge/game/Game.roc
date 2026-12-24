@@ -1,5 +1,6 @@
 # Tide Merge. Ranks 1..6 are shells. 9 is solid reef.
 import lib.RocText
+import kit.Tape
 
 Model : {
     board : List(U64), seed : U64, difficulty : U64, inlet : U64,
@@ -258,11 +259,8 @@ records = |m| {
 
 # Two header digits per field, then successful slides and surges
 # only. A complete easy run needs at most 36 + 3 action bytes.
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 snapshot : Model -> Str
-snapshot = |m| "T1${pair(m.seed)}${pair(m.difficulty)}${m.path}"
+snapshot = |m| "T1${RocText.zero_pad(m.seed, 2)}${RocText.zero_pad(m.difficulty, 2)}${m.path}"
 
 number : List(U8), U64 -> U64
 number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
@@ -271,7 +269,7 @@ number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { sta
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, byte| update(state, 1, RocText.text_of([byte])))
+play = |m, keys| Tape.play(m, keys, |state, byte| update(state, 1, byte))
 
 restore : Str -> Model
 restore = |text| {

@@ -5,6 +5,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import json.JsonText
+import kit.Record
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -75,15 +76,6 @@ seed_count = 90
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 narrowest : U64 -> U64
 narrowest = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 4 } else { 3 }
 
@@ -100,7 +92,7 @@ cave : U64, U64 -> List(U64)
 cave = |seed, difficulty| {
     built = List.fold(RocList.indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
         drift = if col % 2 == 0 and col >= 8 {
-            pick = sample(acc.rng, 3)
+            pick = Rng.park_miller_sample(acc.rng, 3)
             raised = if acc.top + pick.index == 0 { 0 } else { acc.top + pick.index - 1 }
             { rng: pick.rng, top: raised }
         } else { { rng: acc.rng, top: acc.top } }
@@ -236,7 +228,7 @@ retry_run = |m| {
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 tick : Model -> Model
 tick = |m| {
@@ -261,7 +253,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

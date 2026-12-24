@@ -2,7 +2,10 @@ import LogicalClock
 
 ## Merge a single replicated text field, retaining deletions as stamped tombstones.
 Register := {}.{
-    Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }.{}
+    Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }.{
+        is_eq : Entry, Entry -> Bool
+        is_eq = |a, b| a.stamp == b.stamp and a.content == b.content
+    }
 
     ## Construct a stamped present-value register entry.
     present : LogicalClock.Stamp, Str -> Entry

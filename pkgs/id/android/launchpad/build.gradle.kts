@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import java.util.Properties
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -21,27 +22,15 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Android job. A catalog-only build remains possible without Roc.
     from(rootProject.file("../../id-explorer/built/try/player")) {
         into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css")
+        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
     }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
 
-// Release and ordinary debug installations always keep offline assets.
-// Exercise private storage in a separate debug installation only.
-val privateTrial = providers.gradleProperty("launchpadPrivateModules").orNull == "true"
-val seedModules by tasks.registering(Sync::class) {
-    from(rootProject.file("../../id-explorer/built/try/player")) {
-        include("apps/*-web.wasm")
-        into("try/player")
-    }
-    into(layout.buildDirectory.dir("generated/moduleAssets"))
-}
-
+// Offline modules live only in the app-private store. The packaged catalog
+// remains the allowlist, and each module is downloaded before offline playback.
 val requestedSlot = providers.gradleProperty("launchpadDebugSlot").orNull
-require(!privateTrial || requestedSlot == null || requestedSlot == "privatepreview") {
-    "The private module trial uses the privatepreview debug slot."
-}
-val slot = if (privateTrial) "privatepreview" else requestedSlot
+val slot = requestedSlot
 if (slot != null) {
     require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
         "launchpadDebugSlot must be 1-16 lowercase letters or digits and start with a letter"
@@ -59,8 +48,6 @@ android {
     namespace = "today.developing.id.launchpad"
     compileSdk = 35
     buildFeatures { buildConfig = true }
-    sourceSets.getByName("release").assets.srcDir(seedModules)
-    if (!privateTrial) sourceSets.getByName("debug").assets.srcDir(seedModules)
     // AGP must never use its generated debug keystore. Both variants go
     // through the same certificate-pinned signer after packaging.
     buildTypes.getByName("release") {
@@ -68,13 +55,12 @@ android {
     }
     buildTypes.getByName("debug") {
         applicationIdSuffix = debugSuffix
-        buildConfigField("boolean", "PRIVATE_MODULES", privateTrial.toString())
         signingConfig = null
     }
     defaultConfig {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
-        buildConfigField("boolean", "PRIVATE_MODULES", "false")
+        buildConfigField("boolean", "PRIVATE_MODULES", "true")
         targetSdk = 35
         versionCode = releaseIdentity.getProperty("versionCode").toInt()
         versionName = releaseIdentity.getProperty("versionName")
@@ -86,7 +72,32 @@ android {
     sourceSets.getByName("main").assets.srcDir(seedCatalog)
 }
 
-tasks.named("preBuild").configure { dependsOn(seedCatalog, seedModules) }
+tasks.named("preBuild").configure { dependsOn(seedCatalog) }
+
+val verifyPrivateOfflineModules by tasks.registering {
+    group = "verification"
+    description = "Builds debug and release APKs and verifies they contain no offline WASM module copies."
+    dependsOn("assembleDebug", "assembleRelease")
+    doLast {
+        val apks = listOf(
+            layout.buildDirectory.file("outputs/apk/debug/launchpad-debug-unsigned.apk").get().asFile,
+            layout.buildDirectory.file("outputs/apk/release/launchpad-release-unsigned.apk").get().asFile,
+        )
+        for (apk in apks) {
+            check(apk.isFile) { "Missing unsigned Launchpad APK: ${apk.path}" }
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val name = entries.nextElement().name
+                    check(!(name.startsWith("assets/try/player/apps/") && name.endsWith("-web.wasm"))) {
+                        "Offline module was duplicated in ${apk.name}: $name"
+                    }
+                }
+            }
+        }
+        logger.lifecycle("Verified debug and release APKs contain no bundled offline WASM modules.")
+    }
+}
 
 // A Fleet job may export unsigned inputs only. Ordinary assemble tasks
 // require the vault and stop on failure. No secret enters Gradle settings,
@@ -120,14 +131,15 @@ if (!transportOnly) {
 }
 
 tasks.withType<Test>().configureEach {
-    dependsOn(seedCatalog, seedModules)
-    // Stage any available modules separately from shared shell assets.
+    dependsOn(seedCatalog)
+    // Unit-test resources use the same packaged catalog and shell assets.
     val assets = layout.buildDirectory.dir("generated/catalogAssets")
     inputs.dir(assets)
     systemProperty("launchpad.assets", assets.get().asFile.absolutePath)
 }
 
 dependencies {
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")

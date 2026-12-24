@@ -48,15 +48,6 @@ max_path = 1200
 seed_count : U64
 seed_count = 90
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 ## ---- maze ------------------------------------------------------------------------
 
 cols : U64 -> U64
@@ -115,7 +106,7 @@ carve = |difficulty, s|
         if List.is_empty(fresh) {
             carve(difficulty, { ..s, stack: List.take_first(s.stack, List.len(s.stack) - 1) })
         } else {
-            pick = sample(s.rng, List.len(fresh))
+            pick = Rng.park_miller_sample(s.rng, List.len(fresh))
             n = List.get(fresh, pick.index) ?? 0
             opened = List.set(List.set(s.clear, wall_between(difficulty, top, n), Bool.True) ?? s.clear, square(difficulty, n), Bool.True) ?? s.clear
             carve(difficulty, { rng: pick.rng, clear: opened, seen: List.set(s.seen, n, Bool.True) ?? s.seen, stack: List.append(s.stack, n) })
@@ -129,7 +120,7 @@ place_keys = |difficulty, p|
     if List.len(p.keys) >= key_count(difficulty) {
         p
     } else {
-        pick = sample(p.rng, cols(difficulty) * rows(difficulty))
+        pick = Rng.park_miller_sample(p.rng, cols(difficulty) * rows(difficulty))
         c = pick.index
         taken = c == 0 or c == door(difficulty) or List.any(p.keys, |k| k == c)
         place_keys(difficulty, { rng: pick.rng, keys: if taken { p.keys } else { List.append(p.keys, c) } })
@@ -213,7 +204,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ghost_steps : Model -> U64
 ghost_steps = |m| {
@@ -246,7 +237,7 @@ stride = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

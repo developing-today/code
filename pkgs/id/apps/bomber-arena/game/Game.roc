@@ -97,15 +97,6 @@ player_start = 12
 rival_start : U64
 rival_start = 86
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 is_wall : U64 -> Bool
 is_wall = |i| {
     row = i / cols
@@ -126,9 +117,9 @@ start = |seed, difficulty| {
         } else if is_clear(i) {
             { ..acc, cells: List.append(acc.cells, floor_c), drops: List.append(acc.drops, floor_c) }
         } else {
-            k = sample(acc.rng, 10)
+            k = Rng.park_miller_sample(acc.rng, 10)
             if k.index < 6 {
-                j = sample(k.rng, 10)
+                j = Rng.park_miller_sample(k.rng, 10)
                 hidden = if j.index < 2 { bomb_up } else if j.index < 4 { reach_up } else { floor_c }
                 { rng: j.rng, cells: List.append(acc.cells, soft_c), drops: List.append(acc.drops, hidden) }
             } else {
@@ -380,7 +371,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -400,7 +391,7 @@ points = |m| if m.phase == "won" { m.cleared * 10 + 500 } else { m.cleared * 10 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square : Model, U64 -> List(U8)
 square = |m, i| {

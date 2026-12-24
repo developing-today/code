@@ -97,25 +97,19 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "${help} ${extra_help} ${workspace_help}" }
-    Reset => init(0)
-    Example => apply(model, ["change", "75", "40", "20"])
-    Submit(words) => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${extra_help} ${workspace_help}", { reset: init, example: |m| apply(m, ["change", "75", "40", "20"]), apply: route })
+
+## Workspace commands first, then the app's own.
+route : Model, List(Str) -> Model
+route = |model, words| match apply_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     if verb == "change" {
         apply_change(model, words)
     } else if verb == "mix" {
@@ -131,9 +125,9 @@ apply = |model, words| {
 
 apply_change : Model, List(Str) -> Model
 apply_change = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    target = Portions.amount(arg(words, 3), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    target = Portions.amount(Commands.arg(words, 3), 0)
     if List.len(words) != 4 {
         { ..model, ok: Bool.False, message: help }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -153,10 +147,10 @@ apply_change = |model, words| {
 
 apply_mix : Model, List(Str) -> Model
 apply_mix = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    target = Portions.amount(arg(words, 3), 0)
-    source = Portions.amount(arg(words, 4), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    target = Portions.amount(Commands.arg(words, 3), 0)
+    source = Portions.amount(Commands.arg(words, 4), 0)
     if List.len(words) != 5 {
         { ..model, ok: Bool.False, message: "Use mix <tank-L> <current-ppm> <target-ppm> <source-ppm>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -178,10 +172,10 @@ apply_mix = |model, words| {
 
 apply_series : Model, List(Str) -> Model
 apply_series = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    current = Portions.amount(arg(words, 2), 0)
-    pct = Portions.amount(arg(words, 3), 0)
-    steps = Portions.amount(arg(words, 4), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    current = Portions.amount(Commands.arg(words, 2), 0)
+    pct = Portions.amount(Commands.arg(words, 3), 0)
+    steps = Portions.amount(Commands.arg(words, 4), 0)
     if List.len(words) != 5 {
         { ..model, ok: Bool.False, message: "Use series <tank-L> <current-ppm> <pct> <steps>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -205,8 +199,8 @@ apply_series = |model, words| {
 
 apply_stock : Model, List(Str) -> Model
 apply_stock = |model, words| {
-    tank_cL = Portions.amount(arg(words, 1), 2)
-    fish_cm = Portions.amount(arg(words, 2), 0)
+    tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+    fish_cm = Portions.amount(Commands.arg(words, 2), 0)
     if List.len(words) != 3 {
         { ..model, ok: Bool.False, message: "Use stock <tank-L> <total-fish-cm>." }
     } else if tank_cL == Portions.invalid or tank_cL == 0 or tank_cL > 100000000 {
@@ -365,7 +359,7 @@ active_entry = |model| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = arg(words, 0)
+    cmd = Commands.arg(words, 0)
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -401,7 +395,7 @@ apply_workspace = |model, words| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| {
-    sub = arg(words, 1)
+    sub = Commands.arg(words, 1)
     name = Str.join_with(List.drop_first(words, 2), " ")
     if sub == "" {
         { ..model, ok: Bool.False, message: "Use preset <1-4|name>, preset save|load|del <name>, or presets." }
@@ -464,7 +458,7 @@ handle_history = |model, words| {
             "History (newest first): ${Str.join_with(rows, "; ")}"
         }
         { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
         { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
     } else {
         { ..model, ok: Bool.False, message: "Use history or history clear." }
@@ -473,7 +467,7 @@ handle_history = |model, words| {
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
     } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
@@ -540,7 +534,7 @@ handle_redo = |model, words| {
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| {
-    fmt = arg(words, 1)
+    fmt = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
     } else if fmt == "csv" {
@@ -565,10 +559,10 @@ format_slot = |label, slot| match slot {
 change_volume_cL : Str -> Try(U64, [NotChange])
 change_volume_cL = |cmd| {
     words = Str.split_on(cmd, " ")
-    if arg(words, 0) == "change" and List.len(words) == 4 {
-        tank_cL = Portions.amount(arg(words, 1), 2)
-        cur = Portions.amount(arg(words, 2), 0)
-        tgt = Portions.amount(arg(words, 3), 0)
+    if Commands.arg(words, 0) == "change" and List.len(words) == 4 {
+        tank_cL = Portions.amount(Commands.arg(words, 1), 2)
+        cur = Portions.amount(Commands.arg(words, 2), 0)
+        tgt = Portions.amount(Commands.arg(words, 3), 0)
         if tank_cL != Portions.invalid and cur != Portions.invalid and tgt != Portions.invalid and cur > 0 and tgt <= cur {
             Ok((tank_cL * (cur - tgt) + cur / 2) / cur)
         } else {
@@ -602,41 +596,12 @@ compare_slots = |model| {
     }
 }
 
-is_empty_ws : Workspace.State -> Bool
-is_empty_ws = |ws| {
-    ws.active.input == "" and
-    ws.active.summary == "" and
-    List.is_empty(ws.presets) and
-    List.is_empty(ws.history) and
-    ws.next_seq == 1 and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.undo_stack) and
-    List.is_empty(ws.redo_stack) and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap
-}
-
-is_single_calc_ws : Workspace.State, Str -> Bool
-is_single_calc_ws = |ws, cmd| {
-    List.is_empty(ws.presets) and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.redo_stack) and
-    List.len(ws.history) == 1 and
-    List.len(ws.undo_stack) == 1 and
-    ws.next_seq == 2 and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap and
-    ws.active.input == cmd
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     legacy = legacy_snapshot(m)
-    if legacy == "" and is_empty_ws(m.workspace) {
+    if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
-    } else if legacy != "" and is_single_calc_ws(m.workspace, legacy) {
+    } else if legacy != "" and Workspace.is_single_calculation(m.workspace, legacy) {
         legacy
     } else {
         encode_ws_snapshot(legacy, m.workspace)
@@ -659,132 +624,15 @@ restore = |text| {
 }
 
 encode_ws_snapshot : Str, Workspace.State -> Str
-encode_ws_snapshot = |state_cmd, ws| {
-    header = [
-        "ws1",
-        "state\t${RocText.escape_line(state_cmd)}",
-        "caps\t${ws.history_cap.to_str()}\t${ws.undo_cap.to_str()}\t${ws.next_seq.to_str()}",
-        "active\t${RocText.escape_line(ws.active.input)}\t${RocText.escape_line(ws.active.summary)}",
-    ]
-    preset_lines = List.map(ws.presets, |p|
-        "preset\t${RocText.escape_line(p.name)}\t${RocText.escape_line(p.input)}\t${RocText.escape_line(p.summary)}")
-    history_lines = List.map(ws.history, |e|
-        "history\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}")
-    slot_a_lines = match ws.slot_a {
-        Empty => []
-        Pinned(e) => ["slot_a\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}"]
-    }
-    slot_b_lines = match ws.slot_b {
-        Empty => []
-        Pinned(e) => ["slot_b\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}"]
-    }
-    undo_lines = List.map(ws.undo_stack, |s|
-        "undo\t${RocText.escape_line(s.input)}\t${RocText.escape_line(s.summary)}")
-    redo_lines = List.map(ws.redo_stack, |s|
-        "redo\t${RocText.escape_line(s.input)}\t${RocText.escape_line(s.summary)}")
-    all = List.concat(
-        List.concat(header, preset_lines),
-        List.concat(
-            List.concat(history_lines, List.concat(slot_a_lines, slot_b_lines)),
-            List.concat(undo_lines, redo_lines),
-        ),
-    )
-    Str.join_with(all, "\n")
-}
+encode_ws_snapshot = |command, ws| Workspace.encode_lines(command, ws)
 
 decode_ws_snapshot : Str -> Try(Model, [BadSnapshot])
-decode_ws_snapshot = |text| {
-    if Str.count_utf8_bytes(text) > 65536 {
-        Err(BadSnapshot)
-    } else {
-        rows = List.drop_first(Str.split_on(text, "\n"), 1)
-        init_acc = {
-            ok: Bool.True,
-            state_cmd: "",
-            ws: empty_workspace,
-            saw_state: Bool.False,
-            saw_caps: Bool.False,
-            saw_active: Bool.False,
-        }
-        parsed = List.fold(rows, init_acc, |acc, line| {
-            if !acc.ok {
-                acc
-            } else {
-                cols = Str.split_on(line, "\t")
-                tag = arg(cols, 0)
-                if tag == "state" and List.len(cols) == 2 {
-                    match RocText.unescape_line(arg(cols, 1)) {
-                        Ok(cmd) => { ..acc, state_cmd: cmd, saw_state: Bool.True }
-                        Err(_) => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "caps" and List.len(cols) == 4 {
-                    match (parse_u64(arg(cols, 1)), parse_u64(arg(cols, 2)), parse_u64(arg(cols, 3))) {
-                        (Ok(hcap), Ok(ucap), Ok(nseq)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, history_cap: hcap, undo_cap: ucap, next_seq: nseq }, saw_caps: Bool.True }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "active" and List.len(cols) == 3 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
-                        (Ok(inp), Ok(sum)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, active: { input: inp, summary: sum } }, saw_active: Bool.True }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if tag == "preset" and List.len(cols) == 4 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3))) {
-                        (Ok(name), Ok(inp), Ok(sum)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if (tag == "history" or tag == "slot_a" or tag == "slot_b") and List.len(cols) == 5 {
-                    match (parse_u64(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3)), RocText.unescape_line(arg(cols, 4))) {
-                        (Ok(seq), Ok(lbl), Ok(inp), Ok(sum)) => {
-                            entry = { seq, label: lbl, input: inp, summary: sum }
-                            ws = acc.ws
-                            next_ws = if tag == "history" {
-                                { ..ws, history: List.append(ws.history, entry) }
-                            } else if tag == "slot_a" {
-                                { ..ws, slot_a: Pinned(entry) }
-                            } else {
-                                { ..ws, slot_b: Pinned(entry) }
-                            }
-                            { ..acc, ws: next_ws }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else if (tag == "undo" or tag == "redo") and List.len(cols) == 3 {
-                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
-                        (Ok(inp), Ok(sum)) => {
-                            snap = { input: inp, summary: sum }
-                            ws = acc.ws
-                            next_ws = if tag == "undo" {
-                                { ..ws, undo_stack: List.append(ws.undo_stack, snap) }
-                            } else {
-                                { ..ws, redo_stack: List.append(ws.redo_stack, snap) }
-                            }
-                            { ..acc, ws: next_ws }
-                        }
-                        _ => { ..acc, ok: Bool.False }
-                    }
-                } else {
-                    { ..acc, ok: Bool.False }
-                }
-            }
-        })
-        if !parsed.ok or !parsed.saw_state or !parsed.saw_caps or !parsed.saw_active {
-            Err(BadSnapshot)
-        } else {
-            match apply_domain_only(init(0), parsed.state_cmd) {
-                Ok(domain) => Ok({ ..domain, workspace: parsed.ws })
-                Err(_) => Err(BadSnapshot)
-            }
-        }
+decode_ws_snapshot = |text| match Workspace.decode_lines(text, empty_workspace) {
+    Ok(saved) => match apply_domain_only(init(0), saved.command) {
+        Ok(domain) => Ok({ ..domain, workspace: saved.state })
+        Err(_) => Err(BadSnapshot)
     }
+    Err(_) => Err(BadSnapshot)
 }
 
 sanitize_ascii : Str -> Str
@@ -846,24 +694,6 @@ has_no_esc_and_fits_78 = |text| {
     no_esc = !List.any(Str.to_utf8(text), |b| b == 27)
     fits = List.all(Str.split_on(text, "\n"), |line| Str.count_utf8_bytes(line) <= max_view_cols)
     no_esc and fits
-}
-
-parse_u64 : Str -> Try(U64, [BadUint])
-parse_u64 = |text| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 18 {
-        Err(BadUint)
-    } else {
-        res = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| {
-            if !acc.ok or b < 48 or b > 57 {
-                { ..acc, ok: Bool.False }
-            } else {
-                { value: acc.value * 10 + (b - 48).to_u64(), ok: Bool.True }
-            }
-        })
-        if res.ok { Ok(res.value) } else { Err(BadUint) }
-    }
 }
 
 ## 1. Golden hand calculation: (40-20)/40 = 50%; half of 75 L is 37.50 L.

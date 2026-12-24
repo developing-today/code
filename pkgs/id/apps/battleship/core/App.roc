@@ -5,6 +5,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import kit.Panel
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -325,9 +326,9 @@ ship_cells = |start, size, horizontal| {
     row = start / side
     col = start % side
     if horizontal and col + size <= side {
-        Ok(List.map(seq(size), |i| start + i))
+        Ok(List.map(RocList.indices(size), |i| start + i))
     } else if !horizontal and row + size <= side {
-        Ok(List.map(seq(size), |i| start + i * side))
+        Ok(List.map(RocList.indices(size), |i| start + i * side))
     } else {
         Err(OffBoard)
     }
@@ -420,7 +421,7 @@ opponent_of = |model, name| if name == "p1" { seat_at(model, 1) } else { seat_at
 ## opponent fired at it.
 own_row : Seat, List(U64), U64 -> Str
 own_row = |seat, incoming, row| {
-    cells = List.map(seq(side), |col| {
+    cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
         shot = holds(incoming, cell)
         match ship_at(seat, cell) {
@@ -435,7 +436,7 @@ own_row = |seat, incoming, row| {
 ## unless the game is over and revealed.
 target_row : Seat, List(U64), Bool, U64 -> Str
 target_row = |target, shots, show_all, row| {
-    cells = List.map(seq(side), |col| {
+    cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
         shot = holds(shots, cell)
         match ship_at(target, cell) {
@@ -459,7 +460,7 @@ grid_header : Str
 grid_header = "  1 2 3 4 5 6 7 8 9 0"
 
 rows : List(U64)
-rows = seq(side)
+rows = RocList.indices(side)
 
 ## The lines a viewer may see. Hidden ships appear only on the viewer's own
 ## grid, or everywhere after the reveal.
@@ -531,10 +532,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore --------------------------------------------
 
@@ -548,7 +546,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
     { key: "shots", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(List.len(s.shots))))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -572,7 +570,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "revealed", value: RocJson.Bool(model.revealed) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     {
         key: "seats",
         value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
@@ -685,10 +683,6 @@ parse_coord = |text| {
 holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 keep_oks : List(a), (a -> Try(b, e)) -> List(b)
 keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
     Ok(v) => List.append(acc, v)
@@ -717,13 +711,7 @@ digits = |bytes, start, count| {
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => RocText.digits_u64_or(s, 19, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -758,7 +746,7 @@ miss_cells = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 30, 31, 32, 33, 34, 35]
 
 ## p1 fires at every p2 ship cell while p2 misses in between.
 play_lines : List(Str)
-play_lines = List.fold(seq(17), [], |acc, i| {
+play_lines = List.fold(RocList.indices(17), [], |acc, i| {
     shot = ["as p1", "fire ${fmt_coord(List.get(p2_cells, i) ?? 0)}"]
     answer = if i < 16 { ["as p2", "fire ${fmt_coord(List.get(miss_cells, i) ?? 0)}"] } else { [] }
     List.concat(List.concat(acc, shot), answer)
@@ -873,7 +861,7 @@ expect {
     cells = List.fold(seat_at(m, 0).ships, [], |acc, ship| List.concat(acc, ship.cells))
     m.last_msg == "AUTO p1 ships=5/5"
     and List.len(cells) == 17
-    and List.all(seq(17), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? 100)) == 1)
+    and List.all(RocList.indices(17), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? 100)) == 1)
     and layout_string(seat_at(m, 0)) == layout_string(seat_at(run(init(0), ["auto 7"]), 0))
 }
 

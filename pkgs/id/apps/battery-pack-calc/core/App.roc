@@ -46,18 +46,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Give the cell voltage, cell capacity in amp-hours, then the series and parallel counts. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Give the cell voltage, cell capacity in amp-hours, then the series and parallel counts. ${help}", { reset: init, example, apply })
 
 Model : { cell_v : U64, cell_ah : U64, series : U64, parallel : U64, crate : U64, message : Str, ok : Bool }
 
@@ -110,12 +100,12 @@ whole_num = |text| U64.from_str(text) ?? 0
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    cell_v = parse_scaled(arg(words, 1), 2)
-    cell_ah = parse_scaled(arg(words, 2), 2)
-    series = whole_num(arg(words, 3))
-    parallel = whole_num(arg(words, 4))
-    crate = if List.len(words) >= 6 { parse_scaled(arg(words, 5), 1) } else { 0 }
-    if arg(words, 0) != "pack" or (List.len(words) != 5 and List.len(words) != 6) {
+    cell_v = parse_scaled(Commands.arg(words, 1), 2)
+    cell_ah = parse_scaled(Commands.arg(words, 2), 2)
+    series = whole_num(Commands.arg(words, 3))
+    parallel = whole_num(Commands.arg(words, 4))
+    crate = if List.len(words) >= 6 { parse_scaled(Commands.arg(words, 5), 1) } else { 0 }
+    if Commands.arg(words, 0) != "pack" or (List.len(words) != 5 and List.len(words) != 6) {
         { ..model, ok: Bool.False, message: "Try pack 3.7 3.0 4 2 for a 4S2P pack of 3.7 V, 3.0 Ah cells." }
     } else if cell_v < 10 or cell_v > 9999 {
         { ..model, ok: Bool.False, message: "Enter a cell voltage from 0.10 to 99.99 volts." }

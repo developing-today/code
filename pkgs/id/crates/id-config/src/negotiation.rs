@@ -179,6 +179,29 @@ pub enum CapabilityClass {
     Optional,
 }
 
+impl CapabilityClass {
+    /// Stable kebab-case label for this capability class.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Required => "required",
+            Self::Optional => "optional",
+        }
+    }
+
+    /// Whether this capability is required security/correctness semantics.
+    #[must_use]
+    pub const fn is_required(self) -> bool {
+        matches!(self, Self::Required)
+    }
+
+    /// Whether this capability is additive and optional.
+    #[must_use]
+    pub const fn is_optional(self) -> bool {
+        matches!(self, Self::Optional)
+    }
+}
+
 /// The local side of a negotiation: what this node allows, the lowest
 /// version it will settle for, and what it can do.
 ///
@@ -293,6 +316,40 @@ impl NegotiationPolicy {
             .map(|(name, _)| name.clone())
             .collect()
     }
+
+    /// The names of every optional capability, in canonical order.
+    #[must_use]
+    pub fn optional_capabilities(&self) -> BTreeSet<String> {
+        self.capabilities
+            .iter()
+            .filter(|(_, class)| **class == CapabilityClass::Optional)
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// The highest allowlisted protocol version in this policy, if any.
+    #[must_use]
+    pub fn highest_allowlisted(&self) -> Option<&ProtocolVersion> {
+        self.allowlist.iter().next_back()
+    }
+
+    /// Whether `version` is present in this policy's allowlist.
+    #[must_use]
+    pub fn is_allowlisted(&self, version: &ProtocolVersion) -> bool {
+        self.allowlist.contains(version)
+    }
+
+    /// Whether `version` meets or exceeds this policy's security floor.
+    #[must_use]
+    pub fn meets_floor(&self, version: &ProtocolVersion) -> bool {
+        version >= &self.floor
+    }
+
+    /// The configured [`CapabilityClass`] for `name`, if supported locally.
+    #[must_use]
+    pub fn capability_class(&self, name: &str) -> Option<CapabilityClass> {
+        self.capabilities.get(name).copied()
+    }
 }
 
 /// One peer offer: everything the peer claims, before any of it is
@@ -379,7 +436,35 @@ impl NegotiationTranscript {
             return false;
         }
         let offered_capabilities: Vec<String> = offer.capabilities.iter().cloned().collect();
-        self.offered_capabilities == offered_capabilities
+        if self.offered_capabilities != offered_capabilities {
+            return false;
+        }
+        let Ok(selected_version) = ProtocolVersion::parse(&self.selected_version) else {
+            return false;
+        };
+        if self.selected_version != selected_version.canonical() {
+            return false;
+        }
+        let version_was_offered = offer
+            .versions
+            .iter()
+            .any(|raw| ProtocolVersion::parse(raw).is_ok_and(|parsed| parsed == selected_version));
+        if !version_was_offered {
+            return false;
+        }
+        let selected_canonical: Vec<String> = self
+            .selected_capabilities
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if self.selected_capabilities != selected_canonical {
+            return false;
+        }
+        self.selected_capabilities
+            .iter()
+            .all(|cap| offer.capabilities.contains(cap))
     }
 }
 
@@ -395,6 +480,20 @@ pub struct Established {
     pub capabilities: BTreeSet<String>,
     /// The transcript of the round that established this state.
     pub transcript: NegotiationTranscript,
+}
+
+impl Established {
+    /// Whether `name` was negotiated in the established capability set.
+    #[must_use]
+    pub fn has_capability(&self, name: &str) -> bool {
+        self.capabilities.contains(name)
+    }
+
+    /// Number of capabilities negotiated in the established session.
+    #[must_use]
+    pub fn capability_count(&self) -> usize {
+        self.capabilities.len()
+    }
 }
 
 /// Everything that can make a policy, an offer, or a negotiation
@@ -469,6 +568,53 @@ pub enum NegotiationError {
     SessionClosed,
 }
 
+impl NegotiationError {
+    /// Stable snake_case metric/log label for this negotiation error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::MalformedVersion(_) => "malformed_version",
+            Self::EmptyLocalIdentity => "empty_local_identity",
+            Self::EmptyPeerIdentity => "empty_peer_identity",
+            Self::EmptyAllowlist => "empty_allowlist",
+            Self::FloorNotAllowlisted { .. } => "floor_not_allowlisted",
+            Self::EmptyCapabilityName => "empty_capability_name",
+            Self::CapabilityClassConflict(_) => "capability_class_conflict",
+            Self::IdentityMismatch { .. } => "identity_mismatch",
+            Self::StaleRound { .. } => "stale_round",
+            Self::NoCommonVersion => "no_common_version",
+            Self::VersionBelowFloor { .. } => "version_below_floor",
+            Self::RequiredCapabilityMissing(_) => "required_capability_missing",
+            Self::SessionDowngrade(_) => "session_downgrade",
+            Self::SessionClosed => "session_closed",
+        }
+    }
+
+    /// Whether this rejection fired because the offer attempted a downgrade.
+    #[must_use]
+    pub const fn is_downgrade(&self) -> bool {
+        matches!(
+            self,
+            Self::VersionBelowFloor { .. }
+                | Self::RequiredCapabilityMissing(_)
+                | Self::SessionDowngrade(_)
+        )
+    }
+
+    /// Whether this rejection occurred before offer evaluation and therefore
+    /// did not consume a negotiation round.
+    #[must_use]
+    pub const fn is_pre_evaluation_rejection(&self) -> bool {
+        matches!(
+            self,
+            Self::SessionClosed
+                | Self::IdentityMismatch { .. }
+                | Self::StaleRound { .. }
+                | Self::MalformedVersion(_)
+        )
+    }
+}
+
 /// The session state. A rejected initial negotiation is terminal; an
 /// established session survives rejected renegotiation offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -529,6 +675,30 @@ impl Negotiation {
             SessionState::Established(established) => Some(established),
             _ => None,
         }
+    }
+
+    /// The expected peer identity this session is bound to.
+    #[must_use]
+    pub fn expected_peer(&self) -> &str {
+        &self.expected_peer
+    }
+
+    /// The local policy governing this negotiation session.
+    #[must_use]
+    pub const fn policy(&self) -> &NegotiationPolicy {
+        &self.policy
+    }
+
+    /// Whether the session has not yet settled or rejected an initial offer.
+    #[must_use]
+    pub const fn is_awaiting(&self) -> bool {
+        matches!(self.state, SessionState::Awaiting)
+    }
+
+    /// Whether the session currently has an established baseline.
+    #[must_use]
+    pub const fn is_established(&self) -> bool {
+        matches!(self.state, SessionState::Established(_))
     }
 
     /// Whether an initial offer was rejected and the session is
@@ -623,6 +793,7 @@ impl Negotiation {
     ) -> Result<(ProtocolVersion, BTreeSet<String>), NegotiationError> {
         let best = offered
             .intersection(&self.policy.allowlist)
+            .filter(|version| version.family() == self.policy.floor.family())
             .max()
             .cloned()
             .ok_or(NegotiationError::NoCommonVersion)?;
@@ -681,7 +852,7 @@ fn check_not_weaker(
     previous: &Established,
     candidate: &(ProtocolVersion, BTreeSet<String>),
 ) -> Result<(), NegotiationError> {
-    if candidate.0 < previous.version {
+    if candidate.0.family() != previous.version.family() || candidate.0 < previous.version {
         return Err(NegotiationError::SessionDowngrade(format!(
             "version {} is below the established {}",
             candidate.0.canonical(),
@@ -696,4 +867,107 @@ fn check_not_weaker(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn sample_policy() -> NegotiationPolicy {
+        let mut allowlist = BTreeSet::new();
+        allowlist.insert(ProtocolVersion::parse("id/2.0").unwrap());
+        allowlist.insert(ProtocolVersion::parse("id/2.1").unwrap());
+        let mut capabilities = BTreeMap::new();
+        capabilities.insert("sig".to_owned(), CapabilityClass::Required);
+        capabilities.insert("compression".to_owned(), CapabilityClass::Optional);
+        NegotiationPolicy::new(
+            "node-a",
+            allowlist,
+            ProtocolVersion::parse("id/2.0").unwrap(),
+            capabilities,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn capability_class_and_policy_introspection_helpers() {
+        assert_eq!(CapabilityClass::Required.as_str(), "required");
+        assert_eq!(CapabilityClass::Optional.as_str(), "optional");
+        assert!(CapabilityClass::Required.is_required());
+        assert!(!CapabilityClass::Required.is_optional());
+        assert!(CapabilityClass::Optional.is_optional());
+
+        let policy = sample_policy();
+        let v20 = ProtocolVersion::parse("id/2.0").unwrap();
+        let v21 = ProtocolVersion::parse("id/2.1").unwrap();
+        let v19 = ProtocolVersion::parse("id/1.9").unwrap();
+
+        assert_eq!(policy.highest_allowlisted(), Some(&v21));
+        assert!(policy.is_allowlisted(&v20));
+        assert!(!policy.is_allowlisted(&v19));
+        assert!(policy.meets_floor(&v20));
+        assert!(!policy.meets_floor(&v19));
+        assert_eq!(
+            policy.capability_class("sig"),
+            Some(CapabilityClass::Required)
+        );
+        assert_eq!(
+            policy.capability_class("compression"),
+            Some(CapabilityClass::Optional)
+        );
+        assert_eq!(policy.capability_class("unknown"), None);
+        assert_eq!(
+            policy.optional_capabilities(),
+            BTreeSet::from(["compression".to_owned()])
+        );
+    }
+
+    #[test]
+    fn negotiation_session_predicates_and_established_helpers() {
+        let mut session = Negotiation::new(sample_policy(), "node-b").unwrap();
+        assert_eq!(session.expected_peer(), "node-b");
+        assert_eq!(session.policy().local_identity, "node-a");
+        assert!(session.is_awaiting());
+        assert!(!session.is_established());
+        assert!(!session.is_closed());
+
+        let offer = PeerOffer {
+            peer_identity: "node-b".to_owned(),
+            versions: vec!["id/2.1".to_owned()],
+            capabilities: BTreeSet::from(["sig".to_owned(), "compression".to_owned()]),
+            round: 0,
+        };
+        let established = session.offer(offer).unwrap();
+        assert!(!session.is_awaiting());
+        assert!(session.is_established());
+        assert!(established.has_capability("sig"));
+        assert!(established.has_capability("compression"));
+        assert!(!established.has_capability("other"));
+        assert_eq!(established.capability_count(), 2);
+    }
+
+    #[test]
+    fn negotiation_error_codes_and_classifiers() {
+        let downgrade = NegotiationError::RequiredCapabilityMissing("sig".to_owned());
+        assert_eq!(downgrade.code(), "required_capability_missing");
+        assert!(downgrade.is_downgrade());
+        assert!(!downgrade.is_pre_evaluation_rejection());
+
+        let stale = NegotiationError::StaleRound {
+            expected: 1,
+            found: 0,
+        };
+        assert_eq!(stale.code(), "stale_round");
+        assert!(!stale.is_downgrade());
+        assert!(stale.is_pre_evaluation_rejection());
+
+        assert_eq!(NegotiationError::SessionClosed.code(), "session_closed");
+        assert!(NegotiationError::SessionClosed.is_pre_evaluation_rejection());
+        assert_eq!(
+            NegotiationError::NoCommonVersion.code(),
+            "no_common_version"
+        );
+        assert!(!NegotiationError::NoCommonVersion.is_downgrade());
+    }
 }

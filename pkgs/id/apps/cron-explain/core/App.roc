@@ -3,6 +3,7 @@ import kit.Panel
 import graph.Graph
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -131,16 +132,13 @@ bump_ws = |model, cmd| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 1024 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one expression at a time.")
+    TooLong => Commands.fail(model, "Use at most 1024 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one expression at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => apply({ ..model, from: At(1796983200) }, ["cron", "0", "9", "*", "*", "1-5"])
     Submit(words) => apply(model, words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 is_valid_name : Str -> Bool
 is_valid_name = |name| {
@@ -211,14 +209,14 @@ apply = |model, words| {
         "cron" | "timer" => Refresh({ next: { ..model, expr: Str.join_with(words, " ") }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
         "from" => match moment(Commands.arg(words, 1)) {
             Ok(seconds) if List.len(words) == 2 => Refresh({ next: { ..model, from: At(seconds) }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
-            _ => Ready(fail(model, "Give from a UTC time from 1970 to 9999, like from 2026-12-11T10:00 or from 2026-12-11."))
+            _ => Ready(Commands.fail(model, "Give from a UTC time from 1970 to 9999, like from 2026-12-11T10:00 or from 2026-12-11."))
         }
         "tz" => {
             if List.len(words) != 2 {
-                Ready(fail(model, "Use tz UTC, tz +05:30 or tz -08:00 (range -12:00 to +14:00)."))
+                Ready(Commands.fail(model, "Use tz UTC, tz +05:30 or tz -08:00 (range -12:00 to +14:00)."))
             } else {
                 match parse_tz(Commands.arg(words, 1)) {
-                    Err(_) => Ready(fail(model, "Give tz as UTC, +HH:MM or -HH:MM between -12:00 and +14:00."))
+                    Err(_) => Ready(Commands.fail(model, "Give tz as UTC, +HH:MM or -HH:MM between -12:00 and +14:00."))
                     Ok(mins) => Refresh({ next: { ..model, tz_mins: mins }, force_ws: Bool.True, ws_cmd: "tz ${Commands.arg(words, 1)}", msg_prefix: "" })
                 }
             }
@@ -226,11 +224,11 @@ apply = |model, words| {
         "save" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 or !is_valid_name(pname) {
-                Ready(fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
+                Ready(Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
             } else if model.expr == "" {
-                Ready(fail(model, "Enter a cron or timer expression before saving."))
+                Ready(Commands.fail(model, "Enter a cron or timer expression before saving."))
             } else if !has_preset(model.presets, pname) and List.len(model.presets) >= max_presets {
-                Ready(fail(model, "At most 16 schedules can be saved. Use unsave <name> first."))
+                Ready(Commands.fail(model, "At most 16 schedules can be saved. Use unsave <name> first."))
             } else {
                 presets = if has_preset(model.presets, pname) {
                     List.map(model.presets, |p| if p.name == pname { { name: pname, command: model.expr } } else { p })
@@ -242,7 +240,7 @@ apply = |model, words| {
         }
         "schedules" | "presets" => {
             if List.len(words) != 1 {
-                Ready(fail(model, "Enter schedules or presets on its own."))
+                Ready(Commands.fail(model, "Enter schedules or presets on its own."))
             } else if List.is_empty(model.presets) {
                 Ready({ ..model, lines: ["No saved schedules."], ok: Bool.True, message: "No saved schedules yet. Use save <name>." })
             } else {
@@ -253,10 +251,10 @@ apply = |model, words| {
         "load" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(fail(model, "Use load <name> to load a saved schedule."))
+                Ready(Commands.fail(model, "Use load <name> to load a saved schedule."))
             } else {
                 match List.find_first(model.presets, |p| p.name == pname) {
-                    Err(_) => Ready(fail(model, "No saved schedule named '${pname}'."))
+                    Err(_) => Ready(Commands.fail(model, "No saved schedule named '${pname}'."))
                     Ok(found) => Refresh({ next: { ..model, expr: found.command }, force_ws: Bool.True, ws_cmd: "load ${pname}", msg_prefix: "Loaded schedule '${pname}': " })
                 }
             }
@@ -264,9 +262,9 @@ apply = |model, words| {
         "unsave" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(fail(model, "Use unsave <name> to remove a saved schedule."))
+                Ready(Commands.fail(model, "Use unsave <name> to remove a saved schedule."))
             } else if !has_preset(model.presets, pname) {
-                Ready(fail(model, "No saved schedule named '${pname}'."))
+                Ready(Commands.fail(model, "No saved schedule named '${pname}'."))
             } else {
                 next_presets = List.keep_if(model.presets, |p| p.name != pname)
                 Ready(bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed schedule '${pname}'." }, "unsave ${pname}"))
@@ -275,7 +273,7 @@ apply = |model, words| {
         "overlaps" => Ready(run_overlaps(model, words))
         "history" => {
             if List.len(words) != 1 {
-                Ready(fail(model, "Enter history on its own."))
+                Ready(Commands.fail(model, "Enter history on its own."))
             } else {
                 hist = effective_history(model)
                 if List.is_empty(hist) {
@@ -286,9 +284,9 @@ apply = |model, words| {
                 }
             }
         }
-        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") })
-        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") })
-        _ => Ready(fail(model, help))
+        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") })
+        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") })
+        _ => Ready(Commands.fail(model, help))
     }
     match action {
         Ready(m) => m
@@ -319,9 +317,9 @@ overlaps_loop = |presets, start, end, idx, acc| match List.get(presets, idx) {
 run_overlaps : Model, List(Str) -> Model
 run_overlaps = |model, words| {
     if List.len(words) != 3 {
-        fail(model, "Use overlaps <from-time> <hours> where hours is 1..168, e.g. overlaps 2026-12-14T00:00 24.")
+        Commands.fail(model, "Use overlaps <from-time> <hours> where hours is 1..168, e.g. overlaps 2026-12-14T00:00 24.")
     } else if List.len(model.presets) < 2 {
-        fail(model, "Save at least 2 schedules with save <name> before running overlaps.")
+        Commands.fail(model, "Save at least 2 schedules with save <name> before running overlaps.")
     } else {
         hrs_raw = Commands.arg(words, 2)
         hrs_parsed = if Str.count_utf8_bytes(hrs_raw) <= 3 { number(Str.to_utf8(hrs_raw)) } else { Err(Invalid) }
@@ -350,7 +348,7 @@ run_overlaps = |model, words| {
                 }
                 bump_ws({ ..model, lines: out, ok: Bool.True, message: "Found ${List.len(collisions).to_str()} overlap(s) in ${hours.to_str()}h window." }, Str.join_with(words, " "))
             }
-            _ => fail(model, "Give overlaps a valid UTC start time and hours from 1 to 168.")
+            _ => Commands.fail(model, "Give overlaps a valid UTC start time and hours from 1 to 168.")
         }
     }
 }
@@ -374,7 +372,7 @@ show = |next, before, force_ws, ws_cmd, msg_prefix| {
                     updated
                 }
             }
-            Err(message) => fail(before, message)
+            Err(message) => Commands.fail(before, message)
         }
     }
 }
@@ -858,7 +856,7 @@ days_from = |year, month, day| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 short_days : List(Str)
 short_days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -972,29 +970,8 @@ workspace_export_str = |model| {
 }
 
 graph_proposal_str : Model -> Str
-graph_proposal_str = |model| {
-    hint = persistence_hint(model)
-    rev = effective_rev(model)
-    base_ops = [
-        Document("id.workspace/v1:${app_id}:active", snapshot(model)),
-        TextProperty("$0", "schema", "id.workspace/v1"),
-        TextProperty("$0", "app_id", app_id),
-        TextProperty("$0", "persistence_hint", hint),
-        IntProperty("$0", "rev", rev.to_i64_wrap()),
-        BoolProperty("$0", "pinned", model.pinned),
-    ]
-    preset_ops = List.fold(model.presets, [], |acc, p| {
-        label = "id.workspace/v1:${app_id}:preset:${p.name}"
-        List.concat(acc, [
-            Document(label, p.command),
-            Link("$0", "has_preset", label, p.name, Bool.False),
-        ])
-    })
-    match Graph.plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
-        Ok(text) => text
-        Err(_) => "{\"operations\":[]}"
-    }
-}
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {

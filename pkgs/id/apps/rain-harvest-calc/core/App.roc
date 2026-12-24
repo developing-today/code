@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import util.WorkspaceCommands
 
 App := {}.{
     State : Model
@@ -48,9 +49,6 @@ stdio_view = |model| ascii_view(model)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
 
@@ -61,14 +59,7 @@ signed1 : U64, U64 -> Str
 signed1 = |a, b| if a >= b { "+${decimal1(a - b)}" } else { "-${decimal1(b - a)}" }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Use yield, size or flush. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 200, "Use yield, size or flush. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),
@@ -104,7 +95,7 @@ example : Model -> Model
 example = |model| apply(model, ["yield", "50", "20", "90"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "samples" => handle_samples(model, words)
     "sample" => handle_sample(model, words)
     "preset" => handle_preset(model, words)
@@ -120,10 +111,10 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 parse_rain_words : List(Str) -> Try({ canon : List(Str), msg : Str }, Str)
 parse_rain_words = |words| {
-    if arg(words, 0) == "yield" {
-        area = Portions.amount(arg(words, 1), 1)
-        rain = Portions.amount(arg(words, 2), 1)
-        efficiency = Portions.amount(arg(words, 3), 0)
+    if Commands.arg(words, 0) == "yield" {
+        area = Portions.amount(Commands.arg(words, 1), 1)
+        rain = Portions.amount(Commands.arg(words, 2), 1)
+        efficiency = Portions.amount(Commands.arg(words, 3), 0)
         if List.len(words) != 4 {
             Err("Enter yield, then roof area in m2, rainfall in mm and efficiency percent.")
         } else if area == Portions.invalid or area < 1 {
@@ -135,9 +126,9 @@ parse_rain_words = |words| {
         } else {
             Ok({ canon: ["yield", decimal1(area), decimal1(rain), efficiency.to_str()], msg: "Catchment yield computed." })
         }
-    } else if arg(words, 0) == "size" {
-        daily = Portions.amount(arg(words, 1), 0)
-        days = Portions.amount(arg(words, 2), 0)
+    } else if Commands.arg(words, 0) == "size" {
+        daily = Portions.amount(Commands.arg(words, 1), 0)
+        days = Portions.amount(Commands.arg(words, 2), 0)
         if List.len(words) != 3 {
             Err("Enter size, then daily use in litres and dry days to cover.")
         } else if daily == Portions.invalid or daily < 1 or daily > 100000 {
@@ -147,8 +138,8 @@ parse_rain_words = |words| {
         } else {
             Ok({ canon: ["size", daily.to_str(), days.to_str()], msg: "Storage sized." })
         }
-    } else if arg(words, 0) == "flush" {
-        area = Portions.amount(arg(words, 1), 1)
+    } else if Commands.arg(words, 0) == "flush" {
+        area = Portions.amount(Commands.arg(words, 1), 1)
         if List.len(words) != 2 {
             Err("Enter flush, then roof area in m2.")
         } else if area == Portions.invalid or area < 1 {
@@ -205,7 +196,7 @@ handle_samples = |model, words| {
 
 handle_sample : Model, List(Str) -> Model
 handle_sample = |model, words| {
-    target = arg(words, 1)
+    target = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use sample shed|house|dry-spell|diverter." }
     } else {
@@ -224,92 +215,25 @@ handle_sample = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
-handle_presets = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use presets with no arguments." }
-    } else {
-        saved = Workspace.list_presets(model.workspace)
-        if List.is_empty(saved) {
-            { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: "Use preset save <name> to save the current calculation." }
-        } else {
-            rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
-        }
-    }
-}
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        if List.is_empty(recent) {
-            { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: "Run a calculation to record history." }
-        } else {
-            rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
-        }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-        workspace = Workspace.clear_history(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared history." }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use history or history clear." }
-    }
-}
+handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == 0 or seq == Portions.invalid {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
         } else {
@@ -340,10 +264,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| {
@@ -367,9 +288,9 @@ handle_compare = |model, words| {
 
 yield_tenths : List(Str) -> U64
 yield_tenths = |words| {
-    area = Portions.amount(arg(words, 1), 1)
-    rain = Portions.amount(arg(words, 2), 1)
-    efficiency = Portions.amount(arg(words, 3), 0)
+    area = Portions.amount(Commands.arg(words, 1), 1)
+    rain = Portions.amount(Commands.arg(words, 2), 1)
+    efficiency = Portions.amount(Commands.arg(words, 3), 0)
     (area * rain * efficiency + 500) / 1000
 }
 
@@ -380,21 +301,21 @@ compare_delta_lines = |input_a, input_b| {
     } else {
         wa = Str.split_on(input_a, " ")
         wb = Str.split_on(input_b, " ")
-        va = arg(wa, 0)
-        vb = arg(wb, 0)
+        va = Commands.arg(wa, 0)
+        vb = Commands.arg(wb, 0)
         if va != vb {
             ["Delta: Different modes (${va} vs ${vb})"]
         } else if va == "yield" {
             ["Delta (B - A): Yield ${signed1(yield_tenths(wb), yield_tenths(wa))} litres"]
         } else if va == "size" {
-            need_a = Portions.amount(arg(wa, 1), 0) * Portions.amount(arg(wa, 2), 0)
-            need_b = Portions.amount(arg(wb, 1), 0) * Portions.amount(arg(wb, 2), 0)
+            need_a = Portions.amount(Commands.arg(wa, 1), 0) * Portions.amount(Commands.arg(wa, 2), 0)
+            need_b = Portions.amount(Commands.arg(wb, 1), 0) * Portions.amount(Commands.arg(wb, 2), 0)
             bar_a = (need_a + 199) / 200
             bar_b = (need_b + 199) / 200
             ["Delta (B - A): Storage ${signed_u64(need_b, need_a)} litres, Barrels ${signed_u64(bar_b, bar_a)}"]
         } else if va == "flush" {
-            fa = Portions.amount(arg(wa, 1), 1) / 2
-            fb = Portions.amount(arg(wb, 1), 1) / 2
+            fa = Portions.amount(Commands.arg(wa, 1), 1) / 2
+            fb = Portions.amount(Commands.arg(wb, 1), 1) / 2
             ["Delta (B - A): First-flush ${signed1(fb, fa)} litres"]
         } else {
             ["Delta: Different inputs"]
@@ -403,77 +324,28 @@ compare_delta_lines = |input_a, input_b| {
 }
 
 handle_undo : Model, List(Str) -> Model
-handle_undo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use undo with no arguments." }
-    } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to undo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Undid to empty state." } else { "Undid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
 
 handle_redo : Model, List(Str) -> Model
-handle_redo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use redo with no arguments." }
-    } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to redo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Redid to empty state." } else { "Redid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-    } else {
-        match arg(words, 1) {
-            "csv" => {
-                out = Workspace.to_csv(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as CSV." }
-            }
-            "md" => {
-                out = Workspace.to_markdown(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as Markdown." }
-            }
-            "json" => {
-                out = Workspace.to_json(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as JSON." }
-            }
-            "graph" => {
-                out = Workspace.to_graph_records(model.workspace, app_id)
-                rows = if out == "" { ["(no graph records)"] } else { Str.split_on(out, "\n") }
-                { ..model, ok: Bool.True, extra_lines: rows, message: "Exported workspace as ID-graph records." }
-            }
-            _ => { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-        }
-    }
-}
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 calc_lines : Model -> List(Str)
 calc_lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "yield" {
+    } else if Commands.arg(model.words, 0) == "yield" {
         ["Catchment yield: ${decimal1(yield_tenths(model.words))} litres"]
-    } else if arg(model.words, 0) == "size" {
-        daily = Portions.amount(arg(model.words, 1), 0)
-        days = Portions.amount(arg(model.words, 2), 0)
+    } else if Commands.arg(model.words, 0) == "size" {
+        daily = Portions.amount(Commands.arg(model.words, 1), 0)
+        days = Portions.amount(Commands.arg(model.words, 2), 0)
         needed = daily * days
         barrels = (needed + 199) / 200
         ["Storage needed: ${needed.to_str()} litres", "200-litre barrels: ${barrels.to_str()}"]
     } else {
-        area = Portions.amount(arg(model.words, 1), 1)
+        area = Portions.amount(Commands.arg(model.words, 1), 1)
         ["First-flush diversion: ${decimal1(area / 2)} litres"]
     }
 }
@@ -674,8 +546,8 @@ expect {
     pin_gone = update(cleared, 1, "pin a 1")
     unpinned = update(cleared, 1, "pin clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 yield 100.0 20.0 90")
-        and Str.contains(arg(lines(h), 1), "#1 yield 50.0 20.0 90")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 yield 100.0 20.0 90")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 yield 50.0 20.0 90")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta (B - A): Yield +900.0 litres"))
         and List.any(lines(cmp_mixed), |l| Str.contains(l, "Different modes (yield vs size)"))

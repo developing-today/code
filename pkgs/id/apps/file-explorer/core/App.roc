@@ -544,7 +544,7 @@ encode_file_item = |it| {
     RocJson.Object([
         { key: "name", value: RocJson.String(it.name) },
         { key: "blake3", value: RocJson.String(it.blake3) },
-        { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+        { key: "tags", value: RocJson.from_strings(it.tags) },
         { key: "mime", value: RocJson.String(it.mime) },
         { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
         { key: "open_with", value: RocJson.String(open_with_for(it.name)) },
@@ -581,7 +581,7 @@ snapshot = |model| {
         RocJson.Object([
             { key: "name", value: RocJson.String(it.name) },
             { key: "blake3", value: RocJson.String(it.blake3) },
-            { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+            { key: "tags", value: RocJson.from_strings(it.tags) },
             { key: "mime", value: RocJson.String(it.mime) },
             { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
             { key: "content", value: RocJson.String(it.content) },
@@ -600,7 +600,7 @@ snapshot = |model| {
             { key: "last_open_app", value: RocJson.String(model.last_open_app) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }
@@ -624,7 +624,7 @@ restore = |raw| {
                         blake3: RocJson.get_string_or(it, "blake3", ""),
                         tags: tags,
                         mime: RocJson.get_string_or(it, "mime", "application/octet-stream"),
-                        size: json_u64_or(it, "size", 0),
+                        size: RocJson.get_number_u64_or(it, "size", 0),
                         content: RocJson.get_string_or(it, "content", ""),
                     }
                 })
@@ -643,7 +643,7 @@ restore = |raw| {
                     last_read_ok: RocJson.get_bool_or(doc, "last_read_ok", Bool.True),
                     last_read_content: RocJson.get_string_or(doc, "last_read_content", ""),
                     last_open_app: RocJson.get_string_or(doc, "last_open_app", "docs-viewer"),
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { [reply] } else { lines },
                 }
@@ -652,18 +652,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {

@@ -42,12 +42,14 @@ the message, split by `|`. A snapshot play could not leave (a broken deck, a
 card twice, an empty pile, a winner below the target) restores a new match.
 
 Build with `bash program/build.sh`; test with
-`roc test pkgs/id/apps/eights/program/main.roc`.
+`roc test pkgs/id/apps/eights/game/main.roc`.
 
 ## Platforms and Build
 
 Declared in `app.toml`:
 
+- **Identity & Genres:** `id = "eights"`, `name = "Crazy Eights"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program:** `[program]` (`kind = "roc-world"`, `source = "program/"`)
 - **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
 - **Web Interface:** `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`

@@ -17,8 +17,8 @@
 #
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
 import rng.Rng
-import lib.RocText
 import lib.RocList
+import kit.Tape
 
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
@@ -71,15 +71,6 @@ chart_rows = 6
 chart_columns : U64
 chart_columns = 32
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 width : U64 -> U64
 width = |size| if size == 1 { 12 } else if size == 2 { 16 } else { 20 }
 
@@ -124,9 +115,9 @@ Mixing : { people : List(Person), rng : U64 }
 mix : Model -> Mixing
 mix = |m|
     List.fold(RocList.indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
-        roll = sample(acc.rng, 10)
+        roll = Rng.park_miller_sample(acc.rng, 10)
         if roll.index < m.mobility {
-            way = sample(roll.rng, 4)
+            way = Rng.park_miller_sample(roll.rng, 4)
             q = neighbour(m.size, c, way.index)
             if q == missing {
                 { ..acc, rng: way.rng }
@@ -153,7 +144,7 @@ spread = |m, mixed|
             if exposed == 0 {
                 { ..acc, next_people: List.append(acc.next_people, p) }
             } else {
-                roll = sample(acc.rng, 100)
+                roll = Rng.park_miller_sample(acc.rng, 100)
                 odds = exposed * m.transmission * 10
                 caught = roll.index < (if odds > 100 { 100 } else { odds })
                 { next_people: List.append(acc.next_people, if caught { { status: infected, days: 0 } } else { p }), rng: roll.rng }
@@ -325,29 +316,18 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, step_key)
+
+step_key : Model, Str -> Model
+step_key = |m, key| update(m, 1, key)
 
 # The header holds the seed and the size; the tape holds every accepted
 # input, so restore rebuilds the knobs, patient zero and the outbreak.
 snapshot : Model -> Str
-snapshot = |m| "EG1${(m.seed + 10).to_str()}${m.size.to_str()}${m.path}"
+snapshot = |m| Tape.write("EG1", m.seed, m.size, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("EG1") {
-        init(0)
-    } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        size = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or size < 1 or size > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, size), RocText.text_of(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "EG1", { seeds: seed_count, levels: 3, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

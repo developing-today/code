@@ -518,7 +518,7 @@ records = |model| {
             { key: "scores", value: RocJson.Array(List.map(model.scores, number)) },
             { key: "commit", value: RocJson.String(model.commit) },
             { key: "viewer", value: RocJson.String(model.viewer) },
-            { key: "journal", value: RocJson.Array(List.map(model.journal, |entry| RocJson.String(entry))) },
+            { key: "journal", value: RocJson.from_strings(model.journal) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -564,7 +564,7 @@ snapshot = |model| {
 }
 
 cards_text : List(U64) -> Str
-cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: two to four seats,
 ## a full deck, every card once across the stock, the pile and the hands, a
@@ -661,10 +661,6 @@ parse_cards = |bytes| List.map_with_index(List.repeat("", List.len(bytes) / 2), 
 pile_ok : List(U8) -> Bool
 pile_ok = |bytes| List.len(bytes) % 2 == 0 and List.all(bytes, |b| b >= 48 and b <= 57) and List.all(parse_cards(bytes), |card| card < 52)
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 
 # --- SHA-256 ---------------------------------------------------------------
 
@@ -708,13 +704,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64

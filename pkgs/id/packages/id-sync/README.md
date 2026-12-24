@@ -116,15 +116,15 @@ samples for inspection and do not gate correctness.
 ## Exported functions and nominal types
 
 - `Cursor`
-  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`.
+  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`, `next_expected` (saturating `committed + 1`), `is_in_window` (inclusive `[first, last]` check), `replay_pages` (ceiling replay page count, `0` when caught up or `limit == 0`).
 - `LogicalClock`
   - Types: `Stamp := { tick : U64, writer : U64 }`.
-  - Functions: `zero`, `advance`, `reserve`, `receive`, `compare`, `is_before`, `is_after`, `max`, `min`, `same_writer`, `is_zero`, `tick_delta`.
+  - Functions: `zero`, `advance`, `advance_saturating` (saturates at `U64` max), `advance_by` (`Try(Stamp, [Exhausted])`), `advance_by_saturating`, `retreat_saturating` (subtracts `delta`, saturating at `0`), `reserve`, `receive`, `receive_saturating` (merges remote and advances with `U64` saturation), `receive_all` (batch receive strictly after `local` and every remote stamp), `merge` and `merge_all` (adopt highest remote tick without issuing a new local event, preserving `local.writer`), `with_writer` (copy with a new writer ID), `compare`, `is_before`, `is_after`, `precedes_or_equal`, `follows_or_equal`, `max`, `max_all`, `min`, `min_all`, `latest_of`, `earliest_of`, `span` (earliest and latest in one pass; all three return `Err(Empty)` on empty lists), `same_writer`, `has_same_tick` (equal tick regardless of writer), `is_concurrent_tick` (same tick from distinct writers), `is_zero`, `is_exhausted` (`tick == U64` max), `tick_delta`, `remaining_ticks` (ticks left before `U64` exhaustion), `can_reserve` (O(1) pre-flight check matching `reserve`), `clamp` (clamps stamp into `[low, high]`, returning `low` if inverted), `is_between` (inclusive `[low, high]` check under `compare`, false if inverted).
 - `OrderedLog`
   - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
 - `Outbox`
-  - Types: `Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }`, `Batch(payload) := { first : U64, items : List(payload) }`.
-  - Functions: `empty`, `restore`, `enqueue`, `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`.
+  - Types: `Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }`, `Batch(payload) := { first : U64, items : List(payload) }`, `Entry(payload) := { sequence : U64, item : payload }`.
+  - Functions: `empty`, `restore`, `enqueue`, `enqueue_all` (atomic batch enqueue), `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`, `acknowledge_all`, `pending_count`, `is_empty`, `is_full`, `remaining_capacity`, `tail_sequence`, `unsent_count`, `has_unsent`, `peek_oldest`, `peek_newest`, `resize_capacity` (`BelowPending`).
 - `Reconcile`
   - Types: `Conflict := { base : Str, local : Str, remote : Str }`.
   - Functions: `field`, `resolve`, `has_conflict`, `resolve_local`, `resolve_remote`, `fields`.

@@ -1547,8 +1547,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Case.Person.Mara, Case.Person.Orin, Case.Person.Rhea], |p| {
             pname = folio_person_name(p)
             match List.find_first(m.folio_rows, |r| folio_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1558,8 +1558,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Bell.Person.Edda, Bell.Person.Faris, Bell.Person.Lio, Bell.Person.Uma], |p| {
             pname = bell_person_name(p)
             match List.find_first(m.bell_rows, |r| bell_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1569,25 +1569,11 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Seal.Person.Ivo, Seal.Person.Nera, Seal.Person.Sol, Seal.Person.Tavi], |p| {
             pname = seal_person_name(p)
             match List.find_first(m.seal_rows, |r| seal_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
-    }
-}
-
-pad_right : Str, U64 -> Str
-pad_right = |s, target| {
-    len = List.len(Str.to_utf8(s))
-    if len >= target {
-        s
-    } else {
-        spaces = List.repeat(32, target - len)
-        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {
-            Ok(out) => out
-            Err(_) => s
-        }
     }
 }
 
@@ -1598,7 +1584,7 @@ view_cases = |m| {
         filled = case_filled_rows(m, cid).to_str()
         req = case_required_rows(cid).to_str()
         st = case_status_tag(m, cid)
-        "${mark} [${case_num(cid)}] ${pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
+        "${mark} [${case_num(cid)}] ${RocText.pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
     })
     clamp_lines(List.concat(header_lines(m), List.concat(["CASE ARCHIVE (switch with: case 1 | case 2 | case 3)"], List.concat(rows, footer_lines(m)))))
 }
@@ -1653,7 +1639,7 @@ view_rooms = |m| {
                     Ok(r) => "${folio_person_name(r.person)} (${folio_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 1: The Missing Folio):"], rows)
         }
@@ -1665,7 +1651,7 @@ view_rooms = |m| {
                     Ok(r) => "${seal_person_name(r.person)} (${seal_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 3: The Misplaced Seal):"], rows)
         }
@@ -1684,7 +1670,7 @@ render_bell_chronology = |m| {
                     [r] => "${bell_person_name(r.person)} (${bell_item_name(r.item)})"
                     _ => "(conflict)"
                 }
-                "  ${pad_right(wname, 9)}: ${slot}"
+                "  ${RocText.pad_right(wname, 9)}: ${slot}"
             })
             List.concat(["CHRONOLOGY (Dawn -> Midnight via Bell.chronology):"], rows)
         }

@@ -224,7 +224,7 @@ snapshot = |model| {
         "-"
     }
     note = if model.note == "" "-" else model.note
-    "${bet}${pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${pad(model.bank, 3)}${pad(model.wins, 5)}${pad(model.losses, 5)}${note}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${bet}${RocText.zero_pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${RocText.zero_pad(model.bank, 3)}${RocText.zero_pad(model.wins, 5)}${RocText.zero_pad(model.losses, 5)}${note}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a point only with
@@ -272,24 +272,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "craps attempted to encode an invalid or oversized JSON value"
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -321,8 +304,8 @@ click_action : RocJson -> Str
 click_action = |doc| {
     is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
     is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     if !is_click or y != 1 {
         ""
     } else if x <= 5 {
@@ -360,13 +343,6 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

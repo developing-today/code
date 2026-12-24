@@ -156,6 +156,7 @@ impl FeedError {
     }
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! hash_id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
@@ -370,7 +371,7 @@ impl Subject {
         }
     }
 
-    fn kind(&self) -> &str {
+    const fn kind(&self) -> &str {
         match self {
             Self::Domain(_) => "domain",
             Self::ContentHash(_) => "content-hash",
@@ -686,7 +687,7 @@ impl FeedParams {
     ///
     /// [`FeedError::Protocol`] for a newer protocol, or
     /// [`FeedError::Params`] naming the rule broken.
-    pub fn check(&self) -> Result<(), FeedError> {
+    pub const fn check(&self) -> Result<(), FeedError> {
         if self.protocol > PROTOCOL_VERSION {
             return Err(FeedError::Protocol(self.protocol));
         }

@@ -15,3 +15,23 @@ Limits: 1 to 20 dice with 2 to 100 sides, a modifier between -1000 and +1000, at
 Worked example: 4d6kh3 rolls four six-sided dice and keeps the highest three. Of the 1296 equally likely rolls, 172 total 13, the most likely total, and the mean is 15869/1296, about 12.24. Plain 2d6 peaks at 7 with 6 of 36 rolls.
 
 The table comes from counting, not sampling: the app places dice on faces from the best face down, and only the first K dice placed count toward the kept total, so each total's count is exact. `test-web.mjs` checks it against brute force over every roll.
+
+## Manifest and platforms
+
+`app.toml` declares `id = "dice-notation-lab"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
+
+- **Supported platforms (8):** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"`)
+- **Snapshots:** Semicolon-delimited canonical command strings (for example `seed 42; dice 4d6kh3; roll 2`); `restore` replays them and falls back to `init(0)` on invalid input
+
+## Build and test
+
+From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `core/App.roc` contains 51 inline `expect` checks):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/dice-notation-lab/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/stdio/build.sh
+node pkgs/id/apps/dice-notation-lab/test-web.mjs
+```
