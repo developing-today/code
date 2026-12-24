@@ -42,6 +42,26 @@ expect {
 expect Tape.replay("CT1141xqx", "CT1", limits, begin, press, save) == Err(Refused)
 expect Tape.replay("bad", "CT1", limits, begin, press, save) == Err(Refused) and Tape.replay("CT1194", "CT1", limits, begin, press, save) == Err(Refused)
 
+## A seed-only save has no level digit.
+begin_seed : U64 -> Counter
+begin_seed = |seed| begin(seed, 1)
+
+save_seed : Counter -> Str
+save_seed = |m| Tape.write_seed("SG1", m.seed, m.path)
+
+expect Tape.write_seed("SG1", 0, "") == "SG110" and Tape.write_seed("SG1", 89, "xx") == "SG199xx"
+expect {
+    done = Tape.play(begin_seed(7), "xxx", press)
+    Tape.replay_seed(save_seed(done), "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Ok(done)
+}
+expect Tape.replay_seed("SG117xqx", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+expect Tape.replay_seed("XX117x", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG1", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG109", "SG1", { seeds: 90, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG115", "SG1", { seeds: 5, budget: 600 }, begin_seed, press, save_seed) == Err(Refused)
+    and Tape.replay_seed("SG114", "SG1", { seeds: 5, budget: 600 }, begin_seed, press, save_seed) == Ok(begin_seed(4))
+    and Tape.replay_seed("SG110xxx", "SG1", { seeds: 90, budget: 2 }, begin_seed, press, save_seed) == Err(Refused)
+
 won : Record.Completion
 won = {
     app_id: "window-tax", title: "Window Tax", phase: "won", level: "Normal", difficulty: 2, score: 700,
@@ -157,4 +177,45 @@ expect {
     bye = (io.update)(a, "exit")
     (io.view)(saved) == "save 7 1x" and (io.view)(back) == "board 1x" and (io.view)(loaded) == "board 1y"
         and (io.view)(bye) == "BYE toy" and (io.view)((io.update)(a, "state")) == "records 7"
+}
+
+toy_turn_update : Toy, U64, Str -> Toy
+toy_turn_update = |st, seat, key| if key == "bad" { st } else { { ..st, keys: "${st.keys}${seat.to_str()}${key}" } }
+
+toy_summary : Toy -> Str
+toy_summary = |st| "keys=${st.keys}"
+
+toy_seat : Toy -> U64
+toy_seat = |st| if Str.is_empty(st.keys) { 1 } else { 2 }
+
+## Inspect.stdio_turns answers each line with a status reply and moves for the seat on turn.
+expect {
+    io = Inspect.stdio_turns({ init: toy_init, update: toy_turn_update, records: toy_records, snapshot: toy_snapshot }, "toy", toy_summary, toy_seat)
+    m0 = (io.init)(4)
+    moved = (io.update)(m0, " a\r\n")
+    again = (io.update)(moved, "b")
+    refused = (io.update)(again, "bad")
+    (io.view)(m0) == "READY toy keys="
+        and moved.reply == "OK toy move=a keys=1a"
+        and again.reply == "OK toy move=b keys=1a2b"
+        and refused.reply == "ERR: move refused bad keys=1a2b"
+        and ((io.update)(again, "")).reply == "OK toy keys=1a2b"
+        and ((io.update)(again, "state")).reply == "records 4"
+        and ((io.update)(again, "exit")).reply == "BYE toy keys=1a2b"
+        and ((io.update)(again, "RESET")).reply == "RESET toy keys=1a2b1reset"
+}
+
+toy_live_status : Toy -> Str
+toy_live_status = |st| "keys=${st.keys}"
+
+## Inspect.stdio_status answers each input with the game's status line.
+expect {
+    io = Inspect.stdio_status({ init: toy_init, update: toy_update, view: toy_view, records: toy_records }, "toy", toy_summary, toy_live_status)
+    m0 = (io.init)(3)
+    moved = (io.update)(m0, " a\r\n")
+    (io.view)(m0) == "READY toy keys="
+        and moved.reply == "OK keys=1a"
+        and ((io.update)(moved, "view")).reply == "board 1a"
+        and ((io.update)(moved, "records")).reply == "records 3"
+        and ((io.update)(moved, "quit")).reply == "BYE toy keys=1a"
 }

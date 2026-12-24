@@ -845,6 +845,25 @@ test("pull budgets the encoded batch size, not the payload sum", async () => {
     pulled,
     events.map((e) => e.bytes),
   );
+  // A caller that reads heads only at the end gets them on the last
+  // page alone (#29894).
+  const marks: [string | null, string | null][] = [];
+  for (const next_seq of [0, 63]) {
+    const pullBody = new TextEncoder().encode(JSON.stringify({ positions: [{ author: author.publicHex, next_seq }] }));
+    const pullNonce = await challenge(doA, key.publicHex);
+    const pull = await doA.fetch(
+      routed("/v1/bridge/pull", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, pullNonce, "pull", pullBody)), "x-bridge-heads-at-end": "1" },
+        body: pullBody as BodyInit,
+      }),
+    );
+    assert.equal(pull.status, 200);
+    marks.push([pull.headers.get("x-bridge-heads-omitted"), pull.headers.get("x-bridge-heads")]);
+  }
+  assert.deepEqual(marks[0], ["1", null], "a page with more leaves the heads out");
+  assert.equal(marks[1][0], null);
+  assert.ok(marks[1][1]?.includes(events[63].id), "the last page carries them");
 });
 
 // ----- authoritative B02 snapshots (#19800) -----
@@ -1210,4 +1229,32 @@ test("a pull from a store with many authors leaves its heads out of the header (
   );
   assert.ok(p2.headers.get("x-bridge-heads"));
   assert.equal(p2.headers.get("x-bridge-heads-omitted"), null);
+});
+
+test("a push can answer with its batch's authors' heads alone (#29956)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(92));
+  const { doA } = makeDO();
+  const [a, b, c] = await Promise.all([93, 94, 95].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { heads: { author: string }[] }).heads.map((h) => h.author).sort();
+  };
+  const as = await chainOf(a, 2);
+  const bs = await chainOf(b, 1);
+  const cs = await chainOf(c, 1);
+  assert.deepEqual(await push([...as.slice(0, 1), ...bs]), [a.publicHex, b.publicHex].sort());
+  // Asked for the batch's authors: only c, though a and b are held.
+  assert.deepEqual(await push(cs, { "x-bridge-heads-for": "batch" }), [c.publicHex]);
+  assert.deepEqual(await push(as.slice(1), { "x-bridge-heads-for": "batch" }), [a.publicHex]);
+  // Not asked: every author, as before.
+  assert.deepEqual(await push(as.slice(1)), [a.publicHex, b.publicHex, c.publicHex].sort());
 });

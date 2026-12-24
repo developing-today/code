@@ -1,6 +1,7 @@
 import lib.RocCap
 import lib.RocText
 import kit.Record
+import kit.Tape
 
 # A ribbon has an oldest tip, a growing body and a head. Only
 # the oldest tip vacates on an ordinary move. Fruit keeps it in play.
@@ -55,7 +56,7 @@ records = |m| Record.completion({
 })
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.

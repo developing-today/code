@@ -84,11 +84,12 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   (`restart_count == 0`). `tests/world_mux.rs` (gated on `required-features =
 ["world-mux"]`) exercises the multiplexer.
 - **Full integration test suite — landed**: `tests/app.rs`,
-  `tests/behavioral.rs`, `tests/blob_path.rs`,
+  `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
   `tests/form.rs`, `tests/frames_and_session.rs`,
-  `tests/frames_contract.rs`, `tests/keys.rs`, `tests/present.rs`,
-  `tests/present_contract.rs`, `tests/release_preflight.rs`,
+  `tests/frames_contract.rs`, `tests/keys.rs`, `tests/keys_contract.rs`,
+  `tests/present.rs`, `tests/present_contract.rs`,
+  `tests/release_contract.rs`, `tests/release_preflight.rs`,
   `tests/render.rs`, `tests/render_contract.rs`,
   `tests/session_contract.rs`, `tests/suite_session.rs`,
   `tests/term.rs`, `tests/term_contract.rs`, and `tests/world_mux.rs`.

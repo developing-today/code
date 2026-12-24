@@ -1048,6 +1048,25 @@
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Capacitor and Inductor Code Decoder"
   },
+  "cart-runner": {
+    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
+    "category": "game",
+    "era": "1980s-arcade",
+    "genres": ["arcade", "indie"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "cart-runner",
+    "mechanics": ["high-score", "reflexes", "waves"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/cart-runner.png",
+    "tags": ["arcade", "cli", "game", "indie", "solo", "terminal-text", "wasm", "world"],
+    "title": "Cart Runner"
+  },
   "case-slug-convert": {
     "cabinetIcon": "/try/store/cabinet-icons/case-slug-convert.svg",
     "category": "utility",
@@ -3320,6 +3339,25 @@
     "screenshot": "/try/store/screenshots/hex-minesweeper.png",
     "tags": ["cli", "game", "logic", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Hex Minesweeper"
+  },
+  "hex-tactics": {
+    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["tactics", "strategy"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hex-tactics",
+    "mechanics": ["deterministic", "replayable"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "tactics",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/hex-tactics.png",
+    "tags": ["cli", "game", "solo", "strategy", "tactics", "terminal-text", "wasm", "world"],
+    "title": "Hex Tactics"
   },
   "hitori": {
     "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",

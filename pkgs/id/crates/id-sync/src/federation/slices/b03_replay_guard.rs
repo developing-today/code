@@ -173,6 +173,32 @@ impl fmt::Display for ReplayError {
     }
 }
 
+impl ReplayError {
+    /// Stable snake_case label for metrics and structured audit logs.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::MalformedEnvelope { .. } => "malformed_envelope",
+            Self::NotYetValid { .. } => "not_yet_valid",
+            Self::Expired { .. } => "expired",
+            Self::Replay { .. } => "replay",
+            Self::BindingConflict { .. } => "binding_conflict",
+            Self::LedgerSaturated { .. } => "ledger_saturated",
+            Self::ClockRegressed { .. } => "clock_regressed",
+        }
+    }
+
+    /// Whether the rejection reflects local guard saturation or clock regression
+    /// rather than an invalid or replayed caller envelope.
+    #[must_use]
+    pub const fn is_capacity_or_clock_fault(&self) -> bool {
+        matches!(
+            self,
+            Self::LedgerSaturated { .. } | Self::ClockRegressed { .. }
+        )
+    }
+}
+
 impl std::error::Error for ReplayError {}
 
 /// A successful, first admission.
@@ -222,6 +248,36 @@ impl ReplayGuard {
     /// freshness window).
     pub fn ledger_len(&self) -> usize {
         self.ledger.len()
+    }
+
+    /// Maximum number of live event IDs this guard may retain before refusing admissions.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Number of additional live event IDs that can be admitted before saturation.
+    #[must_use]
+    pub fn remaining_capacity(&self) -> usize {
+        self.capacity.saturating_sub(self.ledger.len())
+    }
+
+    /// Whether the retained ledger is currently at or above capacity.
+    #[must_use]
+    pub fn is_saturated(&self) -> bool {
+        self.ledger.len() >= self.capacity
+    }
+
+    /// Highest logical time presented to `admit`, or `None` before any admission attempt.
+    #[must_use]
+    pub const fn highest_now(&self) -> Option<LogicalTime> {
+        self.highest_now
+    }
+
+    /// Whether `event_id` is currently retained in the live replay ledger.
+    #[must_use]
+    pub fn contains(&self, event_id: &EventId) -> bool {
+        self.ledger.contains_key(event_id)
     }
 
     /// Present one signed event for admission at logical time `now`.
@@ -309,5 +365,54 @@ impl ReplayGuard {
         let window = self.window;
         self.ledger
             .retain(|_, binding| now <= window.fresh_until(binding.issued_at));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn evt(id_byte: u8, payload_byte: u8, issued_at: LogicalTime) -> PresentedEvent {
+        PresentedEvent {
+            event_id: [id_byte; 32],
+            payload_digest: [payload_byte; 32],
+            issued_at,
+        }
+    }
+
+    #[test]
+    fn replay_guard_capacity_and_membership_observability() {
+        let window = FreshnessWindow {
+            max_age: 60,
+            max_future_skew: 5,
+        };
+        let mut guard = ReplayGuard::new(window, 2);
+        assert_eq!(guard.capacity(), 2);
+        assert_eq!(guard.remaining_capacity(), 2);
+        assert!(!guard.is_saturated());
+        assert_eq!(guard.highest_now(), None);
+        assert!(!guard.contains(&[1u8; 32]));
+
+        assert!(guard.admit(evt(1, 10, 100), 100).is_ok());
+        assert_eq!(guard.remaining_capacity(), 1);
+        assert!(!guard.is_saturated());
+        assert_eq!(guard.highest_now(), Some(100));
+        assert!(guard.contains(&[1u8; 32]));
+
+        assert!(guard.admit(evt(2, 20, 105), 105).is_ok());
+        assert_eq!(guard.remaining_capacity(), 0);
+        assert!(guard.is_saturated());
+
+        let sat = guard.admit(evt(3, 30, 105), 105).unwrap_err();
+        assert_eq!(sat.as_str(), "ledger_saturated");
+        assert!(sat.is_capacity_or_clock_fault());
+
+        let rep = guard.admit(evt(1, 10, 100), 105).unwrap_err();
+        assert_eq!(rep.as_str(), "replay");
+        assert!(!rep.is_capacity_or_clock_fault());
+
+        let reg = guard.admit(evt(4, 40, 104), 104).unwrap_err();
+        assert_eq!(reg.as_str(), "clock_regressed");
+        assert!(reg.is_capacity_or_clock_fault());
     }
 }
