@@ -1,3 +1,5 @@
+import {hasArcadeControls} from './arcade-games.mjs'
+
 // A game URL stays on the current Launchpad origin. Keep app, room and variant
 // routing intact. Feedback retains the ordinary discussion UI.
 export function cabinetURL(game,origin){
@@ -152,6 +154,51 @@ export function resolveCabinetImageChain(game,origin){
   return out
 }
 
+const GENERATED_CABINET_SVG_RE=/^\/try\/store\/cabinet-icons\/(?:genres\/)?[^/]+\.svg$/i
+
+export function cabinetScreenSourceRect(url,naturalWidth,naturalHeight,destWidth=40,destHeight=29){
+  if(
+    !Number.isFinite(naturalWidth)||naturalWidth<=0||
+    !Number.isFinite(naturalHeight)||naturalHeight<=0||
+    !Number.isFinite(destWidth)||destWidth<=0||
+    !Number.isFinite(destHeight)||destHeight<=0
+  )return null
+  let pathname=''
+  if(typeof url==='string'&&url){
+    if(url.startsWith('/')){
+      pathname=url.split(/[?#]/,1)[0]
+    }else{
+      try{pathname=new URL(url).pathname}catch{pathname=url.split(/[?#]/,1)[0]}
+    }
+  }
+  if(GENERATED_CABINET_SVG_RE.test(pathname)&&!pathname.includes('..')){
+    return {
+      sx:naturalWidth*(12/64),
+      sy:naturalHeight*(21/80),
+      sw:naturalWidth*(40/64),
+      sh:naturalHeight*(26/80),
+    }
+  }
+  const srcAspect=naturalWidth/naturalHeight
+  const dstAspect=destWidth/destHeight
+  if(srcAspect>dstAspect){
+    const sw=(naturalHeight*destWidth)/destHeight
+    return {
+      sx:(naturalWidth-sw)/2,
+      sy:0,
+      sw,
+      sh:naturalHeight,
+    }
+  }
+  const sh=(naturalWidth*destHeight)/destWidth
+  return {
+    sx:0,
+    sy:(naturalHeight-sh)/2,
+    sw:naturalWidth,
+    sh,
+  }
+}
+
 const GUI_IDS=new Set(['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns','bricks','pong','snake','tetris','breakout'])
 const GUI_LAUNCH=/^\/try\/(?:reach|haven|realms|flight|sprites|tables)\//
 const FORM_HINTS=/(?:form|quiz|notes|survey|checklist|poll|vote|board|tracker|journal|ledger|planner|calc)/i
@@ -191,7 +238,7 @@ export function cabinetPreviewMeta(game={}){
   let kind='cli'
   if(explicit==='gui'||explicit==='form'||explicit==='cli'){
     kind=explicit
-  }else if(surface==='screen'||surface==='html'||GUI_IDS.has(id)||GUI_LAUNCH.test(launch)){
+  }else if(GUI_IDS.has(id)||GUI_LAUNCH.test(launch)||(surface!=='semantic'&&hasArcadeControls(game))){
     kind='gui'
   }else if(surface==='semantic'||game?.service===true||FORM_HINTS.test(id)||FORM_HINTS.test(String(game?.title||''))){
     kind='form'
@@ -224,43 +271,38 @@ export function cabinetPreviewMeta(game={}){
   }
 }
 
-export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10}={}){
-  const id=String(game?.id||'').trim()
-  const cacheKey=id?'cabinet.scores.'+id:''
-  const cached=cacheKey&&typeof local==='function'?local(cacheKey,null):null
-  if(!id||typeof fetchImpl!=='function'){
-    return {online:false,scores:cached?.scores??[],replays:cached?.replays??[],error:'Offline'}
-  }
-  const target=encodeURIComponent('id:app/'+id)
-  const url=`/try/graph/api?feed=recent&target=${target}&verb=app.run.v1&limit=${Math.max(1,Math.min(25,Number(limit)||10))}`
-  try{
-    const res=await fetchImpl(url,{credentials:'omit'})
-    if(!res||!res.ok)throw Error('HTTP '+(res?.status??0))
-    const data=await res.json()
-    const items=Array.isArray(data?.items)?data.items:Array.isArray(data?.rows)?data.rows:[]
-    const scores=items.map(item=>({
-      player:String(item?.actorName||item?.name||item?.actor||'Player').slice(0,32),
-      score:Number.isFinite(Number(item?.score??item?.points))?Number(item.score??item.points):null,
-      at:item?.at??item?.createdAt??null,
-    }))
-    const replays=items
-      .filter(item=>item?.replay||item?.replayId||item?.blob||item?.objId)
-      .map(item=>({
-        id:String(item?.replayId||item?.id||item?.blob||item?.objId||'replay').slice(0,64),
-        player:String(item?.actorName||item?.name||item?.actor||'Player').slice(0,32),
-        at:item?.at??item?.createdAt??null,
-      }))
-    return {online:true,scores,replays,error:null}
-  }catch(err){
-    return {
-      online:false,
-      scores:cached?.scores??[],
-      replays:cached?.replays??[],
-      error:err?.message||'Offline',
-    }
-  }
+const nameOf=row=>{
+  if(typeof row?.name==='string'&&row.name.trim())return row.name.slice(0,32)
+  const owner=row?.playerId??row?.owner
+  return typeof owner==='string'?'Player · '+owner.slice(-8):'Player'
 }
 
+export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal}={}){
+  const id=String(game?.id||'').trim()
+  const cached=id&&typeof local==='function'?local('cabinet.scores.'+id,null):null
+  const size=Math.max(1,Math.min(25,Math.floor(Number(limit)||10)))
+  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)
+  async function read(url,field) {
+    if(!valid||typeof fetchImpl!=='function')throw Error('Unavailable')
+    const response=await fetchImpl(url,{credentials:'omit',cache:'no-store',mode:'same-origin',redirect:'error',signal})
+    if(!response.ok)throw Error('HTTP '+response.status)
+    const body=await response.json()
+    if(!Array.isArray(body?.[field])||body.disabled||body.scope&&body.scope!==id)throw Error('Unavailable')
+    return body[field]
+  }
+  // Scores have their own verified rankings. The public runs index contains
+  // the corresponding replay links. Neither endpoint is a graph feed.
+  const [board,runs]=await Promise.allSettled([
+    read('/try/league/api?scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=verified_tier','rows'),
+    read('/try/runs?appId='+encodeURIComponent(id)+'&limit='+size,'items'),
+  ])
+  const scores=board.status==='fulfilled'?board.value.filter(r=>Number.isFinite(r?.score)).slice(0,size)
+    .map(r=>({player:nameOf(r),score:r.score,rank:r.rank})):cached?.scores??[]
+  const replays=runs.status==='fulfilled'?runs.value.filter(r=>r?.appId===id&&r.endedAt&&/^[A-Za-z0-9_-]{8,128}$/.test(r.runId))
+    .slice(0,size).map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score})):cached?.replays??[]
+  const errors={leaderboard:board.reason?.message,replays:runs.reason?.message}
+  return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,errors,error:errors.leaderboard||errors.replays||null}
+}
 const REPLAY_EXCLUDED_IDS=new Set([
   'pool','super-backroom-pool','backroom-pool','super-pool',
   'pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
@@ -285,7 +327,28 @@ export function replayOverlayURL(game){
   return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
 }
 
+// Keep WebView Back inside this document. The cabinet owns exactly one
+// history entry. Closing via X releases it without reloading the hotel.
+export function cabinetBack(api,host=globalThis.window){
+  const history=host?.history
+  if(!history?.pushState||!host.addEventListener)return
+  const key=crypto.randomUUID()
+  try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+  let popped=false
+  const back=()=>{
+    if(history.state?.superCabinet===key)return
+    popped=true
+    api.close()
+  }
+  host.addEventListener('popstate',back)
+  api.onClose(()=>{
+    host.removeEventListener('popstate',back)
+    if(!popped&&history.state?.superCabinet===key&&!host.document?.hidden)history.back()
+  })
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
+  cabinetBack(api)
   const activeGame=game??api?.currentGame??null
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
@@ -312,9 +375,25 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     }
     headerIcon.src=iconChain[0]
   }
+  const menu=document.createElement('button')
+  menu.type='button'
+  menu.textContent='•••'
+  menu.className='cabinet-tools'
+  menu.setAttribute('aria-label','Game menu and scores')
+  function tools(open){
+    dialog.classList.toggle('tools-open',open)
+    menu.setAttribute('aria-expanded',String(open))
+    if(!open&&drawer)scoresBtn.click()
+  }
+  menu.onclick=()=>tools(menu.getAttribute('aria-expanded')!=='true')
+  menu.setAttribute('aria-expanded','false')
   const expand=document.createElement('button')
   expand.type='button'
-  const watchURL=replayOverlayURL(activeGame)
+  // Super's inline games have their own turn ledger and recordings.
+  // A same-named web app in a frame uses a different ranking service.
+  const nativeScores=!frame && (activeGame?.id==='rally' ? dialog.querySelector('.rally [data-ranks]') :
+    activeGame?.id==='lanterns' ? dialog.querySelector('.lantern-game [data-board]') : null)
+  const watchURL=nativeScores ? null : replayOverlayURL(activeGame)
   let watchLink=null
   if(watchURL){
     watchLink=document.createElement('a')
@@ -328,8 +407,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
   scoresBtn.textContent='Scores'
-  scoresBtn.setAttribute('aria-expanded','false')
-  scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
+  if(nativeScores){
+    scoresBtn.setAttribute('aria-label',activeGame.id==='rally'?'View Rally scores':'View Lanterns records')
+    const reflect=()=>{scoresBtn.disabled=nativeScores.hidden}
+    const observer=new MutationObserver(reflect)
+    observer.observe(nativeScores,{attributes:true,attributeFilter:['hidden']})
+    reflect()
+    api.onClose(()=>observer.disconnect())
+  }else{
+    scoresBtn.setAttribute('aria-expanded','false')
+    scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
+  }
   let drawer=null,drawerTab='leaderboard',loaded=null
   const fullscreen=()=>document.fullscreenElement===document.documentElement
   const original=fullscreen()
@@ -380,42 +468,92 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       drawer.append(status)
       return
     }
-    status.textContent=loaded.online?'Live feed':'Offline fallback'
-    drawer.append(status)
-    const list=drawerTab==='replays'?loaded.replays:loaded.scores
-    if(!list.length){
-      const empty=document.createElement('small')
-      empty.textContent=drawerTab==='replays'?'No replays available yet.':'No scores recorded yet.'
-      drawer.append(empty)
-      return
+    const privateRows=(api.results?.rows?.()??[]).filter(row=>row.game===activeGame?.id)
+    if(drawerTab==='leaderboard'&&privateRows.length){
+      const mine=document.createElement('strong')
+      mine.textContent='Your best · '+Math.max(...privateRows.map(r=>r.score))+' pts'
+      drawer.append(mine)
     }
-    for(const row of list){
-      const item=document.createElement('div')
-      item.style.cssText='display:flex;justify-content:space-between;gap:8px;padding:4px 0'
-      item.textContent=drawerTab==='replays'
-        ? `${row.player} · ${row.id}`
-        : `${row.player}${row.score!==null?' · '+row.score:''}`
+    const failure=loaded.errors[drawerTab]
+    status.textContent=failure
+      ? (navigator.onLine===false?'Offline. Showing saved results.':'Could not load '+drawerTab+' ('+failure+').')
+      : drawerTab==='replays'?'Public replays':'Verified high scores'
+    drawer.append(status)
+    if(failure){
+      const retry=document.createElement('button')
+      retry.textContent='Retry'
+      retry.onclick=refresh
+      drawer.append(retry)
+    }
+    const list=drawerTab==='replays'?loaded.replays:loaded.scores
+    if(!list.length&&!failure){
+      const empty=document.createElement('small')
+      empty.textContent=drawerTab==='replays'?'No public replays yet.':'No verified scores yet. Private results stay in your records.'
+      drawer.append(empty)
+    }
+    for(const [index,row] of list.entries()){
+      const link=drawerTab==='replays'&&/^[A-Za-z0-9_-]{8,128}$/.test(row.id)
+      const item=document.createElement(link?'a':'div')
+      if(link){
+        item.href='/try/runs/'+row.id+'?format=html'
+        item.target='_blank'
+        item.rel='noopener noreferrer'
+      }
+      item.className='cabinet-score-row'
+      item.textContent=(link?'Watch · ':(row.rank??index+1)+'. ')+row.player+(Number.isFinite(row.score)?' · '+row.score:'')
       drawer.append(item)
     }
   }
-  scoresBtn.onclick=async()=>{
+  let request
+  async function refresh(){
+    if(disposed||!drawer)return
+    request?.abort()
+    const current=request=new AbortController()
+    loaded=null
+    renderDrawer()
+    const stop=setTimeout(()=>current.abort(),10000)
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal})
+    clearTimeout(stop)
+    if(disposed||!drawer||request!==current)return
+    loaded=data
+    renderDrawer()
+  }
+  globalThis.addEventListener?.('online',refresh)
+  scoresBtn.onclick=()=>{
+    if(nativeScores){
+      if(nativeScores.hidden)return
+      if(activeGame.id==='lanterns')nativeScores.click()
+      else{
+        nativeScores.open=true
+        nativeScores.querySelector('summary').focus({preventScroll:true})
+        nativeScores.scrollIntoView({block:'nearest'})
+      }
+      return
+    }
     if(drawer){
+      request?.abort()
       drawer.remove()
       drawer=null
       scoresBtn.setAttribute('aria-expanded','false')
       return
     }
+    // Wake Rush owns its difficulty, lap, private scores and replay viewer.
+    // Opening that same screen pauses play and preserves the current bay.
+    if(activeGame?.id==='aurora-reach'){
+      const boards=frame?.contentDocument?.getElementById('surfBoards')
+      if(boards&&!boards.hidden&&boards.closest('#surf:not([hidden])')){
+        tools(false)
+        boards.click()
+        return
+      }
+    }
     drawer=document.createElement('aside')
     drawer.setAttribute('role','region')
     drawer.setAttribute('aria-label','Leaderboard and replays')
-    drawer.style.cssText='position:relative;padding:10px;border-top:1px solid #403274;max-height:30dvh;overflow:auto;background:#141024;color:#f3e9d2'
+    drawer.className='cabinet-scores'
     dialog.append(drawer)
     scoresBtn.setAttribute('aria-expanded','true')
-    renderDrawer()
-    if(!loaded){
-      loaded=await fetchCabinetScores(activeGame,{local:api?.local})
-      if(!disposed&&drawer)renderDrawer()
-    }
+    refresh()
   }
   expand.onclick=()=>{
     if(fullscreen())document.exitFullscreen().catch(()=>{})
@@ -441,12 +579,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   if(watchLink)header.insertBefore(watchLink,exit)
   header.insertBefore(scoresBtn,exit)
   header.insertBefore(expand,exit)
+  header.insertBefore(menu,exit)
   const oldLabel=exit.getAttribute('aria-label')
   exit.setAttribute('aria-label','Close game and return to hotel')
   document.addEventListener('fullscreenchange',update)
   update()
   api.onClose(()=>{
     disposed=true
+    request?.abort()
+    globalThis.removeEventListener?.('online',refresh)
+    menu.remove()
+    dialog.classList.remove('tools-open')
     document.removeEventListener('fullscreenchange',update)
     if(headerIcon)headerIcon.onerror=null
     headerIcon?.remove()
@@ -458,5 +601,5 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     exit.setAttribute('aria-label',oldLabel)
     leave()
   })
-  if(prefs.fullScreen&&!document.fullscreenElement&&document.fullscreenEnabled&&navigator.userActivation?.isActive)enter()
+  if(prefs.fullScreen!==false&&!document.fullscreenElement&&document.fullscreenEnabled&&navigator.userActivation?.isActive!==false)enter()
 }

@@ -6,6 +6,9 @@ import pf.Screen
 # A checked-in example for `pf.RocGrid` and `Screen.put_grid`: a 4x3 board is
 # drawn as a portable screen inside a box, with a status line reporting counts
 # and an out-of-bounds read served by its fallback.
+# Conforms to Plaza ABI v1 (../roc-world/ABI.md) via ../roc-world/platform.roc:
+# 8-callback program (init/update/view/layout/records/wants/snapshot/restore)
+# with portable screen JSON output and total utf8-text-v1 restore.
 
 Model : { grid : RocGrid }
 

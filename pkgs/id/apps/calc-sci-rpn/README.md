@@ -43,3 +43,10 @@ printf '3 4 hypot\ndeg\n30 sin\nundo\nalg\n2 + 3 * 4\n' | ./stdio/calc-sci-rpn-s
 ```
 
 Build outputs are gitignored.
+
+### Declared Manifest (`app.toml`)
+
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web Interface:** `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`)
