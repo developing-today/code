@@ -181,6 +181,7 @@ contains no terrain data or access decision.
 
 The display buffer stores only visibility statuses. It does not imply
 permission to fetch any corresponding terrain or entity data.
+
 ### Exported API and nominal types
 
 - **`GridLine`**:
@@ -196,6 +197,6 @@ permission to fetch any corresponding terrain or entity data.
   - Scanning & budgets: `trace_budget`, `scan`, `trace_budget_shape`, `scan_shape`, `trace_budget_many`, `scan_many`, `trace_budget_many_shapes`, `scan_many_shapes`.
 - **`Fog`**:
   - Nominal types: `Tile` (`Unseen`, `Explored`, `Visible`), `State`, `Failure`, `Summary` (`{ unseen, explored_only, visible }`), `Region` (`{ x, y, width, height }`), `RegionFailure`, `ViewAddressFailure`, `Change`, `DeltaFailure`, `RegionDeltaFailure`, `ViewChange`, `ApplyFailure`, `ApplyRegionFailure`, `History`, `HistoryFailure`.
-  - State & observation: `empty`, `observe`, `at`, `is_visible`, `is_known`.
+  - State & observation: `empty`, `observe`, `clear_sight` (demote all currently visible cells to explored while preserving history), `at`, `is_visible`, `is_known`, `is_explored_only` (explored but not currently visible), `visible_cells` (currently visible cells in row-major order).
   - Summaries & viewport helpers: `summarize`, `summarize_region`, `total_tiles`, `known_tiles`, `is_fully_explored`, `is_unexplored`, `view_region`, `view_offset`, `view_cell`.
   - Redraw deltas & history: `changes`, `changes_region`, `view_changes`, `apply_changes`, `apply_changes_region`, `history`, `restore_history`, `merge_history`.

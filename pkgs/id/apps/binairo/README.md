@@ -19,13 +19,13 @@ Solving scores 500, plus 10 for every mark under twice the number of blanks (`pa
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/binairo`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/binairo`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/binairo.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/binairo-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/binairo-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                 |
+| -------------- | ------------------ | ----------------------- | ---------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/binairo.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/binairo-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/binairo-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
 

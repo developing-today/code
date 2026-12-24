@@ -45,7 +45,7 @@ are not supported; each set retains the 1027-byte single-range limit.
 ## Alternatives
 
 Use `VersionRange.satisfies_any` or `highest_any` for one to eight single
-expressions separated by the literal ` || `, up to 4096 UTF-8 bytes in
+expressions separated by the literal `||`, up to 4096 UTF-8 bytes in
 total. For example, `highest_any("^1.2.3 || ~3.1.0", ["1.9.9", "3.1.7", "3.2.0"])`
 selects 3.1.7. Every branch must validate even when the first would match.
 Each branch, including a comparator set, admits prereleases independently.
@@ -131,15 +131,21 @@ outside the candidate set.
   `ComparedCandidate` (`{ candidate, before_matches, after_matches }`),
   `CompareFailure` (`InvalidBefore`, `InvalidAfter`, `InvalidCandidate`,
   `CandidateLimit`), and `ComparisonCounts` (`{ added, removed, retained,
-  excluded }`).
+excluded }`).
 - Additional `Semver` comparison, classification, and transformation helpers:
   `is_valid(text)`, `is_equal(left, right)`, `is_newer(left, right)`,
   `is_older(left, right)`, `max(left, right)`, `min(left, right)`,
   `is_compatible_major(left, right)` (false for `0.x.y`),
-  `strip_prerelease(version)`, and `prerelease_tag(text)` (returns the leading
-  prerelease identifier or `Err(NoPrerelease)`).
+  `is_compatible_minor(left, right)` (matches same major and minor including
+  `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
+  metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
+  `prerelease_tag(text)` (returns the leading prerelease identifier or
+  `Err(NoPrerelease)`).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`
-  alternatives), `count_matching(range, candidates)`, and
-  `has_match(range, candidates)`.
+  alternatives), `alternative_count(range)` (returns 1..8 branches or
+  `Err(InvalidRange)`), `count_matching(range, candidates)`,
+  `has_match(range, candidates)`, `all_match(range, candidates)`, and
+  `excluding_any(range, candidates)` (returns excluded candidates in
+  input order).

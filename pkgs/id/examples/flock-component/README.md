@@ -44,11 +44,11 @@ The WIT record lacks occupied-cell and peak counts. This experiment supports
 four synthetic distributions only.
 
 | Population and same-cell pairs | Occupied cells | Largest cell |
-| --- | ---: | ---: |
-| Empty | 0 | 0 |
-| Dispersed, zero pairs | Population | 1 |
-| Six birds and three pairs | 4 | 3 |
-| All birds in one cell | 1 | Population |
+| ------------------------------ | -------------: | -----------: |
+| Empty                          |              0 |            0 |
+| Dispersed, zero pairs          |     Population |            1 |
+| Six birds and three pairs      |              4 |            3 |
+| All birds in one cell          |              1 |   Population |
 
 The six-bird fixture chooses the geometry from the [Roc example](../flock-roc/README.md).
 Other geometries can have the same pair count. Never infer geometry from real

@@ -17,22 +17,22 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 
 ## Commands
 
-| Command | Action |
-| --- | --- |
-| `draw` / `d` | Draw next tile from the live wall |
-| `discard <n\|code>` | Discard tile by 1-based hand index or code (e.g. `1m`, `ew`) |
-| `pon` / `chi [low]` | Claim an AI discard to open a meld |
-| `riichi` | Declare Riichi (-1000 pts to pot) when closed and tenpai |
-| `tsumo` / `ron` | Declare a winning hand (requires at least 1 yaku) |
-| `pass` / `p` | Pass on a claim offer and continue AI turns |
-| `hand` / `discards` | Inspect closed hand/waits or all 4 discard rivers |
-| `wall` / `verify` | Inspect wall status and verify SHA-256 wall commitment |
-| `next` | Deal the next round while keeping conserved points |
-| `mode shanghai` / `mode riichi` | Switch between Shanghai Solitaire and Riichi mode |
-| `pair <id1> <id2>` | Remove a matching free pair in Shanghai mode |
-| `hint` / `undo` | Show a free matching pair or undo last removal |
-| `seed <n>` / `reset` | Start a deterministic table with seed `<n>` or reset |
-| `board` / `help` / `records` | Show main table, help, or toggle JSON records (`stdio`) |
+| Command                         | Action                                                       |
+| ------------------------------- | ------------------------------------------------------------ |
+| `draw` / `d`                    | Draw next tile from the live wall                            |
+| `discard <n\|code>`             | Discard tile by 1-based hand index or code (e.g. `1m`, `ew`) |
+| `pon` / `chi [low]`             | Claim an AI discard to open a meld                           |
+| `riichi`                        | Declare Riichi (-1000 pts to pot) when closed and tenpai     |
+| `tsumo` / `ron`                 | Declare a winning hand (requires at least 1 yaku)            |
+| `pass` / `p`                    | Pass on a claim offer and continue AI turns                  |
+| `hand` / `discards`             | Inspect closed hand/waits or all 4 discard rivers            |
+| `wall` / `verify`               | Inspect wall status and verify SHA-256 wall commitment       |
+| `next`                          | Deal the next round while keeping conserved points           |
+| `mode shanghai` / `mode riichi` | Switch between Shanghai Solitaire and Riichi mode            |
+| `pair <id1> <id2>`              | Remove a matching free pair in Shanghai mode                 |
+| `hint` / `undo`                 | Show a free matching pair or undo last removal               |
+| `seed <n>` / `reset`            | Start a deterministic table with seed `<n>` or reset         |
+| `board` / `help` / `records`    | Show main table, help, or toggle JSON records (`stdio`)      |
 
 ## Persistence & Records
 
@@ -42,7 +42,7 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 
 ## Architecture (8-file layout)
 
-- `app.toml` — manifest for all 8 platforms (`purity = "pure"`, `permissions = []`)
+- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - `game/main.roc` — pure package declaring `id-hash` and `id-rng`
 - `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `RM1` snapshots, and 34 `expect` tests
 - `program/main.roc` — `roc-world` entrypoint

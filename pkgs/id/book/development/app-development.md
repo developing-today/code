@@ -31,14 +31,15 @@ to handle pasted text, help and reset in the same update loop. Send
 `set Pick up bread` on the terminal or type just `Pick up bread` in the
 browser's Draft field.
 
-| Goal                                        | Command from `pkgs/id`                                                   |
-| ------------------------------------------- | ------------------------------------------------------------------------ |
-| Rebuild the HTML after edits                | `python3 scripts/roc-kit.py build examples/field-notes --replace`        |
-| Build the Linux terminal executable         | `python3 scripts/roc-kit.py build examples/field-notes --target stdio`   |
-| Build the ID world module                   | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
-| Search beyond the seven portable packages   | `python3 scripts/roc-kit.py list --all --json Qr.to_svg`                 |
-| Limit discovery to one named package        | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
-| Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
+| Goal                                            | Command from `pkgs/id`                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------ |
+| Start a seeded game on the save and record kits | `python3 scripts/roc-kit.py new examples/trail-hunt --template game`     |
+| Rebuild the HTML after edits                    | `python3 scripts/roc-kit.py build examples/field-notes --replace`        |
+| Build the Linux terminal executable             | `python3 scripts/roc-kit.py build examples/field-notes --target stdio`   |
+| Build the ID world module                       | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
+| Search beyond the seven portable packages       | `python3 scripts/roc-kit.py list --all --json Qr.to_svg`                 |
+| Limit discovery to one named package            | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
+| Export a package and its local dependencies     | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
 
 To rebuild all three adapters after editing the core, run
 `python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
@@ -249,18 +250,18 @@ A one-seat seeded game, such as the Midway puzzles, needs four things that
 other games have already built. Reuse them instead of writing them again.
 `apps/window-tax/game/Game.roc` uses all of them.
 
-| Need                                              | Reach for                                                                                               | Package alias in `game/main.roc`                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Deal from a seed so every index is equally likely | `Rng.park_miller_draw(state, count)`                                                                    | `rng: "../../../packages/id-rng/package.roc"`           |
-| Save as a seed, a level and the accepted keys     | `Tape.write(tag, seed, level, keys)`                                                                    | `kit: "../../../packages/id-midway-kit/package.roc"`    |
-| Restore a save by replaying it, refusing any edit | `Tape.replay(text, tag, limits, start, step, snapshot)`                                                 | `kit`                                                   |
-| Report the result a Midway playthrough reads      | `Record.completion({ app_id, title, phase, level, difficulty, score, fields })`                         | `kit`                                                   |
-| Save every command instead of every key           | `CommandLog.write(tag, seed, log)`, `CommandLog.restore(text, tag, max_count, start, step, snapshot)`   | `kit`                                                   |
-| Save a puzzle's history with a hash               | `HistorySave.write(seed, history, hash)`, `HistorySave.restore(text, start, step, history_of, hash_of)` | `kit`                                                   |
-| Name the level, and stop a run at the tape budget | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                         | `kit`                                                   |
-| Write the whole `stdio/main.roc`                  | `program = Inspect.stdio(Game.program)`                                                                 | `midway: "../../../packages/id-midway-kit/package.roc"` |
-| Read a saved JSON value with a fallback           | `RocJson.get_string_or`, `get_bool_or`, `get_u64_or`, `get_array_or`, `encode_or`                       | `lib`                                                   |
-| Turn bytes into text, or trim ASCII space         | `RocText.text_of`, `RocText.trim`                                                                       | `lib`                                                   |
+| Need                                              | Reach for                                                                                                                | Package alias in `game/main.roc`                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Deal from a seed so every index is equally likely | `Rng.park_miller_draw(state, count)`                                                                                     | `rng: "../../../packages/id-rng/package.roc"`           |
+| Save as a seed, a level and the accepted keys     | `Tape.write(tag, seed, level, keys)`                                                                                     | `kit: "../../../packages/id-midway-kit/package.roc"`    |
+| Restore a save by replaying it, refusing any edit | `Tape.replay(text, tag, limits, start, step, snapshot)`, or `Tape.write_seed` and `replay_seed` for a save with no level | `kit`                                                   |
+| Report the result a Midway playthrough reads      | `Record.completion({ app_id, title, phase, level, difficulty, score, fields })`                                          | `kit`                                                   |
+| Save every command instead of every key           | `CommandLog.write(tag, seed, log)`, `CommandLog.restore(text, tag, max_count, start, step, snapshot)`                    | `kit`                                                   |
+| Save a puzzle's history with a hash               | `HistorySave.write(seed, history, hash)`, `HistorySave.restore(text, start, step, history_of, hash_of)`                  | `kit`                                                   |
+| Name the level, and stop a run at the tape budget | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                                          | `kit`                                                   |
+| Write the whole `stdio/main.roc`                  | `program = Inspect.stdio(Game.program)`                                                                                  | `midway: "../../../packages/id-midway-kit/package.roc"` |
+| Read a saved JSON value with a fallback           | `RocJson.get_string_or`, `get_bool_or`, `get_u64_or`, `get_array_or`, `encode_or`                                        | `lib`                                                   |
+| Turn bytes into text, or trim ASCII space         | `RocText.text_of`, `RocText.trim`                                                                                        | `lib`                                                   |
 
 `Tape.replay` returns the restored state only when its replay saves back to
 exactly the same text. A tape with a key the game would ignore, a foreign
@@ -285,11 +286,12 @@ history, saved presets and two pinned slots to compare.
 an app writes only its own calculation. Pick the command module that matches
 how the app answers:
 
-| How the app answers     | Module              | Entry point                                              |
-| ----------------------- | ------------------- | -------------------------------------------------------- |
-| Rows in `extra_lines`   | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `undo`, `redo` |
-| One line in `message`   | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                     |
-| Switching a view `mode` | `WorkspaceModes`    | `apply(model, words, hooks)`                             |
+| How the app answers      | Module              | Entry point                                                                |
+| ------------------------ | ------------------- | -------------------------------------------------------------------------- |
+| Rows in `extra_lines`    | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `pin`, `compare`, `undo`, `redo` |
+| One line in `message`    | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                                       |
+| Switching a view `mode`  | `WorkspaceModes`    | `apply(model, words, hooks)`, or `preset` and `pin` alone                  |
+| A `workspace_view` field | `WorkspaceView`     | `apply(model, words, hooks)`                                               |
 
 Each takes the app's own model and needs only the fields it touches, such as
 `workspace`, `ok` and `message`. The app passes its own steps as functions,

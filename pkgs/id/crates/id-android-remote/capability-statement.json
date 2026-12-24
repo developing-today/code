@@ -23,5 +23,5 @@
   "statement": "shell-capability-statement",
   "transport": "iroh (contract transport 'iroh', alpn /id-world/1)",
   "version": 1,
-  "workflow": ["join", "pointer"]
+  "workflow": ["join", "pointer", "resize", "paste"]
 }

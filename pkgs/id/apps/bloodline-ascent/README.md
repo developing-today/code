@@ -36,26 +36,26 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 - `S` — Shrine of Dawn (heal, shield, mana, `+2 ATK` buff).
 - `$` — Relic Cache (floor-tiered weapon/armor upgrade + heal).
 - `G` — Ancestor death-ghost echo projected at the exact `(floor, x, y)` where a fallen heir died (`bless` to heal & buff, or `duel` in a 1v1 `Combat.DuelState`).
-- `B` — Floor 6 **Spire Sovereign** boss at `(2,1)` (3 phases: *Crowned Sentinel* -> *Ashen Regent* -> *Eclipse Sovereign*, enrage tick 14, *Sovereign Judgment* telegraphs).
+- `B` — Floor 6 **Spire Sovereign** boss at `(2,1)` (3 phases: _Crowned Sentinel_ -> _Ashen Regent_ -> _Eclipse Sovereign_, enrage tick 14, _Sovereign Judgment_ telegraphs).
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `n` / `s` / `e` / `w` or `move <dir>` | Move across the 5x5 spire floor |
-| `attack` / `a` | Strike enemy, ghost duel echo, or Spire Sovereign |
-| `guard` / `g` | Raise shield (`+8 SHD`), restore stamina & mana |
-| `skill` / `k` | Spend `10 MP` for a 180% heirloom strike |
-| `loot` / `t` | Open relic cache `$`, pray at shrine `S`, or bless nearby ghost `G` |
-| `ascend` / `u` | Climb stairs `>` at `(2,0)` to the next floor |
-| `bless` / `duel` | Commune with or 1v1 duel an ancestor death-ghost echo (`G`) |
-| `heir <choice>` | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` |
-| `retry` / `newheir` | Start the next generation heir inheriting 1 trait + 1 heirloom relic |
-| `lineage` / `ghosts` / `overlay` | Toggle bloodline ledger, death-ghost echoes, or replay overlay view |
-| `graph` / `inv` / `legend` / `help` | Toggle ID-graph triples, equipment/relics, legend, or command help |
-| `seed <n>` | Re-initialize cleanly to deterministic seed `<n>` |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `reset` | Reset bloodline back to Gen 1 for the current seed |
+| Command                               | Effect                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `n` / `s` / `e` / `w` or `move <dir>` | Move across the 5x5 spire floor                                                               |
+| `attack` / `a`                        | Strike enemy, ghost duel echo, or Spire Sovereign                                             |
+| `guard` / `g`                         | Raise shield (`+8 SHD`), restore stamina & mana                                               |
+| `skill` / `k`                         | Spend `10 MP` for a 180% heirloom strike                                                      |
+| `loot` / `t`                          | Open relic cache `$`, pray at shrine `S`, or bless nearby ghost `G`                           |
+| `ascend` / `u`                        | Climb stairs `>` at `(2,0)` to the next floor                                                 |
+| `bless` / `duel`                      | Commune with or 1v1 duel an ancestor death-ghost echo (`G`)                                   |
+| `heir <choice>`                       | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` |
+| `retry` / `newheir`                   | Start the next generation heir inheriting 1 trait + 1 heirloom relic                          |
+| `lineage` / `ghosts` / `overlay`      | Toggle bloodline ledger, death-ghost echoes, or replay overlay view                           |
+| `graph` / `inv` / `legend` / `help`   | Toggle ID-graph triples, equipment/relics, legend, or command help                            |
+| `seed <n>`                            | Re-initialize cleanly to deterministic seed `<n>`                                             |
+| `records`                             | Toggle raw JSON export (`stdio_program` and `view`)                                           |
+| `reset`                               | Reset bloodline back to Gen 1 for the current seed                                            |
 
 ## Export & Save Schemas
 
