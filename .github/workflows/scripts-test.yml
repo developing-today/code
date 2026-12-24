@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_verifybackup_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_inline_const_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cert_compression_policy.py' -v
+          python3 scripts/crt_static_linkage_check.py
+          python3 scripts/pg_verifybackup_gate.py
+          python3 scripts/rust_inline_const_audit.py
+          python3 scripts/tls_cert_compression_policy.py
       - name: Run RBAC/k8sattributes/visibility-map/cargo-resolver tests (#25564 #25566 #25568 #25569 lane-EX)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_rbac_baseline_lint.py' -v
