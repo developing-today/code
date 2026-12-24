@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run btree-gist/cddl/dctcp/exported-authenticator tests (#25954 #25948 #25946 #25934 lane-FZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_btree_gist_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cddl_schema_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dctcp_harness.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_exported_authenticator_replay.py' -v
+          python3 scripts/pg_btree_gist_lint.py
+          python3 scripts/cddl_schema_check.py
+          python3 scripts/dctcp_harness.py
+          python3 scripts/exported_authenticator_replay.py
       - name: Run reindexdb/init-container/hardening/affinity tests (#27356 #27338 #27315 #27311 lane-GH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_reindexdb_lint.py' -v
