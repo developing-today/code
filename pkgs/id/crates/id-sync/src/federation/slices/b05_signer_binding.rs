@@ -34,6 +34,8 @@
 //! root names it yet; #9110-09 wires versioned public exports after
 //! module outputs land.
 
+use std::fmt::Write as _;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Serialize;
 
@@ -45,10 +47,13 @@ pub const ED25519_SIGNATURE_LEN: usize = 64;
 
 /// Lowercase hex of arbitrary bytes. Kept local so the module does
 /// not depend on crate-internal helpers when included by path.
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
 fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+    for &b in bytes {
+        out.push(HEX_DIGITS[(b >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(b & 0x0f) as usize] as char);
     }
     out
 }
@@ -87,17 +92,41 @@ pub enum BindingError {
     /// The key is not bound to any identity. A signature may still
     /// verify under it — that is precisely the case this slice
     /// rejects, because presence is not identity.
-    UnboundKey { key_fingerprint: String },
+    UnboundKey {
+        /// Lowercase hex fingerprint of the unbound verifying key.
+        key_fingerprint: String,
+    },
     /// The key is bound, but to a different identity than the one
     /// claimed: an impersonation attempt, not a crypto failure.
     IdentityMismatch {
+        /// Identity claimed by the artifact.
         claimed: String,
+        /// Identity the key is actually bound to.
         bound_to: String,
+        /// Lowercase hex fingerprint of the verifying key.
         key_fingerprint: String,
     },
     /// The key is bound to the claimed identity, but the signature
     /// does not verify over the given preimage.
     BadSignature,
+}
+
+impl BindingError {
+    /// Low-cardinality metric label for observability counters.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::UnknownIdentity(_) => "unknown_identity",
+            Self::UnboundKey { .. } => "unbound_key",
+            Self::IdentityMismatch { .. } => "identity_mismatch",
+            Self::BadSignature => "bad_signature",
+        }
+    }
+
+    /// Whether this error is an identity/binding failure rather than
+    /// a cryptographic signature failure.
+    pub const fn is_identity_failure(&self) -> bool {
+        !matches!(self, Self::BadSignature)
+    }
 }
 
 impl std::fmt::Display for BindingError {
@@ -148,6 +177,41 @@ impl BindingRegistry {
         &self.bindings
     }
 
+    /// Total number of recorded key-to-identity bindings.
+    pub fn len(&self) -> usize {
+        self.bindings.len()
+    }
+
+    /// Whether the registry holds no bindings.
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+
+    /// Number of verifying keys currently bound to `identity`.
+    pub fn key_count_for(&self, identity: &str) -> usize {
+        self.bindings
+            .iter()
+            .filter(|binding| binding.identity == identity)
+            .count()
+    }
+
+    /// Whether `identity` has at least one bound verifying key.
+    pub fn has_identity(&self, identity: &str) -> bool {
+        self.bindings
+            .iter()
+            .any(|binding| binding.identity == identity)
+    }
+
+    /// Number of distinct identities with at least one bound key.
+    pub fn distinct_identity_count(&self) -> usize {
+        let unique: std::collections::BTreeSet<&str> = self
+            .bindings
+            .iter()
+            .map(|binding| binding.identity.as_str())
+            .collect();
+        unique.len()
+    }
+
     /// The identity a key is bound to, if any.
     pub fn identity_for(&self, verifying_key: &[u8; ED25519_PUBLIC_KEY_LEN]) -> Option<&str> {
         self.bindings
@@ -193,7 +257,7 @@ impl BindingRegistry {
     pub fn retire_identity(&mut self, identity: &str) -> usize {
         let before = self.bindings.len();
         self.bindings.retain(|binding| binding.identity != identity);
-        before - self.bindings.len()
+        before.saturating_sub(self.bindings.len())
     }
 }
 
@@ -259,6 +323,7 @@ pub fn verify_bound_signature(
 /// attributes mirror `artifact::SignedBody` exactly; the mismatch
 /// with the documented canonical-CBOR profile is preserved on
 /// purpose (see the module docs).
+#[derive(Debug)]
 pub struct LegacyBodyV1<'a> {
     /// Hex Ed25519 public key of the author (the legacy wire form).
     pub author: &'a str,
@@ -297,4 +362,52 @@ pub fn legacy_preimage_v1(body: &LegacyBodyV1<'_>) -> Result<Vec<u8>, serde_json
         body: body.body,
         after: body.after.to_vec(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_fingerprint_matches_lowercase_hex() {
+        let mut key = [0u8; ED25519_PUBLIC_KEY_LEN];
+        key[0] = 0x0a;
+        key[1] = 0xff;
+        key[31] = 0x42;
+        let fp = key_fingerprint(&key);
+        assert_eq!(fp.len(), 64);
+        assert!(fp.starts_with("0aff"));
+        assert!(fp.ends_with("42"));
+    }
+
+    #[test]
+    fn registry_counts_and_error_labels() {
+        let mut reg = BindingRegistry::new();
+        assert!(reg.is_empty());
+        assert_eq!(reg.len(), 0);
+        assert_eq!(reg.distinct_identity_count(), 0);
+
+        let k1 = [1u8; 32];
+        let k2 = [2u8; 32];
+        let k3 = [3u8; 32];
+        assert!(reg.bind("alice", k1).is_ok());
+        assert!(reg.bind("alice", k2).is_ok());
+        assert!(reg.bind("bob", k3).is_ok());
+
+        assert!(!reg.is_empty());
+        assert_eq!(reg.len(), 3);
+        assert_eq!(reg.key_count_for("alice"), 2);
+        assert_eq!(reg.key_count_for("bob"), 1);
+        assert!(reg.has_identity("alice"));
+        assert!(!reg.has_identity("carol"));
+        assert_eq!(reg.distinct_identity_count(), 2);
+
+        assert_eq!(BindingError::BadSignature.label(), "bad_signature");
+        assert!(!BindingError::BadSignature.is_identity_failure());
+        assert_eq!(
+            BindingError::UnknownIdentity("x".into()).label(),
+            "unknown_identity"
+        );
+        assert!(BindingError::UnknownIdentity("x".into()).is_identity_failure());
+    }
 }

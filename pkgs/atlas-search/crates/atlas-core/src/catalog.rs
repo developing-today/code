@@ -120,7 +120,7 @@ impl ColdCatalogEntry {
             match ranges.last_mut() {
                 // Contiguous (or the same seq twice — deduped above,
                 // so this arm is exactly seq == end + 1) extends.
-                Some(last) if seq == last.1 + 1 => last.1 = seq,
+                Some(last) if last.1.checked_add(1) == Some(seq) => last.1 = seq,
                 _ => ranges.push((seq, seq)),
             }
         }
@@ -202,6 +202,17 @@ impl ColdCatalog {
         manifest: &ColdManifest,
     ) -> Result<()> {
         let object_key = object_key.into();
+        if manifest.shard_id.trim().is_empty() {
+            return Err(catalog_error(
+                "shard_id must not be empty; a catalog row requires a canonical shard identifier",
+            ));
+        }
+        if object_key.trim().is_empty() {
+            return Err(catalog_error(format!(
+                "shard {} object_key must not be empty",
+                manifest.shard_id
+            )));
+        }
         if manifest.tier != "cold" {
             return Err(catalog_error(format!(
                 "shard {} has tier {:?}, not the literal \"cold\"; \
@@ -215,22 +226,6 @@ impl ColdCatalog {
                 manifest.shard_id
             )));
         }
-        if let Some(existing) = self
-            .entries
-            .iter()
-            .find(|e| e.shard_id == manifest.shard_id)
-        {
-            if existing.object_key == object_key && existing.manifest_sha256 == manifest_sha256 {
-                return Ok(());
-            }
-            return Err(catalog_error(format!(
-                "shard {} is already catalogued at {:?} with manifest sha {}; \
-                 shards are never edited in place (§2) — a changed shard packs under a new shard_id",
-                manifest.shard_id,
-                existing.object_key,
-                hex(&existing.manifest_sha256)
-            )));
-        }
         let mut versions: Vec<VersionKey> = manifest
             .versions
             .iter()
@@ -241,10 +236,34 @@ impl ColdCatalog {
             .collect();
         versions.sort();
         versions.dedup();
+        if let Some(existing) = self
+            .entries
+            .iter()
+            .find(|e| e.shard_id == manifest.shard_id)
+        {
+            if existing.object_key == object_key
+                && existing.manifest_sha256 == manifest_sha256
+                && existing.corpus == manifest.corpus
+                && existing.class == manifest.retention.corpus_class
+                && existing.versions == versions
+            {
+                return Ok(());
+            }
+            return Err(catalog_error(format!(
+                "shard {} is already catalogued at {:?} with manifest sha {}; \
+                 shards are never edited in place (§2) — a changed shard packs under a new shard_id",
+                manifest.shard_id,
+                existing.object_key,
+                hex(&existing.manifest_sha256)
+            )));
+        }
         let at = self.entries.len();
         for v in &versions {
-            if let Some(existing_at) = self.by_version.get(&(v.file_id.clone(), v.version_seq)) {
-                let existing = &self.entries[*existing_at];
+            if let Some(existing) = self
+                .entries
+                .iter()
+                .find(|e| e.versions.binary_search(v).is_ok())
+            {
                 return Err(catalog_error(format!(
                     "version {}:{} is already catalogued in shard {}; \
                      a version may resolve to only one canonical cold shard",
@@ -695,5 +714,95 @@ mod tests {
         );
         assert_eq!(entry.ranges_for("file-1"), vec![(1, 2)]);
         let _: &ColdVersion = &manifest("m", "code", "code", &[("f", 1)]).versions[0];
+    }
+
+    #[test]
+    fn marked_hot_version_cannot_be_reclaimed_by_another_cold_shard() {
+        let mut catalog = two_shard_catalog();
+        catalog.mark_hot("file-1", 1);
+        assert_eq!(catalog.lookup("file-1", 1), ColdLookup::NotCold);
+
+        let err = catalog
+            .register(
+                "rustfs://cold/shard-c",
+                sha("manifest-c"),
+                &manifest("shard-c", "code", "code", &[("file-1", 1)]),
+            )
+            .expect_err("a version already retained in shard-a must not be claimed by shard-c");
+        assert!(err.to_string().contains("shard-a"), "error: {err}");
+        assert_eq!(catalog.len(), 2);
+        assert_eq!(catalog.lookup("file-1", 1), ColdLookup::NotCold);
+    }
+
+    #[test]
+    fn reregistering_same_shard_id_with_mismatched_manifest_metadata_or_versions_is_rejected() {
+        let mut catalog = two_shard_catalog();
+        let err = catalog
+            .register(
+                "rustfs://cold/shard-a",
+                sha("manifest-a"),
+                &manifest(
+                    "shard-a",
+                    "other-corpus",
+                    "code",
+                    &[("file-1", 1), ("file-1", 2)],
+                ),
+            )
+            .expect_err("corpus drift on same shard_id must fail");
+        assert!(err.to_string().contains("shard-a"), "error: {err}");
+
+        let err = catalog
+            .register(
+                "rustfs://cold/shard-a",
+                sha("manifest-a"),
+                &manifest("shard-a", "code", "code", &[("file-1", 1)]),
+            )
+            .expect_err("version set drift on same shard_id must fail");
+        assert!(err.to_string().contains("shard-a"), "error: {err}");
+    }
+
+    #[test]
+    fn blank_shard_id_and_object_key_are_rejected() {
+        let mut catalog = ColdCatalog::new();
+        let err = catalog
+            .register(
+                "rustfs://cold/shard-x",
+                sha("manifest-x"),
+                &manifest("   ", "code", "code", &[("file-1", 1)]),
+            )
+            .expect_err("blank shard_id must be rejected");
+        assert!(err.to_string().contains("shard_id"), "error: {err}");
+
+        let err = catalog
+            .register(
+                "   ",
+                sha("manifest-x"),
+                &manifest("shard-x", "code", "code", &[("file-1", 1)]),
+            )
+            .expect_err("blank object_key must be rejected");
+        assert!(err.to_string().contains("object_key"), "error: {err}");
+        assert!(catalog.is_empty());
+    }
+
+    #[test]
+    fn entry_ranges_handles_u64_max_without_overflow() {
+        let entry = ColdCatalogEntry {
+            shard_id: "s".to_string(),
+            object_key: "k".to_string(),
+            manifest_sha256: sha("m"),
+            corpus: "code".to_string(),
+            class: "code".to_string(),
+            versions: vec![
+                VersionKey {
+                    file_id: "f".to_string(),
+                    version_seq: u64::MAX - 1,
+                },
+                VersionKey {
+                    file_id: "f".to_string(),
+                    version_seq: u64::MAX,
+                },
+            ],
+        };
+        assert_eq!(entry.ranges_for("f"), vec![(u64::MAX - 1, u64::MAX)]);
     }
 }

@@ -59,6 +59,83 @@ Crc32 := {}.{
     ## True when the CRC-32 check value of `text` matches `expected`.
     matches_str : Str, U32 -> Bool
     matches_str = |text, expected| of_str(text) == expected
+
+    ## Feed a single byte into an existing running CRC-32 state without allocating a list.
+    update_byte : U32, U8 -> U32
+    update_byte = |state, b| bits(U32.bitwise_xor(state, U8.to_u32(b)), 0)
+
+    ## Compute the CRC-32 across a sequence of byte chunks without concatenating them.
+    of_chunks : List(List(U8)) -> U32
+    of_chunks = |chunks| finalize(List.fold(chunks, init, |state, chunk| update(state, chunk)))
+
+    ## Compute the CRC-32 across a sequence of UTF-8 strings without concatenating them.
+    of_strs : List(Str) -> U32
+    of_strs = |parts| finalize(List.fold(parts, init, |state, part| update_str(state, part)))
+
+    ## True when the CRC-32 of `bytes` matches an 8-digit uppercase or lowercase hex digest.
+    matches_hex : List(U8), Str -> Bool
+    matches_hex = |bytes, expected| hex_upper(bytes) == expected or hex_lower(bytes) == expected
+
+    ## Combine two finalized CRC-32 values into `Crc32(A ++ B)` in O(log(len2)) time
+    ## using GF(2) matrix squaring (matches zlib `crc32_combine`).
+    combine : U32, U32, U64 -> U32
+    combine = |crc1, crc2, len2| {
+        if len2 == 0 {
+            U32.bitwise_xor(crc1, crc2)
+        } else {
+            even = gf2_matrix_square(combine_odd_seed)
+            odd = gf2_matrix_square(even)
+            U32.bitwise_xor(combine_loop(crc1, odd, len2), crc2)
+        }
+    }
+}
+
+combine_odd_seed : List(U32)
+combine_odd_seed = [
+    3988292384,
+    1, 2, 4, 8, 16, 32, 64, 128,
+    256, 512, 1024, 2048, 4096, 8192, 16384, 32768,
+    65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608,
+    16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824,
+]
+
+gf2_matrix_times : List(U32), U32 -> U32
+gf2_matrix_times = |mat, vec| gf2_times_loop(mat, vec, 0, 0)
+
+gf2_times_loop : List(U32), U32, U64, U32 -> U32
+gf2_times_loop = |mat, vec, idx, acc| {
+    if vec == 0 {
+        acc
+    } else {
+        next_acc = if U32.bitwise_and(vec, 1) == 1 {
+            U32.bitwise_xor(acc, List.get(mat, idx) ?? 0)
+        } else {
+            acc
+        }
+        gf2_times_loop(mat, U32.shr_zf_wrap(vec, 1), idx + 1, next_acc)
+    }
+}
+
+gf2_matrix_square : List(U32) -> List(U32)
+gf2_matrix_square = |mat| List.map(mat, |row| gf2_matrix_times(mat, row))
+
+combine_loop : U32, List(U32), U64 -> U32
+combine_loop = |crc1, odd, len2| {
+    even = gf2_matrix_square(odd)
+    crc_after_even = if len2 % 2 == 1 { gf2_matrix_times(even, crc1) } else { crc1 }
+    len_after_even = len2 / 2
+    if len_after_even == 0 {
+        crc_after_even
+    } else {
+        next_odd = gf2_matrix_square(even)
+        crc_after_odd = if len_after_even % 2 == 1 { gf2_matrix_times(next_odd, crc_after_even) } else { crc_after_even }
+        len_after_odd = len_after_even / 2
+        if len_after_odd == 0 {
+            crc_after_odd
+        } else {
+            combine_loop(crc_after_odd, next_odd, len_after_odd)
+        }
+    }
 }
 
 bits : U32, U8 -> U32
@@ -95,3 +172,16 @@ expect Crc32.matches(Str.to_utf8("123456789"), 3421780262) == Bool.True
 expect Crc32.matches(Str.to_utf8("123456789"), 0) == Bool.False
 expect Crc32.matches_str("123456789", 3421780262) == Bool.True
 expect Crc32.matches_str("123456789", 1) == Bool.False
+
+expect Crc32.finalize(Crc32.update_byte(Crc32.update(Crc32.init, Str.to_utf8("12345678")), 57)) == 3421780262
+expect Crc32.of_chunks([Str.to_utf8("123"), Str.to_utf8("456"), Str.to_utf8("789")]) == 3421780262
+expect Crc32.of_chunks([]) == 0
+expect Crc32.of_strs(["The quick ", "brown fox ", "jumps over the lazy dog"]) == 1095738169
+expect Crc32.of_strs([]) == 0
+expect Crc32.matches_hex(Str.to_utf8("123456789"), "CBF43926") == Bool.True
+expect Crc32.matches_hex(Str.to_utf8("123456789"), "cbf43926") == Bool.True
+expect Crc32.matches_hex(Str.to_utf8("123456789"), "00000000") == Bool.False
+expect Crc32.combine(Crc32.of_str("1234"), Crc32.of_str("56789"), 5) == 3421780262
+expect Crc32.combine(Crc32.of_str("The quick brown fox "), Crc32.of_str("jumps over the lazy dog"), 23) == 1095738169
+expect Crc32.combine(Crc32.of_str("123456789"), Crc32.of_str(""), 0) == 3421780262
+expect Crc32.combine(Crc32.of_str(""), Crc32.of_str("123456789"), 9) == 3421780262

@@ -1205,20 +1205,6 @@ dispatch = |m, cmd, verb, arg1| {
 # Escape-Free ASCII View (0x1B-free, <= 78 cols)
 # ---------------------------------------------------------------------------
 
-pad_right : Str, U64 -> Str
-pad_right = |s, width| {
-    len = List.len(Str.to_utf8(s))
-    if len >= width {
-        s
-    } else {
-        spaces = match Str.from_utf8(List.repeat(32, width - len)) {
-            Ok(sp) => sp
-            Err(_) => ""
-        }
-        "${s}${spaces}"
-    }
-}
-
 render_cell : Model, U64, U64 -> Str
 render_cell = |m, col, row| {
     if m.phase == InProgress and col == m.active.col and row == m.active.row {
@@ -1258,7 +1244,7 @@ side_panel_lines = |m| {
         "         # Stone  . Empty",
         "PIVOT    r*/g*/b*/y* active",
         "(${m.active.col.to_str()},${m.active.row.to_str()})    Top-out: col 2 row 0",
-        "${pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
+        "${RocText.pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
         "",
         "KEYS",
         "a/d l/r: move  w/q: cw/ccw",

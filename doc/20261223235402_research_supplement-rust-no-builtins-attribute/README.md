@@ -4,7 +4,7 @@
 - **Batch**: `21513-b606` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - The Rust Reference, *Code generation attributes* (`[attributes.codegen.no_builtins]`): https://doc.rust-lang.org/reference/attributes/codegen.html
+  - The Rust Reference, _Code generation attributes_ (`[attributes.codegen.no_builtins]`): https://doc.rust-lang.org/reference/attributes/codegen.html
 
 ## 1. Purpose and Semantics
 

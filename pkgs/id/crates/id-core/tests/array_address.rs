@@ -19,7 +19,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn addr(slots: Vec<Option<Vec<u8>>>) -> ArrayAddress {
+const fn addr(slots: Vec<Option<Vec<u8>>>) -> ArrayAddress {
     ArrayAddress::new(slots)
 }
 

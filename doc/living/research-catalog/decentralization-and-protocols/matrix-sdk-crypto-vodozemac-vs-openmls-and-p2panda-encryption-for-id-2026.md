@@ -11,12 +11,12 @@ When designing end-to-end encrypted group messaging and multi-device state sync 
 
 ## Comparative Snapshot
 
-| Dimension | `matrix-sdk-crypto` + `vodozemac 0.11.2` | OpenMLS / BeeKEM (`RFC 9420`) | `p2panda-encryption` |
-| :--- | :--- | :--- | :--- |
-| Topology Assumption | Federated homeservers (untrusted relay) | Central or decentralized delivery service (TreeKEM / BeeKEM) | Local-first / P2P DAGs with offline-first sync |
-| Group Scaling | $O(N)$ Megolm key distribution on membership change | $O(\log N)$ TreeKEM updates | Decentralized key-agreement / group-key rotation over DAGs |
-| Sans-IO Portability | Proven across native Rust, Wasm (Element Web), Node.js N-API, Swift/Kotlin UniFFI | Pure Rust sans-IO (`openmls`) | Pure Rust modular crates designed for Iroh / broadcast |
-| Key Security Lesson | `CVE-2026-45056` proved outer relay metadata must be bound to inner `sender_device_keys` | Epoch/transcript binding prevents replay/fork attacks | Explicit causal access-control CRDT (`p2panda-auth`) |
+| Dimension           | `matrix-sdk-crypto` + `vodozemac 0.11.2`                                                 | OpenMLS / BeeKEM (`RFC 9420`)                                | `p2panda-encryption`                                       |
+| :------------------ | :--------------------------------------------------------------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------- |
+| Topology Assumption | Federated homeservers (untrusted relay)                                                  | Central or decentralized delivery service (TreeKEM / BeeKEM) | Local-first / P2P DAGs with offline-first sync             |
+| Group Scaling       | $O(N)$ Megolm key distribution on membership change                                      | $O(\log N)$ TreeKEM updates                                  | Decentralized key-agreement / group-key rotation over DAGs |
+| Sans-IO Portability | Proven across native Rust, Wasm (Element Web), Node.js N-API, Swift/Kotlin UniFFI        | Pure Rust sans-IO (`openmls`)                                | Pure Rust modular crates designed for Iroh / broadcast     |
+| Key Security Lesson | `CVE-2026-45056` proved outer relay metadata must be bound to inner `sender_device_keys` | Epoch/transcript binding prevents replay/fork attacks        | Explicit causal access-control CRDT (`p2panda-auth`)       |
 
 ## Next Research Steps (`r1` -> `r2`)
 

@@ -1,4 +1,3 @@
-use cfg_if::cfg_if;
 use http::status::StatusCode;
 use leptos::*;
 use thiserror::Error;
@@ -47,12 +46,12 @@ pub fn ErrorTemplate(
 
     // Only the response code for the first error is actually sent from the server
     // this may be customized by the specific application
-    cfg_if! { if #[cfg(feature="ssr")] {
+    cfg_select! { feature = "ssr" => {
         let response = use_context::<ResponseOptions>(cx);
         if let Some(response) = response {
             response.set_status(errors[0].status_code());
         }
-    }}
+    } _ => {} }
 
     view! {cx,
         <h1>{if errors.len() > 1 {"Errors"} else {"Error"}}</h1>

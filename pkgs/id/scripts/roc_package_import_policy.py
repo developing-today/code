@@ -7,6 +7,13 @@ performing package checks; unaccounted or malformed options exit with status 2.
 This is a source guard for the shipped syntax and package roster, not a Roc
 parser, an effects analyzer, or a runtime capability grant. The default audit
 requires the designated pure SDKs; callers can require additional packages.
+
+Each package also gets a capability tier (#26112): ``zero-dependency`` for
+documented pure packages, ``pure`` for undocumented packages with no external
+imports, ``platform`` when a dependency reaches a platform root
+(``world``/``pf``/``platform``), and ``external`` for any other dependency.
+The tier is reported, not enforced, except that documented zero-dependency
+packages still fail on any dependency at all.
 """
 import argparse
 import json
@@ -25,10 +32,12 @@ ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
 NON_CODE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*')
-HEADER = re.compile(r"(?m)^\s*package\s+\[[^\]]*\]\s*\{([^}]*)\}")
+HEADER = re.compile(r"(?m)^\s*package\s+\[([^\]]*)\]\s*\{([^}]*)\}")
 IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|"")')
 ALIAS = re.compile(r"\b([a-zA-Z_]\w*)\s*:")
 NON_SOURCE = frozenset({"test", "tests", "dist", "target", "build"})
+PLATFORM_ROOTS = frozenset({"world", "pf", "platform"})
+DEPENDENCY_ROOT = re.compile(r"(?:package alias |import )([A-Za-z_]\w*)")
 
 
 def mask(source):
@@ -50,20 +59,27 @@ def inspect_packages(root):
         if manifest is None:
             violations.append(f"{folder.name}: no package.roc or main.roc manifest")
             continue
-        source = manifest.read_text(encoding="utf-8")
+        try:
+            source = manifest.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            violations.append(f"{folder.name}/{manifest.name}: invalid UTF-8")
+            continue
         code = mask(source)
         header = HEADER.search(code)
         if header is None:
             violations.append(f"{folder.name}/{manifest.name}: unsupported Roc package header")
             continue
         leading = source[:header.start(1)].splitlines()
+        # A module the manifest exposes is the package's own, even when it
+        # is generated and absent from a checkout (id-sprites' Gallery).
+        exposed = set(re.findall(r"[A-Z]\w*", header.group(1)))
         documented = folder.name in ZERO_DEPENDENCY_KIT or any(
             line.lstrip().startswith("#") and ZERO_DEPENDENCY.search(line) for line in leading
         )
         label = "zero-dependency" if documented else "unclassified"
         dependencies = []
-        aliases = ALIAS.findall(header.group(1))
-        if header.group(1).strip() and not aliases:
+        aliases = ALIAS.findall(header.group(2))
+        if header.group(2).strip() and not aliases:
             aliases = ["<unparsed package dependency>"]
         for alias in aliases:
             dependencies.append(f"{manifest.name}: package alias {alias}")
@@ -71,11 +87,16 @@ def inspect_packages(root):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
                 continue
-            code = mask(path.read_text(encoding="utf-8"))
+            try:
+                code = mask(path.read_text(encoding="utf-8"))
+            except UnicodeDecodeError:
+                violations.append(f"{folder.name}/{rel.as_posix()}: invalid UTF-8")
+                continue
             for match in IMPORT.finditer(code):
                 name = match.group(1)
                 if re.fullmatch(r"[A-Z]\w*", name) and (
-                    (path.parent / (name + ".roc")).is_file()
+                    name in exposed
+                    or (path.parent / (name + ".roc")).is_file()
                     or (folder / (name + ".roc")).is_file()
                 ):
                     continue
@@ -104,6 +125,19 @@ def parse_args(argv=None):
     return args
 
 
+def package_tier(label, dependencies):
+    """Classify one package into a capability tier from its inventory row."""
+    if label == "zero-dependency":
+        return "zero-dependency"
+    if not dependencies:
+        return "pure"
+    roots = {match.group(1) for item in dependencies
+             for match in [DEPENDENCY_ROOT.search(item)] if match}
+    if roots & PLATFORM_ROOTS:
+        return "platform"
+    return "external"
+
+
 def required_package_findings(rows, additional=()):
     """List missing or unclassified required packages in deterministic order."""
     by_name = {name: label for name, label, _ in rows}
@@ -126,7 +160,9 @@ def main(argv=None):
             "format": "id.roc-package-import-policy.v1",
             "package_count": len(rows),
             "packages": [
-                {"name": name, "classification": label, "dependencies": dependencies}
+                {"name": name, "classification": label,
+                 "tier": package_tier(label, dependencies),
+                 "dependencies": dependencies}
                 for name, label, dependencies in rows
             ],
             "violations": violations,
@@ -134,7 +170,8 @@ def main(argv=None):
         print(json.dumps(report))
         return int(bool(violations))
     for name, label, dependencies in rows:
-        print(f"{name} [{label}]: {', '.join(dependencies) or 'no external imports found'}")
+        print(f"{name} [{label}/{package_tier(label, dependencies)}]: "
+              f"{', '.join(dependencies) or 'no external imports found'}")
     print(f"Inspected {len(rows)} Roc packages")
     for violation in violations:
         print(violation, file=sys.stderr)

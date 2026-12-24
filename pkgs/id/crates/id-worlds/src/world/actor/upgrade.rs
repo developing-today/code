@@ -103,7 +103,7 @@ impl WorldActor {
         let carried_line = serde_json::to_vec(&carried_entry)
             .context("encode the carried program state")?
             .len()
-            + 1;
+            .saturating_add(1);
         entries.push(carried_entry);
         self.persist_transaction(&entries)?;
         let event = self.core.commit_prepared(candidate)?;
@@ -165,6 +165,137 @@ impl WorldActor {
                     self.core.world_id
                 );
                 self.compaction_off = true;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    struct StatefulProgram {
+        state: Option<String>,
+        fail_restore: bool,
+        tamper_snapshot_after_restore: bool,
+    }
+
+    impl StatefulProgram {
+        fn new(state: Option<String>) -> Self {
+            Self {
+                state,
+                fail_restore: false,
+                tamper_snapshot_after_restore: false,
+            }
+        }
+    }
+
+    impl WorldProgram for StatefulProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(self.state.clone())
+        }
+
+        fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+            if self.fail_restore {
+                anyhow::bail!("injected restore failure");
+            }
+            self.state = Some(if self.tamper_snapshot_after_restore {
+                format!("{snapshot}!")
+            } else {
+                snapshot.to_owned()
+            });
+            Ok(())
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn carrying_upgrade_preserves_state_and_advances_sequence(
+            state in "[ -~]{0,256}",
+            old_hash in "[0-9a-f]{8,16}",
+            new_hash in "[0-9a-f]{8,16}",
+            seed in any::<u64>(),
+        ) {
+            let Ok(mut core) = WorldCore::new("upgrade-carry", WorldLimits::default()) else {
+                prop_assert!(false, "WorldCore::new should succeed for valid world_id");
+                unreachable!();
+            };
+            core.active_module_hash = Some(old_hash);
+            let mut actor = WorldActor::for_test(
+                core,
+                Box::new(StatefulProgram::new(Some(state.clone()))),
+                None,
+            );
+
+            let res = actor.upgrade_program_carrying_state(
+                new_hash.clone(),
+                seed,
+                None,
+                None,
+                None,
+                Box::new(StatefulProgram::new(None)),
+            );
+            prop_assert!(res.is_ok(), "upgrade should succeed: {:?}", res.err());
+            if let Ok(event) = res {
+                prop_assert_eq!(event.sequence, 1);
+                prop_assert_eq!(actor.core.sequence, 1);
+                prop_assert_eq!(actor.core.active_module_hash.as_deref(), Some(new_hash.as_str()));
+                prop_assert_eq!(actor.core.active_seed, seed);
+            }
+            let carried = actor.program.snapshot();
+            prop_assert!(carried.is_ok());
+            if let Ok(snap) = carried {
+                prop_assert_eq!(snap, Some(state));
+            }
+        }
+
+        #[test]
+        fn failed_carrying_upgrade_leaves_actor_state_untouched(
+            state in "[ -~]{0,128}",
+            old_hash in "[0-9a-f]{8,16}",
+            new_hash in "[0-9a-f]{8,16}",
+            old_seed in any::<u64>(),
+            new_seed in any::<u64>(),
+            mode in 0u8..4,
+        ) {
+            let Ok(mut core) = WorldCore::new("upgrade-rollback", WorldLimits::default()) else {
+                prop_assert!(false, "WorldCore::new should succeed for valid world_id");
+                unreachable!();
+            };
+            let expected_hash = if mode == 0 { None } else { Some(old_hash) };
+            core.active_module_hash = expected_hash.clone();
+            core.active_seed = old_seed;
+            let mut actor = WorldActor::for_test(
+                core,
+                Box::new(StatefulProgram::new(Some(state.clone()))),
+                None,
+            );
+            if mode == 1 {
+                actor.program_healthy = false;
+            }
+            let mut replacement = StatefulProgram::new(None);
+            if mode == 2 {
+                replacement.fail_restore = true;
+            } else if mode == 3 {
+                replacement.tamper_snapshot_after_restore = true;
+            }
+
+            let res = actor.upgrade_program_carrying_state(
+                new_hash,
+                new_seed,
+                None,
+                None,
+                None,
+                Box::new(replacement),
+            );
+            prop_assert!(res.is_err());
+            prop_assert_eq!(actor.core.sequence, 0);
+            prop_assert_eq!(actor.core.active_seed, old_seed);
+            prop_assert_eq!(actor.core.active_module_hash, expected_hash);
+            let snap = actor.program.snapshot();
+            prop_assert!(snap.is_ok());
+            if let Ok(current) = snap {
+                prop_assert_eq!(current, Some(state));
             }
         }
     }

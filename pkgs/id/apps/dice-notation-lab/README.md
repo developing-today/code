@@ -26,7 +26,7 @@ The table comes from counting, not sampling: the app places dice on faces from t
 
 ## Build and test
 
-From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `core/App.roc` contains 50 inline `expect` checks):
+From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `core/App.roc` contains 51 inline `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dice-notation-lab/core/main.roc

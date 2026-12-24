@@ -678,6 +678,7 @@ mod tests {
     /// `"quote-of-the-day"` and exposes the official channel binding as
     /// `UpdateAvailable`.
     #[test]
+    #[expect(clippy::panic)]
     fn oracle_quote_of_the_day_server_override_beats_official() {
         let official_allow = allow(&[OFFICIAL_SEED]);
         let server_allow = allow(&[SERVER_SEED]);

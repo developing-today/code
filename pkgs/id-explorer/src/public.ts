@@ -19,7 +19,7 @@ import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { pagesPath, pagesResponse } from "./pages.mjs";
-import { peoplePath, peopleResponse } from "./people.mjs";
+import { accountBadge, peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -622,7 +622,9 @@ export class PublicLaunchpad {
       }
       const actor = await this.accounts.actor(request);
       return Response.json(
-        { id: actor.guest ? null : actor.id },
+        !actor.guest && request.headers.get("accept") === "application/vnd.launchpad.badge+json"
+          ? { id: actor.id, ...accountBadge(this.state.storage, actor.id) }
+          : { id: actor.guest ? null : actor.id },
         { headers: { "cache-control": "private, no-store" } },
       );
     }
@@ -716,12 +718,14 @@ export function appendServerTiming(headers: Headers, entries: string[]): void {
 
 function applyResponseHeaders(
   response: Response,
-  opts: { computeMs: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+  opts: { computeMs: number; catalogMs?: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
 ): Response {
   if (response.status === 101) return response;
   const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
   const apply = (headers: Headers) => {
-    appendServerTiming(headers, [timingEntry]);
+    const entries = [timingEntry];
+    if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
+    appendServerTiming(headers, entries);
     if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
   };
   try {
@@ -829,8 +833,9 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, edgeCacheStatus });
+      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
 
     if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
       const { response, status } = await withPublicEdgeCache(
@@ -1205,7 +1210,11 @@ export default {
             Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
           );
         }
-        return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        // Measure the catalog actor round trip, not its CPU time.
+        const catalogStart = performance.now();
+        const response = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        catalogMs = performance.now() - catalogStart;
+        return response;
       }
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);

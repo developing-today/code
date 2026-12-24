@@ -6,6 +6,15 @@ use std::process::{Command, Output};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Resolves the `repo-queue` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_repo-queue` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn repo_queue_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_repo-queue")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_repo-queue")))
+}
+
 fn read_request(stream: &mut TcpStream) {
     let mut request = Vec::new();
     let mut buffer = [0u8; 8192];
@@ -62,7 +71,7 @@ fn temp_home() -> PathBuf {
 fn run_list(home: &Path, broker_url: &str) -> Output {
     let token_file = home.join("broker-token");
     std::fs::write(&token_file, "test-token\n").expect("write fake token");
-    Command::new(env!("CARGO_BIN_EXE_repo-queue"))
+    Command::new(repo_queue_bin())
         .args(["list", "--queue", "fake-queue", "--limit", "100"])
         .env("HOME", home)
         .env("REPO_QUEUE_BROKER_URL", broker_url)
@@ -127,7 +136,7 @@ fn list_over_the_100_row_page_size_pages_every_row_across_requests() {
     let home = temp_home();
     let token_file = home.join("broker-token");
     std::fs::write(&token_file, "test-token\n").expect("write fake token");
-    let output = Command::new(env!("CARGO_BIN_EXE_repo-queue"))
+    let output = Command::new(repo_queue_bin())
         .args([
             "list",
             "--queue",

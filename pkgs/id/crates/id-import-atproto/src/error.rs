@@ -102,3 +102,144 @@ pub enum Error {
 
 /// Result alias for this crate.
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// Returns a stable, snake_case machine-readable error code for cross-platform
+    /// diagnostics, telemetry, and FFI boundary mapping.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidCid(_) => "invalid_cid",
+            Self::Cbor { .. } => "cbor",
+            Self::NonCanonical(_) => "non_canonical",
+            Self::InvalidDid(_) => "invalid_did",
+            Self::DidMismatch { .. } => "did_mismatch",
+            Self::Signature(_) => "signature",
+            Self::PlcChain { .. } => "plc_chain",
+            Self::Car(_) => "car",
+            Self::Mst(_) => "mst",
+            Self::Commit(_) => "commit",
+            Self::RevRegression { .. } => "rev_regression",
+            Self::Fetch { .. } => "fetch",
+            Self::Handle(_) => "handle",
+            Self::Missing(_) => "missing",
+            Self::Json(_) => "json",
+            Self::Store(_) => "store",
+            Self::Blob(_) => "blob",
+            Self::Live(_) => "live",
+        }
+    }
+
+    /// Returns `true` for errors originating from network transport or local
+    /// record/blob storage backends (often candidates for retry).
+    #[must_use]
+    pub const fn is_transport_or_storage(&self) -> bool {
+        matches!(self, Self::Fetch { .. } | Self::Store(_) | Self::Blob(_))
+    }
+
+    /// Returns `true` for cryptographic, canonical-encoding, DID-identity,
+    /// audit-chain, or revision-monotonicity integrity failures.
+    #[must_use]
+    pub const fn is_integrity_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::NonCanonical(_)
+                | Self::DidMismatch { .. }
+                | Self::Signature(_)
+                | Self::PlcChain { .. }
+                | Self::RevRegression { .. }
+        )
+    }
+
+    /// Returns `true` for wire-format or structural decoding failures
+    /// (CID, CBOR, CAR, MST, or JSON parsing).
+    #[must_use]
+    pub const fn is_decode_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::InvalidCid(_) | Self::Cbor { .. } | Self::Car(_) | Self::Mst(_) | Self::Json(_)
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_codes_and_categories_cover_variants() {
+        let fetch_err = Error::Fetch {
+            url: "https://pds.example.com".to_string(),
+            message: "timeout".to_string(),
+        };
+        assert_eq!(fetch_err.code(), "fetch");
+        assert!(fetch_err.is_transport_or_storage());
+        assert!(!fetch_err.is_integrity_failure());
+        assert!(!fetch_err.is_decode_failure());
+
+        let sig_err = Error::Signature("bad sig".to_string());
+        assert_eq!(sig_err.code(), "signature");
+        assert!(sig_err.is_integrity_failure());
+        assert!(!sig_err.is_transport_or_storage());
+        assert!(!sig_err.is_decode_failure());
+
+        let rev_err = Error::RevRegression {
+            prev: "b".to_string(),
+            new: "a".to_string(),
+        };
+        assert_eq!(rev_err.code(), "rev_regression");
+        assert!(rev_err.is_integrity_failure());
+
+        let cbor_err = Error::Cbor {
+            offset: 12,
+            message: "truncated".to_string(),
+        };
+        assert_eq!(cbor_err.code(), "cbor");
+        assert!(cbor_err.is_decode_failure());
+        assert!(!cbor_err.is_integrity_failure());
+
+        let live_err = Error::Live("tooBig".to_string());
+        assert_eq!(live_err.code(), "live");
+        assert!(!live_err.is_transport_or_storage());
+        assert!(!live_err.is_integrity_failure());
+        assert!(!live_err.is_decode_failure());
+
+        let cases: &[(Error, &str)] = &[
+            (Error::InvalidCid("x".to_string()), "invalid_cid"),
+            (Error::NonCanonical("x".to_string()), "non_canonical"),
+            (Error::InvalidDid("x".to_string()), "invalid_did"),
+            (
+                Error::DidMismatch {
+                    expected: "a".to_string(),
+                    found: "b".to_string(),
+                },
+                "did_mismatch",
+            ),
+            (
+                Error::PlcChain {
+                    index: 0,
+                    message: "bad".to_string(),
+                },
+                "plc_chain",
+            ),
+            (Error::Car("x".to_string()), "car"),
+            (Error::Mst("x".to_string()), "mst"),
+            (Error::Commit("x".to_string()), "commit"),
+            (Error::Handle("x".to_string()), "handle"),
+            (Error::Missing("x".to_string()), "missing"),
+            (Error::Store("x".to_string()), "store"),
+            (Error::Blob("x".to_string()), "blob"),
+        ];
+        for (err, expected_code) in cases {
+            assert_eq!(err.code(), *expected_code);
+        }
+
+        if let Err(json_err) = serde_json::from_str::<serde_json::Value>("{") {
+            let err = Error::from(json_err);
+            assert_eq!(err.code(), "json");
+            assert!(err.is_decode_failure());
+        } else {
+            assert!(false, "expected malformed JSON to fail parsing");
+        }
+    }
+}

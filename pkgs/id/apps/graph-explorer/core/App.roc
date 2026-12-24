@@ -1387,9 +1387,9 @@ restore = |raw| {
             } else {
                 viewer = RocJson.get_string_or(doc, "viewer", "bob")
                 focus = RocJson.get_string_or(doc, "focus", "obj-root")
-                r_raw = json_u64_or(doc, "radius", 2)
+                r_raw = RocJson.get_number_u64_or(doc, "radius", 2)
                 radius = if r_raw >= 1 and r_raw <= 4 { r_raw } else { 2 }
-                b_raw = json_u64_or(doc, "budget", 50)
+                b_raw = RocJson.get_number_u64_or(doc, "budget", 50)
                 budget = if b_raw >= 1 and b_raw <= 2000 { b_raw } else { 50 }
                 vf = RocJson.get_string_or(doc, "verb_filter", "")
                 since = RocJson.get_string_or(doc, "since", "")
@@ -1422,7 +1422,7 @@ restore = |raw| {
                         uri_shape: RocJson.get_string_or(doc, "li_uri", ""),
                     },
                     last_error: RocJson.get_string_or(doc, "last_error", ""),
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { split_lines_str(f.tree_floor) } else { lines },
                 }
@@ -1543,18 +1543,6 @@ bytes_lt = |a, b, idx| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {

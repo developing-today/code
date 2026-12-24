@@ -5,6 +5,8 @@
 //! what receipt would accept") and prepends a disjoint NUL-terminated signing
 //! domain tag so signatures from one record type can never verify as another.
 
+use std::collections::BTreeSet;
+
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::{Deserialize, Serialize};
 
@@ -501,6 +503,12 @@ impl LeaseRenewalDelegateSpec {
         let _ = verify_lease_public_key(&self.holder_pk, "holder_pk")?;
         let _ = verify_lease_public_key(&self.grantor_pk, "grantor_pk")?;
         let _ = verify_lease_public_key(&self.delegate_pk, "delegate_pk")?;
+        if self.grantor_pk == self.delegate_pk {
+            return Err(LeaseError::DelegateMismatch {
+                detail: "delegate_pk must not equal grantor_pk (self-delegation forbidden)"
+                    .to_owned(),
+            });
+        }
         if self.max_renew_ttl_ms == 0 || self.delegate_ttl_ms == 0 {
             return Err(LeaseError::ZeroTtl);
         }
@@ -836,6 +844,7 @@ impl LeaseRenewalDelegate {
 
         let mut prev_link: Option<&Self> = None;
         let mut prev_digest: Option<[u8; 32]> = None;
+        let mut seen_principals = BTreeSet::new();
 
         for (idx, link) in chain.iter().enumerate() {
             link.verify()?;
@@ -926,6 +935,15 @@ impl LeaseRenewalDelegate {
                 }
             }
 
+            if idx == 0 {
+                seen_principals.insert(link.spec.grantor_pk);
+            }
+            if !seen_principals.insert(link.spec.delegate_pk) {
+                return Err(LeaseError::DelegateMismatch {
+                    detail: "delegation chain contains a principal cycle".to_owned(),
+                });
+            }
+
             prev_digest = Some(link.delegate_digest()?);
             prev_link = Some(link);
         }
@@ -968,5 +986,95 @@ impl LeaseRenewalDelegate {
     pub fn delegate_digest(&self) -> Result<[u8; 32], LeaseError> {
         let cbor = self.to_canonical_cbor()?;
         Ok(domain_digest(LEASE_DELEGATE_DIGEST_DOMAIN, &cbor))
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
+mod tests {
+    use ed25519_dalek::SigningKey;
+
+    use super::super::{LEASE_WIRE_VERSION, LeaseDomain, LeaseError, LeaseGrant, LeaseId};
+    use super::{LeaseRenewalDelegate, LeaseToken};
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn sample_token(issuer: &SigningKey, holder: &SigningKey) -> LeaseToken {
+        let grant = LeaseGrant {
+            version: LEASE_WIRE_VERSION,
+            lease_id: LeaseId([7u8; 16]),
+            domain: LeaseDomain::Capability,
+            resource_id: "res-1".to_owned(),
+            scope_id: "scope-1".to_owned(),
+            scope_digest: [9u8; 32],
+            issuer_pk: issuer.verifying_key().to_bytes(),
+            holder_pk: holder.verifying_key().to_bytes(),
+            epoch: 1,
+            granted_ttl_ms: 60_000,
+            renewable: true,
+            max_renew_ttl_ms: 30_000,
+            renewer_delegate_pk: None,
+        };
+        LeaseToken::sign(grant, issuer).unwrap()
+    }
+
+    #[test]
+    fn self_delegation_is_rejected_at_root_and_attenuation() {
+        let issuer = key(11);
+        let holder = key(12);
+        let relay1 = key(13);
+        let token = sample_token(&issuer, &holder);
+
+        let holder_pk = holder.verifying_key().to_bytes();
+        let relay1_pk = relay1.verifying_key().to_bytes();
+
+        // Root self-delegation (holder -> holder) fails closed.
+        assert!(matches!(
+            LeaseRenewalDelegate::sign_root(&token, holder_pk, 10_000, 20_000, &holder),
+            Err(LeaseError::DelegateMismatch { .. })
+        ));
+
+        // Child self-delegation (relay1 -> relay1) fails closed.
+        let d1 =
+            LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder).unwrap();
+        assert!(matches!(
+            d1.attenuate(relay1_pk, 10_000, 10_000, 4, &relay1),
+            Err(LeaseError::DelegateMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn principal_cycle_in_chain_is_rejected() {
+        let issuer = key(21);
+        let holder = key(22);
+        let relay1 = key(23);
+        let relay2 = key(24);
+        let token = sample_token(&issuer, &holder);
+
+        let holder_pk = holder.verifying_key().to_bytes();
+        let relay1_pk = relay1.verifying_key().to_bytes();
+        let relay2_pk = relay2.verifying_key().to_bytes();
+
+        // Cycle back to root grantor: holder -> relay1 -> holder.
+        let d1 =
+            LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder).unwrap();
+        let back_to_holder = d1.attenuate(holder_pk, 10_000, 10_000, 4, &relay1).unwrap();
+        assert!(matches!(
+            LeaseRenewalDelegate::verify_chain(&[d1.clone(), back_to_holder], &token, 4),
+            Err(LeaseError::DelegateMismatch { .. })
+        ));
+
+        // Relay ping-pong cycle: holder -> relay1 -> relay2 -> relay1.
+        let d2 = d1.attenuate(relay2_pk, 15_000, 15_000, 4, &relay1).unwrap();
+        let d3 = d2.attenuate(relay1_pk, 10_000, 10_000, 4, &relay2).unwrap();
+        assert!(matches!(
+            LeaseRenewalDelegate::verify_chain(&[d1, d2, d3], &token, 4),
+            Err(LeaseError::DelegateMismatch { .. })
+        ));
     }
 }
