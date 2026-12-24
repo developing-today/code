@@ -603,10 +603,7 @@ mod query_tests {
 
     #[test]
     fn embedded_host_capacity_and_batch_queries_track_lifecycle() {
-        let dir = std::env::temp_dir().join(format!(
-            "id-bevy-host-queries-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("id-bevy-host-queries-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(std::fs::create_dir_all(&dir).is_ok());
         let path = dir.join("world.journal");
