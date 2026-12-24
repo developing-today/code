@@ -1218,9 +1218,16 @@
               shfmt-check = pkgs.stdenv.mkDerivation {
                 name = "id-shfmt-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.shfmt ];
+                nativeBuildInputs = [
+                  pkgs.shfmt
+                  pkgs.python3
+                ];
                 buildPhase = ''
+                  # The recovery fixture preserves historical source bytes (#23588).
+                  # Validate its manifest instead of reformatting the archived copy.
+                  python3 -B scripts/preservation-fixture.py verify preservation/fixtures/offline-recovery-v1
                   find . -name '*.sh' -not -path '*/node_modules/*' \
+                    -not -path './preservation/fixtures/offline-recovery-v1/source/*' \
                     -exec shfmt -d -i 2 -s {} +
                 '';
                 installPhase = ''
