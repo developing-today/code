@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Authoritative live-DNS sweep via DNS-over-HTTPS (dns.google). Read-only."""
+
 import json, subprocess, sys
+
 
 def q(name, rtype):
     url = f"https://dns.google/resolve?name={name}&type={rtype}"
-    out = subprocess.run(["curl", "-s", url], capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run(
+        ["curl", "-s", url], capture_output=True, text=True, timeout=60
+    ).stdout
     try:
         d = json.loads(out)
     except Exception:
         return {"name": name, "type": rtype, "error": out[:200]}
     ans = [{"data": a["data"], "TTL": a["TTL"]} for a in d.get("Answer", [])]
     return {"name": name, "type": rtype, "status": d.get("Status"), "answers": ans}
+
 
 queries = []
 for dom in ("developing.today", "developing-today.com"):
@@ -19,7 +24,14 @@ for dom in ("developing.today", "developing-today.com"):
     queries.append((f"_dmarc.{dom}", "TXT"))
     for sel in ("x", "dkim", "default", "mail", "google", "selector1", "selector2"):
         queries.append((f"{sel}._domainkey.{dom}", "TXT"))
-    for sub in ("www", "mail", "autoconfig", "autodiscover", "_autodiscover._tcp", "pki"):
+    for sub in (
+        "www",
+        "mail",
+        "autoconfig",
+        "autodiscover",
+        "_autodiscover._tcp",
+        "pki",
+    ):
         t = "SRV" if sub.startswith("_") else "A"
         queries.append((f"{sub}.{dom}", t))
         if t == "A":

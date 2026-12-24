@@ -66,8 +66,11 @@ def validate(argv):
             ap.error("no command given (use -- cmd...)")
         if not 1 <= opts.timeout <= 86400:
             ap.error("--timeout must be 1..86400")
-        if opts.cwd is not None and not opts.cwd.strip():
-            ap.error("--cwd must not be empty")
+        if opts.cwd is not None and (
+            not opts.cwd.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.cwd)
+        ):
+            ap.error("--cwd must not be empty or contain controls")
         if not rest[i + 1].strip():
             ap.error("command must not be empty")
     elif sub == "fetch":
@@ -77,8 +80,12 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 1 <= opts.chunk <= 1 << 20:
             ap.error("--chunk must be 1..1048576")
-        if not opts.path.strip() or not opts.out.strip():
-            ap.error("fetch path and out must not be empty")
+        if (
+            not opts.path.strip()
+            or not opts.out.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.path + opts.out)
+        ):
+            ap.error("fetch path and out must not be empty or contain controls")
         # Legacy fetch/poll parse manually: normalize --option=value too.
         return [sub, "--chunk", str(opts.chunk), opts.path, opts.out]
     elif sub == "poll":
@@ -102,6 +109,10 @@ def validate(argv):
             (getattr(opts, "job", None) or getattr(opts, "file", None) or "").strip()
         ):
             ap.error(f"{sub} argument must not be empty")
+        if sub == "exec-batch" and any(
+            ord(ch) < 32 or ord(ch) == 127 for ch in opts.file
+        ):
+            ap.error("exec-batch file must not contain controls")
         if sub == "kill" and any(
             ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
         ):

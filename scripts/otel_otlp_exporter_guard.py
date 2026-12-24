@@ -8,6 +8,7 @@ Validates two failure classes from the b305 research supplement:
   a full queue (queue_size x per-item bytes) must fit inside a bounded
   fraction of the memory limit, and consumer count must be sane.
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -48,9 +49,7 @@ def validate_exporter(cfg: dict, memory_limit_bytes: int) -> list[str]:
             "downgrades exporter traffic to plaintext"
         )
     if tls.get("insecure_skip_verify") and host and not _is_loopback(host):
-        errors.append(
-            f"tls.insecure_skip_verify: true on non-loopback host {host!r}"
-        )
+        errors.append(f"tls.insecure_skip_verify: true on non-loopback host {host!r}")
 
     queue = cfg.get("sending_queue") or {}
     if queue.get("enabled", True):
@@ -86,8 +85,11 @@ def main() -> int:
     good = {
         "endpoint": "https://collector.example.com:4317",
         "tls": {"insecure": False},
-        "sending_queue": {"queue_size": 1000, "avg_item_bytes": 4096,
-                          "num_consumers": 10},
+        "sending_queue": {
+            "queue_size": 1000,
+            "avg_item_bytes": 4096,
+            "num_consumers": 10,
+        },
     }
     errs = validate_exporter(good, memory_limit_bytes=512 * 1024 * 1024)
     print("otel_otlp_exporter_guard self-check:", errs or "ok")

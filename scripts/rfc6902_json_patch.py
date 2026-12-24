@@ -15,6 +15,7 @@ API-handler template for application/json-patch+json updates:
 Refs #21513, #18437, #20785 (batch 21513-b237, cells C313-C315).
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import copy
@@ -39,12 +40,13 @@ def parse_pointer(pointer: object) -> list[str]:
         return []
     if not pointer.startswith("/"):
         raise PatchError(f"pointer must be empty or start with '/': {pointer!r}")
-    return [token.replace("~1", "/").replace("~0", "~")
-            for token in pointer.split("/")[1:]]
+    return [
+        token.replace("~1", "/").replace("~0", "~") for token in pointer.split("/")[1:]
+    ]
 
 
 def _allowed(tokens: list[str], allowlist: list[list[str]]) -> bool:
-    return any(tokens[:len(prefix)] == prefix for prefix in allowlist)
+    return any(tokens[: len(prefix)] == prefix for prefix in allowlist)
 
 
 def _json_equal(a: object, b: object) -> bool:
@@ -105,8 +107,9 @@ def _add(doc: object, tokens: list[str], value: object, op_index: int) -> object
     if isinstance(parent, dict):
         parent[token] = copy.deepcopy(value)
     elif isinstance(parent, list):
-        parent.insert(_index(token, len(parent), op_index, allow_end=True),
-                      copy.deepcopy(value))
+        parent.insert(
+            _index(token, len(parent), op_index, allow_end=True), copy.deepcopy(value)
+        )
     else:
         raise PatchError(f"cannot add into {type(parent).__name__}", op_index)
     return doc
@@ -145,7 +148,8 @@ def apply_patch(
         raise PatchError("patch must be a list of operations")
     if len(operations) > max_operations:
         raise PatchError(
-            f"patch has {len(operations)} operations, limit is {max_operations}")
+            f"patch has {len(operations)} operations, limit is {max_operations}"
+        )
     prefixes = None if allowlist is None else [parse_pointer(p) for p in allowlist]
 
     parsed: list[tuple[str, list[str], list[str] | None, dict]] = []
@@ -165,12 +169,18 @@ def apply_patch(
                 continue
             if len(tokens) > max_depth:
                 raise PatchError(
-                    f"pointer depth {len(tokens)} exceeds limit {max_depth}", i)
+                    f"pointer depth {len(tokens)} exceeds limit {max_depth}", i
+                )
             if prefixes is not None and not _allowed(tokens, prefixes):
                 raise PatchError(
-                    f"path {'/' + '/'.join(tokens)!r} is not allowlisted", i)
-        if name == "move" and source is not None and path[:len(source)] == source \
-                and len(path) > len(source):
+                    f"path {'/' + '/'.join(tokens)!r} is not allowlisted", i
+                )
+        if (
+            name == "move"
+            and source is not None
+            and path[: len(source)] == source
+            and len(path) > len(source)
+        ):
             raise PatchError("cannot move a value into its own child", i)
         parsed.append((name, path, source, op))
 

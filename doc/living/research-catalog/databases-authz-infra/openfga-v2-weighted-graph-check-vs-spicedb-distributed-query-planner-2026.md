@@ -32,13 +32,13 @@ By late 2026, the two leading open-source Google Zanzibar / ReBAC engines—**Op
 
 ## Design Trade-Offs
 
-| Dimension | OpenFGA (`v1.21+`) | SpiceDB (`v1.56.2`) |
-| --- | --- | --- |
-| Consistency Model | Eventual / configurable `HIGHER_CONSISTENCY` (no Zookie tokens) | Native **ZedToken** (Zanzibar New-Enemy protection) |
-| Datastores | Postgres, MySQL (needs migration 008), SQLite | Postgres, **CockroachDB**, **Google Cloud Spanner**, MySQL |
-| Query Engine Status (Late 2026) | Migrating v1 → experimental `weighted_graph_check` (Check only so far) | Mature distributed query planner + Materialize |
-| Governance & SDKs | CNCF Incubating; official Go/JS/Java/.NET/Python SDKs | AuthZed Apache-2.0; gRPC/HTTP + client libs |
-| Operational Gotchas | `CVE-2026-55689` OIDC startup gate; MySQL migration 008 window | Higher datastore/cluster operational footprint |
+| Dimension                       | OpenFGA (`v1.21+`)                                                     | SpiceDB (`v1.56.2`)                                        |
+| ------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Consistency Model               | Eventual / configurable `HIGHER_CONSISTENCY` (no Zookie tokens)        | Native **ZedToken** (Zanzibar New-Enemy protection)        |
+| Datastores                      | Postgres, MySQL (needs migration 008), SQLite                          | Postgres, **CockroachDB**, **Google Cloud Spanner**, MySQL |
+| Query Engine Status (Late 2026) | Migrating v1 → experimental `weighted_graph_check` (Check only so far) | Mature distributed query planner + Materialize             |
+| Governance & SDKs               | CNCF Incubating; official Go/JS/Java/.NET/Python SDKs                  | AuthZed Apache-2.0; gRPC/HTTP + client libs                |
+| Operational Gotchas             | `CVE-2026-55689` OIDC startup gate; MySQL migration 008 window         | Higher datastore/cluster operational footprint             |
 
 ## Failure Modes & Mitigations
 

@@ -21,18 +21,27 @@ class TimerEvidence(unittest.TestCase):
         """)
         self.details = {
             "at": self.read(check.WATERMARK)[0]["stamp"],
-            "repos": {r: {"write_ok": True, "head_sha": "a"*40} for r in check.REPOS},
+            "repos": {r: {"write_ok": True, "head_sha": "a" * 40} for r in check.REPOS},
             "systemd_invocation": True,
             "watermark_current": True,
         }
         for minutes in (31, 21, 11, 1):
-            self.db.execute("""
+            self.db.execute(
+                """
                 INSERT INTO events(worker_id,kind,created_at,detail)
                 VALUES ('fleet-fetcher','snapshot_refresh',datetime(?,?),?)
-            """, (self.details["at"], f"-{minutes-1} minutes", json.dumps(self.details)))
+            """,
+                (
+                    self.details["at"],
+                    f"-{minutes - 1} minutes",
+                    json.dumps(self.details),
+                ),
+            )
         for repo in check.REPOS:
-            self.db.execute("INSERT INTO agent_repo_snapshots VALUES (?,?,?,'fetcher')",
-                            (repo, "a"*40, self.details["at"]))
+            self.db.execute(
+                "INSERT INTO agent_repo_snapshots VALUES (?,?,?,'fetcher')",
+                (repo, "a" * 40, self.details["at"]),
+            )
 
     def read(self, sql):
         return [dict(row) for row in self.db.execute(sql)]
@@ -42,9 +51,11 @@ class TimerEvidence(unittest.TestCase):
 
     def test_oracle_complete_series_and_newer_webhook(self):
         self.assertTrue(self.series())
-        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("b"*40,))
+        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("b" * 40,))
         self.assertFalse(self.series())
-        self.db.execute("UPDATE agent_repo_snapshots SET fetch_source='webhook', fetched_at=datetime()")
+        self.db.execute(
+            "UPDATE agent_repo_snapshots SET fetch_source='webhook', fetched_at=datetime()"
+        )
         self.assertTrue(self.series())
 
     def test_oracle_older_success_cannot_hide_bad_middle_tick(self):
@@ -59,7 +70,10 @@ class TimerEvidence(unittest.TestCase):
         self.assertFalse(self.series())
 
     def test_oracle_unknown_argument_precedes_io(self):
-        with patch.object(check.parity, "_read_d1") as call, self.assertRaises(SystemExit) as err:
+        with (
+            patch.object(check.parity, "_read_d1") as call,
+            self.assertRaises(SystemExit) as err,
+        ):
             check.main(["d1", "unexpected"])
         self.assertEqual(err.exception.code, 2)
         call.assert_not_called()

@@ -20,11 +20,11 @@ Common real-world uses include binding to C symbols that collide with Rust keywo
 
 ## 2. Import vs. Export Symmetry
 
-| Attribute | Where Applied | Direction | Effect |
-| --- | --- | --- | --- |
-| `#[link_name = "sym"]` | Foreign `fn` or `static` inside an `extern` block | **Import** (FFI declaration) | Tells the linker to resolve this foreign declaration against native symbol `sym` |
-| `#[export_name = "sym"]` | Rust `fn` or `static` definition | **Export** (symbol emission) | Emits the Rust item under unmangled symbol name `sym` for foreign callers |
-| `#[link_ordinal = N]` | Foreign `fn` or `static` inside an `extern` block (Windows DLLs) | **Import** (by ordinal) | Binds to a Windows DLL export by ordinal number rather than symbol name |
+| Attribute                | Where Applied                                                    | Direction                    | Effect                                                                           |
+| ------------------------ | ---------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------- |
+| `#[link_name = "sym"]`   | Foreign `fn` or `static` inside an `extern` block                | **Import** (FFI declaration) | Tells the linker to resolve this foreign declaration against native symbol `sym` |
+| `#[export_name = "sym"]` | Rust `fn` or `static` definition                                 | **Export** (symbol emission) | Emits the Rust item under unmangled symbol name `sym` for foreign callers        |
+| `#[link_ordinal = N]`    | Foreign `fn` or `static` inside an `extern` block (Windows DLLs) | **Import** (by ordinal)      | Binds to a Windows DLL export by ordinal number rather than symbol name          |
 
 ## 3. Operational Caveats and Safety Checks
 

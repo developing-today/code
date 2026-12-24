@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use p2panda_core::Hash;
 use id_store::note_blocks::{Block, BlockId, BlockKind, BlockTree};
 use id_store::note_projections::{
     CalendarDate, CaptureTarget, DatabaseDefinition, DateError, NoteProperty, OutlineMode,
@@ -19,6 +18,7 @@ use id_store::note_projections::{
     capture_target, database_view, describe_cell_edit, folded_entries, hoisted_entries,
     journal_view, outline_entries, readable_outline, render_transclusion,
 };
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn hash_of(b: u8) -> Hash {
@@ -63,7 +63,11 @@ fn arb_tree(prefix: String, max_depth: u32) -> impl Strategy<Value = BlockTree> 
             .boxed();
     }
     prop::collection::vec(
-        (0u8..3u8, "[a-z]{0,6}", prop::collection::vec((0u8..3u8, "[a-z]{0,6}"), 0..=2)),
+        (
+            0u8..3u8,
+            "[a-z]{0,6}",
+            prop::collection::vec((0u8..3u8, "[a-z]{0,6}"), 0..=2),
+        ),
         0..=3,
     )
     .prop_map(move |items| {
@@ -106,7 +110,10 @@ fn arb_note(id_byte: u8) -> impl Strategy<Value = ProjectedNote> {
         arb_tree(format!("n{id_byte}"), 1),
         prop::collection::vec(arb_valid_date(), 0..=3),
         prop::collection::vec(
-            (prop_oneof![Just("status"), Just("prio"), Just("flag"), Just("due")], arb_prop_value()),
+            (
+                prop_oneof![Just("status"), Just("prio"), Just("flag"), Just("due")],
+                arb_prop_value(),
+            ),
             0..=4,
         ),
     )

@@ -397,7 +397,10 @@ mod tests {
             assert_eq!(first.file_name(), "b.txt");
             assert_eq!(first.digest_hex().len(), 64);
             assert!(!first.is_collision_group());
-            assert_eq!(first.duplicate_group, format!("blake3:{}", first.digest_hex()));
+            assert_eq!(
+                first.duplicate_group,
+                format!("blake3:{}", first.digest_hex())
+            );
 
             let root = &entries[2];
             assert_eq!(root.file_name(), "root.md");

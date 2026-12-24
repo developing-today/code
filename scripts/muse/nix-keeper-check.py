@@ -144,7 +144,12 @@ def check_store(db, watermark):
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
         count = conn.execute("select count(*) from ValidPaths").fetchone()[0]
-    if watermark.exists():
+    if watermark.exists() or watermark.is_symlink():
+        # Only a regular file is a watermark: reading a pre-planted
+        # FIFO would block the keeper forever, and a symlink/dir is
+        # another writer's doing, not a count to trust.
+        if not stat.S_ISREG(watermark.lstat().st_mode):
+            raise ValueError("invalid watermark")
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
