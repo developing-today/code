@@ -76,6 +76,7 @@ The stdio host is where apps differ. Pick the first row that fits:
 | The same, plus `state` and `reset`                             | `program = Inspect.stdio_resettable(Game.program)`                         |
 | The same, plus `snapshot`, `restore <text>`, `view` and `quit` | `program = Inspect.stdio_full(Game.program, app_id)`                       |
 | A two-seat board game answering each line with a status        | `program = Inspect.stdio_turns(Game.program, app_id, summary, seat)`       |
+| A live game answering each input with a status line            | `program = Inspect.stdio_status(Game.program, app_id, summary, status)`    |
 | Any app with its own line protocol                             | `program = App.stdio_program`, exported from the package next to `program` |
 
 The `Inspect` adapters come from id-midway-kit (alias `midway`). A custom
