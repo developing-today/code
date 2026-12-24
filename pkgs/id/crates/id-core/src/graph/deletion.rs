@@ -35,10 +35,7 @@ pub enum DeletionState {
     /// The request is in the bounded moderation queue.
     ModerationQueued { request_id: u64, ticket_id: u64 },
     /// Serving is hidden locally while evidence and bytes remain.
-    HiddenInProjection {
-        prior: Box<DeletionState>,
-        ticket_id: u64,
-    },
+    HiddenInProjection { prior: Box<Self>, ticket_id: u64 },
     /// A delete request was declined by an authority holder; the decline
     /// is recorded and the object was NOT deleted (#14232).
     DeleteDeclined { request_id: u64 },

@@ -42,10 +42,10 @@ pub enum Value {
     /// Text string (major type 3), always valid UTF-8.
     Text(String),
     /// Array (major type 4).
-    Array(Vec<Value>),
+    Array(Vec<Self>),
     /// Map (major type 5); keys are text or integer values,
     /// stored in canonical (encoded-byte sorted) order.
-    Map(Vec<(Value, Value)>),
+    Map(Vec<(Self, Self)>),
 }
 
 impl Value {

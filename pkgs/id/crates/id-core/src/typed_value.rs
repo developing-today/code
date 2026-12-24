@@ -215,7 +215,7 @@ impl TypedValue {
     /// A tuple value: [`TYPE_TUPLE`] carrying `count u64` followed by
     /// the wire encoding of each element (tag, body, length, bytes),
     /// inheriting this value's profile.
-    pub fn tuple(elements: Vec<TypedValue>) -> Self {
+    pub fn tuple(elements: Vec<Self>) -> Self {
         let mut payload = (elements.len() as u64).to_be_bytes().to_vec();
         for element in &elements {
             element.encode_element(&mut payload);
@@ -321,7 +321,7 @@ impl TypedValue {
 
     /// The nested typed elements. Rejects any non-tuple tag, and
     /// rejects malformed element encodings.
-    pub fn as_tuple(&self) -> Result<Vec<TypedValue>, ValueError> {
+    pub fn as_tuple(&self) -> Result<Vec<Self>, ValueError> {
         self.require_builtin(TYPE_TUPLE, "tuple")?;
         let mut cursor = Cursor {
             bytes: &self.payload,
