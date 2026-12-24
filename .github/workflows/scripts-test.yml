@@ -285,6 +285,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run seat-pending-swap/override-probe/origin-socket/close-authority tests (#18344 #18342 #17145 #10136 lane-OB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_seat_binary_pending_swap_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_override_ledger_probe_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_origin_socket_health_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_close_authority_audit_guard.py' -v
+          python3 scripts/seat_binary_pending_swap_guard.py
+          python3 scripts/override_ledger_probe_guard.py
+          python3 scripts/origin_socket_health_guard.py
+          python3 scripts/close_authority_audit_guard.py
+          echo LANE-OB-VERIFY-PASS
       - name: Run artifact-retention/rollback-readiness/idempotency/concurrency tests (#30724 #30093 #6992 #30376 lane-OD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_artifact_retention_guard.py' -v
