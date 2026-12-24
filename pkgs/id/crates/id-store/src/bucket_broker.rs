@@ -74,6 +74,12 @@ impl BucketOp {
             Self::Delete => "delete",
         }
     }
+
+    /// Whether this operation mutates bucket state (`put` or `delete`).
+    #[must_use]
+    pub const fn is_mutating(self) -> bool {
+        matches!(self, Self::Put | Self::Delete)
+    }
 }
 
 /// How far the bucket trusts its co-tenants (design §"#9136").
@@ -217,6 +223,24 @@ impl MemoryStorage {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Number of stored objects across all tenants.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether the store holds zero objects.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// Total stored payload bytes across all tenants.
+    #[must_use]
+    pub fn total_bytes(&self) -> usize {
+        self.objects.values().map(Vec::len).sum()
+    }
 }
 
 impl ObjectStorage for MemoryStorage {
@@ -333,6 +357,49 @@ impl<S: ObjectStorage> BucketBroker<S> {
     /// Withdraw every grant `principal` holds on `tenant`.
     pub fn revoke(&mut self, principal: &str, tenant: TenantId) {
         self.grants.remove(&(principal.to_owned(), tenant));
+    }
+
+    /// Withdraw only the listed operations from `principal` on `tenant`,
+    /// pruning the grant entry if no operations remain.
+    pub fn revoke_ops(
+        &mut self,
+        principal: &str,
+        tenant: TenantId,
+        ops: impl IntoIterator<Item = BucketOp>,
+    ) {
+        let key = (principal.to_owned(), tenant);
+        let empty = if let Some(granted) = self.grants.get_mut(&key) {
+            for op in ops {
+                granted.remove(&op);
+            }
+            granted.is_empty()
+        } else {
+            false
+        };
+        if empty {
+            self.grants.remove(&key);
+        }
+    }
+
+    /// Total number of registered tenants (across all trust domains).
+    #[must_use]
+    pub fn tenant_count(&self) -> usize {
+        self.tenants.len()
+    }
+
+    /// Number of registered tenants that belong to this bucket's trust domain.
+    #[must_use]
+    pub fn in_domain_tenant_count(&self) -> usize {
+        self.tenants
+            .values()
+            .filter(|domain| **domain == self.bucket.trust_domain)
+            .count()
+    }
+
+    /// Number of active `(principal, tenant)` grant entries.
+    #[must_use]
+    pub fn grant_entry_count(&self) -> usize {
+        self.grants.len()
     }
 
     /// Decide a request without touching storage. Returns the tenant
@@ -455,6 +522,7 @@ mod port_tests {
     };
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn shared_bucket_is_an_isolated_object_bucket_port() {
         let bucket = BucketRef {
             bucket_id: "shared-prod".into(),
@@ -477,5 +545,52 @@ mod port_tests {
                 port: PortKind::ObjectBucket,
             })
         ));
+    }
+
+    #[test]
+    fn observability_helpers_and_fine_grained_revoke_ops_work() {
+        assert!(!BucketOp::Get.is_mutating());
+        assert!(!BucketOp::List.is_mutating());
+        assert!(!BucketOp::Head.is_mutating());
+        assert!(BucketOp::Put.is_mutating());
+        assert!(BucketOp::Delete.is_mutating());
+
+        let bucket = BucketRef {
+            bucket_id: "shared-obs".into(),
+            trust_domain: "prod".into(),
+            mode: TrustMode::BrokeredUntrusted,
+        };
+        let mut broker = BucketBroker::new(bucket, MemoryStorage::new()).unwrap();
+        let t1: TenantId = 1;
+        let t2: TenantId = 2;
+        broker.register_tenant(t1, "prod");
+        broker.register_tenant(t2, "staging");
+        assert_eq!(broker.tenant_count(), 2);
+        assert_eq!(broker.in_domain_tenant_count(), 1);
+        assert!(broker.storage().is_empty());
+
+        broker.grant("alice", t1, [BucketOp::Get, BucketOp::Put]);
+        assert_eq!(broker.grant_entry_count(), 1);
+
+        let req = BrokerRequest::new(t1, "alice");
+        let key = ObjectKey::from_bytes([9; 32]);
+        broker.put(&req, key, vec![1, 2, 3, 4]).unwrap();
+        assert_eq!(broker.storage().len(), 1);
+        assert_eq!(broker.storage().total_bytes(), 4);
+
+        broker.revoke_ops("alice", t1, [BucketOp::Put]);
+        assert_eq!(broker.grant_entry_count(), 1);
+        assert!(broker.authorize(&req, BucketOp::Get).is_ok());
+        assert_eq!(
+            broker.authorize(&req, BucketOp::Put),
+            Err(BrokerError::Unauthorized)
+        );
+
+        broker.revoke_ops("alice", t1, [BucketOp::Get]);
+        assert_eq!(broker.grant_entry_count(), 0);
+        assert_eq!(
+            broker.authorize(&req, BucketOp::Get),
+            Err(BrokerError::Unauthorized)
+        );
     }
 }

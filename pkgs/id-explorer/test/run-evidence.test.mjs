@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digest, evidencePath, evidenceResponse, inspect, keysPath, runEnvironment, runServices } from "../src/run-evidence.mjs";
+import { digest, evidencePath, evidenceResponse, inspect, keysPath, playerKeysPath, replayRoutes, runEnvironment, runServices } from "../src/run-evidence.mjs";
 
 const issuer = "https://example.com";
 const actor = { id: "u-" + "1".repeat(64) };
@@ -19,7 +19,13 @@ function setup() {
       if (!blobs.has(key)) blobs.set(key, { key, bytes, customMetadata: options.customMetadata });
     },
     get(key) { if (blobs.has(key)) return new Response(blobs.get(key).bytes); },
-    list: () => ({ objects: [...blobs.values()] }),
+    head: key => blobs.get(key) ?? null,
+    list({ prefix, cursor, limit, delimiter }) {
+      const keys = [...blobs.keys()].sort().filter(key => key.startsWith(prefix) &&
+        (!cursor || key > cursor) && (!delimiter || !key.slice(prefix.length).includes(delimiter)));
+      const objects = keys.slice(0, limit).map(key => blobs.get(key));
+      return { objects, truncated: keys.length > limit, cursor: objects.at(-1)?.key };
+    },
   };
   const env = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
   const handle = (path, options, who = actor) =>
@@ -36,6 +42,11 @@ test("key survives cold start, signature is domain separated and downloadable ev
   const registry = await (await handle(keysPath)).json();
   assert.deepEqual(Object.keys(registry.keys[0]).sort(), ["algorithm", "keyId", "publicKey"]);
   assert.equal(registry.keys[0].keyId, proof.keyId);
+  const player = await handle(playerKeysPath);
+  assert.equal(player.status, 200);
+  assert.equal(player.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await player.json(), registry);
+  assert.equal((await handle(playerKeysPath, { method: "POST" })).status, 405);
   const publicKey = await crypto.subtle.importKey("raw", Buffer.from(registry.keys[0].publicKey, "hex"), "Ed25519", false, ["verify"]);
   assert.equal(await crypto.subtle.verify("Ed25519", publicKey, Buffer.from(proof.signature, "hex"), raw("score")), false);
   const saved = await env.publishRunEvidence({ kind: "run", data: { text: "🛟" } });
@@ -108,4 +119,56 @@ test("Oracle: only the exact configured secure origin has catalog signing capabi
   const published = await production.publishRunEvidence({ kind: "run", data: {} });
   const external = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
   assert.equal((await evidenceResponse(new Request(issuer + published.href), external)).status, 404);
+});
+
+test("Resuming HTTP inventory includes each visible ID once across both storage prefixes", async () => {
+  const { env, handle, blobs, bucket } = setup();
+  const { keyId } = await env.runKey();
+  const id = i => i.toString(16).padStart(64, "0");
+  function put(i, trust, folder = "") {
+    const key = "replay-objects/v1/" + folder + id(i);
+    blobs.set(key, { key, customMetadata: { keyId, trust } });
+  }
+  for (let i = 0; i < 105; i++) put(i, "official");
+  for (let i = 105; i < 220; i++) put(i, "unsigned", "quarantine/");
+  put(1, "unsigned", "quarantine/");
+  put(220, "official", "quarantine/");
+  put(221, "official", "private/");
+  async function walk(include) {
+    const args = new URLSearchParams();
+    if (include) args.set("includeUntrusted", "1");
+    const rows = [];
+    for (let n = 0; n < 10; n++) {
+      const { objects, cursor } = await (await handle(evidencePath + "?" + args)).json();
+      assert.ok(objects.length <= 100);
+      rows.push(...objects);
+      if (cursor === null) return rows;
+      assert.notEqual(cursor, args.get("cursor"));
+      args.set("cursor", cursor);
+    }
+    assert.fail("inventory did not terminate");
+  }
+  const visible = await walk(false);
+  assert.deepEqual(visible.map(r => r.id), Array.from({ length: 105 }, (_, i) => id(i)));
+  const inspected = await walk(true);
+  assert.deepEqual(inspected.slice(0, 105), visible);
+  assert.deepEqual(inspected.map(r => r.id), Array.from({ length: 221 }, (_, i) => id(i)));
+  assert.ok(inspected.slice(105).every(r => r.warning && r.trust !== "official"));
+  bucket.list = () => ({ objects: [], truncated: true, cursor: "loop" });
+  assert.equal((await handle(evidencePath + "?cursor=loop")).status, 502);
+});
+
+test("Replay routes stay on the configured issuer and never export another site's relay", () => {
+  const official = "https://id-launchpad.developing-today.workers.dev";
+  const routes = replayRoutes(official, official);
+  assert.equal(routes.inventory, official + evidencePath);
+  assert.equal(routes.keys, official + keysPath);
+  assert.equal(routes.providers[0].relay, "https://relay.security.cab/");
+  assert.match(routes.providers[0].endpoint, /^[a-f0-9]{64}$/);
+  assert.ok(routes.providers[0].services.includes("replay:arcade"));
+  assert.deepEqual(replayRoutes(issuer, issuer).providers, []);
+  assert.equal(replayRoutes(official, issuer), undefined);
+  assert.equal(replayRoutes(issuer, official), undefined);
+  assert.equal(replayRoutes(issuer, undefined), undefined);
+  assert.equal(replayRoutes("http://example.com", "http://example.com"), undefined);
 });

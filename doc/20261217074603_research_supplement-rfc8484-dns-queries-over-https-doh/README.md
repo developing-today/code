@@ -24,3 +24,7 @@ RFC 8484 (October 2018) specifies sending DNS queries and receiving DNS response
 
 - Confirm this file is pure ASCII, additive, and contains no code changes.
 - Verify the RFC Editor URL resolves and matches the RFC 8484 sections cited above.
+
+## Follow-up
+
+- [SPEC.md](SPEC.md) -- DoH endpoint pinning + DNS ID normalization spec (#27191).

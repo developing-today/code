@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -216,6 +217,93 @@ class AppGenresAndIconsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 catalog.validate_catalog_metadata("missing-icon", {"primaryGenre": "arcade", "genres": ["arcade"]}, icon_dir)
 
+    def test_oracle_all_app_toml_manifests_match_metadata_and_packaged(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        packaged = json.loads(PACKAGED_JSON.read_text(encoding="utf-8"))
+        packaged_by_id = {row["id"]: row for row in packaged}
+        manifest_paths = enrich.iter_manifest_paths()
+        self.assertGreater(len(manifest_paths), 300)
+
+        seen_ids: set[str] = set()
+        for toml_path in manifest_paths:
+            app_id = toml_path.parent.name
+            seen_ids.add(app_id)
+            self.assertIn(app_id, meta, f"{app_id}: missing from app-metadata.json")
+            manifest = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+            app = manifest.get("app", {})
+            primary = app.get("primary_genre")
+            genres = app.get("genres")
+            self.assertIsInstance(primary, str, f"{app_id}: missing app.primary_genre")
+            self.assertRegex(primary, GENRE_SLUG_RE, f"{app_id}: invalid app.primary_genre {primary!r}")
+            self.assertLessEqual(len(primary), enrich.MAX_GENRE_SLUG_LEN, f"{app_id}: app.primary_genre > 32 chars")
+            self.assertIsInstance(genres, list, f"{app_id}: missing app.genres")
+            self.assertGreaterEqual(len(genres), 1, f"{app_id}: app.genres must be non-empty")
+            self.assertLessEqual(len(genres), enrich.MAX_APP_GENRES, f"{app_id}: app.genres > 8 entries")
+            self.assertEqual(len(genres), len(set(genres)), f"{app_id}: duplicate app.genres")
+            for slug in genres:
+                self.assertRegex(slug, GENRE_SLUG_RE, f"{app_id}: invalid app.genres slug {slug!r}")
+                self.assertLessEqual(len(slug), enrich.MAX_GENRE_SLUG_LEN, f"{app_id}: app.genres slug > 32 chars")
+            self.assertEqual(primary, genres[0], f"{app_id}: app.primary_genre != app.genres[0]")
+            self.assertEqual(primary, meta[app_id]["primaryGenre"], f"{app_id}: primary_genre != app-metadata.json")
+            self.assertEqual(genres, meta[app_id]["genres"], f"{app_id}: genres != app-metadata.json")
+            if app_id in packaged_by_id:
+                self.assertEqual(primary, packaged_by_id[app_id]["primaryGenre"], f"{app_id}: primary_genre != packaged.json")
+                self.assertEqual(genres, packaged_by_id[app_id]["genres"], f"{app_id}: genres != packaged.json")
+
+        self.assertEqual(seen_ids, set(meta.keys()), "manifest IDs must match app-metadata.json keys")
+
+    def test_oracle_update_app_toml_genres_preserves_multiline_comments_and_is_idempotent(self) -> None:
+        sample = (
+            "# top comment\n"
+            "[app]\n"
+            'id = "demo"\n'
+            'name = "Demo"\n'
+            'description = """\n'
+            "[program]\n"
+            'not_a_header = \\"""quoted\\"""\n'
+            '"""\n'
+            "note = '''\n"
+            "[other]\n"
+            "'''\n"
+            'primary_genre = "old-genre" # trailing comment\n'
+            "genres = [\n"
+            '  "old-genre",\n'
+            '  "stale",\n'
+            "]\n"
+            "\n"
+            "# comment before program\n"
+            "[program]\n"
+            'kind = "roc-world"\n'
+            'source = "program/"\n'
+        )
+        updated = enrich.update_app_toml_genres(sample, "demo", "arcade", ["arcade", "puzzle"])
+        parsed = tomllib.loads(updated)
+        self.assertEqual(parsed["app"]["primary_genre"], "arcade")
+        self.assertEqual(parsed["app"]["genres"], ["arcade", "puzzle"])
+        self.assertIn("# top comment\n", updated)
+        self.assertIn("# comment before program\n[program]\n", updated)
+        self.assertIn('description = """\n[program]\nnot_a_header = \\"""quoted\\"""\n"""\n', updated)
+        self.assertIn("note = '''\n[other]\n'''\n", updated)
+        self.assertEqual(
+            updated,
+            enrich.update_app_toml_genres(updated, "demo", "arcade", ["arcade", "puzzle"]),
+            "update_app_toml_genres must be idempotent",
+        )
+        # Ensure validate_manifest_genres rejects invalid or mismatched manifests.
+        meta_row = {"primaryGenre": "arcade", "genres": ["arcade", "puzzle"]}
+        enrich.validate_manifest_genres("demo", parsed, meta_row)
+        for bad_app in (
+            {},
+            {"primary_genre": "arcade"},
+            {"genres": ["arcade", "puzzle"]},
+            {"primary_genre": "puzzle", "genres": ["arcade", "puzzle"]},
+            {"primary_genre": "arcade", "genres": ["arcade", "arcade"]},
+            {"primary_genre": "arcade", "genres": ["arcade", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"]},
+            {"primary_genre": "other", "genres": ["other"]},
+        ):
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_app}"):
+                enrich.validate_manifest_genres("demo", {"app": bad_app}, meta_row)
+
     def test_oracle_check_commands_and_strict_args(self) -> None:
         for script in (
             SCRIPTS_DIR / "enrich_app_metadata.py",
@@ -226,6 +314,15 @@ class AppGenresAndIconsTest(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, f"{script} --check failed: {ok.stderr}")
             bad = subprocess.run([sys.executable, str(script), "--bogus"], cwd=REPO_ROOT, capture_output=True, text=True)
             self.assertEqual(bad.returncode, 2, f"{script} should reject unknown flag with exit 2")
+
+        for combo in (["--write", "--sync-manifests"], ["--check", "--sync-manifests"]):
+            bad = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "enrich_app_metadata.py"), *combo],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad.returncode, 2, f"enrich_app_metadata.py {combo} must exit 2")
 
 
 if __name__ == "__main__":

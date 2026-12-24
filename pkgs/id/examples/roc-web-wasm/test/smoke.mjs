@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // End-to-end smoke suite for the standalone `roc-web-wasm` platform and all
+// Contract: ../ABI.md (`web_*` ABI v1) and ../platform.roc.
 // four generic Roc apps (tic-tac-toe, space-invaders, checkers, chess).
 //
 // Drives each built `*-web.wasm` module directly through `web/runtime.mjs`

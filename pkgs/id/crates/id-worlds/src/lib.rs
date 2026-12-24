@@ -2,7 +2,7 @@
 //!
 //! Step 5 of the pkgs/id crate split (#3447 umbrella, #4408): the
 //! world family lives here, over `id-core`, `id-caps`, `id-store`,
-//! `id-events`, `id-groups` and `id-sync`.
+//! `id-events`, `id-groups`, `id-sync`, and `id-directory`.
 //!
 //! Contents:
 //!
@@ -163,6 +163,7 @@ pub mod world_hub;
 pub mod world_intent;
 pub mod world_line;
 pub mod world_memo;
+pub mod world_memo_shared;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;

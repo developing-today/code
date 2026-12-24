@@ -56,7 +56,10 @@ fn base_body_map(key: &SigningKey, payload: &[u8]) -> Vec<(Value, Value)> {
             Value::Text("key".into()),
             Value::Bytes(key.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("suite".into()), Value::Text(SUITE_ED25519.into())),
+        (
+            Value::Text("suite".into()),
+            Value::Text(SUITE_ED25519.into()),
+        ),
         (
             Value::Text("payload_id".into()),
             Value::Map(vec![
@@ -257,7 +260,9 @@ fn corpus_mutated_optional_fields_reject_at_stage_1_as_malformed() {
         ]))
         .unwrap();
 
-        let err = gate.admit_canonical(&wire, &ctx("alice")).expect_err(case.id);
+        let err = gate
+            .admit_canonical(&wire, &ctx("alice"))
+            .expect_err(case.id);
         if case.id.contains("unknown_profile") || case.id.contains("unsupported") {
             assert_eq!(
                 err.class(),

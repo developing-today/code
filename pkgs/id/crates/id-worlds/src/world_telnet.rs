@@ -917,4 +917,115 @@ mod tests {
         read_until_contains(&mut client, &mut acc, b"carrier downgrade refused").await;
         handle.abort();
     }
+
+    #[allow(clippy::panic)]
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn push_iac_escaped(dst: &mut Vec<u8>, bytes: &[u8]) {
+            for &b in bytes {
+                dst.push(b);
+                if b == IAC {
+                    dst.push(IAC);
+                }
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn telnet_parser_is_invariant_to_chunk_boundaries(
+                raw in proptest::collection::vec(any::<u8>(), 0..=256),
+                chunk_size in 1usize..=32,
+            ) {
+                let mut whole_state = TelnetClientState::default();
+                let mut whole_parser = TelnetConnectionParser::default();
+                let whole = whole_parser.feed(&raw, &mut whole_state);
+
+                let mut chunk_state = TelnetClientState::default();
+                let mut chunk_parser = TelnetConnectionParser::default();
+                let mut payload = Vec::new();
+                let mut request_ttype = false;
+                let mut naws_updates = Vec::new();
+                let mut ttype_updates = Vec::new();
+                for chunk in raw.chunks(chunk_size) {
+                    let part = chunk_parser.feed(chunk, &mut chunk_state);
+                    payload.extend_from_slice(&part.payload);
+                    request_ttype |= part.request_ttype;
+                    naws_updates.extend(part.naws_updates);
+                    ttype_updates.extend(part.ttype_updates);
+                }
+
+                prop_assert_eq!(payload, whole.payload);
+                prop_assert_eq!(request_ttype, whole.request_ttype);
+                prop_assert_eq!(naws_updates, whole.naws_updates);
+                prop_assert_eq!(ttype_updates, whole.ttype_updates);
+                prop_assert_eq!(chunk_state, whole_state);
+            }
+
+            #[test]
+            fn naws_subnegotiation_clamps_dimensions_and_ignores_zero(
+                w in any::<u16>(),
+                h in any::<u16>(),
+            ) {
+                let mut wire = vec![IAC, SB, OPT_NAWS];
+                push_iac_escaped(&mut wire, &w.to_be_bytes());
+                push_iac_escaped(&mut wire, &h.to_be_bytes());
+                wire.extend_from_slice(&[IAC, SE]);
+
+                let mut state = TelnetClientState::default();
+                let initial_w = state.width;
+                let initial_h = state.height;
+                let mut parser = TelnetConnectionParser::default();
+                let outcome = parser.feed(&wire, &mut state);
+
+                prop_assert!(outcome.payload.is_empty());
+                let expected_w = if w > 0 { w.min(240) } else { initial_w };
+                let expected_h = if h > 0 { h.min(100) } else { initial_h };
+                prop_assert_eq!(state.width, expected_w);
+                prop_assert_eq!(state.height, expected_h);
+                if w > 0 || h > 0 {
+                    prop_assert_eq!(outcome.naws_updates, vec![(expected_w, expected_h)]);
+                } else {
+                    prop_assert!(outcome.naws_updates.is_empty());
+                }
+            }
+
+            #[test]
+            fn format_telnet_view_line_mode_is_strictly_escape_free(
+                prefix in "[a-zA-Z0-9 ]{0,24}",
+                ansi_param in "[0-9;]{0,8}",
+                osc_title in "[a-zA-Z0-9 _-]{0,16}",
+                suffix in "[a-zA-Z0-9 ]{0,24}",
+            ) {
+                let raw = format!(
+                    "{prefix}\x1b[{ansi_param}m\x1b]0;{osc_title}\x07\u{009b}2J{suffix}\nline2"
+                );
+                let formatted = format_telnet_view(&raw, true);
+                prop_assert!(!formatted.contains('\x1b'));
+                prop_assert!(!formatted.contains('\u{009b}'), "CSI control must be stripped");
+                for ch in formatted.chars() {
+                    if ch.is_control() {
+                        prop_assert!(ch == '\r' || ch == '\n');
+                    }
+                }
+                prop_assert!(formatted.ends_with("\r\n"));
+            }
+
+            #[test]
+            fn security_policy_enforces_ipv4_loopback_gate(
+                a in any::<u8>(),
+                b in any::<u8>(),
+                c in any::<u8>(),
+                d in any::<u8>(),
+                allow_overlay in any::<bool>(),
+            ) {
+                let policy = TelnetSecurityPolicy {
+                    allow_encrypted_overlay_plaintext: allow_overlay,
+                };
+                let addr = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+                prop_assert_eq!(policy.check_peer(addr).is_ok(), a == 127 || allow_overlay);
+            }
+        }
+    }
 }

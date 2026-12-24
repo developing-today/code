@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Gravity Slalom: steer a probe through a course of gates using planetary
 ## gravity and at most three thrust pulses.
@@ -231,12 +234,12 @@ step = |m| {
 }
 
 advance : Model, U64 -> Model
-advance = |model, n| List.fold(range(0, n), model, |m, _k| if m.phase == "flying" { step(m) } else { m })
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| if m.phase == "flying" { step(m) } else { m })
 
 ## The coasting path from the launch, as cells, for up to n ticks.
 preview : Model, U64 -> List({ x : I64, y : I64 })
 preview = |m, n| {
-    walk = List.fold(range(0, n), { m: launch(m), cells: [] }, |acc, _k| {
+    walk = List.fold(RocList.range(0, n), { m: launch(m), cells: [] }, |acc, _k| {
         if acc.m.phase == "flying" {
             next = step(acc.m)
             { m: next, cells: List.append(acc.cells, { x: cell_of(next.px), y: cell_of(next.py) }) }
@@ -259,7 +262,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -290,7 +293,7 @@ update = |model, _player, raw| {
 ## The heading (of 16, or of the 8 even ones) closest to a direction.
 heading_toward : I64, I64, U64 -> U64
 heading_toward = |dx, dy, stride| {
-    best = List.fold(range(0, 16 / stride), { k: 0, dot: -2000000000 }, |acc, j| {
+    best = List.fold(RocList.range(0, 16 / stride), { k: 0, dot: -2000000000 }, |acc, j| {
         k = j * stride
         dot = cos_of(k) * dx + sin_of(k) * dy
         if dot > acc.dot { { k: k, dot: dot } } else { acc }
@@ -304,13 +307,14 @@ heading_toward = |dx, dy, stride| {
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             if model.phase == "flying" { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x").to_i64_wrap()
-            y = number_field(doc, "y").to_i64_wrap()
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x.to_i64_wrap()
+            y = tap.y.to_i64_wrap()
             inside = x < field_w and y < field_h
             if !valid or !inside {
                 model
@@ -353,7 +357,7 @@ rows_text = |m| {
     blank = List.repeat(" ", (field_w * field_h).to_u64_wrap())
     gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), blank, |cells, e| {
         glyph = if e.k < m.gate { ":" } else { "|" }
-        List.fold(range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
+        List.fold(RocList.range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
     })
     welled = List.fold(c.wells, gated, |cells, wl| {
         ring = if wl.radius > 1 { List.fold([{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 0, dy: 1 }], cells, |acc, o| put(acc, wl.x + o.dx, wl.y + o.dy, "o")) } else { cells }
@@ -362,7 +366,7 @@ rows_text = |m| {
     dotted = if m.phase == "aiming" { List.fold(preview(m, 40), welled, |cells, p| put(cells, p.x, p.y, ".")) } else { welled }
     padded = put(dotted, start_x, start_y, "S")
     drawn = if m.phase == "aiming" { padded } else { put(padded, cell_of(m.px), cell_of(m.py), "@") }
-    List.map(range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
+    List.map(RocList.range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
 }
 
 view : Model -> Str
@@ -397,7 +401,7 @@ outcome = |m| if m.phase == "arrived" { "won" } else if m.phase == "crashed" or 
 records : Model -> Str
 records = |m| {
     c = course_of(m.course)
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("gravity-slalom") },
             { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -426,6 +430,7 @@ records = |m| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -434,7 +439,7 @@ records = |m| {
 ## A snapshot is the seed, the launch settings, the pulses with their ticks
 ## and the tick reached; restore replays the flight.
 snapshot : Model -> Str
-snapshot = |m| encode(
+snapshot = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -445,6 +450,7 @@ snapshot = |m| encode(
         { key: "tick", value: RocJson.Number(m.t.to_str()) },
         { key: "phase", value: RocJson.String(m.phase) },
     ]),
+    "{}",
 )
 
 ## Replay pulses in order: fly to each pulse's tick, fire, continue.
@@ -469,33 +475,33 @@ replay = |launched, log, t| {
 
 pair_of : RocJson -> Pulse
 pair_of = |json| match RocJson.as_array(json) {
-    Ok(values) => { t: number_value(List.get(values, 0) ?? RocJson.Null), d: if List.len(values) == 2 { number_value(List.get(values, 1) ?? RocJson.Null) } else { 99 } }
+    Ok(values) => { t: RocJson.as_number_u64_or(List.get(values, 0) ?? RocJson.Null, 0), d: if List.len(values) == 2 { RocJson.as_number_u64_or(List.get(values, 1) ?? RocJson.Null, 0) } else { 99 } }
     Err(_) => { t: 0, d: 99 }
 }
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        aim = number_field(doc, "aim")
-        power = number_field(doc, "power")
-        launched = match RocJson.as_bool(field(doc, "launched")) {
+        aim = RocJson.get_number_u64_or(doc, "aim", 0)
+        power = RocJson.get_number_u64_or(doc, "power", 0)
+        launched = match RocJson.as_bool(RocJson.get_or_null(doc, "launched")) {
             Ok(b) => b
             Err(_) => Bool.False
         }
-        log = match RocJson.as_array(field(doc, "pulses")) {
+        log = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
             Ok(values) => List.map(values, pair_of)
             Err(_) => []
         }
-        t = number_field(doc, "tick")
-        base = fresh(number_field(doc, "seed"), aim, power)
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
+        t = RocJson.get_number_u64_or(doc, "tick", 0)
+        base = fresh(RocJson.get_number_u64_or(doc, "seed", 0), aim, power)
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
         if !ok {
             init(0)
         } else if !launched {
-            if t == 0 and List.is_empty(log) and string_field(doc, "phase") == "aiming" { base } else { init(0) }
+            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { base } else { init(0) }
         } else {
             match replay(launch(base), log, t) {
-                Ok(m) => if m.t == t and m.phase == string_field(doc, "phase") { m } else { init(0) }
+                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") { m } else { init(0) }
                 Err(_) => init(0)
             }
         }
@@ -505,25 +511,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 

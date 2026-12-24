@@ -82,6 +82,38 @@ pub struct SnapshotPage<'a, T> {
     pub objects: &'a [T],
 }
 
+impl<T> SnapshotPage<'_, T> {
+    /// Whether this page completes the snapshot with no resume required.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.fetch.resume_from.is_none() && self.fetch.capped_by.is_none()
+    }
+
+    /// Whether a per-share or owner-aggregate cap stopped this page early.
+    #[must_use]
+    pub const fn is_capped(&self) -> bool {
+        self.fetch.capped_by.is_some()
+    }
+
+    /// Resume object index for the next fetch, when capped.
+    #[must_use]
+    pub const fn resume_from(&self) -> Option<u64> {
+        self.fetch.resume_from
+    }
+
+    /// Number of objects served in this page.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether this page contains zero objects.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+}
+
 /// The snapshot serving layer for public shares: one
 /// [`ServingGate`] held across reader fetches, wiring the
 /// mandatory serving limits into the #5800 snapshot fetch path.
@@ -120,16 +152,33 @@ impl SnapshotServing {
     ///
     /// The gate's stable named [`ServingRefusal`] — rate limited,
     /// owner aggregate exceeded, or owner concurrency exceeded.
+    /// The platform per-share ceilings enforced by this serving layer.
+    #[must_use]
+    pub const fn platform_ceilings(&self) -> &ShareServingLimits {
+        &self.platform_ceilings
+    }
+
     pub fn serve_page<'s, T: AsRef<[u8]>>(
         &mut self,
         context: &SnapshotReadContext<'_>,
         snapshot: &'s [T],
         from: u64,
     ) -> Result<SnapshotPage<'s, T>, ServingRefusal> {
-        let limits =
-            ShareServingLimits::effective(context.owner_tuned_limits, &self.platform_ceilings);
+        let limits = self.effective_limits(context);
         self.gate.begin_owner_fetch(context.owner)?;
-        let sizes: Vec<u64> = snapshot
+        // Measure only the bounded tail window from `from` (at most
+        // `max(max_objects_per_fetch, 1) + 1` objects — enough for `plan_fetch`
+        // to decide whether another object remains) so full snapshot paging
+        // runs in O(N) instead of O(N^2 / page_size) and exhausted resumes
+        // allocate zero bytes.
+        let start_idx = usize::try_from(from)
+            .unwrap_or(snapshot.len())
+            .min(snapshot.len());
+        let remaining = snapshot.len().saturating_sub(start_idx);
+        let window_cap = usize::try_from(limits.max_objects_per_fetch.max(1).saturating_add(1))
+            .unwrap_or(usize::MAX);
+        let window_len = remaining.min(window_cap);
+        let tail_sizes: Vec<u64> = snapshot[start_idx..start_idx + window_len]
             .iter()
             .map(|object| u64::try_from(object.as_ref().len()).unwrap_or(u64::MAX))
             .collect();
@@ -137,26 +186,20 @@ impl SnapshotServing {
             context.owner,
             context.share,
             context.reader,
-            &sizes,
-            from,
+            &tail_sizes,
+            0,
             &limits,
             context.now_ms,
         );
         self.gate.end_owner_fetch(context.owner);
-        let fetch = planned?;
-        // `fetch.start` echoes `from`, which a caller may set past
-        // the end of the cut (an exhausted snapshot is a complete
-        // empty page in the core); clamp the slice range to the
-        // snapshot so an out-of-range resume serves empty rather
-        // than panicking.
-        let total = u64::try_from(snapshot.len()).unwrap_or(u64::MAX);
-        let start = fetch.start.min(total);
-        let end = start.saturating_add(fetch.objects).min(total);
-        let start = usize::try_from(start).unwrap_or(snapshot.len());
-        let end = usize::try_from(end).unwrap_or(snapshot.len());
+        let mut fetch = planned?;
+        fetch.start = from;
+        fetch.resume_from = fetch.resume_from.map(|offset| from.saturating_add(offset));
+        let count = usize::try_from(fetch.objects).unwrap_or(remaining);
+        let end_idx = start_idx.saturating_add(count).min(snapshot.len());
         Ok(SnapshotPage {
             fetch,
-            objects: &snapshot[start..end],
+            objects: &snapshot[start_idx..end_idx],
         })
     }
 
@@ -183,6 +226,13 @@ impl SnapshotServing {
     /// retained state and changes no admission decision.
     pub fn prune(&mut self, now_ms: u64) {
         self.gate.prune(now_ms);
+    }
+
+    /// Effective per-share limits for `context`, clamping any owner tuning
+    /// to [`Self::platform_ceilings`].
+    #[must_use]
+    pub fn effective_limits(&self, context: &SnapshotReadContext<'_>) -> ShareServingLimits {
+        ShareServingLimits::effective(context.owner_tuned_limits, &self.platform_ceilings)
     }
 }
 
@@ -385,11 +435,34 @@ mod tests {
         let greedy = share_limits(100, 1_000_000, 60);
         let ceilings = share_limits(2, 1_000_000, 60);
         let mut serving = SnapshotServing::new(generous_owner(), ceilings);
+        assert_eq!(*serving.platform_ceilings(), ceilings);
         let snap = snapshot(&[10, 10, 10]);
         let page = serving.serve_page(&ctx(&greedy), &snap, 0).unwrap();
-        assert_eq!(page.objects.len(), 2);
+        assert_eq!(page.len(), 2);
+        assert!(!page.is_empty());
+        assert!(!page.is_complete());
         assert_eq!(page.fetch.capped_by, Some(FetchCap::Objects));
         assert_eq!(page.fetch.resume_from, Some(2));
+        assert!(page.is_capped());
+        assert_eq!(page.resume_from(), Some(2));
+        assert_eq!(serving.platform_ceilings().max_objects_per_fetch, 2);
+        assert_eq!(
+            serving
+                .effective_limits(&ctx(&greedy))
+                .max_objects_per_fetch,
+            2
+        );
+
+        let tail = serving.serve_page(&ctx(&greedy), &snap, 2).unwrap();
+        assert!(tail.is_complete());
+        assert!(!tail.is_capped());
+        assert_eq!(tail.resume_from(), None);
+        assert_eq!(tail.len(), 1);
+
+        let exhausted = serving.serve_page(&ctx(&greedy), &snap, u64::MAX).unwrap();
+        assert!(exhausted.is_empty());
+        assert!(exhausted.is_complete());
+        assert_eq!(exhausted.fetch.start, u64::MAX);
     }
 
     proptest! {

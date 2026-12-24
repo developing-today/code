@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 1
+last-modified: 2026-12-23
+revision: 2
 ---
 
 # MML & WebAudio Deterministic Chiptune Synthesis
@@ -10,7 +10,7 @@ revision: 1
 - **Category:** `software-tool`
 - **Tracking Issue(s):** `#28667, #28659, #28322, #28443`
 - **Related Entries:** [`ux-mobile-accessibility.md`](../crosscutting/ux-mobile-accessibility.md), [`bbs-doorsys-fossil.md`](../protocols-standards/bbs-doorsys-fossil.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -29,12 +29,13 @@ Music Macro Language (MML) is a compact, human-readable text notation for encodi
 
 ## 4. Related Entities for Recursive Discovery
 
-- `accesskit-aria-canvas.md` — non-audio cues paired with SFX for deaf/hard-of-hearing accessibility.
+- [`accesskit-aria-canvas.md`](accesskit-aria-canvas.md) — non-audio cues paired with SFX for deaf/hard-of-hearing accessibility.
 
 ## Supplemental: Relevance to `developing-today/code`
 
-Directly aligns with `#28322` (`id-audio-mml` pure Roc shared kit), Super World bar music/jukebox scope (`#27687`), and Android `LaunchpadAudio` (`pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/LaunchpadAudio.java`).
+Directly aligns with `#28322` (`pkgs/id/packages/id-audio-mml/`, a landed zero-dependency pure Roc package exporting `Track`, `Tempo`, `Source`, `Midi`, `TempoMap`, and `Arrangement`), Super World bar music/jukebox scope (`#27687`), and Android `LaunchpadAudio` (`pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/LaunchpadAudio.java`).
 
 ## Change log
 
 - r1 (2026-12-20): Starter draft created during Wave 5 recursive exploration Pass 1 (pending dedicated research run).
+- r2 (2026-12-23): Linked `accesskit-aria-canvas.md` and synced `pkgs/id/packages/id-audio-mml/` path and `package.roc` exports.

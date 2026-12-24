@@ -2,11 +2,19 @@ import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
-import {genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 const CABINET_IMAGE_CACHE_MAX = 512
+// Portraits are kept in least-recently-drawn order. The cache settles at 192
+// entries but never evicts a portrait drawn in this frame or the one before,
+// so a crowd larger than the cap grows it instead of re-decoding every face
+// on every frame (#27938). A hard ceiling bounds memory for extreme crowds.
+const PORTRAIT_CACHE_SOFT = 192
+const PORTRAIT_CACHE_HARD = 4096
+const RETRY_DELAY_MS = 1000
+const nextTurn=typeof queueMicrotask==='function'?queueMicrotask:fn=>Promise.resolve().then(fn)
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
 const scaleFor=p=>SCALE_FACTORS[Object.hasOwn(SCALE_FACTORS,p?.scaleClass)?p.scaleClass:'medium']
 function seed(value) {
@@ -23,7 +31,7 @@ function glint(c,x,y,color) {
   box(c,x,y-2,2,6,color)
 }
 
-// Use the isolated face transform from the same immutable edition-2 generator
+// Use the isolated face transform from the same immutable edition-2/3 generator
 // as the profile editor. No player-supplied markup reaches the SVG parser.
 function faceImage(profiles,id,variant,hue,palette) {
   const traits=profiles.decodePortrait(variant)??profiles.portraitFor(id)
@@ -34,9 +42,9 @@ function faceImage(profiles,id,variant,hue,palette) {
   svg.replaceChildren(face)
   svg.setAttribute('width','96')
   svg.setAttribute('height','96')
-  const img=new Image()
-  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg))
-  return img
+  // The caller attaches load and error handlers before it sets `src`, so a
+  // synchronous decode or failure cannot slip past them.
+  return {img:new Image(),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg))}
 }
 
 function fallback(c,n,primary,trim,t,outline=ink) {
@@ -210,47 +218,75 @@ export function art(api,onReady) {
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const reduced=()=>!!(api.stage?.()?.still||media?.matches)
   const portraits=new Map(),motion=poseClock()
+  // One synchronous render is one frame: the epoch moves on in the next
+  // microtask after the first portrait of a frame is drawn.
+  let frame=0,frameOpen=false
+  const currentFrame=()=>{
+    if(!frameOpen){
+      frameOpen=true
+      nextTurn(()=>{frameOpen=false;frame++})
+    }
+    return frame
+  }
+  const remember=(key,sprite,now)=>{
+    sprite.frame=now
+    if(portraits.has(key)) portraits.delete(key)
+    else while(portraits.size>=PORTRAIT_CACHE_HARD || (portraits.size>=PORTRAIT_CACHE_SOFT && portraits.values().next().value.frame<now-1)) {
+      portraits.delete(portraits.keys().next().value)
+    }
+    portraits.set(key,sprite)
+  }
   let profiles=api.profiles
   if(!profiles && typeof document!=='undefined') {
     import('../community/portraits.mjs').then(module=>{profiles=module}).catch(()=>{})
   }
   function avatar(c,p) {
     const {neon,coatOverride,trimOverride,skinTint,inkTone}=skinState()
-    const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:'', key=[id,variant,p.hue,p.palette,p.color].join('|')
-    const now=Date.now()
+    const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:''
+    // JSON keeps fields apart even when an id or variant contains a `|`.
+    const key=JSON.stringify([id,variant,p.hue??null,p.palette??null,p.color??null])
+    const now=Date.now(),drawn=currentFrame()
     let sprite=portraits.get(key)
-    const shouldRetry=sprite && !sprite.ready && profiles && now>=sprite.nextRetryAt
+    // A clock that jumped backwards must not postpone the retry indefinitely.
+    const shouldRetry=sprite && !sprite.ready && profiles && (now>=sprite.nextRetryAt || sprite.nextRetryAt-now>RETRY_DELAY_MS)
+    if(sprite && !shouldRetry) remember(key,sprite,drawn)
     if(!sprite || shouldRetry) {
       const n=sprite?.n??seed(id)
       const retries=sprite?.retries??0
-      let head=null,failed=false
-      if(profiles && (!variant || variant.startsWith('p2:'))) {
-        try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
+      let head=null,failed=false,source=''
+      if(profiles && (!variant || variant.startsWith('p2:') || variant.startsWith('p3:'))) {
+        try {
+          const face=faceImage(profiles,id,variant,p.hue,p.palette)
+          if(face) { head=face.img; source=face.src } else failed=true
+        } catch { failed=true }
       }
       const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
       const nextRetries=failed?retries+1:retries
       const ready=!!head || (!failed && !!profiles) || nextRetries>=5
-      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
-      if(!portraits.has(key) && portraits.size>=192) portraits.delete(portraits.keys().next().value)
-      portraits.set(key,sprite)
+      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+RETRY_DELAY_MS:0}
+      remember(key,sprite,drawn)
       if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
         const ref=sprite
         let settled=false
-        if('onerror' in head) head.onerror=()=>{
+        const fail=()=>{
           if(settled || ref.head!==head || portraits.get(key)!==ref) return
           settled=true
           ref.head=null
           ref.retries+=1
           ref.ready=ref.retries>=5
-          ref.nextRetryAt=Date.now()+1000
+          ref.nextRetryAt=Date.now()+RETRY_DELAY_MS
         }
+        if('onerror' in head) head.onerror=fail
         if('onload' in head) head.onload=()=>{
           if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          // A load that left no decoded pixels is a failure, not a ready face.
+          if(('complete' in head && !head.complete) || ('naturalWidth' in head && !head.naturalWidth)) return fail()
           settled=true
           if(typeof onReady==='function') onReady()
           else if(typeof api?.wake==='function') api.wake()
         }
       }
+      if(head && source) head.src=source
     }
     const {head,n}=sprite
     const syncState=p.syncState??'live', isStale=syncState!=='live'
@@ -268,8 +304,10 @@ export function art(api,onReady) {
     const seatSide=seat&&(seatFacing==='e'||seatFacing==='w')
     const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
-    const swing=(dance||p.moving)&&!still?beat:0
-    const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
+    const walking=p.moving&&!seat&&!fall&&!jump&&!dance
+    const stride=Number.isFinite(p.stride)?Math.sin(2*Math.PI*p.stride):Math.sin(ms/86)
+    const swing=still?0:walking?stride:dance?beat:0
+    const bounce=still?0:Math.round(walking?Math.abs(stride)*4:pose?.bobPx??Math.sin(ms/382)*.7)
     const s=scaleFor(p)
     c.save()
     if(isStale) {
@@ -295,8 +333,8 @@ export function art(api,onReady) {
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     if(!seat)for(const side of [-1,1]) {
-      const x=side*5-4+Math.round(swing*side*3)
-      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
+      const x=side*5-4+Math.round(swing*side*(walking?5:3))
+      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round((walking?-7:-4)*Math.max(0,side*swing))
       box(c,x,-11+y,8,11,inkTone)
       box(c,x+2,-9+y,4,6,slate)
       box(c,x,-5+y,10,5,inkTone)
@@ -355,7 +393,7 @@ export function art(api,onReady) {
         continue
       }
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
-        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
+        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*(walking?.80:.46)*side
       c.rotate(-side*angle)
       box(c,-4,-1,8,12,inkTone)
       box(c,-2,0,4,6,primary)
@@ -428,14 +466,16 @@ export function art(api,onReady) {
     if(idx>=entry.chain.length){
       entry.index=entry.chain.length
       entry.img=null
+      entry.url=null
       entry.status='exhausted'
       return
     }
     entry.index=idx
     const url=entry.chain[idx]
     let img
-    try{img=new Image()}catch{entry.img=null;entry.status='exhausted';return}
+    try{img=new Image()}catch{entry.img=null;entry.url=null;entry.status='exhausted';return}
     entry.img=img
+    entry.url=url
     let settled=false
     if('decoding' in img)img.decoding='async'
     img.onload=()=>{
@@ -465,7 +505,7 @@ export function art(api,onReady) {
     const key=chain.join('\n')
     let entry=cabinetImageCache.get(key)
     if(!entry){
-      entry={chain,index:0,img:null,status:'loading'}
+      entry={chain,index:0,img:null,url:null,status:'loading'}
       if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
         cabinetImageCache.delete(cabinetImageCache.keys().next().value)
       }
@@ -473,7 +513,9 @@ export function art(api,onReady) {
       loadCabinetStep(key,entry,0)
     }
     if(entry.status==='exhausted')return null
-    return entry.img?.complete&&entry.img.naturalWidth>0?entry.img:null
+    return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
+      ? {img:entry.img,url:entry.url}
+      : null
   }
   function drawGenreScreen(c,motif,r,color,accent,t,n){
     switch(motif){
@@ -646,21 +688,13 @@ export function art(api,onReady) {
     c.beginPath()
     c.rect(0,0,40,29)
     c.clip()
-    const img=cabinetImage(game)
-    if(img){
-      const sw=40,sh=29
-      const nw=img.naturalWidth,nh=img.naturalHeight||sh
-      const imgAspect=nw/nh,boxAspect=sw/sh
-      let dw=sw,dh=sh,dx=0,dy=0
-      if(Number.isFinite(imgAspect)&&imgAspect>0){
-        if(imgAspect>boxAspect){
-          dh=sh;dw=sh*imgAspect;dx=(sw-dw)/2
-        }else{
-          dw=sw;dh=sw/imgAspect;dy=(sh-dh)/2
-        }
-      }
+    const resolved=cabinetImage(game)
+    const rect=resolved
+      ? cabinetScreenSourceRect(resolved.url,resolved.img.naturalWidth,resolved.img.naturalHeight||29,40,29)
+      : null
+    if(resolved&&rect){
       c.imageSmoothingEnabled=true
-      c.drawImage(img,dx,dy,dw,dh)
+      c.drawImage(resolved.img,rect.sx,rect.sy,rect.sw,rect.sh,0,0,40,29)
     }else{
       for(let j=0;j<12;j++) r((j*13+n)%40,(j*19+Math.floor(t/2))%29,1,1,'#efe3ff98')
       // Attract screens are original geometric miniatures, independent of the launched game.

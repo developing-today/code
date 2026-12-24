@@ -1,8 +1,8 @@
 # Roc Screen Example
 
-A minimal example demonstrating the `id` portable screen presentation protocol (`Screen.roc`) and terminal key parsing (`Key.roc`).
+A minimal example demonstrating the `id` portable screen presentation protocol (`pf.Screen`) and terminal key parsing (`pf.Key`).
 
-The program maintains a counter that increments when receiving `+` input, and renders a structured cell grid within a bordered box titled `"counter"`.
+The program maintains a counter that increments for each `+` key parsed by `Key.parse`, renders a bordered `"counter"` box via `Screen.render_json` (20x3 in `view`, reflowing to 30x3 in `layout` when `width >= 30`), publishes `{"count": N}` via `records`, returns `"{}"` for `wants`, and snapshots/restores the counter as decimal text.
 
 Adapters (SSH ANSI presenter, browser DOM presenter) render the structured screen contract natively without executing arbitrary markup.
 
@@ -12,7 +12,14 @@ Adapters (SSH ANSI presenter, browser DOM presenter) render the structured scree
 ./build.sh
 ```
 
-Produces `roc-screen.wasm`, validated as an import-free Wasm module.
+`build.sh` sources `../roc-toolchain.sh` (enforcing `../../nix/roc-version`),
+builds `../roc-world/build-host.sh`, compiles `main.roc` with
+`--target=wasm32 --wasm-memory=8454144`, shrinks with
+`wasm-opt -Os --all-features` and `wasm-tools strip` (keeping `name` for
+Wasmtime trap traces, targeting `<= 400 KB`), and validates `roc-screen.wasm`
+with `wasm-tools validate`. The resulting import-free module exports all 16
+[Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
 
 ## Run
 

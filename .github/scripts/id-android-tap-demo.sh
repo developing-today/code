@@ -141,6 +141,10 @@ build_apk() {
     exit 1
   }
   bash "$idroot/android/check-android-shell.sh"
+  # Android 15+ devices may use 16 KB pages; refuse an APK whose native
+  # libraries would not load or install on them (#29451).
+  python3 -m unittest discover -s "$idroot/android/tests"
+  python3 "$idroot/android/check-16kb-alignment.py" "$apk"
 }
 
 start_host() {
@@ -243,7 +247,53 @@ hide_keyboard() {
   fi
 }
 
-# fill <content-desc> <hint text> <value>
+# screen_summary: what the last dump held, for the job log. The artifact
+# upload is not always reachable, so a missing field must explain itself
+# here: an empty dump (uiautomator never saw the screen go idle), another
+# app's window (a crash or system dialog) or the form under other labels.
+# Typed text is left out; only labels, hints, classes and bounds print.
+screen_summary() {
+  echo "--- last UI dump ($(wc -c <"$out/ui-dump.raw" 2>/dev/null || echo 0) bytes raw)"
+  python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+raw = open(sys.argv[1], "rb").read()
+start, end = raw.find(b"<hierarchy"), raw.find(b"</hierarchy>")
+if start < 0 or end < 0:
+    tail = raw[-300:].decode("utf-8", "replace").strip()
+    print("no hierarchy in the dump; uiautomator said:", tail or "(nothing)")
+    sys.exit(0)
+root = ET.fromstring(raw[start:end + len(b"</hierarchy>")].decode("utf-8", "replace"))
+nodes = list(root.iter("node"))
+print(len(nodes), "nodes; packages:", ", ".join(sorted({n.get("package") or "?" for n in nodes})))
+for node in nodes[:60]:
+    label = node.get("content-desc") or node.get("hint") or ""
+    cls = (node.get("class") or "").rsplit(".", 1)[-1]
+    shown = "" if cls == "EditText" else (node.get("text") or "")[:60].replace("\n", " ")
+    if label or shown:
+        print(" ", cls, repr(label), repr(shown), node.get("bounds"))
+' "$out/ui-dump.raw" || true
+}
+
+# dismiss_system_dialogs: on a slow first boot the emulator's own apps,
+# usually Pixel Launcher, can raise an "isn't responding" dialog that
+# covers the app under test, so no form field is visible (#29577). Tap
+# Wait on such a dialog, a few times at most, and carry on.
+dismiss_system_dialogs() {
+  local button i
+  for i in 1 2 3 4 5; do
+    ui text "responding" >/dev/null || return 0
+    button=$(ui exact "Wait") || return 0
+    echo "id-android-tap-demo: dismissing a system 'isn't responding' dialog" >&2
+    tap_center "$button"
+    sleep 2
+  done
+}
+
+# fill <content-desc> <hint text> <value> [verify]: type the value and,
+# unless verify is "no" (a masked field reads back as dots), read the
+# field back. A system dialog that opens mid-typing takes the rest of
+# the keystrokes (#29577: the address arrived without "@IP:port"), so a
+# field that does not read back as typed is cleared and typed again.
 fill() {
   # The value is single-quoted for the device shell below; refuse
   # anything that could break out of that quoting (#23864).
@@ -251,16 +301,32 @@ fill() {
     echo "id-android-tap-demo: refusing to type a non-token value into '$1'" >&2
     return 1
   }
-  local node
-  node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
-    echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
-    adb exec-out screencap -p >"$out/field-missing.png" || true
-    return 1
-  }
-  tap_center "$node"
-  sleep 1
-  adb shell input text "'$3'"
-  hide_keyboard
+  local node attempt shown
+  for attempt in 1 2 3; do
+    dismiss_system_dialogs
+    node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
+      echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
+      adb exec-out screencap -p >"$out/field-missing.png" || true
+      screen_summary >&2
+      return 1
+    }
+    tap_center "$node"
+    sleep 1
+    if ((attempt > 1)); then
+      # Clear what the earlier attempt left: end of line, then delete.
+      adb shell input keyevent 123 $(printf '67 %.0s' $(seq 1 200))
+    fi
+    adb shell input text "'$3'"
+    hide_keyboard
+    [[ ${4:-yes} == no ]] && return 0
+    dismiss_system_dialogs
+    shown=$(ui desc "$1" | cut -d' ' -f5-) || shown=""
+    [[ $shown == "$3" ]] && return 0
+    echo "id-android-tap-demo: '$1' read back as '${shown:0:80}', typing it again (attempt $attempt)" >&2
+  done
+  echo "id-android-tap-demo: '$1' never read back as typed" >&2
+  screen_summary >&2
+  return 1
 }
 
 board_text() {
@@ -313,7 +379,22 @@ drive() {
     exit 2
   }
   adb wait-for-device
-  adb shell getprop ro.build.version.release
+  local release sdk page_size
+  release=$(adb shell getprop ro.build.version.release | tr -d '\r')
+  sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+  page_size=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+  [[ $sdk =~ ^[0-9]+$ ]] || sdk=unknown
+  [[ $page_size =~ ^[0-9]+$ ]] || page_size=unknown
+  echo "device: Android $release (API $sdk), $page_size-byte memory pages"
+  # A 16 KB-page run (#29451) proves the native libraries load on such a
+  # kernel only if the emulator really runs one.
+  if [[ -n ${ID_TAP_DEMO_PAGE_SIZE:-} && $page_size != "$ID_TAP_DEMO_PAGE_SIZE" ]]; then
+    echo "id-android-tap-demo: expected $ID_TAP_DEMO_PAGE_SIZE-byte pages, the device reports $page_size" >&2
+    exit 1
+  fi
+  # Ask Android not to show crash and "isn't responding" dialogs over the
+  # app; dismiss_system_dialogs handles any that still appear.
+  adb shell settings put global hide_error_dialogs 1 || true
   adb install -r "$apk"
   adb logcat -c
   adb shell am start -W -n "$pkg/.MainActivity"
@@ -321,7 +402,7 @@ drive() {
 
   fill "World host address" "Node ID" "$addr"
   fill "World name" "World name" "lobby"
-  fill "World join capability" "Join capability" "$cap"
+  fill "World join capability" "Join capability" "$cap" no
   local connect
   connect=$(ui exact "Connect") || {
     echo "id-android-tap-demo: no Connect button" >&2
@@ -395,9 +476,10 @@ for node in ET.parse(sys.argv[1]).getroot().iter("node"):
   adb logcat -d >"$out/logcat.txt"
   grep -a 'IdRemote' "$out/logcat.txt" >"$out/app-log.txt" || true
 
-  python3 -I - "$out" "$before" "$after" <<'PY'
+  python3 -I - "$out" "$before" "$after" "$sdk" "$page_size" <<'PY'
 import pathlib, re, sys
 out, before, after = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+sdk, page_size = sys.argv[4], sys.argv[5]
 lines = (out / "app-log.txt").read_text(errors="replace").splitlines()
 tap = next((l for l in lines if "tap relayed" in l), None)
 tap_ms = int(re.search(r"uptimeMs=(\d+)", tap).group(1)) if tap else None
@@ -413,7 +495,8 @@ changed = bool(after) and after != before
 md = [
     "# Android tap relay on an emulator (#1831 S3c)",
     "",
-    "The id Android shell on an API 34 x86_64 emulator joined the runner's live",
+    f"The id Android shell on an API {sdk} x86_64 emulator with {page_size}-byte memory",
+    "pages joined the runner's live",
     "`/id-world/1` host (tic-tac-toe, `live_host` example) over Iroh at",
     "`node-id@10.0.2.2:port`, and a tap on the first board cell was relayed back.",
     "",
