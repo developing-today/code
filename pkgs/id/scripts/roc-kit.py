@@ -101,6 +101,9 @@ def parse_args(argv=None):
     consumers.add_argument("--require-consumers", action="store_true",
                            help="exit 1 if a selected package has no discovered consumer manifest; does not compile fixtures")
     inventory.add_argument("--json", action="store_true")
+    inventory.add_argument("--conformance", action="store_true",
+                           help="emit the generated conformance record (markdown) "
+                                "instead of the package list; not with --json")
 
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
     matrix.add_argument("--app", action="append", default=[], type=nonempty_slug,

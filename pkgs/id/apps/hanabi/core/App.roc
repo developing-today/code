@@ -506,7 +506,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "fuses", value: RocJson.Number(U64.to_str(model.fuses)) },
     { key: "deck_left", value: RocJson.Number(U64.to_str(List.len(model.deck))) },
     { key: "discards", value: RocJson.Array(List.map(model.discards, |c| RocJson.String(card_text(c)))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     {
         key: "app_result",
@@ -538,7 +538,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "deck", value: nums_json(model.deck) },
     { key: "stacks", value: nums_json(model.stacks) },
     { key: "discards", value: nums_json(model.discards) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     {
         key: "hands",
         value: RocJson.Array(List.map(model.hands, |hand| RocJson.Array(List.map(hand, |c| RocJson.Object([

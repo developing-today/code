@@ -251,7 +251,7 @@ records = |m| json(RocJson.Object([
     { key: "team", value: RocJson.String(m.team) },
     { key: "commitment", value: RocJson.String(m.commitment) },
     { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.Array(List.map(m.journal, |s| RocJson.String(s))) },
+    { key: "journal", value: RocJson.from_strings(m.journal) },
     { key: "winner", value: RocJson.String(m.winner) },
     { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
 ]))
@@ -260,7 +260,7 @@ snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
     { key: "version", value: RocJson.String("CODENAMES1") },
     { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "history", value: RocJson.Array(List.map(m.history, |s| RocJson.String(s))) },
+    { key: "history", value: RocJson.from_strings(m.history) },
 ]))
 
 restore : Str -> Model

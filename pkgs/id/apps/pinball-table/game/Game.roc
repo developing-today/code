@@ -532,7 +532,7 @@ records = |m| RocJson.encode_or(
         { key: "flippers", value: RocJson.Array([unum(m.left), unum(m.right)]) },
         { key: "lanes", value: RocJson.Array(List.map(m.lanes, |on| RocJson.Bool(on))) },
         { key: "balls", value: RocJson.Array(List.map(m.balls, |b| RocJson.Array([unum(b.id), num(b.x), num(b.y), num(b.vx), num(b.vy)]))) },
-        { key: "rows", value: RocJson.Array(List.map(table_rows(m), |row| RocJson.String(row))) },
+        { key: "rows", value: RocJson.from_strings(table_rows(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
