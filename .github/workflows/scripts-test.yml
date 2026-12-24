@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run mutating-admission/sumconnector/jwt7518/protojson tests (#25815 #25816 #25819 #25820 lane-HF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_mutating_admission_idempotency.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_sumconnector_dimension_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_jwt_rfc7518_verifier_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_protojson_conformance_check.py' -v
+          python3 scripts/k8s_mutating_admission_idempotency.py
+          python3 scripts/otel_sumconnector_dimension_check.py
+          python3 scripts/jwt_rfc7518_verifier_policy.py
+          python3 scripts/protojson_conformance_check.py
       - name: Run override-ledger/origin-socket/close-authority/seat-recycle guard tests (#18342 #17145 #10136 #27581 lane-HM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_override_ledger_gate.py' -v
