@@ -34,12 +34,16 @@ fn arb_persistence_class() -> impl Strategy<Value = InstancePersistenceClass> {
                 checkpoint_interval_secs,
             }
         }),
-        ("[a-z0-9 _-]{0,24}", proptest::option::of("[a-z0-9_-]{1,16}")).prop_map(
-            |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
-                gc_pin_id,
-                lease_id,
-            }
-        ),
+        (
+            "[a-z0-9 _-]{0,24}",
+            proptest::option::of("[a-z0-9_-]{1,16}")
+        )
+            .prop_map(
+                |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
+                    gc_pin_id,
+                    lease_id,
+                }
+            ),
     ]
 }
 

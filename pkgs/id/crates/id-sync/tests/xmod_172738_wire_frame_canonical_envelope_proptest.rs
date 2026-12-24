@@ -11,20 +11,10 @@ use id_sync::canonical_envelope::{
     EnvelopeFieldsV1, IngressError, IngressOutcome, JournalLinkV1, PayloadV1, ReplyRouteV1,
     bind_reply_route, check_carrier_floor, check_reply_route_floor, open_frame,
 };
-use id_sync::wire_frame::{
-    FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR, carrier,
-};
+use id_sync::wire_frame::{FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
-const ALL_CARRIERS: [&str; 7] = [
-    "quic",
-    "tor",
-    "wss",
-    "mqtt",
-    "rest",
-    "email",
-    "idbundle",
-];
+const ALL_CARRIERS: [&str; 7] = ["quic", "tor", "wss", "mqtt", "rest", "email", "idbundle"];
 
 fn signing_key(seed: [u8; 32]) -> SigningKey {
     SigningKey::from_bytes(&seed)
@@ -65,8 +55,17 @@ fn build_signed_envelope(
     payload: Vec<u8>,
 ) -> CanonicalEnvelopeV1 {
     build_signed_envelope_kind(
-        key, envelope_id, audience, route, scope, not_before_ms, expires_at_ms,
-        replay_nonce, journal_link, BodyKindV1::WorldAction, payload,
+        key,
+        envelope_id,
+        audience,
+        route,
+        scope,
+        not_before_ms,
+        expires_at_ms,
+        replay_nonce,
+        journal_link,
+        BodyKindV1::WorldAction,
+        payload,
     )
 }
 

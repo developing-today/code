@@ -54,23 +54,41 @@ fn build_signed_cbor_envelope(
             Value::Text("suite".to_owned()),
             Value::UInt(u64::from(SUITE_ED25519_DET_CBOR_V1)),
         ),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
     ];
     entries.sort_by(cbor_key_cmp);
     let body_bytes = encode_canonical(&Value::Map(entries.clone())).expect("encode body");
     let preimage = signing_preimage(&body_bytes);
     let sig = key.sign(&preimage).to_bytes();
 
-    entries.push((Value::Text("signature".to_owned()), Value::Bytes(sig.to_vec())));
+    entries.push((
+        Value::Text("signature".to_owned()),
+        Value::Bytes(sig.to_vec()),
+    ));
     entries.sort_by(cbor_key_cmp);
     let env_bytes = encode_canonical(&Value::Map(entries)).expect("encode envelope");
     (body_bytes, env_bytes, sig)

@@ -9,7 +9,7 @@
 use ed25519_dalek::SigningKey;
 use id_core::json_unique::from_slice_without_duplicate_keys;
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload};
 use proptest::prelude::*;
 use tempfile::TempDir;
 

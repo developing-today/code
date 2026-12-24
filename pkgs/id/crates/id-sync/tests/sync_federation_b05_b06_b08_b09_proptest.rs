@@ -51,9 +51,7 @@ use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy, VersionHeade
 use b08_sync_scope::{DivergenceKind, Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
 use b09_anti_entropy::{Replica, reconcile};
 use b31_peer_classes::{GateEvidence, Operation, PeerClass, PeerPolicy};
-use b32_ingest_gate::{
-    FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope,
-};
+use b32_ingest_gate::{FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope};
 use ed25519_dalek::{Signer, SigningKey};
 use proptest::prelude::*;
 

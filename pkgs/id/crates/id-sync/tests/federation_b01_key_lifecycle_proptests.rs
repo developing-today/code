@@ -5,9 +5,7 @@
 //! at `u64::MAX`, and signature/unknown-key error paths.
 
 use ed25519_dalek::{Signer as _, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    Attribution, KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{Attribution, KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 fn make_key(seed: [u8; 32]) -> (SigningKey, [u8; 32]) {

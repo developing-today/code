@@ -9,9 +9,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
-use id_sync::federation::slices::b17_query_grants::{
-    OriginQuery, RelayGrant, verify_chain,
-};
+use id_sync::federation::slices::b17_query_grants::{OriginQuery, RelayGrant, verify_chain};
 use id_sync::federation::slices::b19_signed_receipt::{
     Assertion, Holding, InventoryObservation, Issuer, ReceiptContext, ReceiptError, ReceiptLedger,
     SignedReceipt, check_presence, verify as verify_receipt,

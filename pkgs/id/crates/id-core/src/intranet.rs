@@ -775,8 +775,7 @@ impl StepUpState {
             return None;
         }
         let expires_at = now + policy.window_seconds;
-        self.windows
-            .insert((subject.to_owned(), event), expires_at);
+        self.windows.insert((subject.to_owned(), event), expires_at);
         if let Some(context) = context {
             self.seen_contexts
                 .entry(subject.to_owned())

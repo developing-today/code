@@ -387,7 +387,10 @@ serves no authoritative snapshot.
 - `src/bridge-session.ts` — the session protocol (challenge/auth,
   heads, resume tokens, range flights, bounded acknowledged
   batches, withholding detection), the server session, and a
-  reference client.
+  reference client. A client may open with HELLO_PAGED or
+  RESUME_PAGED and send no heads; the server answers with its heads
+  in HEADS pages of at most 2,048, so no opening frame grows with
+  the author count (#30609).
 - Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
   `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,

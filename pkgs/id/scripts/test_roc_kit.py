@@ -214,9 +214,16 @@ elif sys.argv[1] == "build":
         # Oracle: the manifests, module filenames and public test imports agree.
         rows = json.loads(self.cli("list", "--json"))
         groups = {row["package"] for row in rows}
-        self.assertEqual(groups, {"id-" + n for n in
-                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live")})
-        for name in groups:
+        self.assertEqual(groups, {"roc-world", *("id-" + n for n in
+                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live"))})
+        # The shared world modules every app imports as `lib` are listed too.
+        lib = [r for r in rows if r["package"] == "roc-world"]
+        exports = re.search(r"^package \[([^\]]+)\]", (ROOT / "examples/roc-world/package.roc").read_text(), re.M)
+        self.assertCountEqual([r["module"] for r in lib], [m.strip() for m in exports[1].split(",")])
+        self.assertTrue(all(r["alias"] == "lib" and r["signatures"] for r in lib))
+        self.assertIn("import lib.Pointer", self.cli("list", "pointer"))
+        self.assertIn("get_strings_or", self.cli("list", "get_strings"))
+        for name in groups - {"roc-world"}:
             folder = ROOT / "packages" / name
             actual = [r["module"] for r in rows if r["package"] == name]
             self.assertCountEqual(actual, [p.stem for p in folder.glob("[A-Z]*.roc")])

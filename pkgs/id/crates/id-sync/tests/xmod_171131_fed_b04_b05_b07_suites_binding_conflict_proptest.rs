@@ -11,8 +11,8 @@
 
 use std::collections::BTreeSet;
 
-use id_core::canonical_cbor::{Value, encode_canonical};
 use ed25519_dalek::{Signer as _, SigningKey};
+use id_core::canonical_cbor::{Value, encode_canonical};
 use id_sync::federation::slices::b04_signature_suites::{
     SUITE_ED25519_DET_CBOR_V1, SuiteError, SuiteRegistry, signing_preimage,
 };
@@ -41,16 +41,31 @@ fn build_signed_b04_envelope(
     scope: &str,
 ) -> Vec<u8> {
     let body_entries = vec![
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest_bytes.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
         (Value::Text("suite".to_owned()), Value::UInt(suite)),
     ];
     let body_bytes = encode_canonical(&Value::Map(body_entries.clone())).unwrap();

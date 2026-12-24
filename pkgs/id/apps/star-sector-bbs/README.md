@@ -9,28 +9,28 @@ Wraps three zero-dependency packages:
 
 ## Controls
 
-| Command             | Alias                   | Turns | Description                                                                              |
-| ------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
-| `warp <sector>`     | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
-| `buy <good> <qty>`  | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
-| `sell <good> <qty>` | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
-| `market`            | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
-| `scan`              | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
-| `map`               | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
-| `route <sector>`    | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
-| `refuel [qty]`      | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
-| `repair [hp]`       | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
-| `upgrade <part>`    | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit \| withdraw <amt>]` | — | 0 | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
-| `callsign <name>`   | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
-| `say <msg>`         | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
-| `nextday`           | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
-| `status`            | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
-| `graph`             | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
-| `legend`            | —                       | 0     | Display map & symbol legend                                                              |
-| `help`              | `?`                     | 0     | Display concise command reference                                                        |
-| `records`           | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
-| `reset`             | —                       | 0     | Restart fresh voyage on the same seed                                                    |
+| Command                            | Alias                   | Turns | Description                                                                              |
+| ---------------------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
+| `warp <sector>`                    | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
+| `buy <good> <qty>`                 | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
+| `sell <good> <qty>`                | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
+| `market`                           | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
+| `scan`                             | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
+| `map`                              | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
+| `route <sector>`                   | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
+| `refuel [qty]`                     | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
+| `repair [hp]`                      | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
+| `upgrade <part>`                   | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
+| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 2%/day interest (conserved from `treasury`)                   |
+| `callsign <name>`                  | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
+| `say <msg>`                        | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
+| `nextday`                          | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
+| `status`                           | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
+| `graph`                            | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
+| `legend`                           | —                       | 0     | Display map & symbol legend                                                              |
+| `help`                             | `?`                     | 0     | Display concise command reference                                                        |
+| `records`                          | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
+| `reset`                            | —                       | 0     | Restart fresh voyage on the same seed                                                    |
 
 ## Sector Map Legend
 
