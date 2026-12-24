@@ -36,6 +36,16 @@ jobs:
           python3 scripts/pm_orchestration_mill_guard.py
           python3 scripts/fleet_sso_guard.py
           echo LANE-LI-VERIFY-PASS
+      - name: Run roc-provenance-revocation/roc-tier-exception-expiry/typed-cap-alias-sunset/server-switch-rollback tests (#26108 #26112 #26114 #26243 lane-LB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_provenance_revocation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_tier_exception_expiry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_alias_sunset_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_rollback_guard.py' -v
+          python3 scripts/roc_provenance_revocation_guard.py
+          python3 scripts/roc_tier_exception_expiry_guard.py
+          python3 scripts/typed_cap_alias_sunset_guard.py
+          python3 scripts/server_switch_rollback_guard.py
       - name: Run pool-expiry/restic-diagnostic/needs-drew-close/pm-console-freshness guard tests (#18656 #19725 #8605 #13126 lane-LK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_reserve_guard.py' -v
