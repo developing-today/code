@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 519 `.rs` files it is the fourth-largest crate in the workspace by file count, after `id-core` (1,401), `id-sync` (658), and `id-caps` (576). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 570 `.rs` files it is the fourth-largest crate in the workspace by file count, after `id-core` (1,404), `id-sync` (752), and `id-caps` (614). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
