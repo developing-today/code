@@ -32,6 +32,13 @@ suits)` parses a card in those alphabets case-insensitively (accepting
 - `Cards.deal_round(deck, seats)` gives card `k` to seat `k % seats`
   (returning `[]` when `seats == 0`). `Cards.deal_piles(deck, sizes)`
   cuts consecutive piles and returns the rest as a last pile.
+- `Cards.is_standard_deck(deck)` returns `Bool.True` when `deck` contains
+  all 52 standard cards (`0`–`51`) exactly once in any order.
+  `Cards.cut(deck, at)` rotates the top `at` cards to the bottom in
+  order, returning `deck` unchanged when `at >= List.len(deck)` or
+  `deck` is empty. `Cards.draw_top(deck, count)` partitions the top
+  `count` cards into `{ drawn, rest }`, drawing short rather than
+  inventing cards on a short deck.
 - `Cards.project(hands, viewer)` returns
   `List({ seat : U64, count : U64, cards : List(U64) })`, showing one
   viewer their own cards and empty `cards` (with `count`) for every
