@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run dns-caa/http-allow-405/ion-bounds/volumesnapshotclass tests (#25764 #25744 #25742 #25736 lane-FW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_caa_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_allow_405.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ion_stream_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_volumesnapshotclass_lint.py' -v
+          python3 scripts/dns_caa_policy.py
+          python3 scripts/http_allow_405.py
+          python3 scripts/ion_stream_bounds.py
+          python3 scripts/k8s_volumesnapshotclass_lint.py
       - name: Run CMS-KEM/Jaeger-v2/pg-FSM/pg-IOS tests (#26941 #25272 #25094 #24850 lane-FU)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cms_kem_recipient_audit.py' -v
