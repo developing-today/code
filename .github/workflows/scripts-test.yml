@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run filelog-truncate/lint-policy/hostmetrics/proc-macro tests (#27230 #27217 #27215 #27212 lane-GX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_filelog_truncate_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_lint_policy_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_hostmetrics_hardening.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_proc_macro_hygiene_audit.py' -v
+          python3 scripts/otel_filelog_truncate_policy.py
+          python3 scripts/rustc_lint_policy_audit.py
+          python3 scripts/otel_hostmetrics_hardening.py
+          python3 scripts/proc_macro_hygiene_audit.py
       - name: Run equipment-loan/field-form/reading-shelf/paperwork tests (#22588 #22589 #22590 #22591 lane-GP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_equipment_loan_policy.py' -v
