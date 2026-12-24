@@ -12,7 +12,7 @@ Amounts use exact thousandths; the calculator uses integer ceiling division and 
 
 ## Hosts and checks
 
-Per `app.toml`, this pure, permission-free app (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web adapter route `/yarn-yardage-scaler`) targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
+Per `app.toml`, this pure, permission-free app (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web adapter route `/yarn-yardage-scaler`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
 
 ```sh
 roc test core/main.roc        # 7 in-source expect checks in core/App.roc

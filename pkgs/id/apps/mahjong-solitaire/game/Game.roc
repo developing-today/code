@@ -1,6 +1,8 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -73,13 +75,6 @@ gone = 99
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -90,7 +85,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -270,10 +265,10 @@ removal_order = |faces, state| {
             if n < 2 {
                 { ..acc, ok: Bool.False }
             } else {
-                s1 = rng_next(acc.state)
+                s1 = Rng.step(acc.state)
                 i = List.get(free, s1 % n) ?? 0
                 rest = List.keep_if(free, |k| k != i)
-                s2 = rng_next(s1)
+                s2 = Rng.step(s1)
                 j = List.get(rest, s2 % (n - 1)) ?? 0
                 { faces: RocList.replace_at(RocList.replace_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
             }
@@ -320,7 +315,7 @@ deal = |seed| {
 }
 
 deal_state : U64 -> U64
-deal_state = |seed| rng_next(U64.bitwise_xor(seed, 11400714819323198485))
+deal_state = |seed| Rng.step(U64.bitwise_xor(seed, 11400714819323198485))
 
 ## The faces still on the layout, grouped into matching pairs: sorted, so
 ## identical faces sit together and flowers and seasons stay in their class.
@@ -332,7 +327,7 @@ remaining_pairs = |faces| {
 
 ## The generator for the n-th shuffle of a deal (counting from 0).
 shuffle_state : U64, U64 -> U64
-shuffle_state = |seed, n| rng_next(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
+shuffle_state = |seed, n| Rng.step(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
 
 reshuffle : Model -> Try(List(U64), [Stuck])
 reshuffle = |model| {
@@ -471,12 +466,13 @@ tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, 
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click
         if !valid {
             model
         } else if button == "primary" {
-            i = tile_at(model.faces, number_field(event, "x"), number_field(event, "y"))
+            i = tile_at(model.faces, tap.x, tap.y)
             if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
         } else if button == "secondary" {
             apply_move(model, "deselect")
@@ -633,7 +629,6 @@ restore = |text| match RocJson.decode(text) {
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }

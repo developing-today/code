@@ -24,4 +24,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/stdio/build.sh
 ```
 
-`core/App.roc` includes 4 inline `expect` checks covering presence/capability behavior.
+`core/App.roc` includes 17 inline `expect` checks covering presence/capability behavior.

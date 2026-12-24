@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -384,10 +385,11 @@ update_event = |model, raw| match RocJson.decode(raw) {
         } else if string_field(doc, "cap") == "time.tick" {
             act(model, wait)
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x
+            y = tap.y
             if !valid or x >= screen_width or y >= screen_height {
                 model
             } else if button == "secondary" {
@@ -613,7 +615,7 @@ snapshot = |m| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
+        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed")
         replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
         match replayed {
             Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
@@ -751,6 +753,11 @@ expect {
     forged = Str.join_with(Str.split_on(good, "\"tick\":50"), "\"tick\":51")
     bad = Str.join_with(Str.split_on(good, "\"actions\":\""), "\"actions\":\"9")
     restore(good) == m and restore(forged) == init(0) and restore(bad) == init(0)
+}
+## A browser seeds the game with the clock, so a save must take any seed.
+expect {
+    m = run(1766560007919, "455")
+    m.tick == 3 and restore(snapshot(m)) == m
 }
 
 ## Words, host ticks and clicks are actions; nothing else is.

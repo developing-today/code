@@ -105,14 +105,7 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 300 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Plan a staircase. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
 example = |model| apply(model, ["calc", "2600", "13", "250"])
@@ -209,41 +202,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model.calc)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model.calc), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -252,13 +211,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
@@ -298,10 +251,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 signed_delta : U64, U64 -> Str
 signed_delta = |a, b| {

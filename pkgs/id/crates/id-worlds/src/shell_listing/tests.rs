@@ -492,3 +492,144 @@ fn the_schema_names_exactly_the_profile_fields() {
 }
 
 mod verification;
+
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn blake3_digest_format_and_strict_hex_validation(bytes in proptest::collection::vec(any::<u8>(), 0..=256)) {
+            let digest = blake3_digest(&bytes);
+            prop_assert!(digest.starts_with("blake3:"));
+            prop_assert_eq!(digest.len(), 7 + 64);
+            prop_assert!(is_blake3_digest(&digest));
+
+            // Truncated or extended digests are always rejected.
+            prop_assert!(!is_blake3_digest(&digest[..digest.len() - 1]));
+            let extended = format!("{digest}0");
+            prop_assert!(!is_blake3_digest(&extended));
+
+            // Any uppercase hex letter in the digest is rejected.
+            let upper = format!("blake3:{}", digest["blake3:".len()..].to_ascii_uppercase());
+            if upper != digest {
+                prop_assert!(!is_blake3_digest(&upper));
+            }
+        }
+
+        #[test]
+        fn requires_always_fails_closed_for_compatibility(req in "[a-z0-9._:/-]{1,32}") {
+            let mut l = listing();
+            l.requires = vec![req];
+            let inspection = inspect_fixture(&l, &report_bytes());
+            prop_assert!(matches!(inspection.compatibility, Compatibility::Incompatible(_)));
+            prop_assert!(!inspection.shows_current_compatibility());
+        }
+
+        #[test]
+        fn freshness_threshold_and_compatibility_gate_invariants(
+            now in any::<u64>(),
+            observed_at in any::<u64>(),
+            max_age_secs in any::<u64>(),
+            listed in any::<bool>(),
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let trusted_pubs = trusted();
+            let reports = report_bytes();
+            let signed_listing = signed(&listing());
+
+            let ctx = InspectContext {
+                contract,
+                trusted_publishers: &trusted_pubs,
+                reports: &reports,
+                trusted_verifiers: &NO_VERIFIERS,
+                verifications: &[],
+                observation: Some(RegistryObservation {
+                    registry: "registry-prop".to_owned(),
+                    observed_at,
+                    listed,
+                }),
+                now,
+                max_age_secs,
+            };
+
+            let inspection = inspect(&signed_listing, &ctx);
+            let expected_fresh = now.saturating_sub(observed_at) <= max_age_secs;
+            if expected_fresh {
+                prop_assert_eq!(inspection.freshness, Freshness::Fresh { observed_at });
+            } else {
+                prop_assert_eq!(inspection.freshness, Freshness::Stale { observed_at });
+            }
+            prop_assert_eq!(inspection.listed, Some(listed));
+            prop_assert_eq!(inspection.shows_current_compatibility(), expected_fresh && listed);
+        }
+
+        #[test]
+        fn same_statement_is_set_invariant_and_list_order_sensitive(
+            sends in proptest::collection::btree_set("[a-z_]{1,12}", 1..=6),
+            presents in proptest::collection::btree_set("[a-z_]{1,12}", 1..=6),
+            providers in proptest::collection::vec("[a-z.]{1,12}", 0..=4),
+            w0 in "[a-z_]{1,10}",
+            w1 in "[a-z_]{1,10}",
+        ) {
+            let stmt = ListingStatement {
+                sends: sends.clone(),
+                presents: presents.clone(),
+                providers: providers.clone(),
+                workflow: vec![w0.clone(), w1.clone()],
+            };
+            let listed_json = serde_json::to_value(&stmt).unwrap();
+
+            // Reversing set fields (`sends`, `presents`) must still match.
+            let mut rev_sends: Vec<String> = sends.into_iter().collect();
+            rev_sends.reverse();
+            let mut rev_presents: Vec<String> = presents.into_iter().collect();
+            rev_presents.reverse();
+            let permuted = serde_json::json!({
+                "sends": rev_sends,
+                "presents": rev_presents,
+                "providers": providers,
+                "workflow": [w0, w1],
+            });
+            prop_assert!(same_statement(&permuted, &listed_json));
+
+            // Swapping two distinct workflow entries must fail equality.
+            if w0 != w1 {
+                let swapped = serde_json::json!({
+                    "sends": listed_json["sends"],
+                    "presents": listed_json["presents"],
+                    "providers": listed_json["providers"],
+                    "workflow": [w1, w0],
+                });
+                prop_assert!(!same_statement(&swapped, &listed_json));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn listing_bundle_round_trip_preserves_fields(
+            name in "[a-z][a-z0-9-]{0,20}",
+            version in "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}",
+            license in "(MIT|Apache-2\\.0|BSD-3-Clause)",
+            bundle_version in 1u64..=10_000,
+        ) {
+            let mut l = listing();
+            l.artifact.name = name;
+            l.artifact.version = version;
+            l.source.license = license;
+
+            let json_bytes = l.to_bytes().unwrap();
+            let parsed = ShellListing::parse(&json_bytes).unwrap();
+            prop_assert_eq!(&parsed, &l);
+
+            let bundle = publish_listing(&l, bundle_version, &publisher()).unwrap();
+            let decoded = read_listing(&bundle.to_bytes()).unwrap();
+            prop_assert_eq!(decoded.listing, l);
+            prop_assert_eq!(decoded.version, bundle_version);
+            prop_assert_eq!(decoded.publisher, publisher_hex());
+        }
+    }
+}

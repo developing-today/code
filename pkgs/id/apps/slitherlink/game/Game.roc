@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 
@@ -488,10 +489,11 @@ edge_name = |n, e| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         n = model.size
         e =
             if x > 2 * n or y > 2 * n {
@@ -535,10 +537,10 @@ clue_char = |k| if k == no_clue { " " } else { k.to_str() }
 view : Model -> Str
 view = |model| {
     n = model.size
-    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${RocText.pad_left((c + 1).to_str(), 3)} "), "")}"
     point_line = |r| {
         spans = Str.join_with(List.map(RocList.range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${spans}+"
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${spans}+"
     }
     cell_line = |r| {
         spans = Str.join_with(
@@ -646,12 +648,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
@@ -660,7 +656,6 @@ set_at = |list, i, v| match List.set(list, i, v) {
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }

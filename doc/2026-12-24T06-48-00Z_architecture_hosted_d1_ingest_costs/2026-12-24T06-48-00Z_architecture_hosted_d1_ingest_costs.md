@@ -1,0 +1,106 @@
+# Hosted D1 bridge ingest: the guarded-write pattern and its costs
+
+Lane 8 (id cloud scale and performance), 2026-12-24.
+
+## Intent
+
+A D1-resident tenant's bridge log runs its queries one at a time, so every
+sequential query is a round trip the push waits on. Before this work an
+accepted event cost four round trips, a released one four, a held one four
+plus one per dependency, and every push and log poll first counted every
+stored event. This record states the pattern the fixes share, so later work
+on the D1 store keeps to it, and lists the cliffs that remain.
+
+## The pattern
+
+1. **Read once, decide, then write once.** The decision probe reads
+   everything the decision and the write need in one `UNION ALL` query:
+   duplicates, fork proof, the event at the sequence, held rivals, the event
+   below, the chain head, whether anything else waits, and up to 40
+   dependencies (#29749, #29880).
+2. **The write rechecks what the read saw, inside its own transaction.** A
+   D1 batch is one transaction. Its first statement inserts into the
+   always-empty `bridge_append_guard` table a row that is `1` only if the
+   chain still ends where the probe saw it, the author is unforked, and
+   (when the probe saw nothing else waiting) nothing else waits. The table's
+   `CHECK (ok = 1)` fails otherwise and rolls the batch back; the caller
+   then takes the old path, which reads again. The next statement deletes
+   the row. This keeps the decision correct under concurrent writers
+   without a second read (#29880).
+3. **Skip work the guard proved unnecessary.** When nothing else waited, the
+   release drain is skipped (#29880). When the first event of an in-order
+   run decides to store on an unforked, quiet chain, the rest of the run
+   cannot decide anything else and is written 12 events a batch under the
+   same guard (#29908).
+4. **Counts are kept by triggers, never recounted per request.** The
+   UserDO opens a `D1BridgeStore` per request, so an in-memory cache does
+   not survive. Kept: stored bytes (#29613), the stored-event count
+   (#29927), entries without a log offset (#29940), and the releasable
+   held events (#29890). Each is seeded once, only when its table is new.
+5. **Bind ids once.** Numbered parameters (`?1 … ?99`) let one id list
+   serve several tables under D1's 100-parameter limit (#29915).
+
+### Trigger rules learned on the way
+
+- `INSERT OR REPLACE` fires no delete trigger: a kept value needs a
+  `BEFORE INSERT` trigger that takes off the replaced row's share.
+- A `BEFORE INSERT` trigger also fires for an `INSERT OR IGNORE` that is then
+  ignored, so it must not be used on tables written that way (the log
+  offsets). Keep those to `AFTER` triggers.
+- A kept value whose table is copied by a migration must not live in a
+  copied table: a migration target must start with empty metadata. The
+  event count therefore has its own table (#29927).
+- Seed statements run on every schema pass: write them as
+  `SELECT … WHERE NOT EXISTS (…)` with the count in a scalar subquery, so
+  the count runs only when the table is new.
+- Without table statistics the planner may scan the wrong table first; a
+  `CROSS JOIN` fixes the order where it matters (#29890).
+
+## Costs now
+
+| Step (D1-resident log)             | Round trips                      |
+| ---------------------------------- | -------------------------------- |
+| Push preflight, up to 99 ids       | 1                                |
+| Accepted event                     | 2 (probe, guarded write)         |
+| In-order run after its first event | 1 per 12 events                  |
+| Held event                         | 3 (probe, state, write) (#29935) |
+| Released event in the drain        | 3 (ready seek, probe, write)     |
+| Log-offset readiness               | 1 row read                       |
+
+## Cliffs that remain
+
+- A fork records with three reads before its write. Forks are rare.
+- The paged export lists the UserDO's blob rows and their content index on
+  every page. It is local SQLite and bounded by the blob count.
+- The bridge session's HELLO carries every author's head in one frame. Workers
+  take WebSocket messages up to 32 MiB, roughly 200,000 authors.
+- The front door still reads the tenancy registry fresh for requests with a
+  body (#29625), by choice: suspensions take effect on writes at once.
+
+## Verified when
+
+Every D1 parity step checks the D1 store against the Durable Object store,
+and that the trigger-kept ready set and unnumbered count equal their
+definitions (`test/d1-bridge-ingest-parity.test.ts`). Round-trip tests bound
+each step in the table above, and race tests land a writer between the probe
+and the write and check the result is still right, failing without the guard.
+
+---
+
+## 2026-12-24T06-52-00Z Update: the export page's blob listing is gone
+
+#29953 removed one of the remaining cliffs listed above: a paged export page
+now looks up only the blobs whose recorded BLAKE3 its objects cite, plus the
+blobs whose BLAKE3 is not known yet, counted by triggers (the same kept-count
+pattern) so later pages skip that lookup once the first page has learned them.
+The KV key limit also reads the usage meter's count instead of counting every
+key (#29946). The UserDO's own per-request reads (about ten single-row
+`meta` reads a request) are local SQLite and were left as they are.
+
+## 2026-12-24T12-20-00Z Update: forks, runs, readiness and reads
+
+- A fork record reads its state in one query, with the run worked out as one past the highest sequence (#29969), so the fork cliff above is gone.
+- An in-order run may span many authors: the other authors' chain heads are read in one `VALUES` query, and each author gets its own guard in the write (#29979).
+- An ingest batch reads readiness and the expired held ids in one query (#29994).
+- A D1 bridge session reads 33 range buckets a query (#30013), and a pull page reads 49 authors a query instead of 12 (#30048). Both bind each value once as a numbered parameter.
+- Small writes now route on the front door's cached registry row (#30042), so a busy tenant reads the central registry about once a second, not once per write.

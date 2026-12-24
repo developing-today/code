@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Panel
 
 ## pentomino-tiling: cover a rectangle with all twelve pentominoes, each
 ## used once, turned and flipped as you like.
@@ -426,12 +427,6 @@ do_next = |model| if model.phase == "tile" { fail(model, "puzzle_in_progress") }
 
 # --- Projection ----------------------------------------------------------------
 
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
-
 ## The piece on a cell, or a dot.
 owner : Model, U64 -> Str
 owner = |model, i| {
@@ -444,8 +439,8 @@ owner = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| pad(U64.to_str(c), 2)), " ")
-    lines = List.map(seq(model.rows), |r| "${pad(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |c| pad(owner(model, r * model.cols + c), 2)), " ")}")
+    header = Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    lines = List.map(seq(model.rows), |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(owner(model, r * model.cols + c), 2)), " ")}")
     List.prepend(lines, "   ${header}")
 }
 
@@ -497,10 +492,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -580,9 +572,6 @@ restore = |raw| match RocJson.decode(raw) {
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
 
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))

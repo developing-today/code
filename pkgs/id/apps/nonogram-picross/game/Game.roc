@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 
@@ -496,10 +497,11 @@ coord = |text, n| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid or x >= model.size or y >= model.size {
             model
         } else {
@@ -542,17 +544,17 @@ view = |model| {
         cells = List.map(model.col_clues, |clue| {
             shown = if List.is_empty(clue) { [0] } else { clue }
             pad = height - List.len(shown)
-            if line < pad { "   " } else { pad_left((List.get(shown, line - pad) ?? 0).to_str(), 3) }
+            if line < pad { "   " } else { RocText.pad_left((List.get(shown, line - pad) ?? 0).to_str(), 3) }
         })
         "${gutter}${Str.join_with(cells, "")}"
     })
-    numbers = "${gutter}${Str.join_with(List.map(RocList.range(0, n), |c| pad_left((c + 1).to_str(), 3)), "")}"
+    numbers = "${gutter}${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 3)), "")}"
     grid_lines = List.map(RocList.range(0, n), |r| {
         line = List.sublist(model.cells, { start: r * n, len: n })
         clue = List.get(model.row_clues, r) ?? []
         mark = if line_done(line, clue) { " ok" } else { "" }
         cells = Str.join_with(List.map(line, |v| "  ${cell_char(v)}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${pad_left(List.get(row_texts, r) ?? "", width)} ${cells}${mark}"
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${RocText.pad_left(List.get(row_texts, r) ?? "", width)} ${cells}${mark}"
     })
     col_marks = List.map(RocList.range(0, n), |c| if line_done(col_of(model.cells, n, c), List.get(model.col_clues, c) ?? []) { " ok" } else { "   " })
     filled = List.len(List.keep_if(model.cells, |v| v == 1))
@@ -638,12 +640,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
@@ -657,7 +653,6 @@ json_clues = |clues| RocJson.Array(List.map(clues, |clue| RocJson.Array(List.map
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }

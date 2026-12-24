@@ -174,6 +174,57 @@
   font-size: 13px;
   color: #dbd5fe;
 }
+.rally .r-overview,
+.rally .r-guide,
+.rally [data-result] {
+  max-width: 36rem;
+  margin: 8px auto;
+  text-align: left;
+}
+.rally .r-record,
+.rally .r-entry {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+}
+.rally .r-record {
+  justify-content: space-between;
+  background: #242044;
+  border-radius: 12px;
+}
+.rally .r-record p,
+.rally .r-mine {
+  color: #70f8d9;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rally .r-record button {
+  flex: none;
+  padding-inline: 9px;
+}
+.rally .r-entry {
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.rally .r-entry input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: #70f8d9;
+}
+.rally .r-entry small {
+  display: block;
+  color: #c9c3e4;
+}
+.rally .r-guide p + p {
+  margin-top: 5px;
+}
+.rally [data-result] {
+  color: #ffdb85;
+  font-size: 14px;
+}
 .rally ol {
   text-align: left;
   max-width: 28em;
@@ -193,6 +244,8 @@
     grid-row: 1 / 5;
   }
   .rally .r-status,
+  .rally .r-overview,
+  .rally .r-guide,
   .rally .r-tools,
   .rally p,
   .rally details {

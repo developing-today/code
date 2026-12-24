@@ -239,8 +239,8 @@ expect match (Viewport.fit({ width: 4, height: 3 }, { width: 8, height: 6 }),
 
 expect match Viewport.contain({ width: 4, height: 2 }, { width: 8, height: 6 }) {
     Ok(view) =>
-        Viewport.project_contained(view, { x: 2, y: 1 }) == Ok({ x: 4, y: 3 })
-            and Viewport.project_contained(view, { x: 4, y: 0 }) == Err(Outside)
+        (match Viewport.project_contained(view, { x: 2, y: 1 }) { Ok(p__) => p__.x == 4 and p__.y == 3, _ => Bool.False })
+            and (match Viewport.project_contained(view, { x: 4, y: 0 }) { Err(Outside) => Bool.True, _ => Bool.False })
             and Viewport.has_contain_letterbox(view, { width: 8, height: 6 }) == Bool.True
             and Viewport.has_contain_letterbox(view, { width: 8, height: 4 }) == Bool.True
     Err(_) => Bool.False
@@ -248,8 +248,8 @@ expect match Viewport.contain({ width: 4, height: 2 }, { width: 8, height: 6 }) 
 
 expect match Viewport.fit({ width: 4, height: 3 }, { width: 10, height: 8 }) {
     Ok(view) =>
-        Viewport.clamp_pixel(view, { x: 0, y: 0 }) == Ok({ x: 1, y: 1 })
-            and Viewport.clamp_pixel(view, { x: 99, y: 99 }) == Ok({ x: 8, y: 6 })
-            and Viewport.clamp_pixel(view, { x: 4, y: 3 }) == Ok({ x: 4, y: 3 })
+        (match Viewport.clamp_pixel(view, { x: 0, y: 0 }) { Ok(p__) => p__.x == 1 and p__.y == 1, _ => Bool.False })
+            and (match Viewport.clamp_pixel(view, { x: 99, y: 99 }) { Ok(p__) => p__.x == 8 and p__.y == 6, _ => Bool.False })
+            and (match Viewport.clamp_pixel(view, { x: 4, y: 3 }) { Ok(p__) => p__.x == 4 and p__.y == 3, _ => Bool.False })
     Err(_) => Bool.False
 }

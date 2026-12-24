@@ -1,5 +1,8 @@
 import util.Workspace
 import util.WorkspaceCommands
+import util.WorkspaceLine
+import util.WorkspaceModes
+import util.WorkspaceView
 
 Consumer := {}.{}
 
@@ -555,4 +558,183 @@ expect {
         and Workspace.is_single_calculation(done, "12 m")
         and !Workspace.is_single_calculation(done, "13 m")
         and !Workspace.is_single_calculation(base, "")
+}
+
+## preset saves, loads through the app's own step, and deletes by name.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: base, ok: Bool.False, message: "", extra_lines: [] }
+    restore = |m, next, msg| { ..m, workspace: next, ok: Bool.True, message: msg }
+    nothing = WorkspaceCommands.preset(model, ["preset", "save", "a"], "", "", restore)
+    saved = WorkspaceCommands.preset(model, ["preset", "save", "back", "yard"], "12 m", "7 posts", restore)
+    loaded = WorkspaceCommands.preset(saved, ["preset", "load", "back", "yard"], "", "", restore)
+    missing = WorkspaceCommands.preset(saved, ["preset", "del", "front"], "", "", restore)
+    gone = WorkspaceCommands.preset(saved, ["preset", "del", "back", "yard"], "", "", restore)
+    usage = WorkspaceCommands.preset(model, ["preset", "load"], "", "", restore)
+    other = WorkspaceCommands.preset(model, ["preset", "rename"], "", "", restore)
+    !nothing.ok and nothing.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset back yard."
+        and loaded.ok and loaded.message == "Loaded preset back yard."
+        and !missing.ok and missing.message == "Preset not found: front."
+        and gone.ok and List.is_empty(Workspace.list_presets(gone.workspace))
+        and usage.message == "Usage: preset load <name>"
+        and other.message == "Use preset save <name>, preset load <name>, preset del <name>, or presets."
+}
+
+LineModel : { workspace : Workspace.State, ok : Bool, message : Str, input : Str }
+
+line_snapshot : LineModel -> Str
+line_snapshot = |m| m.input
+
+line_summary : LineModel -> Str
+line_summary = |m| "sum ${m.input}"
+
+line_active : LineModel -> Try(Workspace.Entry, [NoActive])
+line_active = |m| match List.first(Workspace.recent_entries(m.workspace)) {
+    Ok(e) => Ok(e)
+    Err(_) => Err(NoActive)
+}
+
+line_replay : LineModel, Str -> Try(LineModel, [BadState])
+line_replay = |m, input| if input == "bad" { Err(BadState) } else { Ok({ ..m, input }) }
+
+line_compare : LineModel -> LineModel
+line_compare = |m| { ..m, ok: Bool.True, message: "compared" }
+
+line_hooks = { snapshot: line_snapshot, summary: line_summary, active: line_active, replay: line_replay, compare: line_compare }
+
+line_run : LineModel, List(Str) -> LineModel
+line_run = |m, words| match WorkspaceLine.apply(m, words, "demo", line_hooks) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceLine answers in one message line and replays loaded presets.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
+    empty = line_run(base, ["preset", "save", "x"])
+    saved = line_run({ ..base, input: "3 kg" }, ["preset", "save", "x"])
+    cleared = { ..saved, input: "" }
+    loaded = line_run(cleared, ["preset", "load", "x"])
+    listed = line_run(saved, ["presets"])
+    compared = line_run(base, ["compare"])
+    other = line_run(base, ["scale", "2"])
+    no_pin = line_run(base, ["pin", "a"])
+    !empty.ok and empty.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset \"x\"."
+        and loaded.ok and loaded.input == "3 kg" and loaded.message == "Loaded preset \"x\"."
+        and listed.message == "Presets (1): x (sum 3 kg)"
+        and compared.message == "compared"
+        and other.message == "not workspace"
+        and !no_pin.ok
+}
+
+ModesModel : { workspace : Workspace.State, mode : [Main, Presets, History, Compare, Export([Csv, Md, Json, Graph])], ok : Bool, message : Str }
+
+modes_preset : ModesModel, List(Str) -> ModesModel
+modes_preset = |m, _words| { ..m, ok: Bool.True, message: "preset hook" }
+
+modes_restore : ModesModel, Workspace.State, Str -> ModesModel
+modes_restore = |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg }
+
+modes_presets_message : Workspace.State -> Str
+modes_presets_message = |_ws| "presets hook"
+
+modes_run : ModesModel, List(Str) -> ModesModel
+modes_run = |m, words| WorkspaceModes.apply(m, words, { preset: modes_preset, pin: modes_preset, restore: modes_restore, presets_message: modes_presets_message }) ?? { ..m, message: "not workspace" }
+
+## WorkspaceModes sets the view mode and hands app-specific steps to hooks.
+expect {
+    base = { workspace: Workspace.commit(Workspace.initial(Workspace.default_history_cap), { input: "3 kWh", summary: "$1" }), mode: Main, ok: Bool.False, message: "" }
+    hist = modes_run(base, ["history"])
+    csv = modes_run(base, ["export", "csv"])
+    bad = modes_run(base, ["export", "pdf"])
+    undone = modes_run(base, ["undo"])
+    listed = modes_run(base, ["presets"])
+    cmp = modes_run(base, ["compare"])
+    other = modes_run(base, ["plan"])
+    hist.mode == History and hist.ok
+        and csv.mode == Export(Csv) and csv.message == "CSV export ready."
+        and !bad.ok and undone.message == "Undid to empty state."
+        and listed.mode == Presets and listed.message == "presets hook"
+        and cmp.mode == Compare and cmp.message == "Pin both slots with pin a and pin b to compare."
+        and other.message == "not workspace"
+        and WorkspaceModes.active_entry(Workspace.initial(10)) == Err(NoActive)
+}
+
+## pin stores the current calculation; compare lists the slots.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts"), ok: Bool.False, message: "", extra_lines: [] }
+    none = WorkspaceCommands.pin(model, ["pin", "a"], "", "")
+    bad = WorkspaceCommands.pin(model, ["pin", "c"], "12 m", "7 posts")
+    a = WorkspaceCommands.pin(model, ["pin", "a"], "12 m", "7 posts")
+    half = WorkspaceCommands.compare(a, ["compare"])
+    b = WorkspaceCommands.pin(a, ["pin", "b"], "3 m", "2 posts")
+    both = WorkspaceCommands.compare(b, ["compare"])
+    !none.ok and none.message == "Run a calculation before pinning a slot." and bad.message == "Use pin a or pin b."
+        and a.message == "Pinned current calculation to slot A." and half.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: (empty)"]
+        and both.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: #0 3 m -> 2 posts", "Comparison: Different inputs"]
+        and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
+}
+
+ViewModel : { workspace : Workspace.State, workspace_view : [Calc, Lines(List(Str))], ok : Bool, message : Str, input : Str }
+
+view_snapshot : ViewModel -> Str
+view_snapshot = |m| m.input
+
+view_summary : ViewModel -> Str
+view_summary = |m| "= ${m.input}"
+
+view_entry : ViewModel, Str -> Workspace.Entry
+view_entry = |m, input| Workspace.current_entry(m.workspace, input, view_summary(m))
+
+view_restore : ViewModel, Workspace.State, Str, Str -> ViewModel
+view_restore = |m, ws, input, msg| { ..m, workspace: ws, input, ok: Bool.True, message: msg }
+
+view_run : ViewModel, List(Str) -> ViewModel
+view_run = |m, words| match WorkspaceView.apply(m, words, { app_id: "demo", snapshot: view_snapshot, summary: view_summary, entry: view_entry, restore: view_restore }) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceView shows answers in workspace_view and restores through the app.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), workspace_view: Calc, ok: Bool.True, message: "", input: "4 km" }
+    saved = view_run(base, ["preset", "save", "walk"])
+    listed = view_run(saved, ["presets"])
+    loaded = view_run({ ..saved, input: "" }, ["preset", "load", "walk"])
+    pinned = view_run(base, ["pin", "a"])
+    cmp = view_run(pinned, ["compare"])
+    other = view_run(base, ["go"])
+    saved.message == "Saved preset \"walk\"." and saved.workspace_view == Calc
+        and listed.workspace_view == Lines(["walk: 4 km (= 4 km)"])
+        and loaded.input == "4 km" and loaded.message == "Loaded preset \"walk\"."
+        and cmp.workspace_view == Lines(["Slot A: 4 km -> = 4 km", "Slot B: (empty)"])
+        and other.message == "not workspace"
+}
+
+## WorkspaceModes.preset and pin use the app's own first step in their messages.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    early = WorkspaceModes.preset(base, ["preset", "save", "a"], "Run a rent calculation", modes_restore)
+    nopin = WorkspaceModes.pin(base, ["pin", "a"], "Run a rent calculation")
+    ws = Workspace.commit(base.workspace, { input: "1200", summary: "ok" })
+    saved = WorkspaceModes.preset({ ..base, workspace: ws }, ["preset", "save", "flat"], "Run a rent calculation", modes_restore)
+    loaded = WorkspaceModes.preset(saved, ["preset", "load", "flat"], "Run a rent calculation", modes_restore)
+    pinned = WorkspaceModes.pin({ ..base, workspace: ws }, ["pin", "b"], "Run a rent calculation")
+    early.message == "Run a rent calculation before saving a preset."
+        and nopin.message == "Run a rent calculation before pinning slot a."
+        and saved.message == "Saved preset 'flat'." and saved.mode == Presets
+        and loaded.message == "Loaded preset 'flat'." and pinned.message == "Pinned slot B: 1200"
+}
+
+## WorkspaceModes.preset_with answers an unknown subcommand with the app's usage line.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    odd = WorkspaceModes.preset_with(base, ["preset", "rename"], "Run a plan", modes_restore, "Usage: preset save|load|del <name> | preset defaults")
+    plain = WorkspaceModes.preset(base, ["preset", "rename"], "Run a plan", modes_restore)
+    odd.message == "Usage: preset save|load|del <name> | preset defaults"
+        and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
+        and !odd.ok
 }

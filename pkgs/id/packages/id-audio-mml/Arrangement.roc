@@ -3,7 +3,20 @@ import TempoMap
 
 ## A deterministic description of music, not a playback engine.
 Arrangement := {}.{
-    Failure := [InvalidCount, InvalidGap, InvalidPhrase, BadEvent(U64), OutputTooLong, TooManyEvents].{}
+    Failure := [InvalidCount, InvalidGap, InvalidPhrase, BadEvent(U64), OutputTooLong, TooManyEvents].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| fingerprint(a) == fingerprint(b)
+
+        fingerprint : Failure -> Str
+        fingerprint = |failure| match failure {
+            InvalidCount => "InvalidCount"
+            InvalidGap => "InvalidGap"
+            InvalidPhrase => "InvalidPhrase"
+            BadEvent(index) => "BadEvent ${index.to_str()}"
+            OutputTooLong => "OutputTooLong"
+            TooManyEvents => "TooManyEvents"
+        }
+    }
 
     ## Preserve the original silence and add the gap only between copies.
     ## Results fit the monophonic MIDI export's original bounds.
