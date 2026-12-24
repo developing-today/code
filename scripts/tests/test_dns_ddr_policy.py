@@ -1,53 +1,58 @@
+import os
 import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dns_ddr_policy import evaluate_ddr
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from dns_ddr_policy import evaluate  # noqa: E402
 
-REC = {"priority": 1, "target": "dns.example.net", "alpn": ["h2"],
-       "ipv4hint": ["192.0.2.53"], "adn_validated": False}
+IP = "192.0.2.53"
 
 
-class DdrPolicyTest(unittest.TestCase):
-    def test_same_operator_upgrade(self):
-        self.assertEqual(evaluate_ddr("192.0.2.53", [REC])["decision"],
-                         "upgrade")
+def record(**kw):
+    base = {"priority": 1, "target": "dns.example.net", "alpn": ["dot"],
+            "port": 853, "addresses": [IP], "ttl": 3600}
+    base.update(kw)
+    return base
 
-    def test_foreign_hints_no_adn_stays_cleartext(self):
-        rec = dict(REC, ipv4hint=["198.51.100.9"])
-        self.assertEqual(evaluate_ddr("192.0.2.53", [rec])["decision"],
-                         "stay_cleartext")
 
-    def test_adn_validated_upgrade(self):
-        rec = dict(REC, ipv4hint=["198.51.100.9"], adn_validated=True)
-        self.assertEqual(evaluate_ddr("192.0.2.53", [rec])["decision"],
-                         "upgrade")
+class TestDDR(unittest.TestCase):
+    def test_opportunistic_same_operator_upgrades(self):
+        r = evaluate(record(), unencrypted_resolver_ip=IP)
+        self.assertEqual((r["decision"], r["mode"]),
+                         ("upgrade", "opportunistic"))
 
-    def test_strict_refuses_fallback(self):
-        self.assertEqual(
-            evaluate_ddr("192.0.2.53", [], mode="strict")["decision"],
-            "reject")
+    def test_unverified_different_operator_rejected(self):
+        r = evaluate(record(addresses=["198.51.100.9"]),
+                      unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "reject")
 
-    def test_alias_mode_not_usable(self):
-        rec = dict(REC, priority=0)
-        self.assertEqual(evaluate_ddr("192.0.2.53", [rec])["decision"],
-                         "stay_cleartext")
+    def test_verified_different_operator_upgrades(self):
+        r = evaluate(record(addresses=["198.51.100.9"]),
+                     unencrypted_resolver_ip=IP, dnssec_validated=True)
+        self.assertEqual((r["decision"], r["mode"]), ("upgrade", "verified"))
 
-    def test_cleartext_alpn_rejected(self):
-        rec = dict(REC, alpn=["dns"])
-        self.assertEqual(evaluate_ddr("192.0.2.53", [rec])["decision"],
-                         "stay_cleartext")
+    def test_alias_mode_stays(self):
+        r = evaluate(record(priority=0), unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "stay")
 
-    def test_loop_target_rejected(self):
-        rec = dict(REC, target="resolver.arpa")
-        self.assertEqual(evaluate_ddr("192.0.2.53", [rec])["decision"],
-                         "stay_cleartext")
+    def test_doh_needs_dohpath(self):
+        r = evaluate(record(alpn=["h2"]), unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "reject")
+        r = evaluate(record(alpn=["h2"], dohpath="/dns-query{?dns}"),
+                     unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "upgrade")
 
-    def test_unknown_mode_rejected(self):
-        self.assertEqual(
-            evaluate_ddr("192.0.2.53", [REC], mode="yolo")["decision"],
-            "reject")
+    def test_no_encrypted_alpn_rejected(self):
+        r = evaluate(record(alpn=["h1"]), unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_ip_literal_target_rejected(self):
+        r = evaluate(record(target=IP), unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_absurd_ttl_rejected(self):
+        r = evaluate(record(ttl=10**9), unencrypted_resolver_ip=IP)
+        self.assertEqual(r["decision"], "reject")
 
 
 if __name__ == "__main__":

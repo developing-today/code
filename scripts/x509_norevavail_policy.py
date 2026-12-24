@@ -1,79 +1,119 @@
 #!/usr/bin/env python3
-"""X.509 short-lived certificate policy for id-ce-noRevAvail (RFC 9608).
+"""X.509 short-lived certificate / id-ce-noRevAvail policy (#26948).
 
-Issue #26948: recognize id-ce-noRevAvail (2.5.29.56) alongside a
-maximum-validity-window guardrail for short-lived certificates, while
-rejecting noRevAvail on CA certificates or certificates that also carry
-CRL/OCSP pointers (contradictory revocation signalling).
+RFC 9608 defines id-ce-noRevAvail (2.5.29.56): a leaf certificate asserts
+that no revocation information is available, so a relying party must not
+fail it for missing CRL/OCSP -- but only as a guardrail for genuinely
+short-lived certificates.  This module is the verification-side policy:
 
-Decision values:
-  accept_without_revocation_check -- valid noRevAvail short-lived leaf
-  require_revocation_check        -- ordinary cert, check CRL/OCSP
-  reject                          -- policy violation, do not accept
+- noRevAvail on a CA certificate is always rejected (CA revocation must
+  remain checkable).
+- noRevAvail alongside CRL distribution points or an OCSP responder is a
+  contradiction and is rejected.
+- noRevAvail is accepted only when the validity window is within the
+  short-lived bound; a long-lived certificate cannot opt out of
+  revocation checking.
+- The extension must be non-critical (RFC 9608) and its value NULL.
+- Without noRevAvail, revocation checking stays required; a short-lived
+  certificate without it is accepted but warned about, because checkers
+  that hard-fail on unavailable revocation data will break it.
 """
 from __future__ import annotations
 
-NO_REV_AVAIL_OID = "2.5.29.56"
-# Local guardrail: noRevAvail is only honoured inside a short validity
-# window (ACME short-lived profiles are ~6 days; 10 leaves headroom).
-MAX_NO_REV_AVAIL_VALIDITY_DAYS = 10
+import json
+import sys
+from datetime import datetime, timezone
+
+NOREVAVAIL_OID = "2.5.29.56"
+DEFAULT_MAX_VALIDITY_DAYS = 10.0
 
 
-def evaluate_certificate(cert: dict) -> dict:
-    """Evaluate one certificate description against the policy.
+def _parse_time(value):
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
-    cert keys: is_ca (bool), validity_days (number),
-    extensions (list of {"oid": str, "critical": bool}),
-    has_crl_distribution_points (bool), has_ocsp_aia (bool).
+
+def evaluate(cert: dict, *, max_validity_days: float = DEFAULT_MAX_VALIDITY_DAYS,
+             now: datetime | None = None) -> dict:
+    """Evaluate a parsed certificate description.
+
+    cert keys: is_ca, not_before, not_after (ISO strings or datetimes),
+    extensions: [{oid, critical, value}], has_crl_dp, has_ocsp.
+    Returns {decision, revocation_check_required, validity_days, reasons}.
     """
     reasons: list[str] = []
-    extensions = cert.get("extensions") or []
-    norev = [e for e in extensions if e.get("oid") == NO_REV_AVAIL_OID]
-    validity = cert.get("validity_days")
+    now = now or datetime.now(timezone.utc)
+    not_before = _parse_time(cert.get("not_before"))
+    not_after = _parse_time(cert.get("not_after"))
+    if not_before is None or not_after is None:
+        return {"decision": "reject", "revocation_check_required": True,
+                "validity_days": None,
+                "reasons": ["missing validity window"]}
+    validity_days = (not_after - not_before).total_seconds() / 86400.0
+    if validity_days <= 0:
+        reasons.append("validity window is empty or inverted")
+    if now < not_before:
+        reasons.append("certificate not yet valid")
+    if now > not_after:
+        reasons.append("certificate expired")
 
-    if not isinstance(validity, (int, float)) or isinstance(validity, bool):
-        return {"decision": "reject", "reasons": ["validity_days missing"]}
-    if validity <= 0:
-        return {"decision": "reject", "reasons": ["non-positive validity"]}
-
-    if not norev:
-        return {"decision": "require_revocation_check",
-                "reasons": ["no id-ce-noRevAvail extension"]}
-
-    if len(norev) > 1:
+    exts = [e for e in cert.get("extensions") or []
+            if e.get("oid") == NOREVAVAIL_OID]
+    if len(exts) > 1:
         reasons.append("duplicate id-ce-noRevAvail extension")
-    if cert.get("is_ca"):
-        reasons.append("id-ce-noRevAvail on a CA certificate")
-    if cert.get("has_crl_distribution_points"):
-        reasons.append("id-ce-noRevAvail with CRL distribution points")
-    if cert.get("has_ocsp_aia"):
-        reasons.append("id-ce-noRevAvail with OCSP AIA pointer")
-    if any(e.get("critical") for e in norev):
-        # Fail closed: a critical noRevAvail from an issuer we do not
-        # recognise must not silently disable revocation checking.
-        reasons.append("id-ce-noRevAvail marked critical")
-    if validity > MAX_NO_REV_AVAIL_VALIDITY_DAYS:
-        reasons.append(
-            f"validity {validity}d exceeds short-lived window "
-            f"{MAX_NO_REV_AVAIL_VALIDITY_DAYS}d")
+    has_norev = bool(exts)
+    short_lived = 0 < validity_days <= max_validity_days
+
+    if has_norev:
+        ext = exts[0]
+        if cert.get("is_ca"):
+            reasons.append("id-ce-noRevAvail on a CA certificate")
+        if ext.get("critical"):
+            reasons.append("id-ce-noRevAvail must be non-critical")
+        if ext.get("value") not in (None, "NULL"):
+            reasons.append("id-ce-noRevAvail value must be NULL")
+        if cert.get("has_crl_dp"):
+            reasons.append(
+                "id-ce-noRevAvail contradicts CRL distribution points")
+        if cert.get("has_ocsp"):
+            reasons.append(
+                "id-ce-noRevAvail contradicts an OCSP responder (AIA)")
+        if not short_lived:
+            reasons.append(
+                f"id-ce-noRevAvail requires validity <= "
+                f"{max_validity_days:g} days, got {validity_days:.2f}")
 
     if reasons:
-        return {"decision": "reject", "reasons": reasons}
-    return {"decision": "accept_without_revocation_check",
-            "reasons": ["short-lived leaf with id-ce-noRevAvail, "
-                        "no CRL/OCSP pointers"]}
+        return {"decision": "reject", "revocation_check_required": True,
+                "validity_days": validity_days, "reasons": reasons}
+    if has_norev:
+        return {"decision": "accept", "revocation_check_required": False,
+                "validity_days": validity_days,
+                "reasons": ["short-lived leaf with id-ce-noRevAvail; "
+                            "revocation check waived per RFC 9608"]}
+    warnings = []
+    if short_lived and not cert.get("has_crl_dp") and not cert.get("has_ocsp"):
+        warnings.append(
+            "short-lived certificate without id-ce-noRevAvail and without "
+            "CRL/OCSP pointers: strict checkers may hard-fail it")
+    return {"decision": "accept", "revocation_check_required": True,
+            "validity_days": validity_days, "reasons": warnings}
 
 
-def audit_certificates(certs: list[dict]) -> dict:
-    decisions = [evaluate_certificate(c) for c in certs]
-    counts: dict[str, int] = {}
-    for d in decisions:
-        counts[d["decision"]] = counts.get(d["decision"], 0) + 1
-    return {"counts": counts, "decisions": decisions}
+def main(argv: list[str]) -> int:
+    cert = json.loads(argv[1]) if len(argv) > 1 else {
+        "is_ca": False,
+        "not_before": "2026-12-24T00:00:00Z",
+        "not_after": "2026-12-30T00:00:00Z",
+        "extensions": [{"oid": NOREVAVAIL_OID, "critical": False,
+                        "value": None}],
+        "has_crl_dp": False, "has_ocsp": False,
+    }
+    result = evaluate(cert, now=datetime(2026, 12, 24, tzinfo=timezone.utc))
+    print(json.dumps(result, indent=2))
+    return 0 if result["decision"] == "accept" else 1
 
 
 if __name__ == "__main__":
-    sample = {"is_ca": False, "validity_days": 6,
-              "extensions": [{"oid": NO_REV_AVAIL_OID, "critical": False}],
-              "has_crl_distribution_points": False, "has_ocsp_aia": False}
-    print("x509_norevavail_policy:", evaluate_certificate(sample)["decision"])
+    raise SystemExit(main(sys.argv))

@@ -1,68 +1,54 @@
+import os
 import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from otel_metric_identity_lint import lint_collector_config
-
-
-def config(processors=None, pipelines=None):
-    return {"processors": processors or {},
-            "service": {"pipelines": pipelines or {}}}
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from otel_metric_identity_lint import lint_config, errors  # noqa: E402
 
 
-class MetricIdentityLintTest(unittest.TestCase):
-    def test_clean_config_ok(self):
-        cfg = config(
-            {"resource": {"actions": [
-                {"key": "service.name", "action": "upsert",
-                 "from_attribute": "k8s.pod.name"}]}},
-            {"metrics": {"exporters": ["otlp"],
-                         "metrics": {"http.requests": "1"}}})
-        self.assertTrue(lint_collector_config(cfg)["ok"])
+def cfg(actions, pipeline="metrics", temporality=None, key="k8s.pod.name"):
+    pipe = {"processors": ["resource/x"]}
+    if temporality:
+        pipe["temporality"] = temporality
+    return {
+        "processors": {"resource/x": {"attributes": [
+            {"key": key, "action": a} for a in actions]}},
+        "service": {"pipelines": {pipeline: pipe}},
+    }
 
-    def test_attributes_processor_identity_edit_flagged(self):
-        cfg = config({"attributes": {"actions": [
-            {"key": "service.name", "action": "delete"}]}})
-        result = lint_collector_config(cfg)
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("migrate" in f for f in result["findings"]))
 
-    def test_resource_hardcoded_identity_flagged(self):
-        cfg = config({"resource": {"actions": [
-            {"key": "host.name", "action": "upsert", "value": "box1"}]}})
-        self.assertFalse(lint_collector_config(cfg)["ok"])
+class TestLint(unittest.TestCase):
+    def test_delete_pod_name_cumulative_is_error(self):
+        self.assertEqual(len(errors(lint_config(cfg(["delete"])))), 1)
 
-    def test_non_identity_keys_ok(self):
-        cfg = config({"attributes": {"actions": [
-            {"key": "http.route", "action": "delete"}]}})
-        self.assertTrue(lint_collector_config(cfg)["ok"])
+    def test_update_service_instance_id_is_error(self):
+        f = lint_config(cfg(["update"], key="service.instance.id"))
+        self.assertEqual(errors(f)[0]["code"], "metric-identity-destroyed")
 
-    def test_unit_collision_flagged(self):
-        cfg = config(pipelines={
-            "metrics/a": {"exporters": ["otlp"],
-                          "metrics": {"req.duration": "ms"}},
-            "metrics/b": {"exporters": ["otlp"],
-                          "metrics": {"req.duration": "s"}}})
-        result = lint_collector_config(cfg)
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("collision" in f for f in result["findings"]))
+    def test_insert_is_not_destructive(self):
+        self.assertEqual(errors(lint_config(cfg(["insert"]))), [])
 
-    def test_same_unit_no_collision(self):
-        cfg = config(pipelines={
-            "metrics/a": {"exporters": ["otlp"],
-                          "metrics": {"req.duration": "ms"}},
-            "metrics/b": {"exporters": ["otlp"],
-                          "metrics": {"req.duration": "ms"}}})
-        self.assertTrue(lint_collector_config(cfg)["ok"])
+    def test_non_identifying_delete_ok(self):
+        self.assertEqual(errors(lint_config(cfg(["delete"], key="env"))), [])
 
-    def test_different_exporters_no_collision(self):
-        cfg = config(pipelines={
-            "metrics/a": {"exporters": ["otlp"],
-                          "metrics": {"req.duration": "ms"}},
-            "metrics/b": {"exporters": ["prometheus"],
-                          "metrics": {"req.duration": "s"}}})
-        self.assertTrue(lint_collector_config(cfg)["ok"])
+    def test_delta_pipeline_only_warns(self):
+        f = lint_config(cfg(["delete"], temporality="delta"))
+        self.assertEqual(errors(f), [])
+        self.assertTrue(any(x["severity"] == "warning" for x in f))
+
+    def test_logs_pipeline_only_warns(self):
+        self.assertEqual(errors(lint_config(cfg(["delete"], "logs"))), [])
+
+    def test_migration_tracked(self):
+        f = lint_config(cfg(["insert"]))
+        self.assertTrue(any(x["code"] == "resourceprocessor-migration"
+                            for x in f))
+
+    def test_transform_processor_not_flagged(self):
+        config = {"processors": {"transform/x": {}},
+                  "service": {"pipelines": {"metrics": {
+                      "processors": ["transform/x"]}}}}
+        self.assertEqual(lint_config(config), [])
 
 
 if __name__ == "__main__":

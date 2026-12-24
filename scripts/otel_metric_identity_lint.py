@@ -1,68 +1,150 @@
 #!/usr/bin/env python3
-"""OTel Collector metric-identity lint + resourceprocessor check.
+"""OTel Collector metric-identity lint (#27011).
 
-Issue #27011: flag pipelines that mutate metric identity attributes
-(service.name, service.namespace, service.instance.id, host.name),
-metric name/unit collisions across pipelines sharing an exporter, and
-resource-attribute edits done in the attributes processor instead of
-the resource processor (the resourceprocessor migration check).
+Flags ``resourceprocessor`` delete/update rules that target identifying
+resource attributes on cumulative metric pipelines.  Cumulative series are
+identified by their resource attributes: deleting or rewriting e.g.
+``k8s.pod.name`` or ``service.instance.id`` mid-stream silently merges
+distinct series (or splits one series into two), corrupting rate/delta
+computation downstream.  Also tracks migration from ``resourceprocessor``
+to ``transformprocessor`` so remaining legacy processors stay visible.
+
+Input is a parsed Collector config (dict, e.g. from JSON).  Pure stdlib;
+no YAML dependency -- callers parse YAML themselves.
 """
 from __future__ import annotations
 
-IDENTITY_KEYS = {"service.name", "service.namespace",
-                 "service.instance.id", "host.name"}
-MUTATING_ACTIONS = {"delete", "upsert", "update", "insert", "extract"}
+import json
+import sys
+
+# Attributes that identify a single emitting instance.  Removing or
+# rewriting any of these on a cumulative pipeline changes series identity.
+IDENTIFYING_ATTRIBUTES = frozenset({
+    "k8s.pod.name",
+    "k8s.pod.uid",
+    "service.instance.id",
+    "container.id",
+    "host.id",
+    "process.pid",
+})
+
+# Actions that destroy or rewrite an existing identity value.  ``insert``
+# only sets a value when absent, so it cannot merge existing series.
+DESTRUCTIVE_ACTIONS = frozenset({"delete", "update", "upsert"})
 
 
-def _processor_actions(proc: dict) -> list[dict]:
-    return proc.get("actions") or []
+def _processor_type(name: str) -> str:
+    return name.split("/", 1)[0]
 
 
-def lint_collector_config(config: dict) -> dict:
-    findings: list[str] = []
+def _pipelines(config: dict) -> dict:
+    service = config.get("service") or {}
+    return service.get("pipelines") or {}
+
+
+def _is_cumulative(pipeline: dict) -> bool:
+    # Cumulative is the OTLP default temporality; only an explicit delta
+    # declaration makes identity rewrites survivable.
+    return str(pipeline.get("temporality", "cumulative")).lower() != "delta"
+
+
+def lint_config(config: dict) -> list[dict]:
+    """Return findings: {severity, code, processor, pipeline, message}."""
+    findings: list[dict] = []
     processors = config.get("processors") or {}
-    pipelines = (config.get("service") or {}).get("pipelines") or {}
+    pipelines = _pipelines(config)
 
-    # Per-processor checks.
-    for name, proc in processors.items():
-        kind = name.split("/")[0]
-        for action in _processor_actions(proc):
-            key = action.get("key")
-            act = action.get("action")
-            if kind == "attributes" and key in IDENTITY_KEYS:
-                findings.append(
-                    f"{name}: attributes processor edits resource identity "
-                    f"key {key!r}; migrate to the resource processor")
-            if kind == "resource" and key in IDENTITY_KEYS \
-                    and act in MUTATING_ACTIONS \
-                    and not action.get("from_attribute"):
-                findings.append(
-                    f"{name}: resource processor {act} on identity key "
-                    f"{key!r} without from_attribute source")
-
-    # Cross-pipeline metric identity collisions per exporter.
-    by_exporter: dict[str, dict[str, str]] = {}
+    # Which pipelines use each processor, and are any of them cumulative
+    # metric pipelines?
+    usage: dict[str, list[tuple[str, bool]]] = {}
     for pipe_name, pipe in pipelines.items():
-        metrics = pipe.get("metrics") or {}
-        for exporter in pipe.get("exporters") or []:
-            seen = by_exporter.setdefault(exporter, {})
-            for metric, unit in metrics.items():
-                if metric in seen and seen[metric] != unit:
-                    findings.append(
-                        f"exporter {exporter}: metric {metric!r} unit "
-                        f"collision {seen[metric]!r} vs {unit!r} "
-                        f"(pipeline {pipe_name})")
-                seen.setdefault(metric, unit)
+        pipe = pipe or {}
+        is_metric = pipe_name.split("/", 1)[0] == "metrics"
+        for proc in pipe.get("processors") or []:
+            usage.setdefault(proc, []).append(
+                (pipe_name, is_metric and _is_cumulative(pipe)))
 
-    return {"ok": not findings, "findings": findings}
+    for name, body in processors.items():
+        if _processor_type(name) != "resource":
+            continue
+        body = body or {}
+        used_in = usage.get(name, [])
+        cumulative_pipes = [p for p, cum in used_in if cum]
+        findings.append({
+            "severity": "info",
+            "code": "resourceprocessor-migration",
+            "processor": name,
+            "pipeline": None,
+            "message": (
+                f"{name}: still on resourceprocessor; "
+                "migrate to transformprocessor"),
+        })
+        for rule in body.get("attributes") or []:
+            key = rule.get("key")
+            action = str(rule.get("action", "")).lower()
+            if key not in IDENTIFYING_ATTRIBUTES:
+                continue
+            if action not in DESTRUCTIVE_ACTIONS:
+                continue
+            if cumulative_pipes:
+                for pipe in cumulative_pipes:
+                    findings.append({
+                        "severity": "error",
+                        "code": "metric-identity-destroyed",
+                        "processor": name,
+                        "pipeline": pipe,
+                        "message": (
+                            f"{name}: action {action!r} on identifying "
+                            f"attribute {key!r} in cumulative metric "
+                            f"pipeline {pipe!r} merges/splits series"),
+                    })
+            elif used_in:
+                findings.append({
+                    "severity": "warning",
+                    "code": "identity-rewrite-non-cumulative",
+                    "processor": name,
+                    "pipeline": used_in[0][0],
+                    "message": (
+                        f"{name}: action {action!r} on identifying "
+                        f"attribute {key!r} outside cumulative metrics; "
+                        "verify this is intentional"),
+                })
+            else:
+                findings.append({
+                    "severity": "warning",
+                    "code": "identity-rewrite-unused-processor",
+                    "processor": name,
+                    "pipeline": None,
+                    "message": (
+                        f"{name}: destructive action {action!r} on "
+                        f"identifying attribute {key!r} in a processor "
+                        "no pipeline references"),
+                })
+    return findings
+
+
+def errors(findings: list[dict]) -> list[dict]:
+    return [f for f in findings if f["severity"] == "error"]
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) > 1:
+        with open(argv[1], encoding="utf-8") as fh:
+            config = json.load(fh)
+    else:
+        config = {
+            "processors": {
+                "resource/drop-pod": {"attributes": [
+                    {"key": "k8s.pod.name", "action": "delete"}]},
+            },
+            "service": {"pipelines": {
+                "metrics": {"processors": ["resource/drop-pod"]}}},
+        }
+    findings = lint_config(config)
+    for f in findings:
+        print(f"{f['severity']}: {f['code']}: {f['message']}")
+    return 1 if errors(findings) else 0
 
 
 if __name__ == "__main__":
-    demo = lint_collector_config({
-        "processors": {"resource": {"actions": [
-            {"key": "service.name", "action": "upsert",
-             "from_attribute": "k8s.pod.name"}]}},
-        "service": {"pipelines": {"metrics": {
-            "exporters": ["otlp"],
-            "metrics": {"http.requests": "1"}}}}})
-    print("otel_metric_identity_lint: ok =", demo["ok"])
+    raise SystemExit(main(sys.argv))

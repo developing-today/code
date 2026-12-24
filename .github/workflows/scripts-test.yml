@@ -28,6 +28,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run otel-identity/noRevAvail/DDR/PSK-importer tests (#27011 #26948 #26944 #26412 lane-EQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metric_identity_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_norevavail_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ddr_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_psk_importer_audit.py' -v
+          python3 scripts/x509_norevavail_policy.py
+          python3 scripts/dns_ddr_policy.py
+          python3 scripts/tls_psk_importer_audit.py
       - name: Run PSS-hostUsers/QUIC-CID/Bigtable-lease/Spanner-commit-wait tests (#26555 #26506 #26505 #26479 lane-EO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_pss_hostusers.py' -v
