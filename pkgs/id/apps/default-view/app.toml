@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Default id 5-region workspace home view (QOTD, Global Stream, Explore+Graph, Discover, Apps/BG) with XL/LG/MD/SM responsive page switching and persistent live sessions."
 purity = "pure"
 default_composition_mode = "embed"
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

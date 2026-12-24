@@ -4,7 +4,7 @@
 - **Category:** `topic-concept`
 - **Tracking Issue(s):** `#28444`, `#27664`, `#27665`, `#28275`
 - **Related Entries:** [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`id-leaderboard-v1.md`](../protocols-standards/id-leaderboard-v1.md), [`offline-sync-revalidation.md`](../crosscutting/offline-sync-revalidation.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -27,5 +27,5 @@ Comparable to RetroAchievements Hardcore vs Softcore, verifiable computation, an
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Implemented in `score-verifier.mjs` (`#28288`, Wave 3A) and `doc/2026-12-18T12-50-07Z_design_m2a_run_logger_replay/`.
+- Implemented in `pkgs/id-explorer/src/score-verifier.mjs` (tested by `pkgs/id-explorer/test/score-verifier.test.mjs`, `#28288`, Wave 3A) and documented in `doc/2026-12-18T12-50-07Z_design_m2a_run_logger_replay/2026-12-18T12-50-07Z_design_m2a_run_logger_replay.md`.
 - Super offline UX (`#27665`) marks disconnected runs with `*` and revalidates elapsed ticks/steps on reconnect.

@@ -107,16 +107,58 @@ pub(crate) struct RelayAndDhtGuard {
     pub gossip_dht_policy: DhtPolicy,
 }
 
+/// Maximum number of `ID_DHT_BOOTSTRAP` seed entries accepted by
+/// `id_sync::world_dht::Network`.
+const MAX_DHT_BOOTSTRAP_SEEDS: usize = 16;
+
+/// Validate `ID_DHT_BOOTSTRAP` against the comma-separated `IPv4:port` contract
+/// enforced by `id_sync::dht::directory` / `id_sync::world_dht::Network`
+/// (`1..=16` entries, no empty/whitespace entries, non-zero port, specified IPv4).
+pub(crate) fn validate_dht_bootstrap(value: &OsStr) -> Result<Vec<std::net::SocketAddrV4>> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("invalid ID_DHT_BOOTSTRAP: non-UTF-8"))?;
+    if text.trim().is_empty() {
+        bail!("invalid ID_DHT_BOOTSTRAP: must not be empty or whitespace-only");
+    }
+    let mut parsed = Vec::new();
+    for entry in text.split(',') {
+        if entry.is_empty() || entry.trim().is_empty() {
+            bail!("invalid ID_DHT_BOOTSTRAP: empty entry in comma-separated list");
+        }
+        if entry != entry.trim() {
+            bail!("invalid ID_DHT_BOOTSTRAP: unexpected whitespace in `{entry}`");
+        }
+        let addr: std::net::SocketAddrV4 = entry.parse().map_err(|err| {
+            anyhow::anyhow!("invalid ID_DHT_BOOTSTRAP entry `{entry}`: expected IPv4:port ({err})")
+        })?;
+        if addr.port() == 0 || addr.ip().is_unspecified() {
+            bail!(
+                "invalid ID_DHT_BOOTSTRAP entry `{entry}`: expected non-zero port and specified IPv4 address"
+            );
+        }
+        parsed.push(addr);
+    }
+    if parsed.len() > MAX_DHT_BOOTSTRAP_SEEDS {
+        bail!(
+            "invalid ID_DHT_BOOTSTRAP: {} entries exceeds maximum {MAX_DHT_BOOTSTRAP_SEEDS}",
+            parsed.len()
+        );
+    }
+    Ok(parsed)
+}
+
 /// Validate `ID_PUBLIC_RELAY` and `ID_DHT_BOOTSTRAP` against `dht_policy` and
-/// `relays_disabled`, refusing `ID_DHT_BOOTSTRAP` without both `--dht` and
-/// `ID_PUBLIC_RELAY`.
+/// `relays_disabled`, refusing malformed `ID_DHT_BOOTSTRAP` syntax and refusing
+/// `ID_DHT_BOOTSTRAP` without both `--dht` and `ID_PUBLIC_RELAY`.
 pub(crate) fn resolve_relay_and_dht_guard(
     dht_policy: &DhtPolicy,
     relays_disabled: bool,
     public_relay: Option<&OsStr>,
     dht_bootstrap: Option<&OsStr>,
 ) -> Result<RelayAndDhtGuard> {
-    if dht_bootstrap.is_some() {
+    if let Some(bootstrap) = dht_bootstrap {
+        validate_dht_bootstrap(bootstrap)?;
         if !dht_policy.is_on() {
             bail!("ID_DHT_BOOTSTRAP requires --dht to be enabled");
         }
@@ -179,6 +221,13 @@ pub(crate) struct MdnsLookupHandle {
     pump: Option<tokio::task::JoinHandle<()>>,
 }
 
+#[cfg(test)]
+impl MdnsLookupHandle {
+    pub(crate) const fn has_event_pump(&self) -> bool {
+        self.pump.is_some()
+    }
+}
+
 impl Drop for MdnsLookupHandle {
     fn drop(&mut self) {
         if let Some(pump) = self.pump.take() {
@@ -192,35 +241,53 @@ impl Drop for MdnsLookupHandle {
 /// announced during startup (e.g. `HOME_RELAY_DEADLINE` / store init) are
 /// retained in a bounded queue instead of dropped.
 pub(crate) async fn attach_mdns_lookup(endpoint: &Endpoint) -> Result<MdnsLookupHandle> {
-    attach_mdns_lookup_with_service(endpoint, None).await
+    attach_mdns_lookup_with_pump(endpoint, true).await
+}
+
+/// Attach `MdnsAddressLookup` to `endpoint`, spawning the bounded pre-subscribed
+/// gossip event pump only when `with_event_pump` is `true` so `--no-gossip`
+/// never leaves an idle background task draining mDNS events.
+pub(crate) async fn attach_mdns_lookup_with_pump(
+    endpoint: &Endpoint,
+    with_event_pump: bool,
+) -> Result<MdnsLookupHandle> {
+    attach_mdns_lookup_with_service(endpoint, None, with_event_pump).await
 }
 
 async fn attach_mdns_lookup_with_service(
     endpoint: &Endpoint,
     service_name: Option<&str>,
+    with_event_pump: bool,
 ) -> Result<MdnsLookupHandle> {
     let mut builder = MdnsAddressLookup::builder();
     if let Some(name) = service_name {
         builder = builder.service_name(name);
     }
     let mdns = builder.build(endpoint.id())?;
-    let mut raw_events = mdns.subscribe().await;
-    let (tx, rx) = mpsc::channel(MAX_MDNS_KNOWN_PEERS);
-    let pump = tokio::spawn(async move {
-        while let Some(evt) = raw_events.next().await {
-            match tx.try_send(evt) {
-                Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    debug!("mdns early event buffer full ({MAX_MDNS_KNOWN_PEERS}); dropping event");
+    let (events, pump) = if with_event_pump {
+        let mut raw_events = mdns.subscribe().await;
+        let (tx, rx) = mpsc::channel(MAX_MDNS_KNOWN_PEERS);
+        let pump = tokio::spawn(async move {
+            while let Some(evt) = raw_events.next().await {
+                match tx.try_send(evt) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        debug!(
+                            "mdns early event buffer full ({MAX_MDNS_KNOWN_PEERS}); dropping event"
+                        );
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => break,
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => break,
             }
-        }
-    });
+        });
+        (Some(rx), Some(pump))
+    } else {
+        (None, None)
+    };
     let handle = MdnsLookupHandle {
         _mdns: mdns.clone(),
-        events: Some(rx),
-        pump: Some(pump),
+        events,
+        pump,
     };
     endpoint
         .address_lookup()
@@ -728,7 +795,9 @@ fn validate_cloudflare_upstream_url(url: &str) -> Result<()> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
-        .ok_or_else(|| anyhow::anyhow!("invalid Cloudflare upstream URL: scheme must be https:// or http://"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("invalid Cloudflare upstream URL: scheme must be https:// or http://")
+        })?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') || authority.starts_with(':') {
         bail!("invalid Cloudflare upstream URL: missing valid host or unexpected credentials");
@@ -791,11 +860,12 @@ mod tests {
     /// Oracle: two real loopback `iroh::Endpoint`s using `subscribe_gossip_with_policy`
     /// with `DhtPolicy::Off` exchange `SignedPeerAnnouncement` frames with zero DHT.
     #[tokio::test]
+    #[expect(clippy::panic)]
     async fn subscribe_gossip_with_policy_dht_off_discovers_loopback_peer() {
-        use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-        use std::time::Duration;
         use iroh::{address_lookup::MemoryLookup, endpoint::RelayMode, protocol::Router};
         use iroh_gossip::net::GOSSIP_ALPN;
+        use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+        use std::time::Duration;
 
         let ok = UdpSocket::bind("127.0.0.1:0").is_ok_and(|s| {
             let Ok(a) = s.local_addr() else { return false };
@@ -804,7 +874,9 @@ mod tests {
                 && s.recv_from(&mut [0_u8; 4]).is_ok()
         });
         if !ok {
-            eprintln!("skipping subscribe_gossip_with_policy_dht_off_discovers_loopback_peer: UDP blocked");
+            eprintln!(
+                "skipping subscribe_gossip_with_policy_dht_off_discovers_loopback_peer: UDP blocked"
+            );
             return;
         }
 
@@ -831,8 +903,12 @@ mod tests {
 
         let gossip_a = Gossip::builder().spawn(ep_a.clone());
         let gossip_b = Gossip::builder().spawn(ep_b.clone());
-        let router_a = Router::builder(ep_a.clone()).accept(GOSSIP_ALPN, gossip_a.clone()).spawn();
-        let router_b = Router::builder(ep_b.clone()).accept(GOSSIP_ALPN, gossip_b.clone()).spawn();
+        let router_a = Router::builder(ep_a.clone())
+            .accept(GOSSIP_ALPN, gossip_a.clone())
+            .spawn();
+        let router_b = Router::builder(ep_b.clone())
+            .accept(GOSSIP_ALPN, gossip_b.clone())
+            .spawn();
 
         let key_a = ed25519_dalek::SigningKey::from_bytes(&ep_a.secret_key().to_bytes());
         let key_b = ed25519_dalek::SigningKey::from_bytes(&ep_b.secret_key().to_bytes());
@@ -888,7 +964,8 @@ mod tests {
         let found = tokio::time::timeout(Duration::from_secs(8), async {
             while let Ok(evt) = rx_b.next().await {
                 if let Event::Received(msg) = evt
-                    && let Some(parsed) = crate::peer_announcement::SignedPeerAnnouncement::decode_frame(&msg.content)
+                    && let Some(parsed) =
+                        crate::peer_announcement::SignedPeerAnnouncement::decode_frame(&msg.content)
                     && parsed.node_id == ep_a.id()
                 {
                     return true;
@@ -898,7 +975,10 @@ mod tests {
         })
         .await
         .unwrap_or(false);
-        assert!(found, "node-b must receive SignedPeerAnnouncement from node-a with DHT off");
+        assert!(
+            found,
+            "node-b must receive SignedPeerAnnouncement from node-a with DHT off"
+        );
 
         drop((tx_a, rx_a, tx_b, rx_b));
         router_a.shutdown().await.unwrap();
@@ -926,19 +1006,29 @@ mod tests {
             .await
             .unwrap();
         let service = format!("idtest{}", ep_a.id().as_bytes()[0]);
-        let mdns_a = match MdnsAddressLookup::builder().service_name(&service).build(ep_a.id()) {
+        let mdns_a = match MdnsAddressLookup::builder()
+            .service_name(&service)
+            .build(ep_a.id())
+        {
             Ok(m) => m,
             Err(err) => {
-                eprintln!("skipping mdns_address_lookup_loopback_smoke: multicast unavailable ({err})");
+                eprintln!(
+                    "skipping mdns_address_lookup_loopback_smoke: multicast unavailable ({err})"
+                );
                 ep_a.close().await;
                 ep_b.close().await;
                 return;
             }
         };
-        let mdns_b = match MdnsAddressLookup::builder().service_name(&service).build(ep_b.id()) {
+        let mdns_b = match MdnsAddressLookup::builder()
+            .service_name(&service)
+            .build(ep_b.id())
+        {
             Ok(m) => m,
             Err(err) => {
-                eprintln!("skipping mdns_address_lookup_loopback_smoke: multicast unavailable ({err})");
+                eprintln!(
+                    "skipping mdns_address_lookup_loopback_smoke: multicast unavailable ({err})"
+                );
                 ep_a.close().await;
                 ep_b.close().await;
                 return;
@@ -959,9 +1049,13 @@ mod tests {
         })
         .await;
         match seen {
-            Ok(true) => eprintln!("mdns_address_lookup_loopback_smoke: DISCOVERED over real mDNS multicast!"),
+            Ok(true) => eprintln!(
+                "mdns_address_lookup_loopback_smoke: DISCOVERED over real mDNS multicast!"
+            ),
             Ok(false) | Err(_) => {
-                eprintln!("mdns_address_lookup_loopback_smoke: no multicast event received within 3s (container multicast likely filtered; non-fatal smoke)");
+                eprintln!(
+                    "mdns_address_lookup_loopback_smoke: no multicast event received within 3s (container multicast likely filtered; non-fatal smoke)"
+                );
             }
         }
         ep_a.close().await;
@@ -1021,7 +1115,9 @@ mod tests {
         assert!(resolve_relay_and_dht_guard(&on, true, Some(relay), Some(seed)).is_err());
 
         // Malformed URL -> refused.
-        assert!(resolve_relay_and_dht_guard(&off, false, Some(OsStr::new("not-a-url")), None).is_err());
+        assert!(
+            resolve_relay_and_dht_guard(&off, false, Some(OsStr::new("not-a-url")), None).is_err()
+        );
     }
 
     /// Oracle: replicates late-attach race — `ep_b` calls `attach_mdns_lookup_with_service`
@@ -1031,9 +1127,9 @@ mod tests {
     /// without `MemoryLookup`. Explicitly skips only if UDP multicast is blocked.
     #[tokio::test]
     async fn mdns_late_attach_captures_early_announcement() {
-        use std::time::Duration;
         use iroh::{endpoint::RelayMode, protocol::Router};
         use iroh_gossip::net::GOSSIP_ALPN;
+        use std::time::Duration;
 
         let ep_a = match Endpoint::builder(iroh::endpoint::presets::Minimal)
             .relay_mode(RelayMode::Disabled)
@@ -1042,7 +1138,9 @@ mod tests {
         {
             Ok(ep) => ep,
             Err(err) => {
-                eprintln!("skipping mdns_late_attach_captures_early_announcement: bind failed ({err})");
+                eprintln!(
+                    "skipping mdns_late_attach_captures_early_announcement: bind failed ({err})"
+                );
                 return;
             }
         };
@@ -1056,19 +1154,26 @@ mod tests {
             ep_a.id().as_bytes()[0],
             ep_a.id().as_bytes()[1]
         );
-        let handle_b = match attach_mdns_lookup_with_service(&ep_b, Some(&service)).await {
+        let handle_b = match attach_mdns_lookup_with_service(&ep_b, Some(&service), true).await {
             Ok(h) => h,
             Err(err) => {
-                eprintln!("skipping mdns_late_attach_captures_early_announcement: multicast unavailable ({err})");
+                eprintln!(
+                    "skipping mdns_late_attach_captures_early_announcement: multicast unavailable ({err})"
+                );
                 ep_a.close().await;
                 ep_b.close().await;
                 return;
             }
         };
-        let mdns_a = match MdnsAddressLookup::builder().service_name(&service).build(ep_a.id()) {
+        let mdns_a = match MdnsAddressLookup::builder()
+            .service_name(&service)
+            .build(ep_a.id())
+        {
             Ok(m) => m,
             Err(err) => {
-                eprintln!("skipping mdns_late_attach_captures_early_announcement: multicast unavailable ({err})");
+                eprintln!(
+                    "skipping mdns_late_attach_captures_early_announcement: multicast unavailable ({err})"
+                );
                 drop(handle_b);
                 ep_a.close().await;
                 ep_b.close().await;
@@ -1080,8 +1185,12 @@ mod tests {
 
         let gossip_a = Gossip::builder().spawn(ep_a.clone());
         let gossip_b = Gossip::builder().spawn(ep_b.clone());
-        let router_a = Router::builder(ep_a.clone()).accept(GOSSIP_ALPN, gossip_a.clone()).spawn();
-        let router_b = Router::builder(ep_b.clone()).accept(GOSSIP_ALPN, gossip_b.clone()).spawn();
+        let router_a = Router::builder(ep_a.clone())
+            .accept(GOSSIP_ALPN, gossip_a.clone())
+            .spawn();
+        let router_b = Router::builder(ep_b.clone())
+            .accept(GOSSIP_ALPN, gossip_b.clone())
+            .spawn();
 
         let key_a = ed25519_dalek::SigningKey::from_bytes(&ep_a.secret_key().to_bytes());
         let key_b = ed25519_dalek::SigningKey::from_bytes(&ep_b.secret_key().to_bytes());
@@ -1120,7 +1229,9 @@ mod tests {
         })
         .await;
         if !matches!(saw_b_on_a, Ok(true)) {
-            eprintln!("skipping mdns_late_attach_captures_early_announcement: no multicast event received within 3s");
+            eprintln!(
+                "skipping mdns_late_attach_captures_early_announcement: no multicast event received within 3s"
+            );
             drop((handle_b, tx_a, tx_b, rx_b));
             router_a.shutdown().await.unwrap();
             router_b.shutdown().await.unwrap();
@@ -1138,7 +1249,10 @@ mod tests {
         })
         .await
         .unwrap_or(false);
-        assert!(buffered, "pre-subscribed mDNS handle must buffer early peer announcement before bridge spawns");
+        assert!(
+            buffered,
+            "pre-subscribed mDNS handle must buffer early peer announcement before bridge spawns"
+        );
 
         // Now attach the bridge late and verify ep_b joins ep_a via the buffered event.
         let bridge = spawn_mdns_gossip_bridge(handle_b, ep_b.id(), tx_b.clone());
@@ -1154,8 +1268,13 @@ mod tests {
         })
         .await
         .unwrap_or(false);
-        assert!(joined, "late-spawned bridge must still join early-announced mDNS peer");
-        eprintln!("mdns_late_attach_captures_early_announcement: PASSED (early_seen=true, neighbor_up=true)");
+        assert!(
+            joined,
+            "late-spawned bridge must still join early-announced mDNS peer"
+        );
+        eprintln!(
+            "mdns_late_attach_captures_early_announcement: PASSED (early_seen=true, neighbor_up=true)"
+        );
 
         bridge.shutdown();
         drop((tx_a, tx_b, rx_b));
@@ -1176,12 +1295,13 @@ mod tests {
         };
         policy.validate().unwrap();
 
-        let result = policy.traverse_dht_neighbors(&"self", &["self", "a", "b"], |peer| match *peer {
-            "a" => vec!["self", "b", "c", "d", "e"],
-            "b" => vec!["a", "f"],
-            "c" => vec!["a", "g"],
-            _ => vec![],
-        });
+        let result =
+            policy.traverse_dht_neighbors(&"self", &["self", "a", "b"], |peer| match *peer {
+                "a" => vec!["self", "b", "c", "d", "e"],
+                "b" => vec!["a", "f"],
+                "c" => vec!["a", "g"],
+                _ => vec![],
+            });
         assert!(!result.visited.contains(&"self"));
         assert_eq!(result.visited, vec!["a", "b", "c", "d"]);
         assert!(result.truncated_by_budget);
@@ -1243,10 +1363,7 @@ mod tests {
             ReplicationDisposition::ExcludePrivate
         );
         assert_eq!(
-            widened.classify_for_read(
-                ReplicationScope::PrivateNote,
-                ObjectTrust::VerifiedOfficial
-            ),
+            widened.classify_for_read(ReplicationScope::PrivateNote, ObjectTrust::VerifiedOfficial),
             ReadVisibility::ExcludedPrivate
         );
     }
@@ -1258,17 +1375,13 @@ mod tests {
     fn oracle_untrusted_objects_replicated_to_quarantine_and_hidden_by_default() {
         let policy = PublicNodeReplicationPolicy::default();
         assert_eq!(
-            policy.classify_for_replication(
-                ReplicationScope::Public,
-                ObjectTrust::VerifiedOfficial
-            ),
+            policy
+                .classify_for_replication(ReplicationScope::Public, ObjectTrust::VerifiedOfficial),
             ReplicationDisposition::ReplicateOfficial
         );
         assert_eq!(
-            policy.classify_for_replication(
-                ReplicationScope::Public,
-                ObjectTrust::InvalidOrUnsigned
-            ),
+            policy
+                .classify_for_replication(ReplicationScope::Public, ObjectTrust::InvalidOrUnsigned),
             ReplicationDisposition::ReplicateQuarantine
         );
         assert_eq!(
@@ -1290,10 +1403,8 @@ mod tests {
             ReadVisibility::Visible
         );
         assert_eq!(
-            inspect_policy.classify_for_replication(
-                ReplicationScope::Public,
-                ObjectTrust::InvalidOrUnsigned
-            ),
+            inspect_policy
+                .classify_for_replication(ReplicationScope::Public, ObjectTrust::InvalidOrUnsigned),
             ReplicationDisposition::ReplicateQuarantine
         );
     }
@@ -1335,5 +1446,108 @@ mod tests {
                 "expected invalid Cloudflare upstream URL to fail: {bad}"
             );
         }
+    }
+
+    /// Oracle: `validate_dht_bootstrap` and `resolve_relay_and_dht_guard` match
+    /// the `id_sync::dht::directory` / `world_dht::Network` contract: 1..=16
+    /// comma-separated specified non-zero `IPv4:port` entries; empty, whitespace,
+    /// trailing/leading commas, port 0, `0.0.0.0`, non-IPv4, and >16 entries are
+    /// rejected cleanly.
+    #[test]
+    fn oracle_dht_bootstrap_syntax_validation() {
+        let relay = OsStr::new("https://relay.example.com/");
+        let on = DhtPolicy::Server;
+        let off = DhtPolicy::Off;
+
+        let one = validate_dht_bootstrap(OsStr::new("127.0.0.1:6881")).unwrap();
+        assert_eq!(one.len(), 1);
+        let two = validate_dht_bootstrap(OsStr::new("127.0.0.1:6881,10.0.0.2:6882")).unwrap();
+        assert_eq!(two.len(), 2);
+
+        let sixteen = (1..=16)
+            .map(|i| format!("127.0.0.{i}:6881"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(
+            validate_dht_bootstrap(OsStr::new(&sixteen)).unwrap().len(),
+            16
+        );
+        assert!(
+            resolve_relay_and_dht_guard(&on, false, Some(relay), Some(OsStr::new(&sixteen)))
+                .is_ok()
+        );
+
+        let seventeen = (1..=17)
+            .map(|i| format!("127.0.0.{i}:6881"))
+            .collect::<Vec<_>>()
+            .join(",");
+        for bad in [
+            "",
+            "   ",
+            ",",
+            "127.0.0.1:6881,",
+            ",127.0.0.1:6881",
+            "127.0.0.1:6881, ,127.0.0.2:6882",
+            " 127.0.0.1:6881",
+            "127.0.0.1:6881 ",
+            "127.0.0.1:0",
+            "0.0.0.0:6881",
+            "not-an-addr",
+            "localhost:6881",
+            "[::1]:6881",
+            "/ip4/127.0.0.1/udp/6881",
+            seventeen.as_str(),
+        ] {
+            let err = validate_dht_bootstrap(OsStr::new(bad)).expect_err(&format!(
+                "expected validate_dht_bootstrap to reject {bad:?}"
+            ));
+            assert!(
+                err.to_string().contains("invalid ID_DHT_BOOTSTRAP"),
+                "unexpected error for {bad:?}: {err}"
+            );
+            assert!(
+                resolve_relay_and_dht_guard(&on, false, Some(relay), Some(OsStr::new(bad)))
+                    .is_err(),
+                "expected guard to reject malformed {bad:?} with --dht"
+            );
+            assert!(
+                resolve_relay_and_dht_guard(&off, false, None, Some(OsStr::new(bad))).is_err(),
+                "expected guard to reject malformed {bad:?} without --dht"
+            );
+        }
+    }
+
+    /// Oracle: `attach_mdns_lookup_with_pump(ep, false)` attaches mDNS lookup
+    /// without spawning an idle event pump task (for `--no-gossip`), while
+    /// `with_event_pump = true` spawns the pump.
+    #[tokio::test]
+    async fn oracle_mdns_no_gossip_skips_idle_event_pump() {
+        let ep = match Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::endpoint::RelayMode::Disabled)
+            .bind()
+            .await
+        {
+            Ok(ep) => ep,
+            Err(err) => {
+                eprintln!(
+                    "skipping oracle_mdns_no_gossip_skips_idle_event_pump: bind failed ({err})"
+                );
+                return;
+            }
+        };
+        match attach_mdns_lookup_with_pump(&ep, false).await {
+            Ok(handle) => {
+                assert!(
+                    !handle.has_event_pump(),
+                    "--no-gossip mDNS lookup must not spawn an idle event pump"
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "skipping oracle_mdns_no_gossip_skips_idle_event_pump: multicast unavailable ({err})"
+                );
+            }
+        }
+        ep.close().await;
     }
 }

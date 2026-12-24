@@ -52,4 +52,38 @@ public class UpdateArchiveTest {
             dir.toFile().delete();
         }
     }
+
+    @Test public void pruneDirectoryRemovesOnlyRegularApkFilesAndHandlesMissingDirs() throws Exception {
+        assertEquals(0, UpdateArchive.pruneDirectory(null));
+        assertFalse(UpdateArchive.isValidApkFilename(null));
+        assertFalse(UpdateArchive.isValidApkFilename(".apk"));
+        assertFalse(UpdateArchive.isValidApkFilename("../evil.apk"));
+        assertTrue(UpdateArchive.isValidApkFilename("abc123.apk"));
+
+        Path dir = Files.createTempDirectory("launchpad-update-prune-test");
+        try {
+            assertEquals(0, UpdateArchive.pruneDirectory(dir.resolve("missing").toFile()));
+            Path apk1 = dir.resolve("old.apk");
+            Path apk2 = dir.resolve("stale.apk");
+            Path note = dir.resolve("keep.txt");
+            Path nestedDir = Files.createDirectory(dir.resolve("nested.apk"));
+            Files.write(apk1, "a".getBytes(StandardCharsets.UTF_8));
+            Files.write(apk2, "b".getBytes(StandardCharsets.UTF_8));
+            Files.write(note, "c".getBytes(StandardCharsets.UTF_8));
+
+            assertEquals(2, UpdateArchive.pruneDirectory(dir.toFile()));
+            assertFalse(Files.exists(apk1));
+            assertFalse(Files.exists(apk2));
+            assertTrue(Files.exists(note));
+            assertTrue(Files.isDirectory(nestedDir));
+        } finally {
+            for (File f : dir.toFile().listFiles()) f.delete();
+            dir.toFile().delete();
+        }
+    }
+
+    @Test(expected = java.io.IOException.class)
+    public void moveIntoPlaceRejectsNullPaths() throws Exception {
+        UpdateArchive.moveIntoPlace(null, Path.of("target.apk"));
+    }
 }

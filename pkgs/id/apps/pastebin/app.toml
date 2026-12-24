@@ -3,6 +3,8 @@ id = "pastebin"
 name = "Pastebin"
 version = "0.1.0"
 description = "Content-addressed pastebin: each paste is named by the SHA-256 of its text, with multi-line entry, short-prefix lookup, search, re-hash verification, and author-only retitle and delete."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

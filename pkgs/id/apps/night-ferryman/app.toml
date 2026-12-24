@@ -3,6 +3,8 @@ id = "night-ferryman"
 name = "Night Ferryman"
 version = "0.1.0"
 description = "Carry five people to high ground across moving currents. Time each landing and leave room for the return journey."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

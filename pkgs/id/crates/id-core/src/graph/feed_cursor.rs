@@ -518,16 +518,29 @@ impl FeedLedger {
         let body = Value::Array(items[..items.len().saturating_sub(1)].to_vec());
         let body_bytes = encode_canonical(&body).unwrap_or_default();
         let expected = keyed_hash(server_key, &body_bytes);
-        if mac.as_slice() != expected.as_bytes().as_slice() {
+        let mac_bytes: [u8; 32] = mac
+            .as_slice()
+            .try_into()
+            .map_err(|_| FeedCursorError::Mismatch)?;
+        if expected != mac_bytes {
             return Err(FeedCursorError::Mismatch);
         }
         if tenant != &self.scope.tenant || query.as_slice() != self.scope.query.as_slice() {
+            return Err(FeedCursorError::Mismatch);
+        }
+        let expected_id_ok = if *last_seq == 0 {
+            last_entry_id.is_empty()
+        } else {
+            last_entry_id.as_str() == entry_id_for(*last_seq)
+        };
+        if !expected_id_ok {
             return Err(FeedCursorError::Mismatch);
         }
         if generation != &self.scope.generation {
             return Err(FeedCursorError::Expired);
         }
         let mut cutoff = Vec::with_capacity(pin_values.len());
+        let mut seen_authorities = BTreeSet::new();
         for pin in pin_values {
             let Value::Array(fields) = pin else {
                 return Err(FeedCursorError::Mismatch);
@@ -540,6 +553,9 @@ impl FeedLedger {
             else {
                 return Err(FeedCursorError::Mismatch);
             };
+            if !seen_authorities.insert(authority.as_str()) {
+                return Err(FeedCursorError::Mismatch);
+            }
             cutoff.push(FrontierPin {
                 authority: authority.clone(),
                 epoch: *epoch,
@@ -549,7 +565,7 @@ impl FeedLedger {
         if expires_at < &now {
             return Err(FeedCursorError::Expired);
         }
-        if last_seq < &self.retained_from {
+        if last_seq < &self.retained_from || *last_seq > self.high_water {
             return Err(FeedCursorError::Expired);
         }
         Ok(PresentedCursor {
@@ -570,4 +586,108 @@ struct PresentedCursor {
 /// Stable entry identity for a projection sequence.
 fn entry_id_for(projection_seq: u64) -> String {
     format!("feed-entry-{projection_seq:08}")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn key() -> [u8; 32] {
+        [0x5Au8; 32]
+    }
+
+    fn query_fp() -> [u8; 32] {
+        [0x11u8; 32]
+    }
+
+    #[test]
+    fn future_cursor_above_high_water_reports_expired() {
+        let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
+        ledger
+            .append("auth-a".into(), 1, 2, "obj-2".into())
+            .unwrap();
+        let cutoff = vec![FrontierPin {
+            authority: "auth-a".into(),
+            epoch: 1,
+            sequence: 2,
+        }];
+        let (cursor, page) = ledger.latest(&key(), &cutoff, 10_000);
+        assert_eq!(page.len(), 2);
+
+        // Simulate a rolled-back ledger with the same generation but lower high_water.
+        let rolled_back = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 1);
+        assert_eq!(
+            rolled_back.since(&key(), cursor.as_bytes(), 100),
+            Err(FeedCursorError::Expired)
+        );
+    }
+
+    #[test]
+    fn tampered_mac_reports_mismatch() {
+        let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
+        let cutoff = vec![FrontierPin {
+            authority: "auth-a".into(),
+            epoch: 1,
+            sequence: 1,
+        }];
+        let (cursor, _) = ledger.latest(&key(), &cutoff, 10_000);
+        let mut bad = cursor.as_bytes().to_vec();
+        let last = bad.len() - 1;
+        bad[last] ^= 0x01;
+        assert_eq!(
+            ledger.since(&key(), &bad, 100),
+            Err(FeedCursorError::Mismatch)
+        );
+    }
+
+    #[test]
+    fn duplicate_authority_frontier_pin_reports_mismatch() {
+        let ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
+        let dup_cutoff = vec![
+            FrontierPin {
+                authority: "auth-a".into(),
+                epoch: 1,
+                sequence: 1,
+            },
+            FrontierPin {
+                authority: "auth-a".into(),
+                epoch: 2,
+                sequence: 9,
+            },
+        ];
+        let (cursor, _) = ledger.latest(&key(), &dup_cutoff, 10_000);
+        assert_eq!(
+            ledger.since(&key(), cursor.as_bytes(), 100),
+            Err(FeedCursorError::Mismatch)
+        );
+    }
+
+    #[test]
+    fn mismatched_last_entry_id_for_seq_reports_mismatch() {
+        let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
+        let cursor = ledger.mint(
+            &key(),
+            &[FrontierPin {
+                authority: "auth-a".into(),
+                epoch: 1,
+                sequence: 1,
+            }],
+            (1, "feed-entry-99999999".to_owned()),
+            10_000,
+        );
+        assert_eq!(
+            ledger.since(&key(), cursor.as_bytes(), 100),
+            Err(FeedCursorError::Mismatch)
+        );
+    }
 }

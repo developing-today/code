@@ -10,14 +10,14 @@ use id_core::graph::query::DisclosureProfile;
 struct Allow(Vec<String>, DisclosureProfile);
 impl FieldPolicy for Allow {
     fn may_read_field(&self, path: &[&str]) -> bool {
-        !self.0.iter().any(| denied| denied == &path.join("."))
+        !self.0.iter().any(|denied| denied == &path.join("."))
     }
     fn disclosure_profile(&self) -> DisclosureProfile {
         self.1
     }
 }
 
-fn allow_all() -> Allow {
+const fn allow_all() -> Allow {
     Allow(Vec::new(), DisclosureProfile::DiscloseUnauthorized)
 }
 
@@ -30,7 +30,7 @@ fn field(name: &str, children: Vec<GqlField>) -> GqlField {
     }
 }
 
-fn doc(fields: Vec<GqlField>) -> GqlDocument {
+const fn doc(fields: Vec<GqlField>) -> GqlDocument {
     GqlDocument {
         kind: OperationKind::Query,
         fields,
@@ -42,7 +42,10 @@ fn doc(fields: Vec<GqlField>) -> GqlDocument {
 fn a_plain_document_is_measured_and_accepted() {
     let document = doc(vec![field(
         "world",
-        vec![field("name", vec![]), field("owner", vec![field("name", vec![])])],
+        vec![
+            field("name", vec![]),
+            field("owner", vec![field("name", vec![])]),
+        ],
     )]);
     let report = guard(&document, &allow_all(), &GraphqlCaps::INITIAL).unwrap();
     assert_eq!(report.fields, 4);
@@ -55,7 +58,12 @@ fn a_plain_document_is_measured_and_accepted() {
 fn list_fields_multiply_their_subtree() {
     let mut worlds = field("worlds", vec![field("name", vec![])]);
     worlds.list = true;
-    let report = guard(&doc(vec![worlds.clone()]), &allow_all(), &GraphqlCaps::INITIAL).unwrap();
+    let report = guard(
+        &doc(vec![worlds.clone()]),
+        &allow_all(),
+        &GraphqlCaps::INITIAL,
+    )
+    .unwrap();
     // worlds itself costs 1; its child costs LIST_FACTOR.
     assert_eq!(report.complexity, 11);
 
@@ -121,7 +129,10 @@ fn introspection_and_mutations_are_refused() {
 fn denied_fields_refuse_or_prune_by_profile() {
     let document = doc(vec![field(
         "world",
-        vec![field("name", vec![]), field("secret", vec![field("key", vec![])])],
+        vec![
+            field("name", vec![]),
+            field("secret", vec![field("key", vec![])]),
+        ],
     )]);
     let denying = Allow(
         vec!["world.secret".to_owned()],
@@ -174,9 +185,13 @@ fn fragments_expand_and_cycles_are_refused() {
     let mut missing_host = field("world", vec![]);
     missing_host.spreads = vec!["Nope".to_owned()];
     assert_eq!(
-        guard(&doc(vec![missing_host]), &allow_all(), &GraphqlCaps::INITIAL)
-            .unwrap_err()
-            .class(),
+        guard(
+            &doc(vec![missing_host]),
+            &allow_all(),
+            &GraphqlCaps::INITIAL
+        )
+        .unwrap_err()
+        .class(),
         "bad_fragment"
     );
 }

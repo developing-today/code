@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv light-trails-web.wasm.opt light-trails-web.wasm
 $WASM_TOOLS strip light-trails-web.wasm -o light-trails-web.wasm.stripped
 mv light-trails-web.wasm.stripped light-trails-web.wasm
 $WASM_TOOLS validate light-trails-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget light-trails light-trails-web.wasm

@@ -611,8 +611,7 @@ test("real D1: two doors over the production binding adapter enqueue, claim and 
     },
   });
   assert.equal(done["ok"], true);
-  const kinds = (await doorA.allEvents())
-    .filter((e) => e.task_id === task["id"])
+  const kinds = (await doorA.eventsForTask(task["id"] as number))
     .map((e) => e.kind)
     .filter((k) => ["claimed", "completed"].includes(k));
   assert.deepEqual(kinds, ["claimed", "completed"]);

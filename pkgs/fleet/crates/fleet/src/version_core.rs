@@ -95,7 +95,10 @@ impl fmt::Display for Refusal {
                 "refused: version {requested} for unit {unit} is not exactly-next (expected {expected})"
             ),
             Refusal::TagTakenByDifferentCommit { name } => {
-                write!(f, "refused: tag {name} already exists at a different commit")
+                write!(
+                    f,
+                    "refused: tag {name} already exists at a different commit"
+                )
             }
             Refusal::KindMismatch { invoked, derived } => write!(
                 f,
@@ -539,7 +542,10 @@ fn parse_core_and_dev(main: &str) -> Option<(CleanVersion, Option<u64>)> {
     match main.split_once('-') {
         Some((core_text, pre)) => {
             let counter = pre.strip_prefix("dev.")?;
-            Some((CleanVersion::parse_bare(core_text)?, Some(parse_nat(counter)?)))
+            Some((
+                CleanVersion::parse_bare(core_text)?,
+                Some(parse_nat(counter)?),
+            ))
         }
         None => Some((CleanVersion::parse_bare(main)?, None)),
     }
@@ -889,7 +895,15 @@ impl Attestation {
                 _ => return None,
             }
         }
-        for required in ["unit", "version", "commit", "gate", "actor", "tool", "timestamp"] {
+        for required in [
+            "unit",
+            "version",
+            "commit",
+            "gate",
+            "actor",
+            "tool",
+            "timestamp",
+        ] {
             if !seen.contains(required) {
                 return None;
             }
@@ -1014,9 +1028,17 @@ impl Record {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Disagreement {
     /// An attested tag with no mirroring ledger entry.
-    LedgerMissing { unit: String, version: String, commit: String },
+    LedgerMissing {
+        unit: String,
+        version: String,
+        commit: String,
+    },
     /// A ledger entry with no attested tag.
-    LedgerExtra { unit: String, version: String, commit: String },
+    LedgerExtra {
+        unit: String,
+        version: String,
+        commit: String,
+    },
     /// A repo tag whose attestation lists a unit tag that does not
     /// exist at the same commit.
     DanglingMintedWith { repo_tag: String, listed: String },
@@ -1029,12 +1051,20 @@ pub fn ledger_disagreements(record: &Record) -> Vec<Disagreement> {
     let mut counts: BTreeMap<(String, String, String), i64> = BTreeMap::new();
     for tag in record.tags.iter().filter(|t| t.attested) {
         *counts
-            .entry((tag.unit.clone(), tag.version.to_string(), tag.commit.clone()))
+            .entry((
+                tag.unit.clone(),
+                tag.version.to_string(),
+                tag.commit.clone(),
+            ))
             .or_default() += 1;
     }
     for entry in &record.ledger {
         *counts
-            .entry((entry.unit.clone(), entry.version.clone(), entry.commit.clone()))
+            .entry((
+                entry.unit.clone(),
+                entry.version.clone(),
+                entry.commit.clone(),
+            ))
             .or_default() -= 1;
     }
     let mut out = Vec::new();
@@ -1061,7 +1091,11 @@ pub fn ledger_disagreements(record: &Record) -> Vec<Disagreement> {
 /// to existing tags at the same commit, or the gap is reported.
 pub fn tag_set_disagreements(record: &Record) -> Vec<Disagreement> {
     let mut out = Vec::new();
-    for tag in record.tags.iter().filter(|t| t.attested && t.unit == REPO_UNIT) {
+    for tag in record
+        .tags
+        .iter()
+        .filter(|t| t.attested && t.unit == REPO_UNIT)
+    {
         if let Some(att) = &tag.attestation {
             for listed in &att.minted_with {
                 let resolves = record
@@ -1097,7 +1131,11 @@ pub struct LineKey {
 pub fn next_counter(record: &Record, key: &LineKey) -> u64 {
     let mut prev: u64 = 0;
     let mut prev_seq: u64 = 0;
-    for tag in record.tags.iter().filter(|t| t.attested && t.unit == key.unit) {
+    for tag in record
+        .tags
+        .iter()
+        .filter(|t| t.attested && t.unit == key.unit)
+    {
         if tag.version.core != key.core {
             continue;
         }
@@ -1120,11 +1158,7 @@ pub fn next_counter(record: &Record, key: &LineKey) -> u64 {
     }
     let intervening = record.tags.iter().any(|t| t.deploy_seq > prev_seq)
         || record.ledger.iter().any(|e| e.deploy_seq > prev_seq);
-    if intervening {
-        prev + 1
-    } else {
-        prev
-    }
+    if intervening { prev + 1 } else { prev }
 }
 
 /// Deploy kinds (§6.1). Kind is derived from the deploy's ref and
@@ -1643,11 +1677,7 @@ fn find_redeploy(
         .iter()
         .filter(|t| t.deploy_seq == last_seq)
         .collect();
-    if prior.is_empty()
-        || !prior
-            .iter()
-            .all(|t| t.attested && t.commit == req.commit)
-    {
+    if prior.is_empty() || !prior.iter().all(|t| t.attested && t.commit == req.commit) {
         return None;
     }
     let existing: Vec<PlannedTag> = prior.iter().map(|t| planned_from_record(t)).collect();
@@ -1748,8 +1778,7 @@ pub fn publish(record: &Record, plan: &DeployPlan) -> Result<Record, Refusal> {
             let ok = match last {
                 None => planned.version.core == CleanVersion::INITIAL,
                 Some(l) => {
-                    planned.version.core == l.bump_minor()
-                        || planned.version.core == l.bump_patch()
+                    planned.version.core == l.bump_minor() || planned.version.core == l.bump_patch()
                 }
             };
             if !ok {
@@ -1863,9 +1892,12 @@ fn release_core_is_next(record: &Record, unit: &str, core: CleanVersion) -> bool
 pub fn plan_release(record: &Record, req: &ReleaseRequest) -> Result<DeployPlan, Refusal> {
     let source = check_release_preconditions(record, req, Some(REPO_UNIT))?;
     let commit = source.commit.clone();
-    let attestation = source.attestation.clone().ok_or(Refusal::UnattestedSource {
-        name: req.prerelease_tag.clone(),
-    })?;
+    let attestation = source
+        .attestation
+        .clone()
+        .ok_or(Refusal::UnattestedSource {
+            name: req.prerelease_tag.clone(),
+        })?;
 
     let mut lines: Vec<(String, CleanVersion)> = vec![(REPO_UNIT.to_string(), source.version.core)];
     for listed in &attestation.minted_with {
@@ -2011,7 +2043,10 @@ pub fn plan_unit_release(record: &Record, req: &ReleaseRequest) -> Result<Deploy
     // Prerelease stage (§6.2): repo + the released unit, cores =
     // the clean versions this release mints, refslug `main`.
     let mut unit_pre_name = String::new();
-    for (u, core) in [(unit.clone(), unit_core), (REPO_UNIT.to_string(), repo_core)] {
+    for (u, core) in [
+        (unit.clone(), unit_core),
+        (REPO_UNIT.to_string(), repo_core),
+    ] {
         let key = LineKey {
             unit: u.clone(),
             core,
@@ -2069,7 +2104,11 @@ pub fn plan_unit_release(record: &Record, req: &ReleaseRequest) -> Result<Deploy
     // Clean tags.
     for (u, core, minted_with) in [
         (unit.clone(), unit_core, Vec::new()),
-        (REPO_UNIT.to_string(), repo_core, vec![unit_clean_name.clone()]),
+        (
+            REPO_UNIT.to_string(),
+            repo_core,
+            vec![unit_clean_name.clone()],
+        ),
     ] {
         let version = Version::clean(core);
         planned.push(PlannedTag {

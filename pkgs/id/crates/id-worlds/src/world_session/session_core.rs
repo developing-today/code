@@ -614,6 +614,15 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                                 )
                                 .await;
                             }
+                            BundleUpdateError::Tombstoned(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_tombstoned"),
+                                    &message,
+                                )
+                                .await;
+                            }
                             BundleUpdateError::Install(_) => {
                                 let _ = send_error_with_code(
                                     service.frame_meter(),

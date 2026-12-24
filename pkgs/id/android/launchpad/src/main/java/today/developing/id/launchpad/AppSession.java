@@ -10,28 +10,76 @@ import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Only the active Launchpad posting ID belongs in the app bar. Local saves have a separate owner. */
+/** Only the active Launchpad posting ID belongs in the app bar. Offline play caches saves locally until synced. */
 final class AppSession {
-    static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false);
-    static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false);
-    static final AppSession UNVERIFIED = new AppSession("Check ID", "App sign-in could not be verified.", false);
+    static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false, true);
+    static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false, false);
+    static final AppSession UNVERIFIED = new AppSession("Check ID", "App sign-in could not be verified.", false, false);
+    static final AppSession REVOKED = new AppSession("Sign in", "Your app sign-in expired.", false, true);
+    static final int MAX_RESPONSE_BYTES = 32768;
+    static final int CONNECT_TIMEOUT_MS = 4500;
+    static final int READ_TIMEOUT_MS = 4500;
+    static final int ACCOUNT_TAIL_LENGTH = 8;
+    static final String PROFILE_PATH = "/try/player/profile";
+    static final String SESSION_COOKIE_NAME = "__Host-launchpad";
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
     private static final Pattern SESSION_TOKEN = Pattern.compile("[0-9a-f]{64}");
-    final String label, description;
+    final String label, description, svg, rgb;
     final boolean signedIn;
+    final boolean confirmedSignedOut;
 
-    private AppSession(String label, String description, boolean signedIn) {
+    private AppSession(String label, String description, boolean signedIn, boolean confirmedSignedOut) {
+        this(label, description, signedIn, confirmedSignedOut, "", "");
+    }
+
+    private AppSession(String label, String description, boolean signedIn, boolean confirmedSignedOut,
+                       String svg, String rgb) {
+        this.svg = svg;
+        this.rgb = rgb;
         this.label = label;
         this.description = description;
         this.signedIn = signedIn;
+        this.confirmedSignedOut = confirmedSignedOut;
     }
 
     boolean isSettled() {
         return this != CHECKING;
     }
 
+    boolean isGuest() {
+        return !signedIn && equals(GUEST);
+    }
+
+    boolean isChecking() {
+        return this == CHECKING;
+    }
+
+    boolean isUnverified() {
+        return !signedIn && equals(UNVERIFIED);
+    }
+
+    boolean isRevoked() {
+        return !signedIn && equals(REVOKED);
+    }
+
+    static boolean isValidUserId(String id) {
+        return id != null && USER_ID.matcher(id).matches();
+    }
+
+    static boolean isValidSessionToken(String session) {
+        return session != null && SESSION_TOKEN.matcher(session).matches();
+    }
+
+    static String accountTail(String userId) {
+        return isValidUserId(userId) ? userId.substring(userId.length() - ACCOUNT_TAIL_LENGTH) : null;
+    }
+
+    static String cookieHeader(String session) {
+        return isValidSessionToken(session) ? SESSION_COOKIE_NAME + "=" + session : null;
+    }
+
     static AppSession fromJson(String raw) {
-        if (raw == null || raw.isEmpty() || raw.length() > 4096) return UNVERIFIED;
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_RESPONSE_BYTES) return UNVERIFIED;
         try {
             return from(new JSONObject(raw));
         } catch (Exception invalid) {
@@ -43,31 +91,39 @@ final class AppSession {
         if (profile == null) return UNVERIFIED;
         Object id = profile.opt("id");
         if (id == JSONObject.NULL) return GUEST;
-        if (!(id instanceof String) || !USER_ID.matcher((String) id).matches()) return UNVERIFIED;
-        String account = (String) id;
-        String tail = account.substring(account.length() - 8);
-        return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true);
+        if (!(id instanceof String)) return UNVERIFIED;
+        String tail = accountTail((String) id);
+        if (tail == null) return UNVERIFIED;
+        String name = profile.optString("name", "").trim();
+        if (!name.matches("[\\p{L}\\p{N} ._-]{1,48}") || name.equals(id) || name.equals(tail)) name = "Player";
+        String symbol = profile.optString("symbol", "");
+        String label = symbol.matches("[🌱🦊🐙🦉🐝🐢🌻🪐🌙🌊🍄🦋]") ? symbol + " " + name : name;
+        return new AppSession(label, "Signed in to this app as " + name + ".", true, false,
+                profile.optString("svg", ""), profile.optString("rgb", ""));
     }
 
     static AppSession check(String session) {
-        if (session == null || !SESSION_TOKEN.matcher(session).matches()) return UNVERIFIED;
+        String cookie = cookieHeader(session);
+        if (cookie == null) return UNVERIFIED;
         // Fixed first-party URL only. No redirects, browser cookies, disk cache or WebView bridge.
         try {
             HttpsURLConnection connection = (HttpsURLConnection)
-                    new URL(Catalog.ORIGIN + "/try/player/profile").openConnection();
+                    new URL(Catalog.ORIGIN + PROFILE_PATH).openConnection();
             try {
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
-                connection.setConnectTimeout(4500);
-                connection.setReadTimeout(4500);
-                connection.setRequestProperty("Cookie", "__Host-launchpad=" + session);
-                connection.setRequestProperty("Accept", "application/json");
-                if (connection.getResponseCode() != 200) return UNVERIFIED;
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                connection.setRequestProperty("Cookie", cookie);
+                connection.setRequestProperty("Accept", "application/vnd.launchpad.badge+json");
+                int status = connection.getResponseCode();
+                if (status == 401 || status == 403) return REVOKED;
+                if (status != 200) return UNVERIFIED;
                 try (InputStream input = connection.getInputStream()) {
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                     byte[] buffer = new byte[512];
                     for (int n; (n = input.read(buffer)) != -1;) {
-                        if (bytes.size() + n > 4096) return UNVERIFIED;
+                        if (bytes.size() + n > MAX_RESPONSE_BYTES) return UNVERIFIED;
                         bytes.write(buffer, 0, n);
                     }
                     return fromJson(bytes.toString("UTF-8"));
@@ -89,5 +145,9 @@ final class AppSession {
 
     @Override public int hashCode() {
         return Objects.hash(label, description, signedIn);
+    }
+
+    @Override public String toString() {
+        return "AppSession{signedIn=" + signedIn + "}";
     }
 }

@@ -105,8 +105,7 @@ pub fn audit_matview(view: &MatviewDef) -> Vec<MatviewViolation> {
             matview: view.name.clone(),
         }];
     }
-    let full_row: Vec<&&MatviewIndex> =
-        unique.iter().filter(|ix| ix.predicate.is_none()).collect();
+    let full_row: Vec<&&MatviewIndex> = unique.iter().filter(|ix| ix.predicate.is_none()).collect();
     if full_row.is_empty() {
         return vec![MatviewViolation::UniqueIndexPartial {
             matview: view.name.clone(),

@@ -1,5 +1,9 @@
 # 101 double-out. Record points taken off the start total rather than
 # the remaining deficit so the high score always belongs to a leader.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -24,39 +28,16 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 init : U64 -> Model
@@ -72,7 +53,7 @@ wheel : List(U64)
 wheel = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5]
 
 sector : U64 -> U64
-sector = |value| List.fold(List.map_with_index(wheel, |_v, i| i), 0, |a, i| if at(wheel, i) == value { i } else { a })
+sector = |value| List.fold(List.map_with_index(wheel, |_v, i| i), 0, |a, i| if (List.get(wheel, i) ?? 0) == value { i } else { a })
 
 ring : U64 -> U64
 ring = |aim| if aim == 61 { 4 } else { aim / 20 }
@@ -81,17 +62,17 @@ points : U64 -> U64
 points = |aim|
     if aim == 61 { 50 }
     else if aim == 60 { 25 }
-    else { (ring(aim) + 1) * at(wheel, aim % 20) }
+    else { (ring(aim) + 1) * (List.get(wheel, aim % 20) ?? 0) }
 
 label : U64 -> Str
 label = |aim| {
     kind = if aim < 20 { "S" } else if aim < 40 { "D" } else if aim < 60 { "T" } else { "B" }
-    face = if aim >= 60 { points(aim) } else { at(wheel, aim % 20) }
+    face = if aim >= 60 { points(aim) } else { (List.get(wheel, aim % 20) ?? 0) }
     "${kind} ${face.to_str()}"
 }
 
 remaining : Model -> U64
-remaining = |m| 101 - at(m.scores, m.seat - 1)
+remaining = |m| 101 - (List.get(m.scores, m.seat - 1) ?? 0)
 
 policy : U64, U64 -> U64
 policy = |left, level|
@@ -116,7 +97,7 @@ impact = |aim, roll, accuracy|
 
 resolve : Model, U64 -> Model
 resolve = |m, hit| {
-    old = at(m.scores, m.seat - 1)
+    old = (List.get(m.scores, m.seat - 1) ?? 0)
     value = points(hit)
     total = old + value
     win = total == 101 and (ring(hit) == 1 or hit == 61)
@@ -136,14 +117,14 @@ resolve = |m, hit| {
         ..m, done: done, scores: scores, seat: seat, notice: notice,
         visit: if change { m.visit + 1 } else { m.visit },
         thrown: if change { 0 } else { m.thrown + 1 },
-        baseline: if change { at(scores, seat - 1) } else { m.baseline },
+        baseline: if change { (List.get(scores, seat - 1) ?? 0) } else { m.baseline },
         cursor: if change { 0 } else { m.cursor },
     }
 }
 
 launch : Model, U64 -> Model
 launch = |m, aim| {
-    draw = sample(m.rng, 100)
+    draw = Rng.park_miller_sample(m.rng, 100)
     accuracy = if !cpu(m) or m.difficulty == 3 { 82 } else if m.difficulty == 2 { 68 } else { 47 }
     hit = impact(aim, draw.index, accuracy)
     code = aim + 10
@@ -204,8 +185,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -214,7 +195,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -239,12 +220,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Brass Darts ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"brass-darts\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    totals = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    totals = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${totals},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.
@@ -294,7 +275,7 @@ expect outcome({ ..init(4), done: Bool.True, scores: [2, 4, 4, 1] }) == "draw"
 expect outcome({ ..init(4), done: Bool.True, scores: [2, 3, 4, 1] }) == "p3"
 
 # Oracles: numbered board, exact checkout and whole-visit rollback.
-expect List.all(wheel, |face| at(wheel, sector(face)) == face)
+expect List.all(wheel, |face| (List.get(wheel, sector(face)) ?? 0) == face)
 expect points(40) == 60 and points(20) == 40 and points(60) == 25 and points(61) == 50
 expect label(21) == "D 1" and label(61) == "B 50" and label(40) == "T 20"
 expect impact(40, 0, 82) == 40 and impact(61, 99, 82) == 60 and impact(0, 98, 82) == 1

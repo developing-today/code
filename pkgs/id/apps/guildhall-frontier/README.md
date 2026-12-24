@@ -19,20 +19,36 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 
 ## Quick Command Reference
 
-| Category | Commands |
-|---|---|
-| Character & World | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset` |
-| NPCs & Quests | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>` |
-| Inventory | `inv`, `equip <item>`, `unequip <slot>` |
-| Atomic Trade | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
-| Auction House | `ah list <item> <start> <buyout> [currency] [duration]`, `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>` |
-| Combat | `boss status`, `boss attack`, `boss reset`, `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle` |
-| Social | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]` |
-| Records | `records` |
+| Category          | Commands                                                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Character & World | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset`                                                                                              |
+| NPCs & Quests     | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>`                                                                                      |
+| Inventory         | `inv`, `equip <item>`, `unequip <slot>`                                                                                                                                         |
+| Atomic Trade      | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
+| Auction House     | `ah list <item> <start> <buyout> [currency] [duration]`, `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>`                           |
+| Combat            | `boss status`, `boss attack`, `boss reset`, `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle`                                        |
+| Social            | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]`      |
+| Records           | `records`                                                                                                                                                                       |
+
+## Platforms & Manifest
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Identity & genres**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
+- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/guildhall-frontier"`), `wasm_bundle = "web/guildhall-frontier-web.wasm"`
+- **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
+- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":["players","chat"],"requests":[]}"`
+- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle; no `program/build.sh` or `stdio/build.sh` scripts exist)
 
 ## Verification
 
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`); `game/Game.roc` defines 8 inline `expect` tests:
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/guildhall-frontier/game/main.roc
+roc check pkgs/id/apps/guildhall-frontier/program/main.roc
+roc check pkgs/id/apps/guildhall-frontier/web/main.roc
+roc check pkgs/id/apps/guildhall-frontier/stdio/main.roc
+bash pkgs/id/apps/guildhall-frontier/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app guildhall-frontier
 ```

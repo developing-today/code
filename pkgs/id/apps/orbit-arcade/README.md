@@ -7,3 +7,10 @@ W burns outward and S burns inward, moving your ship (`A`) to the next ring at t
 Debris (`*`) orbits the wrong way, one sector a beat. A shot clears it; meeting it costs one of three hull points. V before play picks Easy, Normal or Hard with one, two or three pieces of debris.
 
 Each satellite earns 100 points and each piece of debris cleared earns 20. A win adds 200, 2 per unused beat, 10 per unit of fuel left and 50 per hull point. Your first input starts the clock. Every beat runs four fixed sub-steps, so the same seed and inputs always replay the same way, and saves replay at most 400 inputs, beats included. In the terminal, enter `tick` for one beat.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `route = "/orbit-arcade"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-arcade-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` for a 500 ms beat after the first input while `in_progress`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (24 `expect` checks via `roc test pkgs/id/apps/orbit-arcade/game/main.roc`)

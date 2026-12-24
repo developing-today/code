@@ -1,3 +1,4 @@
+import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
 import {openPostcards} from './postcards.mjs'
@@ -19,7 +20,7 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
-import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -41,11 +42,20 @@ const ROOM_PLANS = [
   ['Atrium', -1460, 1840, 840, 2640],
   ['Reception', -1460, 2640, 840, 3792],
   ['Bar', -1460, 3792, 840, 5336],
-  ['Den', 1900, 220, 3072, 1300],
+  ['Den', 840, 220, 3072, 1300],
   ['Hall', 840, 220, 3072, 5336],
 ]
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
 const sessionAge=15*60*1000
+// Every upgrade starts the idle clock, including guests before hello.
+function readAtt(ws){
+  try{
+    const a=ws.deserializeAttachment()
+    if(a&&typeof a==='object'&&!Array.isArray(a)&&Number.isFinite(a.at)&&
+       (a.opened==null||Number.isFinite(a.opened)))return a
+  }catch{}
+  return null
+}
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
@@ -68,7 +78,7 @@ const NAMED_ENTITIES = {
 const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
 const DEC_ENTITY_RE = /&#([0-9]+);?/g
 const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\s*\+\s*xml|javascript)|image\s*\/\s*svg\s*\+\s*xml)\b/gi
-const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|begin|blur|canplay\w*|change|click|contentvisibilityautostatechange|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
+const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|beforexrselect|begin|blur|cancel|canplay\w*|change|click|close|command|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag\w*|drop|emptied|encrypted|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|pause|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting\w*|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
 const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp(?:;|(?![a-z0-9=]))|#0*38;?|#x0*26;?)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
 const isWs = ch => ch===' '||ch==='\t'||ch==='\n'||ch==='\r'||ch==='\f'||ch==='\v'
 const isTagBoundary = ch => ch===undefined||isWs(ch)||ch==='>'||ch==='/'
@@ -177,17 +187,25 @@ function sanitizeToFixedPoint(input) {
   if(!converged||RESIDUAL_ANGLE_ENTITY_RE.test(out))return null
   return out
 }
+function sliceCodeUnitsSafe(s, maxLen) {
+  if (s.length <= maxLen) return s
+  let end = maxLen
+  const prev = s.charCodeAt(end - 1)
+  const next = s.charCodeAt(end)
+  if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1
+  return s.slice(0, end)
+}
 export function safe(s,n) {
   const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
   if(typeof s!=='string'||limit===0)return ''
-  let out=s.slice(0,Math.max(limit*8,2048))
+  let out=sliceCodeUnitsSafe(s,Math.max(limit*8,2048))
   for(let round=0;round<8;round++) {
     const clean=sanitizeToFixedPoint(out)
     if(clean===null)return ''
     const trimmed=clean.trim()
     if(trimmed.length===0)return ''
     if(trimmed.length<=limit)return trimmed
-    out=trimmed.slice(0,limit).trim()
+    out=sliceCodeUnitsSafe(trimmed,limit).trim()
     if(out.length===0)return ''
   }
   return ''
@@ -198,7 +216,7 @@ const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
   p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
   if(key==='arcade') return inside(p,-1472,208,-60,1852)
-  if(key==='den') return inside(p,1888,208,3084,1312)
+  if(key==='den') return inside(p,828,208,3084,1312)
   return false
 }
 export function allowedEdit(key,value,base,revision,people) {
@@ -281,8 +299,8 @@ function inAoi(pos,aoi){
 const FIXTURE_META={
   arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
   breakroom:{topic:'edit',rooms:['Arcade','Backroom'],pos:{x:-72,y:1310}},
-  den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
-  pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
+  den:{topic:'edit',room:'Den',pos:{x:1956,y:1300}},
+  pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1200}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
   fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
   music:{topic:'edit',rooms:['Atrium','Bar'],positions:[{x:-1200,y:1910},{x:-1140,y:3950}]},
@@ -339,9 +357,12 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false,replay=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
-  let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
+  // Reserve the longer window for a bounded offline journal. Every
+  // metre is still paid for by real time since the durable checkpoint.
+  const windowMs=replay?30*60*1000:120000
+  let remaining=Math.min(windowMs,Math.max(0,elapsed))*SPEED/1000
   let p=start
   for(const q of points) {
     if(!bounds(q)||!Number.isFinite(q.ms)||q.ms<0||!Number.isSafeInteger(q.n)||q.n<=p.n) return null
@@ -351,13 +372,17 @@ export function validateTrace(start,points,elapsed,blocked=()=>false) {
       const crossing=p.x+(q.x-p.x)*(220-p.y)/(q.y-p.y)
       if(Math.abs(crossing)>60) return null
     }
+    // Samples are spaced up to 150 ms apart. Preserve the higher end of
+    // an arc between samples, but require actual support at its endpoint.
+    const height=v=>Number.isFinite(v)&&v>0&&v<=58?v:0
     for(let i=1,steps=Math.max(1,Math.ceil(d/8));i<=steps;i++) {
-      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps})) return null
+      const jump=i===steps?height(q.jump):Math.max(height(p.jump),height(q.jump))
+      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps,jump})) return null
     }
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?windowMs:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -445,12 +470,7 @@ export function rallyTurn(previous,next,id,now) {
   return next.turn===id&&next.until>now&&next.until<=now+45000&&
     ['a','b','round','side'].every(k=>next[k]===old[k])
 }
-function station(s,walk) {
-  if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
-  const entry=!(s.x%4||s.y%4)
-  if(walk&&!entry) return null
-  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
-}
+const station=stationPoint
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
@@ -477,9 +497,10 @@ function spatialMap(read,objects,kindSet) {
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
     if(p.y<220) return p.y>=210&&Math.abs(p.x)>60
     return (
-      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
-      inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,840,208,3084,1312))||
+      inside(p,72,220,840,780)||
+      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid&&
+        !(o.surfaceHeight&&Number.isFinite(p.jump)&&p.jump>=o.surfaceHeight&&p.jump<=58))
     )
   }
 }
@@ -546,6 +567,13 @@ export function controls(read) {
   }
   return {
     blocked,
+    // An accepted foot position can be on a raised surface. Restore its
+    // actual support height without persisting arbitrary airborne state.
+    support(p){
+      let jump=0
+      for(const o of objects)if(o.solid&&o.surfaceHeight&&gap(p,o)===0)jump=Math.max(jump,o.surfaceHeight)
+      return jump
+    },
     reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
@@ -613,6 +641,7 @@ export class SuperWorld {
     this.safety=openSafety(this.sql)
     this.registry=openRegistration(this.sql,{
       isActiveGuest:actor=>{
+        if(typeof actor!=='string')return false
         for(const s of this.ctx.getWebSockets()){
           if(s.readyState!==1)continue
           let att
@@ -716,7 +745,7 @@ export class SuperWorld {
   }
   issueAchievement(actor,achievementId,{runId='',worldProof='',now=Date.now(),expiresAt=null}={}){
     if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
-    if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
+    if(isPoolReference(achievementId)||isPoolReference(runId)||isPoolReference(worldProof))return null
     const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
     if(existing&&existing.revoked!==0)return null
     if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
@@ -1070,11 +1099,18 @@ export class SuperWorld {
     const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
     if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
     const sockets=this.ctx.getWebSockets()
-    // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
-    if(sockets.length>=LIMIT)return new Response('Full',{status:503})
-    if(place&&place!==user){
-      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(Boolean)
-      if(connected.filter(a=>a.user!==place).length>=LIMIT-1||connected.filter(a=>!a.player).length>=8)
+    // Reclaim corrupt slots at both the visitor pre-hello and total limits.
+    const visitor=place&&place!==user
+    if(sockets.length>=LIMIT||(visitor&&sockets.length>=8)){
+      let total=0,visitors=0,waiting=0
+      for(const socket of sockets){
+        const att=readAtt(socket)
+        if(!att){try{socket.close(1011,'corrupt')}catch{};continue}
+        total++
+        if(att.user!==place)visitors++
+        if(!att.player)waiting++
+      }
+      if(total>=LIMIT||(visitor&&(visitors>=LIMIT-1||waiting>=8)))
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
@@ -1091,9 +1127,8 @@ export class SuperWorld {
       await this._flushPendingTransferCommit({scheduleAlarm:false})
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
-        let a
-        try{a=ws.deserializeAttachment()}catch{try{ws.close(1011,'corrupt')}catch{};continue}
-        if(!a)continue
+        const a=readAtt(ws)
+        if(!a){try{ws.close(1011,'corrupt')}catch{};continue}
         if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
         else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
       }
@@ -1152,7 +1187,7 @@ export class SuperWorld {
       const seat=q.seat??this.controls.seat(q)
       if(seat?.x!==p.seat.x||seat.y!==p.seat.y)continue
       if(expired(a,now)||now-a.at>90000){
-        other.close(expired(a,now)?4003:1001,'Renew session')
+        try{other.close(expired(a,now)?4003:1001,'Renew session')}catch{}
         continue
       }
       delete p.seat
@@ -1393,11 +1428,15 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
-    else {
-      const proj=presence(a)
-      this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
+    if(kind==='pose'){
+      // Match the grouped path. Once the transaction and socket checkpoint
+      // succeed, a sparse sender need not wait for every observer's frame.
+      send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
+      this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
+      return
     }
+    const proj=presence(a)
+    this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   administer(ws,a,m) {
@@ -1409,7 +1448,7 @@ export class SuperWorld {
   async _administerSerial(ws,a,m) {
     if(!Number.isSafeInteger(m.request)||m.request<1)return
     const reply=data=>send(ws,{type:'place',request:m.request,...data})
-    const live=ws.deserializeAttachment()
+    const live=readAtt(ws)
     if(ws.readyState!==1||!live?.player||live.denied)return
     if(expired(live,Date.now()))return ws.close(4003,'Renew session')
     a=live
@@ -1417,7 +1456,7 @@ export class SuperWorld {
     const now=Date.now()
     if(this._rollbackGuard()){
       const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
-      const postGuard=ws.deserializeAttachment()
+      const postGuard=readAtt(ws)
       if(ws.readyState!==1||!postGuard?.player||postGuard.denied)return
       if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
       if(!okGuard)return reply({error:'Room rollback in progress.'})
@@ -1430,7 +1469,7 @@ export class SuperWorld {
       m.op==='setPassword'?{passwordHash:await hashPasswordPbkdf2(m.password)}:
       {now}
     if(m.op==='rotate'||m.op==='setPassword'){
-      const postHash=ws.deserializeAttachment()
+      const postHash=readAtt(ws)
       if(ws.readyState!==1||!postHash?.player||postHash.denied)return
       if(expired(postHash,Date.now()))return ws.close(4003,'Renew session')
       a=postHash
@@ -1440,7 +1479,7 @@ export class SuperWorld {
     }
     if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
       const ok=await this._verifyRegistered(a.place,a.user)
-      const postReg=ws.deserializeAttachment()
+      const postReg=readAtt(ws)
       if(ws.readyState!==1||!postReg?.player||postReg.denied)return
       if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
       if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
@@ -1702,8 +1741,7 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    let a
-    try { a=ws.deserializeAttachment() } catch { try{ws.close(1011,'corrupt')}catch{} return }
+    let a=readAtt(ws)
     if(!a) { try{ws.close(1011,'corrupt')}catch{} return }
     const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
@@ -1715,7 +1753,7 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -1727,8 +1765,8 @@ export class SuperWorld {
       const remoteEnt=prePolicy&&id!==a.place?await this._fetchRemoteEntitlements(prePolicy,id):null
       // The digest may have yielded while other sockets were moving.
       this.flushPoses()
-      const latest=ws.deserializeAttachment()
-      if(ws.readyState!==1||latest.player||latest.denied)return
+      const latest=readAtt(ws)
+      if(ws.readyState!==1||!latest||latest.player||latest.denied)return
       // A tab left open through a sign-in change must not publish its old
       // profile, location and queued trace into a different account.
       if(m.expected!==undefined&&m.expected!==id) return ws.close(4002,'Account changed')
@@ -1739,7 +1777,7 @@ export class SuperWorld {
         if(this._rollbackGuard()){
           const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
           this.flushPoses()
-          const postGuard=ws.deserializeAttachment()
+          const postGuard=readAtt(ws)
           if(ws.readyState!==1||!postGuard||postGuard.player||postGuard.denied)return
           if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
           if(!okGuard){
@@ -1754,7 +1792,7 @@ export class SuperWorld {
         if(this.env?.SUPER_WORLD&&policy.rev===0&&!hasRow){
           const ok=await this._verifyRegistered(a.place,a.user)
           this.flushPoses()
-          const postReg=ws.deserializeAttachment()
+          const postReg=readAtt(ws)
           if(ws.readyState!==1||!postReg||postReg.player||postReg.denied)return
           if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
           if(this._rollbackGuard()){
@@ -1786,8 +1824,7 @@ export class SuperWorld {
               const checkedHash=policy.passwordHash
               decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
               this.flushPoses()
-              let postPw
-              try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+              let postPw=readAtt(ws)
               if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
               if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
               a=postPw
@@ -1800,7 +1837,7 @@ export class SuperWorld {
                 const checkedHash2=latestPolicy.passwordHash
                 decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
                 this.flushPoses()
-                try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+                postPw=readAtt(ws)
                 if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
                 if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
                 a=postPw
@@ -1856,8 +1893,11 @@ export class SuperWorld {
         if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
       }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
-      const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
+      const jump=anchor?this.controls.support(anchor):0
+      const resume=anchor&&!this.blocked({...anchor,jump})
+      const {x,y,n,updated}=resume?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
+      if(resume&&jump)a.player.jump=jump
       const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
@@ -1865,6 +1905,7 @@ export class SuperWorld {
       a.n=n
       a.time=updated
       a.credit=500
+      a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
@@ -1906,7 +1947,9 @@ export class SuperWorld {
             peer:m.peer,cursor:m.cursor,limit:m.limit,pet:m.pet,jsonl:m.jsonl,
           })
         }catch{result={error:'Friends unavailable.'}}
-        if(ws.readyState!==1)return
+        const live=readAtt(ws)
+        if(ws.readyState!==1||!live||live.denied||live.user!==a.user||live.player?.id!==p.id)return
+        if(expired(live,Date.now()))return ws.close(4003,'Renew session')
         return send(ws,{type:'friends',request:m.request,...result})
       }
       try{
@@ -1917,7 +1960,7 @@ export class SuperWorld {
           if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
           if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
-          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
           return {error:'Invalid friend request.'}
         })
@@ -1937,7 +1980,7 @@ export class SuperWorld {
         this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
         return send(ws,{type:'achievement-display',badge:null})
       }
-      if(/pool/i.test(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
+      if(isPoolReference(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
         return send(ws,{type:'achievement-display',error:'Achievement unavailable.'})
       const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',a.user,id)
       const badge=this._verifyAchievementRow(row,now)
@@ -1946,6 +1989,15 @@ export class SuperWorld {
       ws.serializeAttachment(a)
       this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       return send(ws,{type:'achievement-display',badge})
+    }
+    if(m.type==='freight-page'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const result={type:'freight-page',actor:p.id,request:m.request}
+      if(a.registry!==1||m.actor!==p.id||!Number.isSafeInteger(m.cursor)||m.cursor<1)
+        return send(ws,{...result,error:'Reopen the return map.'})
+      // Never read a caller-supplied actor or expose this page to room peers.
+      const page=this.ctx.storage.transactionSync(()=>this.registry.listPage(p.id,m.cursor))
+      return send(ws,{...result,...page})
     }
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
@@ -2160,8 +2212,15 @@ export class SuperWorld {
       return
     }
     if(m.type!=='pose'||a.trip) return reject()
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
+    // Only a contiguous reconnect sequence can spend the remaining original
+    // server-clock budget. Ordinary poses never inherit that extra credit.
+    const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
+    const continuing=replay&&m.more===true&&m.points.length===128
+    const credit=replay?a.credit:Math.min(500,a.credit)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
+    if(!continuing)delete a.replayUntil
     if(!result) return reject()
+    if(continuing)a.replayUntil=now+15000
     a.time=now
     a.credit=result.credit
     a.n=result.n
@@ -2178,7 +2237,7 @@ export class SuperWorld {
     }
     // Advisory provenance only. The trace above must validate either way.
     const catchUp=m.catchUp===true&&m.points.length>0
-    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms,jump})=>({x,y,n,ms,...(Number.isFinite(jump)&&jump>0&&jump<=58?{jump}:{})}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }

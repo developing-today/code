@@ -78,10 +78,30 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   url.searchParams.set("alias","Chess / 棋");
   const canonical = await starterResponse(new Request(url));
   assert.equal(canonical.headers.get("location"),base + "/" + url.search);
-  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/tables/","/try/"]) {
+  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/live/races/","/try/peers/","/try/tables/","/try/"]) {
     const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
     const csp = response.headers.get("content-security-policy");
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
+  }
+});
+
+test("trusted race HTML embeds same-origin without broadening the sandbox", async () => {
+  const get = path => starterResponse(new Request("https://example.org" + path), {
+    fetch: () => new Response("race", { headers: { "content-type": "text/html" } }),
+  });
+  for (const game of ["summit-circuit", "windward", "powder-gates", "skyline-roll"]) {
+    for (const path of ["/try/live/races/", "/try/live/races/index.html"]) {
+      const response = await get(`${path}?game=${game}`);
+      const csp = response.headers.get("content-security-policy").split("; ");
+      assert.ok(csp.includes("frame-ancestors 'self'"), `${path} ${game}: ${csp}`);
+      assert.ok(csp.includes("frame-src 'none'"));
+      assert.ok(csp.includes("connect-src 'self'"));
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+    }
+  }
+  for (const path of ["/try/store/", "/try/live/races/race.mjs", "/try/live/races/other.html"]) {
+    const csp = (await get(path)).headers.get("content-security-policy").split("; ");
+    assert.ok(csp.includes("frame-ancestors 'none'"), path);
   }
 });
 

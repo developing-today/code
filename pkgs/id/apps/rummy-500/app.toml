@@ -3,6 +3,8 @@ id = "rummy-500"
 name = "Rummy 500"
 version = "0.1.0"
 description = "Two-seat Rummy 500 to 500: draw from the stock or dig into the discard pile, meld sets and runs, lay off onto any meld, and score the table minus the hand, with per-viewer hands and seeded deals."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

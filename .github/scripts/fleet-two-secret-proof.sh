@@ -194,6 +194,12 @@ CLEAN_TMP="$WORK_DIR/clean-tmp"
 DL_DIR="$WORK_DIR/dl"
 mkdir -p "$CLEAN_HOME" "$CLEAN_TMP" "$DL_DIR"
 CLEAN_PATH="${PATH:-/usr/local/bin:/usr/bin:/bin}"
+if [[ $BWS_BIN == */* ]]; then
+  CLEAN_PATH="$(dirname -- "$BWS_BIN"):${CLEAN_PATH}"
+fi
+if [[ $OP_BIN == */* ]]; then
+  CLEAN_PATH="$(dirname -- "$OP_BIN"):${CLEAN_PATH}"
+fi
 
 # Helper: emit JSON to stdout, --out-json, --github-output, and --step-summary.
 emit_result() {

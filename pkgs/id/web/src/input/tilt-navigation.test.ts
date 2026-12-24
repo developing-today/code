@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createTiltNavigationMapper } from "./tilt-navigation";
+import {
+  createTiltNavigationMapper,
+  dragTiltVector,
+  gamepadTiltVector,
+  normalizeTiltVector,
+  TILT_DEAD_ZONE,
+} from "./tilt-navigation";
 
 const sample = (xRadS: number, yRadS: number, elapsedSinceActivationUs: number) => ({
   xRadS,
@@ -50,5 +56,24 @@ describe("screen-relative navigation from angular-rate fixtures", () => {
     expect(mapper.accept(sample(0, 0.1, 16_000), 0)).toBeNull();
     expect(mapper.accept(sample(0, -2, 32_000), 0)).toBe("left");
     expect(() => createTiltNavigationMapper({ ...settings, neutralRadS: 1 })).toThrow(RangeError);
+  });
+});
+
+describe("gamepad/touch tilt parity (#26204)", () => {
+  it("identical deflections give identical vectors across devices", () => {
+    const gamepad = gamepadTiltVector(0.6, -0.8);
+    const touch = dragTiltVector(60, -80, 100);
+    const pointer = dragTiltVector(30, -40, 50);
+    expect(touch).toEqual(gamepad);
+    expect(pointer).toEqual(gamepad);
+    expect(Math.hypot(gamepad.x, gamepad.y)).toBeCloseTo(1);
+  });
+  it("dead-zone boundaries match", () => {
+    expect(gamepadTiltVector(TILT_DEAD_ZONE, 0)).toEqual({ x: 0, y: 0 });
+    expect(dragTiltVector(TILT_DEAD_ZONE * 100, 0, 100)).toEqual({ x: 0, y: 0 });
+    expect(normalizeTiltVector(0.1, 0.1)).toEqual({ x: 0, y: 0 });
+    expect(gamepadTiltVector(0.16, 0).x).toBeGreaterThan(0);
+    expect(gamepadTiltVector(Number.NaN, 0)).toEqual({ x: 0, y: 0 });
+    expect(dragTiltVector(10, 0, 0)).toEqual({ x: 0, y: 0 });
   });
 });

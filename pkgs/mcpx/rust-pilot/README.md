@@ -1,7 +1,7 @@
 # mcpx aggregation/proxy Rust pilot
 
 This is a pilot-only comparison for #13669. The Go side uses the production
-`internal/mcpserver.Server` protocol handler with a deterministic HTTP stub
+`internal/mcpserver` (`Server`) protocol handler with a deterministic HTTP stub
 backend; the Rust side implements the same JSON-RPC boundary, per-client
 allowlist, stub fan-out, resource read, and prompt get. Both read one generated
 config and call the same loopback stubs. This isolates the protocol/aggregation

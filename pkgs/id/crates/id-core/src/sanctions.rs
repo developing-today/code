@@ -56,7 +56,7 @@ impl ListSource {
     #[must_use]
     pub fn shipped() -> Self {
         Self::ShippedStartingPoint {
-            label: Self::SHIPPED_LABEL.to_string(),
+            label: Self::SHIPPED_LABEL.to_owned(),
         }
     }
 }
@@ -106,7 +106,7 @@ impl SanctionsEntry {
     /// The names this entry publishes, for weak (name-only) matching.
     /// Country entries publish no names.
     #[must_use]
-    pub fn names(&self) -> Option<&BTreeSet<String>> {
+    pub const fn names(&self) -> Option<&BTreeSet<String>> {
         match self {
             Self::Country { .. } => None,
             Self::Entity { names, .. } | Self::Person { names, .. } => Some(names),
@@ -152,7 +152,7 @@ impl ListVersion {
     /// Whether this version is the one in force at `now`: at or
     /// after its effective date and not yet superseded.
     #[must_use]
-    pub fn is_active_at(&self, now: u64) -> bool {
+    pub const fn is_active_at(&self, now: u64) -> bool {
         if now < self.effective_from {
             return false;
         }
@@ -228,7 +228,7 @@ pub fn find_matches(
         };
         if let Some(basis) = basis {
             matches.push(SubjectMatch {
-                entry_key: entry.key().to_string(),
+                entry_key: entry.key().to_owned(),
                 basis,
             });
         }
@@ -504,23 +504,23 @@ mod tests {
 
     fn list(version: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
         ListVersion {
-            id: "operator-list".to_string(),
+            id: "operator-list".to_owned(),
             version,
             source: ListSource::OperatorSupplied {
-                derivation: "derived from the operator's chosen published list".to_string(),
+                derivation: "derived from the operator's chosen published list".to_owned(),
             },
             effective_from: 100,
             effective_to: None,
             entries,
-            signature: "sig".to_string(),
+            signature: "sig".to_owned(),
         }
     }
 
     fn boundary() -> SanctionsBoundary {
         SanctionsBoundary::new(
-            "operator-list".to_string(),
+            "operator-list".to_owned(),
             BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-            "request review from the server operator".to_string(),
+            "request review from the server operator".to_owned(),
         )
         .unwrap()
     }
@@ -614,7 +614,7 @@ mod tests {
             1,
             vec![SanctionsEntry::Person {
                 native_id: "p-1".into(),
-                names: BTreeSet::from(["Alex Example".to_string()]),
+                names: BTreeSet::from(["Alex Example".to_owned()]),
                 date_of_birth: None,
             }],
         );
@@ -622,7 +622,7 @@ mod tests {
             &l,
             None,
             &BTreeSet::new(),
-            &BTreeSet::from(["Alex Example".to_string()]),
+            &BTreeSet::from(["Alex Example".to_owned()]),
         );
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].basis, MatchBasis::WeakNameOnly);
@@ -632,7 +632,7 @@ mod tests {
             EnforcementPoint::Login,
             None,
             &BTreeSet::new(),
-            &BTreeSet::from(["Alex Example".to_string()]),
+            &BTreeSet::from(["Alex Example".to_owned()]),
             false,
             100,
         )
@@ -725,7 +725,7 @@ mod tests {
         // list B and a strong match from B returned Deny and recorded
         // B. The binding now refuses before any decision.
         let mut other = list(1, vec![SanctionsEntry::Country { code: "CU".into() }]);
-        other.id = "someone-elses-list".to_string();
+        other.id = "someone-elses-list".to_owned();
         assert_eq!(
             evaluate(
                 &boundary(),
@@ -738,8 +738,8 @@ mod tests {
                 100,
             ),
             Err(SanctionsEvaluationError::WrongList {
-                expected: "operator-list".to_string(),
-                actual: "someone-elses-list".to_string(),
+                expected: "operator-list".to_owned(),
+                actual: "someone-elses-list".to_owned(),
             })
         );
         // And the declared list, which carries no CU entry, allows
@@ -778,7 +778,7 @@ mod tests {
                 99,
             ),
             Err(SanctionsEvaluationError::ListNotActive {
-                id: "operator-list".to_string(),
+                id: "operator-list".to_owned(),
                 version: 1,
                 now: 99,
             })
@@ -806,7 +806,7 @@ mod tests {
         // unrelated or inactive list and recorded a Cleared decision
         // against it.
         let mut other = list(3, vec![]);
-        other.id = "unrelated-list".to_string();
+        other.id = "unrelated-list".to_owned();
         assert!(matches!(
             cleared_by_removal(
                 &boundary(),
@@ -892,8 +892,8 @@ mod tests {
             ) {
                 let mut entries = entries;
                 entries.push(SanctionsEntry::Person {
-                    native_id: "p-weak".to_string(),
-                    names: BTreeSet::from(["Alex Example".to_string()]),
+                    native_id: "p-weak".to_owned(),
+                    names: BTreeSet::from(["Alex Example".to_owned()]),
                     date_of_birth: None,
                 });
                 let l = list(1, entries);
@@ -905,7 +905,7 @@ mod tests {
                     EnforcementPoint::Login,
                     None,
                     &BTreeSet::new(),
-                    &BTreeSet::from(["Alex Example".to_string()]),
+                    &BTreeSet::from(["Alex Example".to_owned()]),
                     has_access,
                     100,
                 )

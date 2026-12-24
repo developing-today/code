@@ -5,6 +5,11 @@ app [program] {
 
 import lex.Ledger
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts in `Garden` edition (ignoring the host `U64` seed/mode code), enforces
+## 32-byte `LLA1` bundles alongside `LL1` saves, and emits plain text from `view`.
+
 Model : { state : Ledger.State, parked : Ledger.State, edition : Ledger.Edition, reply : Str }
 
 program = { init, update, view }

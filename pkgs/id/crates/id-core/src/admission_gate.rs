@@ -348,7 +348,7 @@ impl fmt::Display for AdmissionRejection {
 
 impl std::error::Error for AdmissionRejection {}
 
-fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
+const fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     matches!(
         error,
         EnvelopeError::UnsupportedVersion(_)
@@ -357,7 +357,7 @@ fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     )
 }
 
-fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
+const fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
     if unsupported_envelope_feature(&error) {
         AdmissionRejection::Unsupported(error)
     } else {
@@ -375,11 +375,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
@@ -449,7 +449,7 @@ impl AdmissionReceipt {
     /// only as the `AlreadyCommitted` readback of an operation
     /// the gate has just re-judged in the same call.
     #[must_use]
-    pub fn from_recorded(
+    pub const fn from_recorded(
         envelope_id: EnvelopeId,
         payload_id: PayloadId,
         signer_id: String,
@@ -554,7 +554,7 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
@@ -653,24 +653,28 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
                 problem: "is not in canonical form",
             }));
         }
+        // Payload verification reports through the same stage mapping
+        // as `admit`, so a length or digest failure is a `payload`
+        // rejection on both paths (#22990).
         if body.payload_length != envelope.payload.len() as u64 {
-            return Err(AdmissionRejection::Malformed(
+            return Err(map_verify_error(
                 EnvelopeError::PayloadLength {
                     declared: body.payload_length,
                     actual: envelope.payload.len() as u64,
                 },
+                &body.signer_id,
             ));
         }
         self.dispatch
             .verify_bytes(body.payload_id.content_id(), &envelope.payload)
-            .map_err(|error| AdmissionRejection::Malformed(EnvelopeError::from(error)))?;
+            .map_err(|error| map_verify_error(EnvelopeError::from(error), &body.signer_id))?;
         if context.principal() != body.signer_id {
             return Err(AdmissionRejection::SignerBinding {
                 signer_id: body.signer_id.clone(),
@@ -761,5 +765,21 @@ mod wire_diagnostic_tests {
             map_verify_error(EnvelopeError::BadSignature, "synthetic-reader"),
             AdmissionRejection::BadSignature,
         );
+    }
+
+    #[test]
+    fn test_payload_and_digest_errors_classify_as_payload() {
+        let len_err = EnvelopeError::PayloadLength {
+            declared: 10,
+            actual: 9,
+        };
+        let mapped_len = map_verify_error(len_err.clone(), "carrier-peer");
+        assert_eq!(mapped_len, AdmissionRejection::Payload(len_err));
+        assert_eq!(mapped_len.class(), "payload");
+
+        let digest_err = EnvelopeError::Id(IdShapeError::DigestMismatch);
+        let mapped_digest = map_verify_error(digest_err.clone(), "carrier-peer");
+        assert_eq!(mapped_digest, AdmissionRejection::Payload(digest_err));
+        assert_eq!(mapped_digest.class(), "payload");
     }
 }

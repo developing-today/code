@@ -109,6 +109,7 @@ pub mod ijson_lint;
 pub mod ixdtf;
 pub mod jcs_canonical_lint;
 pub mod json_patch;
+pub mod jwe_policy;
 pub mod jwks_verify;
 pub mod jws_b64;
 pub mod k8s_job_lint;

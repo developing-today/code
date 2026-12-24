@@ -101,6 +101,42 @@ StepClock := {}.{
     with_budget : ClockState, U64 -> ClockState
     with_budget = |state, budget| { ..state, budget }
 
+    ## Whether the clock is actively playing (not paused).
+    is_playing : ClockState -> Bool
+    is_playing = |state| !state.paused
+
+    ## Whether any single-step NextTick debugging advance has occurred on this clock.
+    next_tick_assisted : ClockState -> Bool
+    next_tick_assisted = |state| state.next_tick_count > 0
+
+    ## Canonical lowercase wire label for a step mode, matching encode_json.
+    last_mode_label : StepMode -> Str
+    last_mode_label = |mode| match mode {
+        Play => "play"
+        NextTick => "next_tick"
+    }
+
+    ## Reconfigure the step period while preserving the carry < period invariant.
+    with_period : ClockState, U64 -> Try(ClockState, [ZeroPeriod])
+    with_period = |state, period| {
+        if period == 0 {
+            Err(ZeroPeriod)
+        } else {
+            next_carry = if state.cursor.carry < period { state.cursor.carry } else { 0 }
+            Ok({ ..state, period, cursor: { ..state.cursor, carry: next_carry } })
+        }
+    }
+
+    ## Monotonic elapsed units since the last sampled timestamp without advancing state.
+    elapsed_since : ClockState, U64 -> Try(U64, [TimeWentBackwards])
+    elapsed_since = |state, now| {
+        if now < state.cursor.sampled_at {
+            Err(TimeWentBackwards)
+        } else {
+            Ok(now - state.cursor.sampled_at)
+        }
+    }
+
     ## Whether a batch hit its step budget and dropped catch-up ticks.
     has_dropped : Batch -> Bool
     has_dropped = |batch| batch.dropped > 0
@@ -462,5 +498,32 @@ expect {
                     and rt.cursor.carry == step2.state.cursor.carry
                     and rt.last_mode == step2.state.last_mode
             Err(_) => Bool.False
+        }
+}
+
+expect {
+    c0 = StepClock.create(100, 16, 4) ?? crash "valid clock"
+    step1 = StepClock.advance_play(c0, 140) ?? crash "advance play"
+    paused = StepClock.pause(step1.state)
+    stepped = StepClock.step_next_tick(paused) ?? crash "single step"
+    reconfigured = StepClock.with_period(step1.state, 6) ?? crash "shrink period"
+    kept_carry = StepClock.with_period(step1.state, 12) ?? crash "keep carry"
+    StepClock.is_playing(c0)
+        and !StepClock.is_playing(paused)
+        and !StepClock.next_tick_assisted(c0)
+        and StepClock.next_tick_assisted(stepped)
+        and StepClock.last_mode_label(Play) == "play"
+        and StepClock.last_mode_label(NextTick) == "next_tick"
+        and reconfigured.period == 6
+        and reconfigured.cursor.carry == 0
+        and kept_carry.period == 12
+        and kept_carry.cursor.carry == 8
+        and match StepClock.with_period(c0, 0) {
+            Err(ZeroPeriod) => Bool.True
+            _ => Bool.False
+        }
+        and match (StepClock.elapsed_since(step1.state, 165), StepClock.elapsed_since(step1.state, 139)) {
+            (Ok(25), Err(TimeWentBackwards)) => Bool.True
+            _ => Bool.False
         }
 }

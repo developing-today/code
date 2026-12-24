@@ -39,6 +39,7 @@ pub const DEFAULT_COMPACTION_THRESHOLD: usize = 1_024;
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Header {
     id_bevy_journal: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -278,6 +279,12 @@ impl JournalStore {
                 ));
             }
         }
+        if len > total {
+            return Err(corrupt(
+                number.max(1),
+                format!("parsed byte length {len} exceeds file length {total}"),
+            ));
+        }
         let recovered = total - len;
         if recovered > 0 {
             file.set_len(len).map_err(io_error)?;
@@ -510,9 +517,14 @@ impl JournalStore {
     }
 
     /// Record that a sync started at `mark` succeeded. A mark from before
-    /// a roll-back changes nothing.
+    /// a roll-back, from a broken store, or outside the current store bounds
+    /// changes nothing.
     pub fn mark_synced(&mut self, mark: WrittenMark) {
-        if mark.generation == self.generation {
+        if !self.broken
+            && mark.generation == self.generation
+            && mark.len <= self.len
+            && mark.count <= self.batches.len()
+        {
             self.synced_len = self.synced_len.max(mark.len);
             self.synced_count = self.synced_count.max(mark.count);
         }
@@ -740,12 +752,19 @@ fn check_batch(
         }
         let checkpoint_prefix = format == COMPACTED_JOURNAL_FORMAT
             && checkpoint_position.is_some_and(|checkpoint| batch.position <= checkpoint);
-        if !checkpoint_prefix && batch.position != previous + 1 {
-            return Err(format!(
-                "position {} where {} should be",
-                batch.position,
-                previous + 1
-            ));
+        if !checkpoint_prefix {
+            let Some(expected) = previous.checked_add(1) else {
+                return Err(format!(
+                    "position {} cannot follow maximum position {previous}",
+                    batch.position
+                ));
+            };
+            if batch.position != expected {
+                return Err(format!(
+                    "position {} where {expected} should be",
+                    batch.position
+                ));
+            }
         }
     } else if format == JOURNAL_FORMAT && batch.position != 1 {
         return Err(format!("position {} where 1 should be", batch.position));
@@ -1049,5 +1068,63 @@ mod tests {
             JournalStore::open(&path),
             Err(StoreError::Corrupt { line: 1, .. })
         ));
+    }
+
+    #[test]
+    fn open_rejects_unknown_header_fields_and_max_position_overflow() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "id-bevy-journal-hardening-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.jsonl");
+
+        write_lines(&path, &[r#"{"id_bevy_journal":1,"unexpected_field":true}"#]);
+        assert!(matches!(
+            JournalStore::open(&path),
+            Err(StoreError::Corrupt { line: 1, .. })
+        ));
+
+        let max_pos = u64::MAX;
+        let header = format!(r#"{{"id_bevy_journal":2,"checkpoint_position":{max_pos}}}"#);
+        let at_max = format!(r#"{{"position":{max_pos},"deltas":[]}}"#);
+        let after_max = r#"{"position":1,"deltas":[]}"#;
+        write_lines(&path, &[&header, &at_max, after_max]);
+        assert!(matches!(
+            JournalStore::open(&path),
+            Err(StoreError::Corrupt { line: 3, .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mark_synced_ignores_out_of_bounds_foreign_mark() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "id-bevy-journal-mark-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_path = dir.join("a.jsonl");
+        let b_path = dir.join("b.jsonl");
+
+        let mut store_a = JournalStore::create(&a_path).unwrap();
+        let mut store_b = JournalStore::create(&b_path).unwrap();
+        store_b.append(vec![]).unwrap();
+        let foreign_mark = store_b.written_mark();
+
+        store_a.mark_synced(foreign_mark);
+        assert_eq!(store_a.durable_head(), None);
+        assert_eq!(store_a.durable_batches().len(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

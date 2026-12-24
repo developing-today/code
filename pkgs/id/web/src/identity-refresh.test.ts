@@ -35,6 +35,12 @@ describe("identityNeedsRefresh", () => {
     expect(identityNeedsRefresh(String(NOW - INTERVAL + 1), NOW, INTERVAL)).toBe(false);
   });
 
+  it("needs refresh for whitespace-only stored values or non-finite clock inputs", () => {
+    expect(identityNeedsRefresh("   ", NOW, INTERVAL)).toBe(true);
+    expect(identityNeedsRefresh(String(NOW), Number.NaN, INTERVAL)).toBe(true);
+    expect(identityNeedsRefresh(String(NOW), NOW, Number.NaN)).toBe(true);
+  });
+
   it("needs refresh once the interval has elapsed", () => {
     expect(identityNeedsRefresh(String(NOW - INTERVAL), NOW, INTERVAL)).toBe(true);
     expect(identityNeedsRefresh(String(NOW - INTERVAL * 30), NOW, INTERVAL)).toBe(true);
@@ -57,6 +63,12 @@ describe("meResponseCarriesName (#7838)", () => {
   it("is true for an explicit name, including null", () => {
     expect(meResponseCarriesName({ name: "Ada" })).toBe(true);
     expect(meResponseCarriesName({ name: null })).toBe(true);
+  });
+
+  it("is false for arrays and inherited prototype properties", () => {
+    expect(meResponseCarriesName([])).toBe(false);
+    const inherited = Object.create({ name: "Proto" });
+    expect(meResponseCarriesName(inherited)).toBe(false);
   });
 
   it("is false for non-object bodies", () => {

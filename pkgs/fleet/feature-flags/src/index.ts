@@ -41,7 +41,7 @@ export {
   type ValidatedFlagSet,
   type ValidationIssue,
   type ValidationResult,
-} from './schema.ts';
+} from "./schema.ts";
 
 export {
   FlagSchemaError,
@@ -62,7 +62,7 @@ export {
   type EvaluationSuccess,
   type FlagStore,
   type NormalizedEvaluationContext,
-} from './evaluator.ts';
+} from "./evaluator.ts";
 
 export {
   DEFAULT_MAX_BODY_BYTES,
@@ -70,7 +70,7 @@ export {
   OFREP_SINGLE_PREFIX,
   handleOfrepRequest,
   type OfrepHandlerOptions,
-} from './ofrep.ts';
+} from "./ofrep.ts";
 
 export {
   DEFAULT_PROVIDER_NAME,
@@ -81,4 +81,4 @@ export {
   type OtelFeatureFlagEvaluationAttributes,
   type OtelFeatureFlagEvaluationEvent,
   type OtelFeatureFlagReason,
-} from './otel.ts';
+} from "./otel.ts";

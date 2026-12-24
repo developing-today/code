@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fleet-hosted-worker-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: fleet-hosted-worker-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

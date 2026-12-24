@@ -63,15 +63,37 @@ final class UpdateRelease {
 
     String metadata() { return metadata; }
 
+    String tag() {
+        return "id-launchpad-v" + version;
+    }
+
+    String apkFileName() {
+        return "ID-Launchpad-" + version + ".apk";
+    }
+
+    String shortCommit() {
+        return commit.substring(0, 7);
+    }
+
     String url() {
-        return ORIGIN + "id-launchpad-v" + version + "/ID-Launchpad-" + version + ".apk";
+        return ORIGIN + tag() + "/" + apkFileName();
+    }
+
+    boolean isNewerThan(long installedCode) {
+        return installedCode > 0 && code > installedCode;
     }
 
     boolean accepts(long installedCode, String installedSigner, String packageName, long apkCode,
                     String apkVersion, boolean debuggable, String apkSigner) {
-        return installedCode > 0 && code > installedCode && code == apkCode
+        return isNewerThan(installedCode) && code == apkCode
                 && PACKAGE.equals(packageName) && version.equals(apkVersion) && !debuggable
                 && CERTIFICATE.equals(installedSigner) && CERTIFICATE.equals(apkSigner);
+    }
+
+    static long nextCheckAt(long lastAttempt, long lastSuccess) {
+        if (lastAttempt <= 0) return 0L;
+        long interval = lastAttempt == lastSuccess ? 24 * 60 * 60_000L : 60 * 60_000L;
+        return lastAttempt + interval;
     }
 
     static boolean due(boolean enabled, long now, long lastAttempt, long lastSuccess) {

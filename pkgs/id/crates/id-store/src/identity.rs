@@ -17,7 +17,7 @@
 //! The key fingerprint is determinable from any message: every event's header names its
 //! author's key, and [`pseudonym`] derives a deterministic display identity from that key
 //! alone. When no identity event and no name can be found for a key, the display identity is
-//! the pseudonym and the key's age is reported as a lower bound ([`age_lower_bound`]): the
+//! the pseudonym and the key's age is reported as a lower bound ([`age_lower_bound_ms`]): the
 //! earliest evidence a node has seen is the oldest the key can be proven to be, never the
 //! oldest it is.
 
@@ -124,12 +124,13 @@ pub fn resolve_subject<'a>(
 /// message the key signed, so every node derives the same pseudonym for the same key.
 #[must_use]
 pub fn pseudonym(author: &AuthorKey) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in author {
-        hex.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
-        hex.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0'));
+    let mut out = String::with_capacity(15);
+    out.push_str("user-");
+    for byte in author.iter().take(5) {
+        out.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+        out.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0'));
     }
-    format!("user-{}", &hex[..10])
+    out
 }
 
 /// How a key is displayed: a known name when one exists, else its pseudonym.

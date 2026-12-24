@@ -21,6 +21,8 @@ script="$tmp/tree/scripts/build-midway.sh"
 printf 'echo sourced >>"%s/sourced.log"\n' "$tmp" >"$tmp/tree/examples/roc-toolchain.sh"
 printf 'echo evil-sourced >>"%s/sourced.log"\n' "$tmp" >"$tmp/evil/examples/roc-toolchain.sh"
 touch "$tmp/tree/examples/roc-web-wasm/targets/wasm32/host.wasm"
+# Stub size budget (#29516): web builds source it after optimizing.
+printf 'wasm_size_budget() { :; }\n' >"$tmp/tree/examples/wasm-size-budget.sh"
 touch "$tmp/tree/apps/demo/web/main.roc" "$tmp/evil/apps/demo/web/main.roc"
 # Stub roc / wasm-opt / wasm-tools.
 cat >"$tmp/bin/roc" <<'EOF'

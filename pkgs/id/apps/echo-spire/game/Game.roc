@@ -3,6 +3,7 @@
 ## automatic frame & death recording into `id-replay-overlay`, in-game ghost playback
 ## controls, canonical ID-graph JSON export, and exact snapshot/restore round-tripping.
 import replay.Overlay
+import lib.RocText
 
 SawDef : {
     x0 : I64,
@@ -885,7 +886,9 @@ step_dash = |m| {
         m
     }
     if base.dashes == 0 {
-        { ..base, overlay_mode: Bool.False, notice: "No dash charge! Touch * or B to recharge." }
+        # Recorded like any other command: it still closes the overlay, and a
+        # replay that missed it would open the overlay where play closed it.
+        record_history({ ..base, overlay_mode: Bool.False, notice: "No dash charge! Touch * or B to recharge." }, "dash")
     } else {
         room = get_room(base.room_id)
         next_tick = base.attempt_tick + 1
@@ -1079,12 +1082,6 @@ cmd_tick = |m| {
 # Pure Byte-Based String Helpers (Wasm32 safe — avoids Str.split_on reuse)
 # ---------------------------------------------------------------------------
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 is_space : U8 -> Bool
 is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
 
@@ -1134,10 +1131,10 @@ split_bytes_on = |bytes, sep|
 split_bytes_loop : List(U8), U8, U64, List(U8), List(Str) -> List(Str)
 split_bytes_loop = |bytes, sep, idx, cur, out| {
     match List.get(bytes, idx) {
-        Err(_) => List.append(out, bytes_to_str(cur))
+        Err(_) => List.append(out, RocText.text_of(cur))
         Ok(b) =>
             if b == sep {
-                split_bytes_loop(bytes, sep, idx + 1, [], List.append(out, bytes_to_str(cur)))
+                split_bytes_loop(bytes, sep, idx + 1, [], List.append(out, RocText.text_of(cur)))
             } else {
                 split_bytes_loop(bytes, sep, idx + 1, List.append(cur, b), out)
             }
@@ -1228,7 +1225,7 @@ update = |m, _pid, raw| {
 # ---------------------------------------------------------------------------
 
 byte_glyph : U8 -> Str
-byte_glyph = |b| bytes_to_str([b])
+byte_glyph = |b| RocText.text_of([b])
 
 render_static_glyph : Model, RoomDef, U64, I64, I64 -> Str
 render_static_glyph = |m, room, tick, x, y| {
@@ -1406,7 +1403,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    bytes_to_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
@@ -1502,6 +1499,13 @@ run_cmds = |start, cmds|
 # ---------------------------------------------------------------------------
 # Tests (oracles named explicitly)
 # ---------------------------------------------------------------------------
+
+# Oracle: a dash with no charge left is replayed too, so a save made after one
+# opens with the overlay where play left it.
+expect {
+    m = run_cmds(init(1766560007919), ["dash", "overlay", "dash", "overlay", "play", "tick"])
+    m.overlay_mode and restore(snapshot(m)) == m
+}
 
 # Oracle: all 12 rooms are valid 17x9 grids with closed outer walls, one '@', one 'E', and positive par.
 expect List.len(rooms) == total_rooms and List.all(rooms, |r| {

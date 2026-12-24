@@ -25,13 +25,19 @@ Transport contracts:
 """
 
 import base64
+import concurrent.futures
 import hashlib
 import http.client
 import json
 import os
 import re
+import threading
 import time
+import urllib.parse
 import urllib.request
+
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_THREAD_CONNS = threading.local()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FQ_DIR = os.path.dirname(HERE)
@@ -116,14 +122,94 @@ def http_json(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
     raise RuntimeError(f"{method} {url} failed: {last_exc}") from last_exc
 
 
+def _evict_pooled_conn(key):
+    pool = getattr(_THREAD_CONNS, "pool", None)
+    if pool is None:
+        return
+    entry = pool.pop(key, None)
+    if entry is not None:
+        conn, _prev_timeout = entry
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - best-effort socket close
+            pass
+
+
+def _get_pooled_conn(scheme, host, port, timeout):
+    pool = getattr(_THREAD_CONNS, "pool", None)
+    if pool is None:
+        pool = {}
+        _THREAD_CONNS.pool = pool
+    key = (scheme, host, port)
+    entry = pool.get(key)
+    if entry is not None:
+        conn, prev_timeout = entry
+        if prev_timeout == timeout:
+            return key, conn, True
+        _evict_pooled_conn(key)
+    cls = (
+        http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    )
+    conn = cls(host, port, timeout=timeout)
+    pool[key] = (conn, timeout)
+    return key, conn, False
+
+
 def _http_json_once(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
     """One JSON HTTP call with a bearer token; returns the parsed body.
 
     One attempt. HTTP failures raise RuntimeError naming the
     endpoint (never the token); transport failures propagate raw so
-    http_json can retry them.
+    http_json can retry them. When urllib.request.urlopen has not been
+    monkeypatched (normal runtime), reuses per-thread keep-alive
+    connections so paged D1 reads avoid a fresh TLS handshake per page.
     """
     data = None if payload is None else json.dumps(payload).encode()
+    parsed = urllib.parse.urlsplit(url)
+    if urllib.request.urlopen is _DEFAULT_URLOPEN and parsed.scheme in (
+        "http",
+        "https",
+    ):
+        target = parsed.path or "/"
+        if parsed.query:
+            target += "?" + parsed.query
+        headers = {
+            "User-Agent": "fleet-d1-client/1",
+            "Authorization": f"Bearer {token}",
+            "Connection": "keep-alive",
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        for _keepalive_try in range(2):
+            key, conn, reused = _get_pooled_conn(
+                parsed.scheme, parsed.hostname, parsed.port, timeout
+            )
+            try:
+                conn.request(method, target, body=data, headers=headers)
+                resp = conn.getresponse()
+                body = resp.read()
+                conn_hdr = (resp.getheader("Connection") or "").lower()
+                if "close" in conn_hdr:
+                    _evict_pooled_conn(key)
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                BrokenPipeError,
+                ConnectionResetError,
+            ):
+                _evict_pooled_conn(key)
+                if reused and _keepalive_try == 0:
+                    continue
+                raise
+            except Exception:
+                _evict_pooled_conn(key)
+                raise
+            if resp.status in (301, 302, 303, 307, 308):
+                break
+            if resp.status >= 400:
+                detail = body.decode(errors="replace")[:300]
+                raise RuntimeError(f"{method} {url} -> HTTP {resp.status}: {detail}")
+            return json.loads(body.decode())
     req = urllib.request.Request(url, data=data, method=method)
     # Cloudflare (d1-gateway) refuses the default Python-urllib agent.
     req.add_header("User-Agent", "fleet-d1-client/1")
@@ -260,6 +346,44 @@ def table_counts(client, schema):
     return {name: count_rows(client, name) for name in table_names(schema)}
 
 
+_HALVABLE_ERROR_MARKERS = (
+    "incompleteread",
+    "json",
+    "expecting value",
+    "unterminated",
+    "too large",
+    "response size",
+    "truncated",
+    "exceeded",
+    "timeout",
+    "timed out",
+    "connection reset",
+    "broken pipe",
+    "remote end closed",
+    "http 502",
+    "http 503",
+    "http 504",
+)
+
+
+def _is_halvable_page_error(exc):
+    if isinstance(
+        exc,
+        (
+            http.client.HTTPException,
+            json.JSONDecodeError,
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+        ),
+    ):
+        return True
+    if isinstance(exc, RuntimeError):
+        msg = str(exc).lower()
+        return any(marker in msg for marker in _HALVABLE_ERROR_MARKERS)
+    return False
+
+
 def read_table_quoted(client, table, ncols):
     """Yield rows of `table` with every cell pre-rendered by SQLite's
     quote() as SQL literal text — the export's escaping oracle.
@@ -272,32 +396,52 @@ def read_table_quoted(client, table, ncols):
     row reads and most of an hour. A table without a rowid (WITHOUT
     ROWID) falls back to OFFSET. Both carry the #6622 bound: a table
     whose pages never shorten past the bound raises instead of looping
-    forever.
+    forever. When a page read hits a transient truncation, JSON, or
+    size error and `page_rows` exceeds the floor (100), it halves the
+    page size and retries the same page so large tables stay fast
+    without failing on oversized responses.
     """
     colnames, _probe = client.execute(f'SELECT * FROM "{table}" LIMIT 0')
     if len(colnames) != ncols:
         raise RuntimeError(f"{table}: expected {ncols} columns, found {len(colnames)}")
     quoted = ", ".join(f'quote("{c}")' for c in colnames)
-    # A client may declare a smaller page (D1SourceClient does): the
-    # bound is on pages either way, so a smaller page only lowers the
-    # admitted row ceiling, never the termination guarantee.
-    page_rows = getattr(client, "page_rows", PAGE_ROWS)
-    try:
-        _cols, rows = client.execute(
-            f'SELECT _rowid_, {quoted} FROM "{table}" ORDER BY _rowid_ LIMIT {page_rows}'
-        )
-    except Exception:  # noqa: BLE001 - no rowid: the source says so as an error
-        rows = None
+    # A client may declare a custom page size (D1SourceClient does): the
+    # bound is on pages either way, so the termination guarantee holds.
+    page_rows = max(1, int(getattr(client, "page_rows", PAGE_ROWS)))
+    min_page_rows = min(page_rows, int(getattr(client, "min_page_rows", 100)))
+
+    def _fetch_page(sql_for_size, args=(), allow_no_rowid=False):
+        nonlocal page_rows
+        while True:
+            requested = page_rows
+            try:
+                _cols, fetched = client.execute(sql_for_size(requested), args)
+                return fetched, requested
+            except Exception as exc:  # noqa: BLE001
+                if _is_halvable_page_error(exc) and page_rows > min_page_rows:
+                    page_rows = max(min_page_rows, page_rows // 2)
+                    continue
+                if allow_no_rowid:
+                    return None, requested
+                raise
+
+    rows, fetched_size = _fetch_page(
+        lambda n: f'SELECT _rowid_, {quoted} FROM "{table}" ORDER BY _rowid_ LIMIT {n}',
+        allow_no_rowid=True,
+    )
     if rows is not None:
         for _page in range(MAX_PAGES):
             for row in rows:
                 yield tuple(row[1:])
-            if len(rows) < page_rows:
+            if len(rows) < fetched_size:
                 return
-            _cols, rows = client.execute(
-                f'SELECT _rowid_, {quoted} FROM "{table}" WHERE _rowid_ > ? '
-                f"ORDER BY _rowid_ LIMIT {page_rows}",
-                (rows[-1][0],),
+            last_rowid = rows[-1][0]
+            rows, fetched_size = _fetch_page(
+                lambda n: (
+                    f'SELECT _rowid_, {quoted} FROM "{table}" WHERE _rowid_ > ? '
+                    f"ORDER BY _rowid_ LIMIT {n}"
+                ),
+                (last_rowid,),
             )
         raise RuntimeError(
             f"{table}: pagination exceeded {MAX_PAGES} pages of {page_rows}; "
@@ -305,14 +449,14 @@ def read_table_quoted(client, table, ncols):
         )
     offset = 0
     for _page in range(MAX_PAGES):
-        _cols, rows = client.execute(
-            f'SELECT {quoted} FROM "{table}" LIMIT {page_rows} OFFSET {offset}'
+        rows, fetched_size = _fetch_page(
+            lambda n: f'SELECT {quoted} FROM "{table}" LIMIT {n} OFFSET {offset}'
         )
         for row in rows:
             yield row
-        if len(rows) < page_rows:
+        if len(rows) < fetched_size:
             return
-        offset += page_rows
+        offset += fetched_size
     raise RuntimeError(
         f"{table}: pagination exceeded {MAX_PAGES} pages of {page_rows}; "
         "refusing to page unboundedly"
@@ -649,17 +793,35 @@ def build_dump(client, exported_at):
     create_lines = []
     body = []
     splits = []
-    for name in tables:
+
+    def _dump_table(name):
         sql, colnames = _fresh_table_shape(client, name)
-        create_lines.append(sql.rstrip().rstrip(";") + ";")
         pk_cols = _pk_columns(sql)
+        t_body = []
+        t_splits = []
+        t_count = 0
         for row in read_table_quoted(client, name, len(colnames)):
-            counts[name] += 1
+            t_count += 1
             stmt = f'INSERT INTO "{name}" VALUES (' + ", ".join(row) + ");"
             if len(stmt.encode("utf-8")) <= MAX_IMPORT_STATEMENT_BYTES:
-                body.append(stmt)
+                t_body.append(stmt)
             else:
-                body.extend(_split_row_insert(name, colnames, row, pk_cols, splits))
+                t_body.extend(_split_row_insert(name, colnames, row, pk_cols, t_splits))
+        return sql.rstrip().rstrip(";") + ";", t_body, t_count, t_splits
+
+    workers = max(1, int(getattr(client, "parallel_workers", 1)))
+    if workers > 1 and len(tables) > 1:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(workers, len(tables))
+        ) as executor:
+            results = list(executor.map(_dump_table, tables))
+    else:
+        results = [_dump_table(name) for name in tables]
+    for name, (create_sql, t_body, t_count, t_splits) in zip(tables, results):
+        create_lines.append(create_sql)
+        body.extend(t_body)
+        counts[name] = t_count
+        splits.extend(t_splits)
     lines.extend(create_lines)
     # D1 always enforces foreign keys. A key a child row points at must
     # be unique when the row lands, so UNIQUE indexes go in before the
@@ -698,16 +860,59 @@ class D1Client:
     """The slice of the Cloudflare D1 API this system uses."""
 
     API = "https://api.cloudflare.com/client/v4"
+    OVERLOAD_ATTEMPTS = 8
 
     def __init__(self, token, account_id):
         self.token = token
         self.account = account_id
 
+    @staticmethod
+    def _is_overload_error(exc_or_data):
+        if isinstance(exc_or_data, dict):
+            errors = exc_or_data.get("errors") or []
+            if any(
+                isinstance(err, dict)
+                and (
+                    err.get("code") == 7429
+                    or "overloaded" in str(err.get("message", "")).lower()
+                )
+                for err in errors
+            ):
+                return True
+            msg = str(exc_or_data).lower()
+            return "7429" in msg or "overloaded" in msg
+        msg = str(exc_or_data)
+        lower = msg.lower()
+        return (
+            "-> HTTP 429:" in msg
+            or "-> HTTP 503:" in msg
+            or "-> HTTP 504:" in msg
+            or "7429" in lower
+            or "overloaded" in lower
+        )
+
     def _call(self, method, path, payload=None):
-        data = http_json(method, f"{self.API}{path}", self.token, payload)
-        if not data.get("success"):
-            raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
-        return data.get("result")
+        for attempt in range(self.OVERLOAD_ATTEMPTS):
+            try:
+                data = http_json(method, f"{self.API}{path}", self.token, payload)
+            except RuntimeError as exc:
+                if (
+                    self._is_overload_error(exc)
+                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
+                ):
+                    time.sleep(min(15, 2**attempt))
+                    continue
+                raise
+            if not data.get("success"):
+                if (
+                    self._is_overload_error(data)
+                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
+                ):
+                    time.sleep(min(15, 2**attempt))
+                    continue
+                raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
+            return data.get("result")
+        raise RuntimeError(f"D1 API {method} {path} exhausted overload retries")
 
     def find_database(self, name):
         result = self._call("GET", f"/accounts/{self.account}/d1/database?name={name}")
@@ -901,16 +1106,28 @@ class D1SourceClient:
     crosses this adapter on the export path.
     """
 
-    # Smaller pages than the libsql path: a 500-row page of
-    # quote()-rendered queue rows runs to ~190 KB, and the sandbox
-    # seat's egress proxy truncates responses of that size mid-body
-    # on every attempt (live CF-3 runs, 2026-11-26, #14943). 100-row
-    # pages keep each response well under the observed cut.
-    page_rows = 100
+    # Larger pages paired with automatic halving down to min_page_rows
+    # (100) in read_table_quoted: direct/keep-alive paths handle 1,000
+    # rows cleanly (~10x fewer HTTP round-trips than 100-row pages),
+    # while proxy-truncated paths fall back automatically without
+    # failing the export (#14943).
+    page_rows = 1000
+    min_page_rows = 100
+    # Default to 1 worker against a single D1 database: D1 runs on
+    # single-threaded SQLite and enforces a 10-second resource window
+    # (HTTP 429 code 7429); 6 concurrent workers hit 7429 in ~45s in
+    # run 50983454642. Still tunable via FQ_D1_PARALLEL_WORKERS.
+    parallel_workers = 1
 
     def __init__(self, d1, db_id):
         self.d1 = d1
         self.db_id = db_id
+        self.page_rows = max(
+            1, int(os.environ.get("FQ_D1_PAGE_ROWS", str(self.page_rows)))
+        )
+        self.parallel_workers = max(
+            1, int(os.environ.get("FQ_D1_PARALLEL_WORKERS", str(self.parallel_workers)))
+        )
 
     def execute(self, sql, args=()):
         rows = self.d1.query(self.db_id, sql, list(args))

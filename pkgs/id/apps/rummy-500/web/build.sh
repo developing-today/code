@@ -14,3 +14,5 @@ mv rummy-500-web.wasm.opt rummy-500-web.wasm
 $WASM_TOOLS strip rummy-500-web.wasm -o rummy-500-web.wasm.stripped
 mv rummy-500-web.wasm.stripped rummy-500-web.wasm
 $WASM_TOOLS validate rummy-500-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget rummy-500 rummy-500-web.wasm

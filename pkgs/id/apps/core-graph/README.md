@@ -43,3 +43,21 @@ id graph --store PATH apply < proposal.json
 
 For a preview without storage, use the [pure graph package](../../packages/id-graph/README.md)
 and an authorized descriptor map with `id graph eval`.
+
+## Manifest contract (`app.toml`)
+
+- **App:** `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/core-graph"`
+- **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/core-graph-web.wasm"`
+- **Capabilities:** `purity = "impure"`, `permissions = ["graph", "graph.read"]` (note: `core/App.roc` `wants` currently subscribes only to `"graph"` with `"requests": []`)
+
+## Build and test
+
+```sh
+roc test core/main.roc  # 4 inline expects in core/App.roc
+bash program/build.sh   # roc-world module (program/core-graph.wasm)
+bash web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
+bash stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)
+```

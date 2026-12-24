@@ -73,11 +73,14 @@ permissions:
 
 # Scheduled runs are keyed by run_id (#12658): the nightly full-tier run
 # is the backstop verdict for main, and a manual dispatch must never
-# cancel it silently. Manual dispatch runs share a per-ref group, so a
-# newer dispatch on that ref supersedes the older one.
+# cancel it silently. Manual dispatch runs share a per-ref group. On a
+# branch, a newer dispatch supersedes the older one. On main it waits: the
+# full check takes hours, so when each dispatch cancelled the one before
+# it, few dispatched runs on main reached a verdict (#21916). GitHub
+# keeps only the newest waiting run, so they do not pile up.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
@@ -255,6 +258,21 @@ jobs:
             # half as many rustc processes resident.
             max-jobs = 2
             cores = 2
+            # #29822: the full check still dies ENOSPC (runs
+            # 51497557289, 51619207337: ld exit 135, runner diag log
+            # "No space left on device") even after the reclaim and
+            # swap below — watchdog disk avail swung 71G -> 3.5G
+            # inside one run as parallel Rust derivations filled
+            # their build dirs, then recovered when they finished.
+            # Auto-GC during the build: when free space drops under
+            # 24 GiB, collect unreferenced store paths back up to
+            # 48 GiB instead of letting the peak hit zero. Outputs
+            # and derivations of finished checks are not kept as GC
+            # roots, so there is something to collect.
+            min-free = 25769803776
+            max-free = 51539607552
+            keep-outputs = false
+            keep-derivations = false
       # #20442: drop preinstalled toolchains this job never uses (the
       # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
       # below and the full check's store do not run the disk short; this
@@ -300,6 +318,24 @@ jobs:
             exit 2
           fi
           .github/scripts/check-id-source-snapshot.sh verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt" "$src"
+      # Fail before the sandbox tries to download missing tarballs in every
+      # web-dependent check. Compare in a temp directory to leave sources intact.
+      - name: Verify offline Bun dependencies against both lockfiles
+        run: |
+          set -euo pipefail
+          generator=$(nix build --no-link --print-out-paths --impure --expr '
+            let id = builtins.getFlake ("git+file://" + toString ./. + "?dir=pkgs/id&shallow=1");
+            in id.inputs.bun2nix.packages.${builtins.currentSystem}.default')
+          output=$(mktemp -d)
+          cd pkgs/id
+          for dir in web e2e; do
+            "$generator/bin/bun2nix" --lock-file "$dir/bun.lock" --output-file "$output/$dir.nix"
+            if ! diff -u "$dir/bun.nix" "$output/$dir.nix"; then
+              echo "::error file=pkgs/id/$dir/bun.nix::Regenerate offline packages from pkgs/id/$dir/bun.lock with the pinned bun2nix."
+              exit 1
+            fi
+          done
+
       - name: Verify Cargo workspace manifest before full compilation
         run: |
           set -euo pipefail
@@ -310,7 +346,12 @@ jobs:
           import sys
 
           expected = {"success": "true"}
-          actual = json.load(sys.stdin)
+          # nix develop runs pkgs/id shellHook before the command, so its
+          # welcome banner precedes cargo verify-project JSON on stdout.
+          lines = [line for line in sys.stdin.read().splitlines() if line.startswith("{")]
+          if not lines:
+              raise SystemExit("cargo verify-project produced no JSON object")
+          actual = json.loads(lines[-1])
           if actual != expected:
               raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
           '
@@ -331,10 +372,28 @@ jobs:
           # setsid + process-group kill: a plain kill of the loop would
           # orphan its current `sleep`, which inherits the step's stdout
           # pipe and can hold the step open until the sleep expires.
+          # #29822: sample disk every 60s (not 300s) and track the
+          # minimum avail seen, warning once under the 24 GiB nix
+          # min-free floor — the ENOSPC swing 71G -> 3.5G happened
+          # inside one 5-minute heartbeat, so the peak was invisible
+          # until ld died. Heartbeat line still prints every sample.
           setsid bash -c '
+            min_avail_kb=""
+            warned=0
             while true; do
-              sleep 300
-              echo "[id-check-watchdog] still running: phase=$(cat "$1" 2>/dev/null || echo unknown), watchdog elapsed ${SECONDS}s, $(free -m | awk "/^(Mem|Swap):/ {printf \"%s used %s/%s MiB, \", \$1, \$3, \$2}")disk avail $(df -h --output=avail / | tail -n 1 | xargs)"
+              sleep 60
+              avail_kb=$(df -k --output=avail / | tail -n 1 | xargs)
+              case "$avail_kb" in (*[!0-9]*|"") avail_kb="";; esac
+              if [ -n "$avail_kb" ]; then
+                if [ -z "$min_avail_kb" ] || [ "$avail_kb" -lt "$min_avail_kb" ]; then
+                  min_avail_kb=$avail_kb
+                fi
+                if [ "$avail_kb" -lt 25165824 ] && [ "$warned" -eq 0 ]; then
+                  warned=1
+                  echo "::warning::id-check-watchdog: disk avail ${avail_kb} KiB below the 24 GiB nix min-free floor (#29822); auto-GC should reclaim toward 48 GiB — if it does not, ENOSPC is imminent"
+                fi
+              fi
+              echo "[id-check-watchdog] still running: phase=$(cat "$1" 2>/dev/null || echo unknown), watchdog elapsed ${SECONDS}s, $(free -m | awk "/^(Mem|Swap):/ {printf \"%s used %s/%s MiB, \", \$1, \$3, \$2}")disk avail $(df -h --output=avail / | tail -n 1 | xargs), min avail ${min_avail_kb:-unknown} KiB"
             done
           ' _ "$PHASE_FILE" &
           WATCHDOG=$!
@@ -397,7 +456,8 @@ jobs:
         working-directory: pkgs/id/e2e
         run: |
           bun install --frozen-lockfile
-          bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+          # Keep Playwright's CDN download on Node's TLS implementation.
+          node ./node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Exercise Meeting Planner browser and CLI
         working-directory: pkgs/id/e2e
         run: bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts

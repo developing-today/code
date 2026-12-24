@@ -15,3 +15,10 @@ The rules, each tick:
 Every value is a whole number and every random choice comes from a seeded Park-Miller generator, so the same seed always gives the same colony. A snapshot is just the seed and the tick count, and restore replays the ticks; runs stop at tick 20000 so a restore stays quick.
 
 Records are JSON: the tick, food stored, food left, ants carrying, each food source and ant, and an `app_result` block of kind `completion` with the food stored as the score. `test-web.mjs` checks every tick of three full runs against an independent JavaScript model of the same rules.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ant-colony-sim`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/ant-colony-sim-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:200` while active and clears once the run ends).

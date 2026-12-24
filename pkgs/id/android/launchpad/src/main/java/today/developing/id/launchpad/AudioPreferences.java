@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Objects;
+
 /**
  * Shared audio, music, haptic, and caption preferences persisted in Android
  * SharedPreferences and mirrored to JS via {@code id.audio/v1} (`id.launchpad.audio.v1`).
@@ -148,6 +150,24 @@ final class AudioPreferences {
         return musicPercent / 100f;
     }
 
+    boolean isAudible() {
+        return effectiveSfxGain() > 0f || effectiveMusicGain() > 0f;
+    }
+
+    boolean isSilent() {
+        return !isAudible();
+    }
+
+    AudioPreferences withSfx(boolean enabled) {
+        return new AudioPreferences(muted && !enabled, enabled, music,
+                sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
+    AudioPreferences withMusic(boolean enabled) {
+        return new AudioPreferences(muted && !enabled, sfx, enabled,
+                sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
     AudioPreferences withMuted(boolean value) {
         return new AudioPreferences(value, value ? sfx : true, value ? music : true,
                 sfxPercent, musicPercent, haptics, captions, reducedMotion);
@@ -192,5 +212,24 @@ final class AudioPreferences {
         SharedPreferences sp = (app != null ? app : context)
                 .getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE);
         sp.edit().putString(KEY_JSON, prefs.encode()).apply();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AudioPreferences that)) return false;
+        return muted == that.muted
+                && sfx == that.sfx
+                && music == that.music
+                && sfxPercent == that.sfxPercent
+                && musicPercent == that.musicPercent
+                && haptics == that.haptics
+                && captions == that.captions
+                && reducedMotion == that.reducedMotion;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
     }
 }

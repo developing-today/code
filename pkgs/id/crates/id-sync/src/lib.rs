@@ -11,9 +11,9 @@
 //! [`envelope`] (the signed wire type, out of the facade's directory),
 //! [`envelope_net`] and [`envelope_outbox`] (their transport and durable
 //! queue) and [`artifact`] (signed artifacts and their push/pull
-//! transfer). Their seam to the worlds and directory that still live in
-//! the facade is [`host::SessionHost`] plus
-//! [`artifact::ArtifactSink`], both implemented facade-side.
+//! transfer). Their seam to `id-worlds` and `id-directory` is
+//! [`host::SessionHost`] (implemented for `WorldHub` in `id-worlds`) plus
+//! [`artifact::ArtifactSink`] (implemented for `Directory` in `id-directory`).
 //!
 //! The facade re-exports each module at its historical `id::` path, so
 //! no call site outside the moved modules changed. The `MetaClient`
@@ -26,6 +26,7 @@ pub mod announcement_pkarr;
 pub mod announcement_relay;
 pub mod artifact;
 pub mod bridge;
+pub mod bridge_export;
 pub mod bridge_http;
 pub mod canonical_envelope;
 pub mod chained_message;
@@ -44,6 +45,8 @@ pub mod forwarding_sink;
 pub mod graph_frontier;
 pub(crate) mod hex;
 pub mod host;
+pub mod hosted_graph_sync;
+pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;

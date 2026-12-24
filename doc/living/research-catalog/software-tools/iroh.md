@@ -4,7 +4,7 @@
 - **Category:** `software-tool`
 - **Tracking Issue(s):** `#13926`, `#28444`, `#28057`
 - **Related Entries:** [`multi-transport-carriers.md`](../topics-concepts/multi-transport-carriers.md), [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md), [`signed-validators-offline-audit.md`](../topics-concepts/signed-validators-offline-audit.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -30,6 +30,6 @@ Comparable to libp2p, Tailscale/WireGuard DERP relays, and Hypercore/Holepunch. 
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Used in `pkgs/id/crates/` (`id-sync`, `id-worlds`, `id-cli`) for peer sync, blob transfer, and opt-in public discovery (`#28057`).
+- Used across 15 workspace crates in `pkgs/id/crates/` (`id-android-remote`, `id-cli`, `id-client`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-hw-shell`, `id-native-shell`, `id-store`, `id-sync`, `id-tui-shell`, `id-web`, `id-wire`, `id-worlds`) for peer sync, blob transfer, and opt-in public discovery (`#28057`), pinned in `pkgs/id/Cargo.toml` to `iroh = "1"`, `iroh-blobs = "0.103"`, `iroh-docs = "0.101"`, `iroh-gossip = "0.101"`, `iroh-mdns-address-lookup = "0.6"`, `iroh-mainline-address-lookup = "0.6"`, and `iroh-mainline-endpoint-discovery = "0.2"`.
 - Census goal `scope-cloudflare-programmable-flow-protection-for-iroh-relays` concluded PFP applies only to the relay fleet and requires a Magic Transit Enterprise quote (no purchase today).
 - Open gap: full production embedded `iroh-relay` server wiring inside `id serve` and DHT/discovery parity (`#28444`).

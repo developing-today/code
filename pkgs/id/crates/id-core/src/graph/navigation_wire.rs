@@ -568,7 +568,7 @@ pub fn to_json(answer: &WireResponse) -> String {
     })
 }
 
-fn bound_name(bound: WireBound) -> &'static str {
+const fn bound_name(bound: WireBound) -> &'static str {
     match bound {
         WireBound::FanOut => "fan-out",
         WireBound::Results => "results",

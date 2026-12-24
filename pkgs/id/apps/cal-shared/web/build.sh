@@ -14,3 +14,5 @@ mv cal-shared-web.wasm.opt cal-shared-web.wasm
 $WASM_TOOLS strip cal-shared-web.wasm -o cal-shared-web.wasm.stripped
 mv cal-shared-web.wasm.stripped cal-shared-web.wasm
 $WASM_TOOLS validate cal-shared-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cal-shared cal-shared-web.wasm

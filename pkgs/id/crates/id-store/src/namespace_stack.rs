@@ -116,11 +116,7 @@ pub struct PinnedBuildEntry {
 impl PinnedBuildEntry {
     /// Construct a validated pin entry for an exact `(target, pinned_version)`.
     #[must_use]
-    pub const fn new(
-        path: NamePath,
-        target: LogicalObjectId,
-        pinned_version: EnvelopeId,
-    ) -> Self {
+    pub const fn new(path: NamePath, target: LogicalObjectId, pinned_version: EnvelopeId) -> Self {
         Self {
             path,
             target,
@@ -413,12 +409,8 @@ impl<'a> NamespaceStack<'a> {
             _ => None,
         };
 
-        let official_match = resolve_priority_bindings(
-            namespace_id,
-            query,
-            now,
-            &[self.official_channel],
-        )?;
+        let official_match =
+            resolve_priority_bindings(namespace_id, query, now, &[self.official_channel])?;
 
         if pin_policy == PinPolicy::StrictPin
             && let Some(entry) = pin
@@ -454,7 +446,8 @@ impl<'a> NamespaceStack<'a> {
 
         Ok(official_match.map(|matched| {
             let first = matched.candidates.first();
-            let target = first.map_or_else(|| LogicalObjectId::new([0; 32]), |b| b.binding().target);
+            let target =
+                first.map_or_else(|| LogicalObjectId::new([0; 32]), |b| b.binding().target);
             let pinned_version = first.and_then(|b| b.binding().pinned_version);
             StackResolution {
                 source: StackSource::Tier(StackTier::OfficialChannel),
@@ -685,6 +678,7 @@ mod tests {
     /// `"quote-of-the-day"` and exposes the official channel binding as
     /// `UpdateAvailable`.
     #[test]
+    #[expect(clippy::panic)]
     fn oracle_quote_of_the_day_server_override_beats_official() {
         let official_allow = allow(&[OFFICIAL_SEED]);
         let server_allow = allow(&[SERVER_SEED]);
@@ -730,7 +724,10 @@ mod tests {
             .resolve(&NS, &query, NOW, None, PinPolicy::StrictPin)
             .unwrap()
             .unwrap();
-        assert_eq!(resolved.source, StackSource::Tier(StackTier::ServerOverride));
+        assert_eq!(
+            resolved.source,
+            StackSource::Tier(StackTier::ServerOverride)
+        );
         assert_eq!(resolved.authority, "hosted-server");
         assert_eq!(resolved.target, SERVER_TARGET);
         match resolved.channel_update {
@@ -890,7 +887,13 @@ mod tests {
 
         // Even past v1's original lease expiry, the pinned build resolves immutably.
         let strict = stack
-            .resolve(&NS, &query, NOW + 100, Some(&manifest), PinPolicy::StrictPin)
+            .resolve(
+                &NS,
+                &query,
+                NOW + 100,
+                Some(&manifest),
+                PinPolicy::StrictPin,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(strict.source, StackSource::PinnedBuild);
@@ -930,11 +933,8 @@ mod tests {
         assert_eq!(override_wins.target, LOCAL_TARGET);
 
         // Server override still CANNOT displace a pin under LocalOverrideWins.
-        let no_local_stack = NamespaceStack::new(
-            None,
-            stack.server_override,
-            stack.official_channel,
-        );
+        let no_local_stack =
+            NamespaceStack::new(None, stack.server_override, stack.official_channel);
         let pin_beats_server = no_local_stack
             .resolve(
                 &NS,
@@ -959,7 +959,10 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(unpinned.source, StackSource::Tier(StackTier::ServerOverride));
+        assert_eq!(
+            unpinned.source,
+            StackSource::Tier(StackTier::ServerOverride)
+        );
         assert_eq!(unpinned.target, SERVER_TARGET);
     }
 
@@ -1028,7 +1031,10 @@ mod tests {
             .resolve(&NS, &query, NOW, None, PinPolicy::StrictPin)
             .unwrap()
             .unwrap();
-        assert_eq!(resolved.source, StackSource::Tier(StackTier::OfficialChannel));
+        assert_eq!(
+            resolved.source,
+            StackSource::Tier(StackTier::OfficialChannel)
+        );
         assert_eq!(resolved.target, V1_TARGET);
     }
 

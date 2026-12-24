@@ -19,3 +19,5 @@ mv calc-sci-rpn-web.wasm.opt calc-sci-rpn-web.wasm
 mv calc-sci-rpn-web.wasm.s calc-sci-rpn-web.wasm
 "$WASM_TOOLS" validate calc-sci-rpn-web.wasm
 echo "Built calc-sci-rpn-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget calc-sci-rpn calc-sci-rpn-web.wasm

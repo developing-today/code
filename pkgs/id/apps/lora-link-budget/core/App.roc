@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocList
 
 ## LoRa Link-Budget Calculator (#26020).
 ##
@@ -79,91 +80,78 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { set: Bool.False, tx: 0, gain_tx: 0, gain_rx: 0, sens: 0, freq: 0, dist: 0, loss: 0, fade: 0, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => fail(model, "Use at most 200 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}" }
-    Reset => init(0)
-    Example => apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"])
-    Submit(words) => apply(model, words)
-}
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}", { reset: init, example: |_m| apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"]), apply })
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "link" and count == 6 {
         link(model, words)
     } else if !model.set and (command == "distance" or command == "loss" or command == "fade") {
-        fail(model, "Enter the radio first, such as link 14 2 2 -137 915.")
+        Commands.fail(model, "Enter the radio first, such as link 14 2 2 -137 915.")
     } else if command == "distance" and count == 2 {
-        match decimal(arg(words, 1), 3) {
+        match decimal(Commands.arg(words, 1), 3) {
             Ok(m) => if m < 1 or m > 10000000 {
-                fail(model, "Use a distance from 0.001 to 10000 km.")
+                Commands.fail(model, "Use a distance from 0.001 to 10000 km.")
             } else {
                 { ..model, dist: I64.to_u64_wrap(m), ok: Bool.True, message: "Path length set to ${km(I64.to_u64_wrap(m))}." }
             }
-            Err(_) => fail(model, "Write the distance in km with up to three decimals, such as distance 2.5.")
+            Err(_) => Commands.fail(model, "Write the distance in km with up to three decimals, such as distance 2.5.")
         }
     } else if command == "loss" and count == 2 {
-        match decimal(arg(words, 1), 1) {
+        match decimal(Commands.arg(words, 1), 1) {
             Ok(t) => if t < 0 or t > 500 {
-                fail(model, "Use a cable and connector loss from 0 to 50 dB.")
+                Commands.fail(model, "Use a cable and connector loss from 0 to 50 dB.")
             } else {
                 { ..model, loss: t, ok: Bool.True, message: "Losses set to ${tenth_text(t)} dB." }
             }
-            Err(_) => fail(model, "Write the loss in dB with up to one decimal, such as loss 1.5.")
+            Err(_) => Commands.fail(model, "Write the loss in dB with up to one decimal, such as loss 1.5.")
         }
     } else if command == "fade" and count == 2 {
-        match decimal(arg(words, 1), 1) {
+        match decimal(Commands.arg(words, 1), 1) {
             Ok(t) => if t < 0 or t > 500 {
-                fail(model, "Use a fade margin from 0 to 50 dB.")
+                Commands.fail(model, "Use a fade margin from 0 to 50 dB.")
             } else {
                 { ..model, fade: t, ok: Bool.True, message: "Fade margin set to ${tenth_text(t)} dB." }
             }
-            Err(_) => fail(model, "Write the fade margin in dB with up to one decimal, such as fade 10.")
+            Err(_) => Commands.fail(model, "Write the fade margin in dB with up to one decimal, such as fade 10.")
         }
     } else {
-        fail(model, help)
+        Commands.fail(model, help)
     }
 }
 
 link : Model, List(Str) -> Model
 link = |model, words| {
-    values = List.map([1, 2, 3, 4], |i| decimal(arg(words, i), 1))
+    values = List.map([1, 2, 3, 4], |i| decimal(Commands.arg(words, i), 1))
     tx = List.get(values, 0) ?? Err(Bad)
     gain_tx = List.get(values, 1) ?? Err(Bad)
     gain_rx = List.get(values, 2) ?? Err(Bad)
     sens = List.get(values, 3) ?? Err(Bad)
-    freq = decimal(arg(words, 5), 3)
+    freq = decimal(Commands.arg(words, 5), 3)
     match tx {
-        Err(_) => fail(model, "Write the transmit power in dBm with up to one decimal, such as 14 or 20.5.")
+        Err(_) => Commands.fail(model, "Write the transmit power in dBm with up to one decimal, such as 14 or 20.5.")
         Ok(t) => match gain_tx {
-            Err(_) => fail(model, "Write the transmit antenna gain in dBi with up to one decimal, such as 2.")
+            Err(_) => Commands.fail(model, "Write the transmit antenna gain in dBi with up to one decimal, such as 2.")
             Ok(g1) => match gain_rx {
-                Err(_) => fail(model, "Write the receive antenna gain in dBi with up to one decimal, such as 2.")
+                Err(_) => Commands.fail(model, "Write the receive antenna gain in dBi with up to one decimal, such as 2.")
                 Ok(g2) => match sens {
-                    Err(_) => fail(model, "Write the receiver sensitivity in dBm with up to one decimal, such as -137.")
+                    Err(_) => Commands.fail(model, "Write the receiver sensitivity in dBm with up to one decimal, such as -137.")
                     Ok(s) => match freq {
-                        Err(_) => fail(model, "Write the frequency in MHz with up to three decimals, such as 915 or 868.1.")
+                        Err(_) => Commands.fail(model, "Write the frequency in MHz with up to three decimals, such as 915 or 868.1.")
                         Ok(f) => if t < -300 or t > 400 {
-                            fail(model, "Use a transmit power from -30 to 40 dBm.")
+                            Commands.fail(model, "Use a transmit power from -30 to 40 dBm.")
                         } else if g1 < -100 or g1 > 400 or g2 < -100 or g2 > 400 {
-                            fail(model, "Use antenna gains from -10 to 40 dBi.")
+                            Commands.fail(model, "Use antenna gains from -10 to 40 dBi.")
                         } else if s < -1500 or s > 0 {
-                            fail(model, "Use a receiver sensitivity from -150 to 0 dBm.")
+                            Commands.fail(model, "Use a receiver sensitivity from -150 to 0 dBm.")
                         } else if f < 1000 or f > 100000000 {
-                            fail(model, "Use a frequency from 1 MHz to 100000 MHz.")
+                            Commands.fail(model, "Use a frequency from 1 MHz to 100000 MHz.")
                         } else {
                             { ..model, set: Bool.True, tx: t, gain_tx: g1, gain_rx: g2, sens: s, freq: I64.to_u64_wrap(f), ok: Bool.True, message: "Radio set. Add distance, loss or fade to see more." }
                         }
@@ -176,14 +164,11 @@ link = |model, words| {
 
 ## ---- parsing and formatting ---------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 pow2 : U64 -> U64
-pow2 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 2)
+pow2 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 2)
 
 pow10 : U64 -> U64
-pow10 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 10)
+pow10 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 10)
 
 ## A signed decimal with at most `places` decimals, scaled to a whole
 ## number of 10^-places.
@@ -213,7 +198,7 @@ group : Str -> Str
 group = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    Str.from_utf8_lossy(List.fold(range(0, n), [], |acc, i| {
+    Str.from_utf8_lossy(List.fold(RocList.range(0, n), [], |acc, i| {
         b = List.get(bytes, i) ?? 48
         if i > 0 and (n - i) % 3 == 0 { List.concat(acc, [44, b]) } else { List.append(acc, b) }
     }))
@@ -255,7 +240,7 @@ db_text = |v| {
 km : U64 -> Str
 km = |m| {
     text = fixed(m, 3)
-    trimmed = List.fold(range(0, 3), Str.to_utf8(text), |acc, _i| if (List.last(acc) ?? 0) == 48 { List.drop_last(acc, 1) } else { acc })
+    trimmed = List.fold(RocList.range(0, 3), Str.to_utf8(text), |acc, _i| if (List.last(acc) ?? 0) == 48 { List.drop_last(acc, 1) } else { acc })
     cut = if (List.last(trimmed) ?? 0) == 46 { List.drop_last(trimmed, 1) } else { trimmed }
     "${Str.from_utf8_lossy(cut)} km"
 }
@@ -274,9 +259,9 @@ one = 1073741824
 ## log2(n) for 1 <= n < 2^34, with 30 fractional bits.
 log2q : U64 -> U64
 log2q = |n| {
-    k = List.fold(range(1, 40), 0, |acc, j| if n >= pow2(j) { j } else { acc })
+    k = List.fold(RocList.range(1, 40), 0, |acc, j| if n >= pow2(j) { j } else { acc })
     start = n * one / pow2(k)
-    frac = List.fold(range(0, 30), { y: start, f: 0 }, |acc, _i| {
+    frac = List.fold(RocList.range(0, 30), { y: start, f: 0 }, |acc, _i| {
         y = acc.y * acc.y / one
         if y >= 2 * one { { y: y / 2, f: acc.f * 2 + 1 } } else { { y, f: acc.f * 2 } }
     }).f
@@ -302,7 +287,7 @@ undb20 = |x| {
     e = x * one / 60206
     whole = e / one
     frac = e % one
-    scaled = List.fold(range(0, 30), one, |acc, i| {
+    scaled = List.fold(RocList.range(0, 30), one, |acc, i| {
         if (frac / pow2(29 - i)) % 2 == 1 { acc * (List.get(roots, i) ?? one) / one } else { acc }
     })
     if whole >= 30 { scaled * pow2(whole - 30) } else { (scaled + pow2(29 - whole)) / pow2(30 - whole) }
@@ -318,7 +303,7 @@ path_loss : U64, U64 -> I64
 path_loss = |m, khz| db20(m) + db20(khz) - 1200000 + fspl_constant
 
 isqrt : U64 -> U64
-isqrt = |n| List.fold(range(0, 32), 0, |r, i| {
+isqrt = |n| List.fold(RocList.range(0, 32), 0, |r, i| {
     c = r + pow2(31 - i)
     if c * c <= n { c } else { r }
 })

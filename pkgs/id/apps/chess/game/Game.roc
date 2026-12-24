@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.Screen
 import lib.Key
+import lib.RocText
 
 # Chess, as a Roc world program (slice 2 of #14862).
 #
@@ -667,7 +668,7 @@ input = |model, pid, ev|
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
-            trimmed = trim_ascii(ev)
+            trimmed = RocText.trim(ev)
             if trimmed == "reset" or trimmed == "RESET" {
                 restart(seated)
             } else {
@@ -1436,28 +1437,6 @@ sanitize = |name| {
         Ok(text) => Screen.fit(text, 64).text
         Err(_) => ""
     }
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 ## Clamp a restored scalar into the range the game can render and

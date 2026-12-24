@@ -39,6 +39,29 @@ export class GraphZoomModel {
   } | null = null;
   #cancelledUntilEmpty = false;
 
+  /** Return a defensive copy of the current local zoom snapshot. */
+  snapshot(): ZoomSnapshot {
+    return this.#current();
+  }
+
+  /** Pan the local viewport transform by finite screen-space deltas. */
+  panBy(deltaX: number, deltaY: number): ZoomSnapshot {
+    if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
+      return this.#current();
+    }
+    const current = this.#snapshot.transform;
+    this.#baseline = null;
+    this.#snapshot = {
+      ...this.#snapshot,
+      transform: {
+        ...current,
+        offsetX: current.offsetX + deltaX,
+        offsetY: current.offsetY + deltaY,
+      },
+    };
+    return this.#current();
+  }
+
   /** Change local zoom around one point in the graph viewport. */
   zoomBy(factor: number, anchor: { x: number; y: number }): ZoomSnapshot {
     if (!Number.isFinite(factor) || factor <= 0 || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) {
@@ -196,9 +219,15 @@ export class GraphZoomModel {
  * resize validation (1..=500 by 1..=200).
  */
 export function viewportCellsForPane(metrics: PaneMetrics): ViewportCells {
-  const fontSize = metrics.fontSize > 0 ? metrics.fontSize : 16;
-  const contentWidth = metrics.clientWidth - metrics.paddingLeft - metrics.paddingRight;
-  const contentHeight = metrics.clientHeight - metrics.paddingTop - metrics.paddingBottom;
+  const fontSize = Number.isFinite(metrics.fontSize) && metrics.fontSize > 0 ? metrics.fontSize : 16;
+  const clientWidth = Number.isFinite(metrics.clientWidth) ? metrics.clientWidth : 0;
+  const clientHeight = Number.isFinite(metrics.clientHeight) ? metrics.clientHeight : 0;
+  const paddingLeft = Number.isFinite(metrics.paddingLeft) ? metrics.paddingLeft : 0;
+  const paddingRight = Number.isFinite(metrics.paddingRight) ? metrics.paddingRight : 0;
+  const paddingTop = Number.isFinite(metrics.paddingTop) ? metrics.paddingTop : 0;
+  const paddingBottom = Number.isFinite(metrics.paddingBottom) ? metrics.paddingBottom : 0;
+  const contentWidth = clientWidth - paddingLeft - paddingRight;
+  const contentHeight = clientHeight - paddingTop - paddingBottom;
   const width = Math.max(1, Math.min(500, Math.floor(contentWidth / (fontSize * 0.6))));
   const height = Math.max(1, Math.min(200, Math.floor(contentHeight / fontSize)));
   return { width, height };

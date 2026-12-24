@@ -78,6 +78,23 @@ pub enum RouteDeny {
     MetadataDestinationNotDeclared,
 }
 
+impl RouteDeny {
+    /// Stable snake_case failure class label for telemetry and operator logs.
+    #[must_use]
+    pub const fn class(&self) -> &'static str {
+        match self {
+            Self::Residency(_) => "residency",
+            Self::EmptyProjection => "empty_projection",
+            Self::CrossBoundaryWithoutConsent => "cross_boundary_without_consent",
+            Self::CrossBoundaryNotDisclosed => "cross_boundary_not_disclosed",
+            Self::NoRelayAvailable => "no_relay_available",
+            Self::NoApprovedRelay => "no_approved_relay",
+            Self::DirectRouteInsufficient => "direct_route_insufficient",
+            Self::MetadataDestinationNotDeclared => "metadata_destination_not_declared",
+        }
+    }
+}
+
 /// A route-level decision: the route may proceed, or it is denied
 /// before any protected bytes or identifiers move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +109,21 @@ impl RouteDecision {
     /// Whether the route is admitted.
     pub fn is_allow(&self) -> bool {
         matches!(self, RouteDecision::Allow)
+    }
+
+    /// Whether the route is denied.
+    #[must_use]
+    pub const fn is_deny(&self) -> bool {
+        matches!(self, Self::Deny(_))
+    }
+
+    /// The denial reason when the route is denied, or `None` when allowed.
+    #[must_use]
+    pub const fn deny_reason(&self) -> Option<&RouteDeny> {
+        match self {
+            Self::Allow => None,
+            Self::Deny(reason) => Some(reason),
+        }
     }
 }
 
@@ -134,6 +166,18 @@ pub struct CrossBoundaryConsent {
     /// The cross-boundary nature of the world was disclosed to its
     /// participants.
     pub disclosed: bool,
+}
+
+impl CrossBoundaryConsent {
+    /// Whether consent and disclosure are both recorded and at least one
+    /// destination jurisdiction and resource are named.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.participant_consent
+            && self.disclosed
+            && !self.jurisdictions.is_empty()
+            && !self.resources.is_empty()
+    }
 }
 
 /// Residency gate for federation: replication of a selected
@@ -315,6 +359,18 @@ pub enum MetadataKind {
     Telemetry,
     /// Logs and debug/billing identifiers.
     Logs,
+}
+
+impl MetadataKind {
+    /// Stable lowercase label for logs and observability counters.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Discovery => "discovery",
+            Self::Telemetry => "telemetry",
+            Self::Logs => "logs",
+        }
+    }
 }
 
 /// Residency gate for metadata egress to one destination:
@@ -690,5 +746,38 @@ mod tests {
     fn unscoped_metadata_keeps_existing_behaviour() {
         let gate = metadata_gate(Scope::Unscoped, "anywhere");
         assert!(gate.admit_egress(MetadataKind::Discovery, NOW).is_allow());
+    }
+
+    #[test]
+    fn route_decision_labels_and_consent_completeness_helpers() {
+        assert!(!RouteDecision::Allow.is_deny());
+        assert_eq!(RouteDecision::Allow.deny_reason(), None);
+
+        let denied = RouteDecision::Deny(RouteDeny::DirectRouteInsufficient);
+        assert!(denied.is_deny());
+        assert_eq!(
+            denied.deny_reason().map(RouteDeny::class),
+            Some("direct_route_insufficient")
+        );
+        assert_eq!(RouteDeny::EmptyProjection.class(), "empty_projection");
+        assert_eq!(
+            RouteDeny::MetadataDestinationNotDeclared.class(),
+            "metadata_destination_not_declared"
+        );
+
+        assert_eq!(MetadataKind::Discovery.as_str(), "discovery");
+        assert_eq!(MetadataKind::Telemetry.as_str(), "telemetry");
+        assert_eq!(MetadataKind::Logs.as_str(), "logs");
+
+        let incomplete = CrossBoundaryConsent::default();
+        assert!(!incomplete.is_complete());
+
+        let complete = CrossBoundaryConsent {
+            jurisdictions: [Jurisdiction("us".to_string())].into_iter().collect(),
+            resources: [ResourceId("us-store".to_string())].into_iter().collect(),
+            participant_consent: true,
+            disclosed: true,
+        };
+        assert!(complete.is_complete());
     }
 }

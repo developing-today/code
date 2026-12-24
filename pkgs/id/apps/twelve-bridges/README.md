@@ -12,3 +12,22 @@ Nine islands sit in a three by three grid, joined by twelve bridges painted red 
 Before each draw the mover is checked. A player with no bridge left to cross is trapped and loses at once, before the next card is drawn. Every crossing burns a bridge, so a game lasts at most twelve crossings.
 
 A and D pick among the bridges that may be crossed, shown in brackets, and X crosses it. Saves hold the seed, the cursor and one letter per crossed bridge, and restore replays and checks every crossing.
+
+## Manifest, capabilities, and protocol
+
+Declared in `app.toml` (`id = "twelve-bridges"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (20 inline `expect` checks):
+
+- **Web route:** `/twelve-bridges` (`[interfaces.web]` `mode = "adapter"`, `wasm_bundle = "web/twelve-bridges-web.wasm"`).
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`).
+- **Purity & capabilities:** `purity = "pure"`, `permissions = []`; `wants` always returns `{"v":1,"subscribe":[],"requests":[]}`.
+- **Additional commands:** `reset` restarts the current seed; host events (`pid == 0`) are ignored. In `stdio` mode (`stdio/main.roc`), entering `records` prints the JSON records snapshot until the next input.
+- **Records & snapshots:** `records` emits `turns`, `draws`, `bridges`, and `app_result` (`app_id: "twelve-bridges"`, `result_kind: "match"`, `players: ["A", "B"]`, `outcome`, `summary`). Snapshots use the `TB1<seed+10><cursor><tape>` format (one bridge letter `a`–`l` per crossing) and fall back to `init(0)` on any illegal or tampered tape.
+
+## Build and test
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

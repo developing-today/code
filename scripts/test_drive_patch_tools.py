@@ -487,6 +487,58 @@ class DrivePatchToolsTests(unittest.TestCase):
                     ["gdrive", "mutate", "mv", "f2", dpt.DEFAULT_SUPERSEDED_FOLDER_ID],
                 )
 
+    def test_audit_patch_detects_prop_assert_macro_pitfalls(self) -> None:
+        rs_bad = (
+            "diff --git a/pkgs/id/crates/id-worlds/tests/p.rs b/pkgs/id/crates/id-worlds/tests/p.rs\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/crates/id-worlds/tests/p.rs\n"
+            "@@ -0,0 +1,5 @@\n"
+            '+prop_assert!(seq.contains(&format!("i={image_id}")));\n'
+            "+prop_assert!(matches!(val, Foo::Bar { x: 1, .. }));\n"
+            '+let needle = format!("i={image_id}");\n'
+            "+prop_assert!(seq.contains(&needle));\n"
+            '+// prop_assert!(seq.contains(&format!("i={ignored}")));\n'
+        )
+        errs = dpt.audit_patch_bytes(rs_bad.encode("utf-8"), "p.patch")
+        self.assertEqual(len(errs), 2, f"unexpected errors: {errs}")
+        self.assertTrue(any("format!" in e for e in errs))
+        self.assertTrue(any("matches!" in e for e in errs))
+
+    def test_audit_patch_detects_android_java_minsdk_and_source8_violations(
+        self,
+    ) -> None:
+        java_app_bad = (
+            "diff --git a/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java b/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+return decode(List.of(record));\n"
+            "+if (!(other instanceof Candidate that)) return false;\n"
+            "+return decode(Collections.singletonList(record));\n"
+            "+if (!(other instanceof Candidate)) return false;\n"
+            "+// return List.of(record); instanceof Candidate that\n"
+        )
+        errs = dpt.audit_patch_bytes(java_app_bad.encode("utf-8"), "foo.patch")
+        self.assertEqual(len(errs), 2, f"unexpected errors: {errs}")
+        self.assertTrue(any("minSdk 26" in e for e in errs))
+        self.assertTrue(any("-source 8" in e for e in errs))
+
+        # launchpad allows pattern-matching? Only -source 8 check is scoped to android/app/
+        java_lp = (
+            "diff --git a/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java b/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java\n"
+            "@@ -0,0 +1,2 @@\n"
+            '+Set<String> s = Set.of("a");\n'
+            "+if (x instanceof Bar b) return true;\n"
+        )
+        lp_errs = dpt.audit_patch_bytes(java_lp.encode("utf-8"), "bar.patch")
+        self.assertEqual(len(lp_errs), 1, f"unexpected errors: {lp_errs}")
+        self.assertIn("minSdk 26", lp_errs[0])
+
 
 if __name__ == "__main__":
     unittest.main()

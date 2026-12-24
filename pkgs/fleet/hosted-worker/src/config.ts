@@ -99,6 +99,12 @@ export interface HostedEnv {
    * source. A secret, set per issuance; never logged; health
    * reports booleans. */
   TENANCY_EXTRA_5_JSON?: string;
+  /** Sixth additive tenancy source (#14951): the same fixture
+   * shape, consulted after TENANCY_EXTRA_5_JSON (earlier sources
+   * win on a key collision). Earlier extra sources are not
+   * readable back from the Worker and must never be rewritten
+   * blind; CF-11 bridge-door service token records live here. */
+  TENANCY_EXTRA_6_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -475,6 +481,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_3_JSON,
     env.TENANCY_EXTRA_4_JSON,
     env.TENANCY_EXTRA_5_JSON,
+    env.TENANCY_EXTRA_6_JSON,
   ]) {
     if (!raw) continue;
     try {

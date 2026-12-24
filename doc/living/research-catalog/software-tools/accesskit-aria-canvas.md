@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 1
+last-modified: 2026-12-23
+revision: 2
 ---
 
 # AccessKit & ARIA Shadow Trees for Canvas UIs
@@ -10,7 +10,7 @@ revision: 1
 - **Category:** `software-tool`
 - **Tracking Issue(s):** `#28667, #28659, #27725, #28272`
 - **Related Entries:** [`ux-mobile-accessibility.md`](../crosscutting/ux-mobile-accessibility.md), [`mml-webaudio-chiptune.md`](mml-webaudio-chiptune.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -33,8 +33,9 @@ AccessKit (cross-platform Rust accessibility tree library) and browser ARIA shad
 
 ## Supplemental: Relevance to `developing-today/code`
 
-Maps directly to `#27725` (`id-render` portable kind mappings & AccessKit preview), `#28272`, and `doc/roc-arcade-program/games/TEMPLATE.md` UX/accessibility guidelines (requiring crisp keyboard + `line_mode` fallback across all 298 indexed apps).
+Maps directly to `#27725` (`id-render` portable kind mappings & AccessKit preview), `#28272`, `doc/roc-arcade-program/games/TEMPLATE.md` UX/accessibility guidelines (`356/370` apps in `pkgs/id/apps/` declare `platforms.line_mode = true`), and the cross-shell conformance gate in `pkgs/id/accessibility/` (`gate.py`, `fixtures.json`, with `3/370` apps — `chip8`, `copper-current`, `loom-loop` — currently declaring `[accessibility]` sections in `app.toml`).
 
 ## Change log
 
 - r1 (2026-12-20): Starter draft created during Wave 5 recursive exploration Pass 1 (pending dedicated research run).
+- r2 (2026-12-23): Updated stale 298-app count to `370` (`356/370` `platforms.line_mode = true`) and linked `pkgs/id/accessibility/` conformance gate and `[accessibility]` manifest declarations (`chip8`, `copper-current`, `loom-loop`).

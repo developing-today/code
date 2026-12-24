@@ -51,11 +51,9 @@ repeated KDL node names or nodes mixing arguments with properties or children
 have no JSON or TOML form. Comments are not kept, and TOML output lists plain
 keys before tables, so object keys can change order.
 
-## State
+## State & Hosts
 
-A snapshot holds the syntax, the document lines and the last action as JSON,
-and restoring it rebuilds the same panel. Invalid snapshots restore an empty
-document. The app makes no network requests.
+`pin` and `unpin` toggle `persistence_hint` between `auto_saved` and `pinned_permanent` (starting at `ephemeral` on an untouched workspace). Snapshots use `id.workspace/v1` JSON (with legacy `{"v":1,"syntax",...}` restore migration when `"schema"` is absent) parsed with the app's own bounded `json_document` validator (`<= 65,536` bytes, `max_depth = 64`), rejecting control characters (`< 0x20` except tab) and failing closed to an empty document on corrupt, wrong-schema, wrong-`app_id`, or oversized payloads. `records` emits `workspace_schema`, `persistence_hint`, `workspace_export`, `graph_proposal` (`Graph.plan_with_limits` 64 ops / 65,536 bytes), and a byte-exact `id.backup/v2` BLAKE3 manifest (`developing-today/id/node-backup-manifest/v2\0`). Supports all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`. The app makes no network requests.
 
 ## Build and test
 
@@ -71,3 +69,13 @@ node pkgs/id/apps/data-schema-format/test-web.mjs
 
 `test-web.mjs` compares the browser build with JavaScript's own `JSON.parse`
 and `JSON.stringify` on seeded random documents.
+
+## Manifest metadata
+
+Declared in `app.toml`:
+
+- **App metadata:** `id = "data-schema-format"`, `name = "JSON, KDL & TOML Formatter"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/data-schema-format"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/data-schema-format-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 70 inline `expect` tests)

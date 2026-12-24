@@ -3,6 +3,8 @@ id = "traffic-flow-sim"
 name = "Traffic Flow"
 version = "0.1.0"
 description = "A signal timing sandbox: cars cross a grid city on seeded demand and obey four signals whose phase plans you edit. Score by cars through, arrivals turned away and time spent waiting; deterministic and replayable."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

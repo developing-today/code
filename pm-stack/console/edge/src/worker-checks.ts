@@ -75,6 +75,8 @@ export interface WorkerBinding {
 export interface WorkerBindingSpec {
   name: string;
   binding: string;
+  /** Cloudflare Worker script name when it differs from `name` (e.g. id-mail -> mail). */
+  service?: string;
 }
 
 /** The roster: every Worker pm-stack/platform/workers.json says is
@@ -100,6 +102,7 @@ export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "webhook-gateway-sink", binding: "WEBHOOK_GATEWAY_SINK" },
   { name: "drive-door", binding: "DRIVE_DOOR" },
   { name: "id-hosted-worker", binding: "ID_HOSTED_WORKER" },
+  { name: "id-mail", binding: "ID_MAIL", service: "mail" },
   { name: "id-explorer", binding: "ID_EXPLORER" },
   { name: "id-launchpad", binding: "ID_LAUNCHPAD" },
   { name: "atlas-search", binding: "ATLAS_SEARCH" },

@@ -1,8 +1,8 @@
 # Rummy 500 (rummy-500)
 
-Two-seat Rummy 500 on `roc-world`, `roc-web-wasm` and `roc-stdio`, played to 500. Cards go on the table in sets and runs, any card can be laid off onto any meld, and the cards left in a hand count against it, so a round can score below zero. Part of the card games in the hidden-information game suite (#21455).
+Two-seat Rummy 500 across all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), played to 500. Cards go on the table in sets and runs, any card can be laid off onto any meld, and the cards left in a hand count against it, so a round can score below zero. Part of the card games in the hidden-information game suite (#21455).
 
-The app is pure: it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
+The app is pure (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, web route `/rummy-500`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rummy-500-web.wasm"`, 22 inline `expect` tests in `core/App.roc`): it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
 ## How a round goes
 
@@ -31,16 +31,16 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                          | Effect                                         |
-| -------------------------------- | ---------------------------------------------- |
-| `as p1\|p2\|spectator`           | Choose the viewer                              |
-| `draw`                           | Take the top card of the stock                 |
-| `take <card>`                    | Take that card and all above it from the pile  |
-| `meld <card> <card> <card>...`   | Put a set or a run on the table                |
-| `lay <card> [meld number]`       | Lay a card off onto a meld (the first it fits, or the one named) |
-| `discard <card>`                 | End the turn                                   |
-| `new <seed>`                     | Start a new match                              |
-| `help`, `quit`                   | Show the commands, or end the session          |
+| Command                        | Effect                                                           |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `as p1\|p2\|spectator`         | Choose the viewer                                                |
+| `draw`                         | Take the top card of the stock                                   |
+| `take <card>`                  | Take that card and all above it from the pile                    |
+| `meld <card> <card> <card>...` | Put a set or a run on the table                                  |
+| `lay <card> [meld number]`     | Lay a card off onto a meld (the first it fits, or the one named) |
+| `discard <card>`               | End the turn                                                     |
+| `new <seed>`                   | Start a new match                                                |
+| `help`, `quit`                 | Show the commands, or end the session                            |
 
 Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`.
 

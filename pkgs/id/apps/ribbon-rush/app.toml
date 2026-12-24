@@ -3,6 +3,8 @@ id = "ribbon-rush"
 name = "Ribbon Rush"
 version = "0.1.0"
 description = "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

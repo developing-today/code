@@ -23,14 +23,14 @@ const api = runServices(storage, null, origin);
 const registry = { issuer: origin, keys: [await api.runKey()] };
 const board = { level: row.level, stage: row.stage, lap: row.lap, control: "all" };
 const settings = { difficulty: row.level, stage: row.stage, lap: row.lap, control: "touch" };
-const claims = { issuer: origin, format: "id.run.receipt/v1", mode: "replay", appId: "wake-rush",
+const claims = { receivedAt: 1797660000000, issuer: origin, format: "id.run.receipt/v1", mode: "replay", appId: "wake-rush",
   playerId: "u-" + "c".repeat(64), score: row.score, metric: "points", seed: file.seed,
   frames: row.frames, elapsedMs: Math.round(row.frames * 1000 / 60), settings, settingsHash: hash(settings),
   abi: file.rules, revision, buildSha256: file.build, validatorSha256: file.build,
   finalStateHash: sha256HexSync(file.end), runId: hash(file), evidenceSha256: hash(file) };
 const signed = { ...claims, resultId: hash(claims) };
 const receipt = { ...signed, signature: await api.signRunReceipt(canonicalRunJson(signed)) };
-Object.assign(row, { id: receipt.playerId, control: "touch", artifactId: receipt.resultId });
+Object.assign(row, { posted: receipt.receivedAt, id: receipt.playerId, control: "touch", artifactId: receipt.resultId });
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -55,6 +55,7 @@ try {
     }
     const read = {
       "/try/reach/wake-proof.mjs": "reach/wake-proof.mjs",
+      "/try/player/run-replay.mjs": "../id/examples/roc-web-wasm/web/run-replay.mjs",
       "/try/player/live-session.mjs": "../id/examples/roc-web-wasm/web/live-session.mjs",
       "/try/player/club/score-proof.mjs": "player/club/score-proof.mjs",
     }[path];
@@ -69,6 +70,7 @@ try {
   }, {entry, board});
   assert.equal(await run(row), row.score);
   await assert.rejects(run({ ...row, score: row.score + 1 }), /does not match/);
+  await assert.rejects(run({ ...row, posted: row.posted + 1 }), /does not match/);
   tamper = true;
   await assert.rejects(run(row), /does not match/);
   assert.equal(workers, 1);

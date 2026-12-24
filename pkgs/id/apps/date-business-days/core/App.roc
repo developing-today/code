@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -46,18 +47,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Business days are Monday to Friday, minus your holidays. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
 
 ## `mode` is 0 before any result, 1 for the span between dates `a` and `b`,
 ## and 2 for `a` moved by `n` days. A move goes back when `back` is true and
@@ -92,9 +83,6 @@ init = |_seed| { mode: 0, a: 0, b: 0, n: 0, back: Bool.False, business: Bool.Fal
 example : Model -> Model
 example = |model| apply(model, ["between", "2026-12-01", "2026-12-15"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
 settle : Model -> Model
@@ -111,38 +99,38 @@ bad_date = "Write dates as YYYY-MM-DD, from 1900-01-01 to 9999-12-31."
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "between" and count == 3 {
-        from = parse_date(arg(words, 1))
-        to = parse_date(arg(words, 2))
-        if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { refuse(model, bad_date) }
-    } else if (command == "add" or command == "subtract") and (count == 3 or (count == 4 and arg(words, 3) == "business")) {
-        move(model, parse_date(arg(words, 1)), digits(Str.to_utf8(arg(words, 2)), 6), command == "subtract", count == 4)
+        from = parse_date(Commands.arg(words, 1))
+        to = parse_date(Commands.arg(words, 2))
+        if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { Commands.fail(model, bad_date) }
+    } else if (command == "add" or command == "subtract") and (count == 3 or (count == 4 and Commands.arg(words, 3) == "business")) {
+        move(model, parse_date(Commands.arg(words, 1)), digits(Str.to_utf8(Commands.arg(words, 2)), 6), command == "subtract", count == 4)
     } else if command == "holiday" and count == 2 {
-        date = parse_date(arg(words, 1))
+        date = parse_date(Commands.arg(words, 1))
         if !date.ok {
-            refuse(model, bad_date)
+            Commands.fail(model, bad_date)
         } else if List.contains(model.holidays, date.value) {
-            refuse(model, "That date is already a holiday.")
+            Commands.fail(model, "That date is already a holiday.")
         } else if List.len(model.holidays) >= max_holidays {
-            refuse(model, "Keep at most 64 holidays. Remove one with unholiday first.")
+            Commands.fail(model, "Keep at most 64 holidays. Remove one with unholiday first.")
         } else {
             settle({ ..model, holidays: List.append(model.holidays, date.value) })
         }
     } else if command == "unholiday" and count == 2 {
-        date = parse_date(arg(words, 1))
+        date = parse_date(Commands.arg(words, 1))
         if !date.ok {
-            refuse(model, bad_date)
+            Commands.fail(model, bad_date)
         } else if !List.contains(model.holidays, date.value) {
-            refuse(model, "That date is not a holiday.")
+            Commands.fail(model, "That date is not a holiday.")
         } else {
             settle({ ..model, holidays: List.keep_if(model.holidays, |h| h != date.value) })
         }
-    } else if command == "holidays" and count == 2 and arg(words, 1) == "clear" {
+    } else if command == "holidays" and count == 2 and Commands.arg(words, 1) == "clear" {
         settle({ ..model, holidays: [] })
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 
@@ -150,16 +138,16 @@ move : Model, { ok : Bool, value : U64 }, { ok : Bool, value : U64 }, Bool, Bool
 move = |model, start, steps, back, business| {
     limit = if business { max_business_move } else { max_move }
     if !start.ok {
-        refuse(model, bad_date)
+        Commands.fail(model, bad_date)
     } else if !steps.ok {
-        refuse(model, "Enter the number of days as a whole number, without a sign.")
+        Commands.fail(model, "Enter the number of days as a whole number, without a sign.")
     } else if steps.value > limit {
-        refuse(model, if business { "Move at most 10000 business days." } else { "Move at most 100000 days." })
+        Commands.fail(model, if business { "Move at most 10000 business days." } else { "Move at most 100000 days." })
     } else {
         moved = { ..model, mode: 2, a: start.value, n: steps.value, back, business }
         landed = target(moved)
         if landed < min_day or landed > max_day {
-            refuse(model, "The result would fall outside 1900-01-01 to 9999-12-31.")
+            Commands.fail(model, "The result would fall outside 1900-01-01 to 9999-12-31.")
         } else {
             settle(moved)
         }
@@ -301,7 +289,7 @@ parse_date = |text| {
 }
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 day_name : U64 -> Str
 day_name = |day| match weekday(day) {

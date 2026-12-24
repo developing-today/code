@@ -1,6 +1,6 @@
 # Skat (skat)
 
-Three-seat Skat on `roc-world`, `roc-web-wasm` and `roc-stdio`, with the bidding auction, the skat exchange, suit, grand and null contracts, ramsch when every seat passes, and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Three-seat Skat on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), with the bidding auction, the skat exchange, suit, grand and null contracts, ramsch when every seat passes, and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed> [hands]`.
 
@@ -14,15 +14,15 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Scoring
 
-| Item | Rule |
-| --- | --- |
-| Card points | ace 11, ten 10, king 4, queen 3, jack 2; the skat belongs to the soloist |
-| Suit or grand game | won with 61 or more card points |
-| Game value | base (clubs 12, spades 11, hearts 10, diamonds 9, grand 24) times matadors with or against, plus 1 for the game, 1 for a hand game, 1 for schneider and 1 for schwarz |
-| Null | won by taking no trick; worth 23, or 35 as a hand game |
-| Result | a won game scores its value, a lost game minus twice its value |
-| Overbid | a game worth less than the bid is lost at the bid rounded up to its base |
-| Ramsch | jacks are the only trumps, the skat goes to the last trick, and the seat or seats with the most card points lose them |
+| Item               | Rule                                                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Card points        | ace 11, ten 10, king 4, queen 3, jack 2; the skat belongs to the soloist                                                                                              |
+| Suit or grand game | won with 61 or more card points                                                                                                                                       |
+| Game value         | base (clubs 12, spades 11, hearts 10, diamonds 9, grand 24) times matadors with or against, plus 1 for the game, 1 for a hand game, 1 for schneider and 1 for schwarz |
+| Null               | won by taking no trick; worth 23, or 35 as a hand game                                                                                                                |
+| Result             | a won game scores its value, a lost game minus twice its value                                                                                                        |
+| Overbid            | a game worth less than the bid is lost at the bid rounded up to its base                                                                                              |
+| Ramsch             | jacks are the only trumps, the skat goes to the last trick, and the seat or seats with the most card points lose them                                                 |
 
 ## Hidden information
 
@@ -34,18 +34,24 @@ Every view is a projection for one viewer, picked with `as p1` to `as p3` or `as
 
 ## Commands
 
-| Command | Effect |
-| --- | --- |
-| `as p1\|p2\|p3\|spectator` | Choose the viewer |
-| `bid <value>` | Bid a game value on your turn in the auction |
-| `hold` | Hold the value bid to you |
-| `pass` | Leave the auction |
-| `pickup` | As soloist, take the skat |
-| `discard <card> <card>` | Lay two cards away after picking up |
-| `declare <game>` | `clubs`, `spades`, `hearts`, `diamonds`, `grand` or `null` |
-| `play <card>` | Play a card: rank then suit, like `JC`, `10H` or `TH`, `7D` |
-| `new <seed> [hands]` | Start a new match |
-| `help` / `quit` | Show the commands / leave |
+| Command                    | Effect                                                      |
+| -------------------------- | ----------------------------------------------------------- |
+| `as p1\|p2\|p3\|spectator` | Choose the viewer                                           |
+| `bid <value>`              | Bid a game value on your turn in the auction                |
+| `hold`                     | Hold the value bid to you                                   |
+| `pass`                     | Leave the auction                                           |
+| `pickup`                   | As soloist, take the skat                                   |
+| `discard <card> <card>`    | Lay two cards away after picking up                         |
+| `declare <game>`           | `clubs`, `spades`, `hearts`, `diamonds`, `grand` or `null`  |
+| `play <card>`              | Play a card: rank then suit, like `JC`, `10H` or `TH`, `7D` |
+| `new <seed> [hands]`       | Start a new match                                           |
+| `help` / `quit`            | Show the commands / leave                                   |
+
+## Manifest & Capabilities
+
+`app.toml` declares app ID `skat` (`name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`core/App.roc` emits the empty `wants` envelope `"{}"`.
 
 ## Surfaces
 

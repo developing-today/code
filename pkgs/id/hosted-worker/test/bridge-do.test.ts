@@ -10,6 +10,7 @@ import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
+import { SyncCoord } from "../src/sync-coord.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
@@ -595,6 +596,139 @@ test("a hibernating bridge session survives an eviction before every frame (#154
   await withWorkerdGlobals(() => runWsSession({ evict: true }));
 });
 
+test("a WebSocket session rewrites its watermark only when the heads change (#30258)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(66));
+    const author = await importIdKey(new Uint8Array(32).fill(67));
+    const host = makeHibernatingDO();
+    const events = await chainOf(author, 3);
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async () => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      await new BridgeClient(clientTransport(socket), { store: clientStore, key, bindingId: BINDING }).sync();
+      // Close, so the next session may take the row.
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+    };
+    const writes: string[] = [];
+    const exec = host.sql.exec.bind(host.sql);
+    (host.sql as { exec: typeof exec }).exec = (query: string, ...params: unknown[]) => {
+      if (/^\s*(INSERT INTO|UPDATE) sync_coord/.test(query))
+        writes.push(/watermark/.test(query) ? "watermark" : "touch");
+      return exec(query, ...params);
+    };
+    await sync();
+    const first = [...writes];
+    assert.ok(first.includes("watermark"), "the session that brought the events writes them");
+    // A second session with nothing new: one write when it takes the
+    // row, then only touches.
+    writes.length = 0;
+    await sync();
+    assert.equal(writes.filter((w) => w === "watermark").length, 1, writes.join(","));
+    assert.ok(writes.filter((w) => w === "touch").length >= 2, writes.join(","));
+    assert.deepEqual(new SyncCoord(host.sql as never, BINDING).get(key.publicHex)!.watermark, [
+      { author: author.publicHex, next_seq: 3, head: events[2]!.id },
+    ]);
+  });
+});
+
+test("a WebSocket client with more than 256 authors can say HELLO and sync (#30578)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(68));
+    const host = makeHibernatingDO({ evict: true });
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const events: SignedEvent[] = [];
+    for (let n = 0; n < 300; n++) {
+      const seed = new Uint8Array(32);
+      new DataView(seed.buffer).setUint32(0, 7000 + n);
+      events.push(...(await chainOf(await importIdKey(seed), 1)));
+    }
+    clientStore.ingestBatch(events, Date.now());
+    const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+    const result = await new BridgeClient(clientTransport(socket), {
+      store: clientStore,
+      key,
+      bindingId: BINDING,
+    }).sync();
+    assert.ok(result.token);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.heads().length, 300);
+    assert.deepEqual(doStore.canonical(), clientStore.canonical());
+    // The stored session state does not carry the client's 300 heads.
+    const rows = host.sql.exec("SELECT state FROM bridge_ws_sessions").toArray() as { state: string }[];
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.deepEqual((JSON.parse(row.state) as { announced: unknown[] }).announced, []);
+    socket.close();
+    await new Promise((r) => setTimeout(r, 0));
+    await server.settled();
+  });
+});
+
+test("paged HELLO and RESUME keep every frame small with thousands of authors (#30609)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(69));
+    const host = makeHibernatingDO({ evict: true });
+    // The object knows 5,000 authors' chains: one plain HELLO answer
+    // would carry all of them in one frame.
+    const insert = host.sql;
+    for (let n = 0; n < 5000; n++) {
+      insert.exec(
+        "INSERT INTO bridge_chains (author, next_seq, head, frozen) VALUES (?, 0, NULL, 0)",
+        n.toString(16).padStart(64, "0"),
+      );
+    }
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const author = await importIdKey(new Uint8Array(32).fill(70));
+    const events = await chainOf(author, 3);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async (resumeToken: string | null) => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      const sizes: number[] = [];
+      const base = clientTransport(socket);
+      const transport: FrameTransport = {
+        ...base,
+        onMessage: (cb) =>
+          base.onMessage((d) => {
+            sizes.push(d.length);
+            cb(d);
+          }),
+      };
+      const result = await new BridgeClient(transport, {
+        store: clientStore,
+        key,
+        bindingId: BINDING,
+        pagedHeads: true,
+        resumeToken,
+      }).sync();
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+      return { result, sizes };
+    };
+    const first = await sync(null);
+    assert.ok(first.result.token);
+    // Read at HELLO, before this session's events arrived.
+    assert.equal(first.result.serverHeads.length, 5000);
+    assert.ok(Math.max(...first.sizes) < 512 * 1024, `largest frame ${Math.max(...first.sizes)} bytes`);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.chainOf(author.publicHex).next_seq, 3);
+    // A paged RESUME by token alone answers with the same heads.
+    const again = await sync(first.result.token);
+    assert.equal(again.result.serverHeads.length, 5001);
+    assert.ok(Math.max(...again.sizes) < 512 * 1024);
+    // A RESUME with an unknown token is refused as before.
+    await assert.rejects(() => sync("not-a-token"), /resume_rejected/);
+  });
+});
+
 async function runWsSession(opts: { evict: boolean }): Promise<void> {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(65));
@@ -634,7 +768,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
     .toArray()[0];
   assert.equal(activeCoord.tenant_id, BINDING);
   assert.equal(activeCoord.state, "active");
-  assert.deepEqual(JSON.parse(String(activeCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -645,7 +779,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
   assert.equal(wsSessionRows(sql), 0);
   const idleCoord = sql.exec("SELECT state, watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0];
   assert.equal(idleCoord.state, "idle");
-  assert.deepEqual(JSON.parse(String(idleCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -845,6 +979,25 @@ test("pull budgets the encoded batch size, not the payload sum", async () => {
     pulled,
     events.map((e) => e.bytes),
   );
+  // A caller that reads heads only at the end gets them on the last
+  // page alone (#29894).
+  const marks: [string | null, string | null][] = [];
+  for (const next_seq of [0, 63]) {
+    const pullBody = new TextEncoder().encode(JSON.stringify({ positions: [{ author: author.publicHex, next_seq }] }));
+    const pullNonce = await challenge(doA, key.publicHex);
+    const pull = await doA.fetch(
+      routed("/v1/bridge/pull", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, pullNonce, "pull", pullBody)), "x-bridge-heads-at-end": "1" },
+        body: pullBody as BodyInit,
+      }),
+    );
+    assert.equal(pull.status, 200);
+    marks.push([pull.headers.get("x-bridge-heads-omitted"), pull.headers.get("x-bridge-heads")]);
+  }
+  assert.deepEqual(marks[0], ["1", null], "a page with more leaves the heads out");
+  assert.equal(marks[1][0], null);
+  assert.ok(marks[1][1]?.includes(events[63].id), "the last page carries them");
 });
 
 // ----- authoritative B02 snapshots (#19800) -----
@@ -1080,4 +1233,190 @@ test("a B02 snapshot installed during prepare is honoured at commit", async () =
   const event = (await chainOf(author, 1))[0];
   assert.equal((await pushOne(doA, root, event)).status, 403);
   assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
+});
+
+test("a leg that asks for the next nonce gets one, and the next leg needs no challenge (#29731)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(81));
+  const author = await importIdKey(new Uint8Array(32).fill(82));
+  const { doA } = makeDO();
+  const events = await chainOf(author, 2);
+  const batch = encodeBatch(events.map((e) => e.bytes));
+
+  // A leg that does not ask gets no nonce back.
+  const plain = await challenge(doA, key.publicHex);
+  const heads = await doA.fetch(
+    routed("/v1/bridge/heads", key.publicHex, { headers: await proofHeaders(key, plain, "heads", new Uint8Array(0)) }),
+  );
+  assert.equal(heads.status, 200);
+  assert.equal(heads.headers.get("x-id-next-nonce"), null);
+
+  const first = await challenge(doA, key.publicHex);
+  const push = await doA.fetch(
+    routed("/v1/bridge/push", key.publicHex, {
+      method: "POST",
+      headers: { ...(await proofHeaders(key, first, "push", batch)), "x-id-want-nonce": "1" },
+      body: batch as BodyInit,
+    }),
+  );
+  assert.equal(push.status, 200);
+  const next = push.headers.get("x-id-next-nonce");
+  assert.ok(next && /^[0-9a-f]{64}$/.test(next), "the push answer carries a fresh nonce");
+  assert.notEqual(next, first);
+  assert.ok(Date.parse(push.headers.get("x-id-next-nonce-expires-at") ?? "") > Date.now());
+
+  // The handed nonce signs the pull, which hands on another one.
+  const pullBody = new TextEncoder().encode(JSON.stringify({ positions: [{ author: author.publicHex, next_seq: 0 }] }));
+  const pull = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: { ...(await proofHeaders(key, next, "pull", pullBody)), "x-id-want-nonce": "1" },
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(pull.status, 200);
+  const third = pull.headers.get("x-id-next-nonce");
+  assert.ok(third && third !== next);
+
+  // A handed nonce is single-use like any other.
+  const replay = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, next, "pull", pullBody),
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(replay.status, 403);
+
+  // A failed proof hands out nothing, even when it asks.
+  const wrong = await importIdKey(new Uint8Array(32).fill(83));
+  const bad = await doA.fetch(
+    routed("/v1/bridge/heads", key.publicHex, {
+      headers: { ...(await proofHeaders(wrong, third, "heads", new Uint8Array(0))), "x-id-want-nonce": "1" },
+    }),
+  );
+  assert.equal(bad.status, 403);
+  assert.equal(bad.headers.get("x-id-next-nonce"), null);
+});
+
+test("a pull from a store with many authors leaves its heads out of the header (#29872)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(91));
+  const { doA } = makeDO();
+  // Enough authors that their heads pass the header bound.
+  const authors = await Promise.all(
+    Array.from({ length: 480 }, (_, i) => {
+      const seed = new Uint8Array(32).fill(7);
+      seed[0] = i & 0xff;
+      seed[1] = i >> 8;
+      return importIdKey(seed);
+    }),
+  );
+  const events: SignedEvent[] = [];
+  for (const author of authors) events.push(...(await chainOf(author, 1)));
+  for (let i = 0; i < events.length; i += 64) {
+    const batch = encodeBatch(events.slice(i, i + 64).map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const push = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: await proofHeaders(key, nonce, "push", batch),
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(push.status, 200);
+  }
+  // A body naming every author, larger than the old 64 KiB bound.
+  const positions = authors.map((a) => ({ author: a.publicHex, next_seq: 0 }));
+  for (let i = 0; i < 400; i++) positions.push({ author: (i + 1).toString(16).padStart(64, "0"), next_seq: 0 });
+  const pullBody = new TextEncoder().encode(JSON.stringify({ positions }));
+  assert.ok(pullBody.length > 64 * 1024);
+  const nonce = await challenge(doA, key.publicHex);
+  const pull = await doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, nonce, "pull", pullBody),
+      body: pullBody as BodyInit,
+    }),
+  );
+  assert.equal(pull.status, 200);
+  assert.equal(pull.headers.get("x-bridge-heads"), null);
+  assert.equal(pull.headers.get("x-bridge-heads-omitted"), "1");
+  // A store with few authors still sends them in the header.
+  const small = makeDO();
+  const one = await chainOf(authors[0], 1);
+  const b = encodeBatch(one.map((e) => e.bytes));
+  let n = await challenge(small.doA, key.publicHex);
+  await small.doA.fetch(
+    routed("/v1/bridge/push", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, n, "push", b),
+      body: b as BodyInit,
+    }),
+  );
+  const empty = new TextEncoder().encode("{}");
+  n = await challenge(small.doA, key.publicHex);
+  const p2 = await small.doA.fetch(
+    routed("/v1/bridge/pull", key.publicHex, {
+      method: "POST",
+      headers: await proofHeaders(key, n, "pull", empty),
+      body: empty as BodyInit,
+    }),
+  );
+  assert.ok(p2.headers.get("x-bridge-heads"));
+  assert.equal(p2.headers.get("x-bridge-heads-omitted"), null);
+});
+
+test("a push can answer with its batch's authors' heads alone (#29956)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(92));
+  const { doA } = makeDO();
+  const [a, b, c] = await Promise.all([93, 94, 95].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { heads: { author: string }[] }).heads.map((h) => h.author).sort();
+  };
+  const as = await chainOf(a, 2);
+  const bs = await chainOf(b, 1);
+  const cs = await chainOf(c, 1);
+  assert.deepEqual(await push([...as.slice(0, 1), ...bs]), [a.publicHex, b.publicHex].sort());
+  // Asked for the batch's authors: only c, though a and b are held.
+  assert.deepEqual(await push(cs, { "x-bridge-heads-for": "batch" }), [c.publicHex]);
+  assert.deepEqual(await push(as.slice(1), { "x-bridge-heads-for": "batch" }), [a.publicHex]);
+  // Not asked: every author, as before.
+  assert.deepEqual(await push(as.slice(1)), [a.publicHex, b.publicHex, c.publicHex].sort());
+});
+
+test("a push asking for its batch's heads gets its batch's conflicts alone (#30230)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(96));
+  const { doA } = makeDO();
+  const [a, c] = await Promise.all([97, 98].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { conflicts: { author: string }[] }).conflicts.map((r) => r.author);
+  };
+  const other = (k: IdKey, body: string) =>
+    signEvent(k, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode(body) });
+  await push([await other(a, "one")]);
+  // a forks at seq 0.
+  assert.deepEqual(await push([await other(a, "two")]), [a.publicHex]);
+  // c's batch, asking for its own: a's fork is not repeated.
+  assert.deepEqual(await push([await other(c, "one")], { "x-bridge-heads-for": "batch" }), []);
+  // Not asked: every fork, as before.
+  assert.deepEqual(await push([await other(c, "one")]), [a.publicHex]);
 });

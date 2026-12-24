@@ -248,7 +248,8 @@ impl PartSelector {
     ///
     /// # Errors
     ///
-    /// Returns [`AnchorError::Field`] for an empty, oversize, or non-NFC identifier, an
+    /// Returns [`AnchorError::Field`] for an empty, oversize, non-NFC, or edge-tilde
+    /// identifier (the v1 grammar cannot represent a leading/trailing `~`), an
     /// empty or oversize region value that is not base64url, or a text range whose
     /// `end` is not greater than its `start`.
     pub fn check(&self) -> Result<(), AnchorError> {
@@ -947,6 +948,16 @@ fn check_identifier(value: &str, label: &str) -> Result<(), AnchorError> {
     if !is_nfc(value) {
         return Err(AnchorError::Field(format!("a {label} is not NFC")));
     }
+    // The v1 fragment grammar separates fields with a lone `~` and escapes a
+    // literal tilde as `~~`, which is ambiguous at a field boundary: a field
+    // beginning or ending with `~` cannot round-trip (the escape merges with
+    // the neighbouring separator). Reject edge tildes so the accepted set
+    // matches the representable set (#30164); interior tildes stay legal.
+    if value.starts_with('~') || value.ends_with('~') {
+        return Err(AnchorError::Field(format!(
+            "a {label} begins or ends with ~, which the v1 fragment grammar cannot represent"
+        )));
+    }
     Ok(())
 }
 
@@ -1203,6 +1214,46 @@ mod tests {
         }
         .encode_v1(&revision);
         assert!(encoded.ends_with("~a%20b~~c%25~3~7"), "{encoded}");
+    }
+
+    #[test]
+    fn test_selector_check_refuses_edge_tildes() {
+        // #30164: `~~` escaping is ambiguous beside the lone-`~` field
+        // separator, so identifiers beginning or ending with `~` are refused
+        // by check() instead of encoding into an unparseable fragment.
+        for selector in [
+            PartSelector::Block {
+                part_id: "x".to_owned(),
+                block_id: "~".to_owned(),
+            },
+            PartSelector::Block {
+                part_id: "~x".to_owned(),
+                block_id: "y".to_owned(),
+            },
+            PartSelector::TextRange {
+                part_id: "x~".to_owned(),
+                start: 0,
+                end: 1,
+            },
+            PartSelector::Region {
+                part_id: None,
+                selector_type: "~type".to_owned(),
+                value: "abc".to_owned(),
+            },
+        ] {
+            assert!(selector.check().is_err(), "{selector:?}");
+        }
+        // Interior tildes remain representable and round-trip.
+        let interior = PartSelector::Block {
+            part_id: "a~b".to_owned(),
+            block_id: "c~~d".to_owned(),
+        };
+        assert!(interior.check().is_ok());
+        let revision = hash(9);
+        assert_eq!(
+            PartSelector::parse_v1(&interior.encode_v1(&revision)).unwrap(),
+            (revision, interior)
+        );
     }
 
     #[test]

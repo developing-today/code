@@ -1,6 +1,10 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
+import kit.Panel
 
 ## masyu: draw one loop through the centres of the cells so that it passes
 ## every pearl.
@@ -175,7 +179,7 @@ deal : Model -> Model
 deal = |model| {
     puzzle = model.puzzle + 1
     pick = List.get(puzzles, (model.seed + puzzle) % List.len(puzzles)) ?? { clues: [], loop: [] }
-    variant = (xorshift(model.seed * 2654435761 + puzzle * 40503 + 11) / 1024) % 4
+    variant = (Rng.step(model.seed * 2654435761 + puzzle * 40503 + 11) / 1024) % 4
     flip_lr = variant % 2 == 1
     flip_ud = variant >= 2
     turn_rows = |lines| {
@@ -222,7 +226,7 @@ real_edge = |model, k| {
 }
 
 all_edges : Model -> List(U64)
-all_edges = |model| List.keep_if(seq(model.rows * model.cols * 2), |k| real_edge(model, k))
+all_edges = |model| List.keep_if(RocList.indices(model.rows * model.cols * 2), |k| real_edge(model, k))
 
 wanted_edge : Model, U64 -> Bool
 wanted_edge = |model, k| {
@@ -269,7 +273,7 @@ straight = |model, i| {
 }
 
 cells_of : Model -> List(U64)
-cells_of = |model| seq(model.rows * model.cols)
+cells_of = |model| RocList.indices(model.rows * model.cols)
 
 pearls : Model -> List(U64)
 pearls = |model| List.keep_if(cells_of(model), |i| (List.get(model.clues, i) ?? 46) != 46)
@@ -292,7 +296,7 @@ pearl_met = |model, i| {
 loop_length : Model, U64 -> U64
 loop_length = |model, start| {
     n = model.rows * model.cols
-    walked = List.fold(seq(n), { prev: start, cur: start, back: 0 }, |acc, s| {
+    walked = List.fold(RocList.indices(n), { prev: start, cur: start, back: 0 }, |acc, s| {
         if acc.back > 0 {
             acc
         } else {
@@ -350,7 +354,7 @@ handle_as = |model, who| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
-    seed = parse_u64_or(seed_text, 0)
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -429,8 +433,8 @@ edge_of = |model, r, c, dir| {
 
 do_link : Model, Str, Str, Str -> Model
 do_link = |model, row_text, col_text, dir| {
-    r = parse_u64_or(row_text, 9999)
-    c = parse_u64_or(col_text, 9999)
+    r = RocText.digits_u64_or(row_text, 12, 9999)
+    c = RocText.digits_u64_or(col_text, 12, 9999)
     k = edge_of(model, r, c, dir)
     if model.phase != "draw" {
         fail(model, "solved_say_next")
@@ -495,12 +499,6 @@ do_next = |model| if model.phase == "draw" { fail(model, "puzzle_in_progress") }
 
 # --- Projection ----------------------------------------------------------------
 
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
-
 glyph : Model, U64 -> Str
 glyph = |model, i| {
     clue = List.get(model.clues, i) ?? 46
@@ -517,10 +515,10 @@ cell_text = |model, i| {
 ## The board at double size: cells with the lines between them.
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| pad(U64.to_str(c), 2)), " ")
-    cell_row = |r| "${pad(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
-    gap_row = |r| "    ${Str.join_with(List.map(seq(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
-    rows_drawn = flat_map(seq(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
+    header = Str.join_with(List.map(RocList.indices(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    cell_row = |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(RocList.indices(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
+    gap_row = |r| "    ${Str.join_with(List.map(RocList.indices(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
+    rows_drawn = flat_map(RocList.indices(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
     List.prepend(rows_drawn, "   ${header}")
 }
 
@@ -566,10 +564,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -579,18 +574,18 @@ hex_digit = |v| List.get(Str.to_utf8("0123456789abcdef"), v) ?? 48
 ## Records carry the pearls, the lines drawn, the tally and the journal,
 ## never the loop that hints follow.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("masyu") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "puzzle", value: num(model.puzzle) },
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "rows", value: num(model.rows) },
     { key: "cols", value: num(model.cols) },
-    { key: "pearls", value: RocJson.Array(List.map(seq(model.rows), |r| RocJson.String(bytes_to_str(List.sublist(model.clues, { start: r * model.cols, len: model.cols }))))) },
-    { key: "lines", value: RocJson.Array(List.map(seq(model.rows), |r| RocJson.String(bytes_to_str(List.map(seq(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
+    { key: "pearls", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.sublist(model.clues, { start: r * model.cols, len: model.cols }))))) },
+    { key: "lines", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.map(RocList.indices(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -602,7 +597,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.phase == "done" { "solved" } else { "in_progress" }) },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -611,14 +606,14 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## every puzzle is the one the seed dealt. A move list that does not replay
 ## is refused.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("MASYU-1") },
     { key: "seed", value: num(model.seed) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 replay : Model, Str -> Model
 replay = |model, line| if Str.starts_with(model.last_msg, "ERROR") { model } else { act(model, line) }
@@ -627,13 +622,13 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "MASYU-1" {
+        if RocJson.get_string_or(obj, "v", "") != "MASYU-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
-            moves = List.map(json_array(obj, "moves"), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = RocJson.get_strings_or(obj, "moves", [])
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
                 init(0)
             } else {
@@ -641,7 +636,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -650,108 +645,15 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
 backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
-json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 
 # --- Tests ---------------------------------------------------------------------
@@ -775,7 +677,7 @@ drawn = |model| List.fold(all_edges(model), model, |m, k| if wanted_edge(m, k) {
 
 # Every stored puzzle, in every flip, has a loop that meets all its rules,
 # and every pearl sits on it.
-expect List.all(seq(24), |s| {
+expect List.all(RocList.indices(24), |s| {
     m = init(s + 1)
     d = drawn(m)
     solved_now(d) and List.all(cells_of(m), |i| bits(d, i) == (List.get(m.solution, i) ?? 99))
@@ -791,7 +693,7 @@ expect {
     m = init(42)
     m.puzzle == 1 and m.phase == "draw" and init(42).clues == m.clues and init(42).solution == m.solution
     and Str.starts_with(m.last_msg, "DEAL puzzle 1") and List.all(all_edges(m), |k| !(has_edge(m, k)))
-    and List.len(List.keep_if(seq(12), |s| init(s + 1).clues != init(s + 2).clues)) > 0
+    and List.len(List.keep_if(RocList.indices(12), |s| init(s + 1).clues != init(s + 2).clues)) > 0
 }
 
 # Linking and erasing lines, and reset.

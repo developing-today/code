@@ -6,9 +6,13 @@ name: mcpx-fix-test-guard
 # pkgs/mcpx/** must change a *_test.go / *.test.ts file under
 # pkgs/mcpx/, or attest the skip in its body with
 # `No test: <reason>`. Pure bash — no nix, no toolchain — so this
-# stays a seconds-long basic check. The path filter is the scope
-# rule: PRs that touch no mcpx file never fire this workflow, so no
-# new check appears for them.
+# stays a seconds-long basic check. Originally triggered on PRs
+# with a pkgs/mcpx/** path filter; now runs on nightly `schedule`
+# (`17 7 * * *`, 07:17 UTC) and `workflow_dispatch` only (no
+# `pull_request` trigger or path filter; see .github/ci-policy.md
+# and doc/fleet-schedule-registry.md Surface 4), exercising the
+# guard's contract test suite nightly while the PR step stays
+# inactive.
 
 on:
   schedule:
@@ -23,7 +27,7 @@ permissions:
   issues: read
 
 concurrency:
-  group: mcpx-fix-test-guard-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: mcpx-fix-test-guard-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

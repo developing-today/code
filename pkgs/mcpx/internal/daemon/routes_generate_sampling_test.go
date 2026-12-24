@@ -315,6 +315,9 @@ func TestScriptAnswererExpiryClassification(t *testing.T) {
 				pol := samplingGeneratePolicy()
 				if timed {
 					pol.ModelTimeout = time.Hour
+				} else {
+					pol.ModelTimeout = 0
+					pol.PromptSampleTimeout = time.Hour
 				}
 				ctx, cancel := context.WithCancel(withPolicy(context.Background(), pol))
 				defer cancel()

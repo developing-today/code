@@ -75,9 +75,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { entries: [], units: "m", mode: "load", focus: "", message: help, ok: Bool.True }
 
@@ -117,26 +114,19 @@ example = |_model| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: help }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: init, example, apply })
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     n = List.len(words)
     if verb == "add" {
         add(model, words)
     } else if verb == "remove" {
         remove(model, words)
     } else if verb == "units" {
-        if n == 2 and (arg(words, 1) == "m" or arg(words, 1) == "ft") {
-            shown({ ..model, units: arg(words, 1) }, model.mode, model.focus)
+        if n == 2 and (Commands.arg(words, 1) == "m" or Commands.arg(words, 1) == "ft") {
+            shown({ ..model, units: Commands.arg(words, 1) }, model.mode, model.focus)
         } else {
             refuse(model, "Enter units m for cubic metres or units ft for cubic feet.")
         }
@@ -145,11 +135,11 @@ apply = |model, words| {
     } else if (verb == "load" or verb == "estimate") and n == 1 {
         shown(model, "load", "")
     } else if verb == "room" {
-        name = room_name(arg(words, 1))
+        name = room_name(Commands.arg(words, 1))
         if n != 2 {
             refuse(model, "Enter room <name>, such as room bedroom.")
         } else if !(List.any(model.entries, |e| e.room == name)) {
-            refuse(model, "Nothing is listed for a room called ${arg(words, 1)}. ${known_rooms(model)}")
+            refuse(model, "Nothing is listed for a room called ${Commands.arg(words, 1)}. ${known_rooms(model)}")
         } else {
             shown(model, "room", name)
         }
@@ -196,15 +186,15 @@ known_rooms = |model| {
 add : Model, List(Str) -> Model
 add = |model, words| {
     n = List.len(words)
-    room = room_name(arg(words, 1))
-    how_many = if n == 4 { number(Str.to_utf8(arg(words, 3))) } else { 1 }
+    room = room_name(Commands.arg(words, 1))
+    how_many = if n == 4 { number(Str.to_utf8(Commands.arg(words, 3))) } else { 1 }
     if n < 3 or n > 4 {
         refuse(model, "Enter add <room> <item> [count], such as add bedroom medium 6.")
     } else if room == "" {
         refuse(model, "Name the room with 1 to 20 letters, digits or hyphens, such as bedroom or kids-room.")
     } else {
-        match find_item(arg(words, 2)) {
-            Err(Unknown) => refuse(model, "No item called ${arg(words, 2)}. Enter items for the list, or give a size in cm from 1 to 300 per side, such as 200x90x85.")
+        match find_item(Commands.arg(words, 2)) {
+            Err(Unknown) => refuse(model, "No item called ${Commands.arg(words, 2)}. Enter items for the list, or give a size in cm from 1 to 300 per side, such as 200x90x85.")
             Ok(it) => {
                 had = count_of(model.entries, room, it.name)
                 new_room = !(List.any(model.entries, |e| e.room == room))
@@ -229,22 +219,22 @@ add = |model, words| {
 remove : Model, List(Str) -> Model
 remove = |model, words| {
     n = List.len(words)
-    room = room_name(arg(words, 1))
+    room = room_name(Commands.arg(words, 1))
     if n < 2 or n > 4 {
         refuse(model, "Enter remove <room> to drop a room, or remove <room> <item> [count].")
     } else if room == "" or !(List.any(model.entries, |e| e.room == room)) {
-        refuse(model, "Nothing is listed for a room called ${arg(words, 1)}. ${known_rooms(model)}")
+        refuse(model, "Nothing is listed for a room called ${Commands.arg(words, 1)}. ${known_rooms(model)}")
     } else if n == 2 {
         shown({ ..model, entries: List.keep_if(model.entries, |e| e.room != room) }, "load", "")
     } else {
-        name = match find_item(arg(words, 2)) {
+        name = match find_item(Commands.arg(words, 2)) {
             Ok(it) => it.name
             Err(Unknown) => ""
         }
         had = count_of(model.entries, room, name)
-        how_many = if n == 4 { number(Str.to_utf8(arg(words, 3))) } else { 1 }
+        how_many = if n == 4 { number(Str.to_utf8(Commands.arg(words, 3))) } else { 1 }
         if had == 0 {
-            refuse(model, "${room} has no ${arg(words, 2)}. Enter room ${room} to see what it holds.")
+            refuse(model, "${room} has no ${Commands.arg(words, 2)}. Enter room ${room} to see what it holds.")
         } else if how_many == bad or how_many == 0 or how_many > had {
             refuse(model, "Remove from 1 to ${had.to_str()} ${name}.")
         } else {
@@ -531,7 +521,7 @@ snapshot = |m| {
 restore : Str -> Model
 restore = |text| {
     words = List.keep_if(Str.split_on(text, " "), |w| w != "")
-    if arg(words, 0) != "mle1" or List.len(words) < 4 {
+    if Commands.arg(words, 0) != "mle1" or List.len(words) < 4 {
         init(0)
     } else {
         start = { model: init(0), good: Bool.True }
@@ -540,13 +530,13 @@ restore = |text| {
             if !(acc.good) or List.len(parts) != 3 {
                 { ..acc, good: Bool.False }
             } else {
-                next = apply(acc.model, ["add", arg(parts, 0), arg(parts, 1), arg(parts, 2)])
+                next = apply(acc.model, ["add", Commands.arg(parts, 0), Commands.arg(parts, 1), Commands.arg(parts, 2)])
                 { model: next, good: next.ok }
             }
         })
-        measured = apply(filled.model, ["units", arg(words, 1)])
-        mode = arg(words, 2)
-        viewed = if mode == "items" { apply(measured, ["items"]) } else if mode == "room" { apply(measured, ["room", arg(words, 3)]) } else { apply(measured, ["load"]) }
+        measured = apply(filled.model, ["units", Commands.arg(words, 1)])
+        mode = Commands.arg(words, 2)
+        viewed = if mode == "items" { apply(measured, ["items"]) } else if mode == "room" { apply(measured, ["room", Commands.arg(words, 3)]) } else { apply(measured, ["load"]) }
         if filled.good and measured.ok and viewed.ok and snapshot(viewed) == text { viewed } else { init(0) }
     }
 }

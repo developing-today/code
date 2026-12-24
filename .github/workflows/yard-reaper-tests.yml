@@ -8,9 +8,9 @@ name: yard-reaper-tests
 # test_yard_reaper.py, oracle: Drew's 2026-11-07 disposition rule,
 # #7093) -- and until now nothing ran it: no workflow, no flake check,
 # no registry entry. The tool already shipped an apply-loop NameError
-# on its first real run. This workflow runs the suite on every PR and
-# push to main that touches the reaper, so a classification or
-# liveness-gate regression is caught before the timer fires it.
+# on its first real run. This workflow runs the suite nightly on main (`17 7 * * *`, 07:17 UTC)
+# and on `workflow_dispatch` (see .github/ci-policy.md "Nightly main CI"),
+# so a classification or liveness-gate regression is caught promptly.
 #
 # The suite is stdlib unittest against the real bin/yard_reaper.py --
 # no network, no credentials, no external CLIs.

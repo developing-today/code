@@ -133,7 +133,7 @@ decode_action = |text|
     } else {
         match RocJson.decode(text) {
             Err(_) => ""
-            Ok(cmd) => match string_field(cmd, "kind") {
+            Ok(cmd) => match RocJson.get_string_or(cmd, "kind", "") {
                 "Reset" => "reset"
                 "MoveEast" => "east"
                 "Stitch" => "stitch"
@@ -393,12 +393,12 @@ restore = |text|
                 player_x = number_field(doc, "player_x")
                 expiry = number_field(doc, "stitch_expires_at")
                 active = number_field(doc, "stitch_active") == 1
-                raw_phase = string_field(doc, "phase")
+                raw_phase = RocJson.get_string_or(doc, "phase", "")
                 phase = if raw_phase == "complete" or raw_phase == "fallen" { raw_phase } else { "crossing" }
                 if version == 2 {
                     stage = number_field(doc, "stage")
                     stars = number_field(doc, "stars")
-                    path = string_field(doc, "path")
+                    path = RocJson.get_string_or(doc, "path", "")
                     if stage < 1 or stage > 12 or stars < stage - 1 or stars > (stage - 1) * 3 or Str.count_utf8_bytes(path) > 48 {
                         initial
                     } else {
@@ -415,30 +415,16 @@ restore = |text|
                         stitch_active: active and tick < expiry,
                         stitch_expires_at: expiry,
                         phase: phase,
-                        outcome: string_field(doc, "outcome"),
+                        outcome: RocJson.get_string_or(doc, "outcome", ""),
                     }
                 }
             }
         }
     }
 
-field : RocJson, Str -> RocJson
-field = |doc, key|
-    match RocJson.get(doc, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |doc, key|
-    match RocJson.as_string(field(doc, key)) {
-        Ok(value) => value
-        Err(_) => ""
-    }
-
 number_field : RocJson, Str -> U64
 number_field = |doc, key|
-    match RocJson.as_number(field(doc, key)) {
+    match RocJson.as_number(RocJson.get_or_null(doc, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(value) => value

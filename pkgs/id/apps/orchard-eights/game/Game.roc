@@ -1,4 +1,6 @@
 # Wild eights among the orchard rows. Card = rank * 4 + suit.
+import kit.Tape
+
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     hand : List(U64), fox : List(U64), stock : List(U64),
@@ -237,10 +239,7 @@ restore = |text| {
 }
 
 play : Model, Str -> Model
-play = |start, tape| {
-    bytes = Str.to_utf8(tape)
-    List.fold(List.map_with_index(bytes, |_v, i| char_at(bytes, i)), start, |m, key| update(m, 1, key))
-}
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 expect update(init(5), 1, "?") == init(5) and play(init(0), "da") == init(0)
 expect update(init(39), 1, "reset") == init(39) and restore("wrong") == init(0)

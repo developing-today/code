@@ -1,5 +1,14 @@
 ## A small, dependency-free JSON value type for portable world programs.
 ## Number stores the exact JSON number lexeme, avoiding implicit float loss.
+##
+## ABI contract (`ABI.md`, Capability protocol): `RocJson` is a pure
+## platform module exposed to Roc source (not a runtime capability
+## provider) for UTF-8 JSON payloads crossing `plaza_wants`,
+## `plaza_records`, `plaza_update`, and `plaza_snapshot` / `plaza_restore`.
+## Default bounds: `max_input_bytes = 65536`, `max_output_bytes = 65536`,
+## `max_nesting_depth = 64` (use `decode_bounded` / `encode_document` for
+## host-bounded local documents). Exposed by `platform.roc`,
+## `platform-pure.roc`, `platform-no-caps.roc`, and `package.roc`.
 DecodeError := [InvalidJson, InputTooLarge, NestingTooDeep, OutputTooLarge, InvalidNumber, MissingField, WrongType]
 
 decode_error_code : DecodeError -> U8
@@ -114,6 +123,184 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 	as_object = |value| match value {
 		Object(fields) => Ok(fields)
 		_ => Err(DecodeError.WrongType)
+	}
+
+	## Whether the JSON value is `null`.
+	is_null : RocJson -> Bool
+	is_null = |value| match value {
+		Null => Bool.True
+		_ => Bool.False
+	}
+
+	## Whether `value` is an object containing `key`.
+	has_key : RocJson, Str -> Bool
+	has_key = |value, key| Outcome.is_ok(get(value, key))
+
+	## Field names of a JSON object in document order, or `[]` for non-objects.
+	keys : RocJson -> List(Str)
+	keys = |value| match value {
+		Object(fields) => List.map(fields, |field| field.key)
+		_ => []
+	}
+
+	## Look up `key` on a JSON object and require a string value.
+	get_string : RocJson, Str -> Outcome(Str)
+	get_string = |value, key| match get(value, key) {
+		Ok(found) => as_string(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a number lexeme.
+	get_number : RocJson, Str -> Outcome(Str)
+	get_number = |value, key| match get(value, key) {
+		Ok(found) => as_number(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a boolean value.
+	get_bool : RocJson, Str -> Outcome(Bool)
+	get_bool = |value, key| match get(value, key) {
+		Ok(found) => as_bool(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require an array value.
+	get_array : RocJson, Str -> Outcome(List(RocJson))
+	get_array = |value, key| match get(value, key) {
+		Ok(found) => as_array(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a nested object value.
+	get_object : RocJson, Str -> Outcome(List({ key : Str, value : RocJson }))
+	get_object = |value, key| match get(value, key) {
+		Ok(found) => as_object(found)
+		Err(error) => Err(error)
+	}
+
+	## The member at `key`, or `Null` when the key is missing or `value` is
+	## not an object.
+	get_or_null : RocJson, Str -> RocJson
+	get_or_null = |value, key| match get(value, key) {
+		Ok(found) => found
+		Err(_) => Null
+	}
+
+	## A JSON array of strings.
+	from_strings : List(Str) -> RocJson
+	from_strings = |items| Array(List.map(items, |item| String(item)))
+
+	## Look up `key` and read its number with `U64.from_str`, or `fallback`
+	## when the key is missing, the member is not a number, or its text is not
+	## a U64. Unlike `get_u64_or` this has no digit limit.
+	get_number_u64_or : RocJson, Str, U64 -> U64
+	get_number_u64_or = |value, key, fallback| match get_number(value, key) {
+		Ok(text) => match U64.from_str(text) {
+			Ok(n) => n
+			Err(_) => fallback
+		}
+		Err(_) => fallback
+	}
+
+	## Whether `key` holds a number that `U64.from_str` reads, the test
+	## `get_number_u64_or` applies before it falls back.
+	has_number_u64 : RocJson, Str -> Bool
+	has_number_u64 = |value, key| match get_number(value, key) {
+		Ok(text) => match U64.from_str(text) {
+			Ok(_) => Bool.True
+			Err(_) => Bool.False
+		}
+		Err(_) => Bool.False
+	}
+
+	## A number value read with `U64.from_str`, or `fallback` for any other
+	## value or a number that is not a U64.
+	as_number_u64_or : RocJson, U64 -> U64
+	as_number_u64_or = |value, fallback| match as_number(value) {
+		Ok(text) => match U64.from_str(text) {
+			Ok(n) => n
+			Err(_) => fallback
+		}
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its string, or `fallback` when the key is
+	## missing, the value is not an object, or the member is another type.
+	get_string_or : RocJson, Str, Str -> Str
+	get_string_or = |value, key, fallback| match get_string(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its boolean, or `fallback` otherwise.
+	get_bool_or : RocJson, Str, Bool -> Bool
+	get_bool_or = |value, key, fallback| match get_bool(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its array items as strings, with "" for an
+	## item that is not a string, or `fallback` when the key is missing or
+	## the member is not an array.
+	get_strings_or : RocJson, Str, List(Str) -> List(Str)
+	get_strings_or = |value, key, fallback| match get_array(value, key) {
+		Ok(items) => List.map(items, |item| as_string_or(item, ""))
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its array items, or `fallback` otherwise.
+	get_array_or : RocJson, Str, List(RocJson) -> List(RocJson)
+	get_array_or = |value, key, fallback| match get_array(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Look up `key` and read its number as a U64: one to twelve ASCII digits
+	## and nothing else. A missing key, another type, a sign, a fraction, an
+	## exponent or a longer number returns `fallback`.
+	get_u64_or : RocJson, Str, U64 -> U64
+	get_u64_or = |value, key, fallback| match get_number(value, key) {
+		Ok(text) => u64_lexeme_or(Str.to_utf8(text), fallback)
+		Err(_) => fallback
+	}
+
+	## Look up `key` and read its number as one to `max_digits` ASCII digits
+	## (19 at most, which always fit in U64), or `fallback` for a missing key,
+	## another type, a sign, a fraction, an exponent or more digits.
+	get_digits_u64_or : RocJson, Str, U64, U64 -> U64
+	get_digits_u64_or = |value, key, max_digits, fallback| match get_number(value, key) {
+		Ok(text) => digits_or(Str.to_utf8(text), if max_digits < 19 { max_digits } else { 19 }, fallback)
+		Err(_) => fallback
+	}
+
+	digits_or : List(U8), U64, U64 -> U64
+	digits_or = |bytes, limit, fallback|
+		if List.is_empty(bytes) or List.len(bytes) > limit or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			fallback
+		} else {
+			List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
+		}
+
+	u64_lexeme_or : List(U8), U64 -> U64
+	u64_lexeme_or = |bytes, fallback|
+		if List.is_empty(bytes) or List.len(bytes) > 12 or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			fallback
+		} else {
+			List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
+		}
+
+	## A string value's text, or `fallback` for any other value.
+	as_string_or : RocJson, Str -> Str
+	as_string_or = |value, fallback| match as_string(value) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Encode `value`, or return `fallback` when it is too large or too deep.
+	encode_or : RocJson, Str -> Str
+	encode_or = |value, fallback| match encode(value) {
+		Ok(text) => text
+		Err(_) => fallback
 	}
 
 	parse_value : List(U8), U64, U64 -> Outcome({ value : RocJson, next : U64 })
@@ -662,3 +849,96 @@ expect Outcome.is_ok(RocJson.encode_document(RocJson.String(RocJson.bytes_to_str
 expect Outcome.error_is(RocJson.decode_bounded(RocJson.depth_text(65), 1048576), DecodeError.NestingTooDeep)
 expect Outcome.error_is(RocJson.encode_document(RocJson.nested_value(65, RocJson.Null)), DecodeError.NestingTooDeep)
 expect Outcome.error_is(RocJson.encode_document(RocJson.Number("01")), DecodeError.InvalidNumber)
+
+# Typed object accessors and predicates
+expect RocJson.is_null(RocJson.Null)
+expect !RocJson.is_null(RocJson.Bool(Bool.False))
+expect {
+	obj = RocJson.Object([
+		{ key: "name", value: RocJson.String("super") },
+		{ key: "count", value: RocJson.Number("42") },
+		{ key: "ready", value: RocJson.Bool(Bool.True) },
+		{ key: "tags", value: RocJson.Array([RocJson.String("android")]) },
+		{ key: "meta", value: RocJson.Object([{ key: "v", value: RocJson.Number("1") }]) },
+	])
+	RocJson.has_key(obj, "name")
+	and !RocJson.has_key(obj, "missing")
+	and RocJson.keys(obj) == ["name", "count", "ready", "tags", "meta"]
+	and RocJson.keys(RocJson.Array([])) == []
+	and Outcome.value_or(RocJson.get_string(obj, "name"), "") == "super"
+	and Outcome.value_or(RocJson.get_number(obj, "count"), "") == "42"
+	and Outcome.value_or(RocJson.get_bool(obj, "ready"), Bool.False)
+	and Outcome.is_ok(RocJson.get_array(obj, "tags"))
+	and Outcome.is_ok(RocJson.get_object(obj, "meta"))
+	and Outcome.error_is(RocJson.get_string(obj, "missing"), DecodeError.MissingField)
+	and Outcome.error_is(RocJson.get_string(obj, "count"), DecodeError.WrongType)
+	and Outcome.error_is(RocJson.get_bool(obj, "name"), DecodeError.WrongType)
+}
+
+expect {
+	doc = RocJson.Object([
+		{ key: "n", value: RocJson.Number("1234567890123456789") },
+		{ key: "big", value: RocJson.Number("12345678901234567890") },
+		{ key: "neg", value: RocJson.Number("-1") },
+		{ key: "s", value: RocJson.String("7") },
+	])
+	RocJson.get_digits_u64_or(doc, "n", 19, 0) == 1234567890123456789
+	and RocJson.get_digits_u64_or(doc, "n", 5, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "big", 25, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "neg", 19, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "s", 19, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "missing", 19, 3) == 3
+}
+
+expect {
+	doc = RocJson.Object([
+		{ key: "name", value: RocJson.String("Ada") },
+		{ key: "ok", value: RocJson.Bool(Bool.True) },
+		{ key: "items", value: RocJson.Array([RocJson.Number("1"), RocJson.Number("2")]) },
+	])
+	RocJson.get_string_or(doc, "name", "none") == "Ada"
+	and RocJson.get_string_or(doc, "ok", "none") == "none"
+	and RocJson.get_string_or(doc, "missing", "none") == "none"
+	and RocJson.get_string_or(RocJson.Null, "name", "none") == "none"
+	and RocJson.get_bool_or(doc, "ok", Bool.False)
+	and RocJson.get_bool_or(doc, "name", Bool.True)
+	and List.len(RocJson.get_array_or(doc, "items", [])) == 2
+	and List.is_empty(RocJson.get_array_or(doc, "name", []))
+}
+expect RocJson.as_string_or(RocJson.String("x"), "y") == "x" and RocJson.as_string_or(RocJson.Number("3"), "y") == "y"
+expect RocJson.encode_or(RocJson.Array([RocJson.Bool(Bool.True), RocJson.Null]), "{}") == "[true,null]"
+expect RocJson.encode_or(RocJson.String(Str.repeat("x", 70000)), "{}") == "{}"
+expect {
+	doc = RocJson.Object([
+		{ key: "n", value: RocJson.Number("42") },
+		{ key: "big", value: RocJson.Number("123456789012") },
+		{ key: "huge", value: RocJson.Number("1234567890123") },
+		{ key: "frac", value: RocJson.Number("1.5") },
+		{ key: "neg", value: RocJson.Number("-3") },
+		{ key: "text", value: RocJson.String("5") },
+	])
+	RocJson.get_u64_or(doc, "n", 9) == 42
+	and RocJson.get_u64_or(doc, "big", 9) == 123456789012
+	and RocJson.get_u64_or(doc, "huge", 9) == 9
+	and RocJson.get_u64_or(doc, "frac", 9) == 9
+	and RocJson.get_u64_or(doc, "neg", 9) == 9
+	and RocJson.get_u64_or(doc, "text", 9) == 9
+	and RocJson.get_u64_or(doc, "missing", 9) == 9
+}
+expect RocJson.encode_or(RocJson.from_strings(["a", "b\"c"]), "") == "[\"a\",\"b\\\"c\"]"
+expect RocJson.encode_or(RocJson.get_or_null(RocJson.Object([{ key: "a", value: RocJson.Bool(Bool.True) }]), "a"), "") == "true"
+expect RocJson.is_null(RocJson.get_or_null(RocJson.Object([]), "a")) and RocJson.is_null(RocJson.get_or_null(RocJson.Null, "a"))
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.Number("1234567890123456789") }]), "n", 7) == 1234567890123456789
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.Number("-1") }]), "n", 7) == 7
+expect RocJson.get_number_u64_or(RocJson.Object([{ key: "n", value: RocJson.String("5") }]), "n", 7) == 7
+expect RocJson.get_number_u64_or(RocJson.Null, "n", 7) == 7
+expect RocJson.has_number_u64(RocJson.Object([{ key: "n", value: RocJson.Number("0") }]), "n")
+expect !RocJson.has_number_u64(RocJson.Object([{ key: "n", value: RocJson.Number("-1") }]), "n")
+expect !RocJson.has_number_u64(RocJson.Object([{ key: "n", value: RocJson.String("5") }]), "n")
+expect !RocJson.has_number_u64(RocJson.Null, "n")
+expect RocJson.as_number_u64_or(RocJson.Number("42"), 7) == 42
+expect RocJson.as_number_u64_or(RocJson.Number("1.5"), 7) == 7
+expect RocJson.as_number_u64_or(RocJson.String("42"), 7) == 7
+expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.Array([RocJson.String("a"), RocJson.Number("1")]) }]), "h", ["x"]) == ["a", ""]
+expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.String("a") }]), "h", ["x"]) == ["x"]
+expect RocJson.get_strings_or(RocJson.Null, "h", []) == []

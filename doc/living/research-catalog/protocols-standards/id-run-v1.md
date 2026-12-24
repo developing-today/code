@@ -27,5 +27,5 @@ Comparable to TAS (tool-assisted speedrun) movie formats (`.fm2`, `.bk2`), StarC
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Implemented in M2a (`doc/2026-12-18T12-50-07Z_design_m2a_run_logger_replay/`), `src/runs.mjs`, `replay-viewer.mjs`, and `score-verifier.mjs`.
+- Implemented in M2a (`doc/2026-12-18T12-50-07Z_design_m2a_run_logger_replay/`), `pkgs/id-explorer/src/runs.mjs`, `pkgs/id-explorer/player/replay-viewer.mjs`, and `pkgs/id-explorer/src/score-verifier.mjs`.
 - Gap: among Super arcade cabinets, only Comet Rally initially integrated the full SDK; expanding coverage across all games is tracked under `#27664`.

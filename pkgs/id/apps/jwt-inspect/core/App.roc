@@ -2,6 +2,9 @@ import kit.Commands
 import kit.Panel
 import encoding.Base64
 import json.JsonText
+import graph.Graph
+import lib.Line
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -30,16 +33,36 @@ App := {}.{
     }
 }
 
+Preset : { name : Str, command : Str }
+
 ## `token` is the last token that decoded, `now` the moment that expiry is
 ## checked against, in Unix seconds, and `lines` the decoded view of both.
-Model : { token : Str, now : [Unset, At(U64)], lines : List(Str), message : Str, ok : Bool }
+Model : {
+    token : Str,
+    now : [Unset, At(U64)],
+    leeway : U64,
+    lines : List(Str),
+    warnings : List(Str),
+    message : Str,
+    ok : Bool,
+    presets : List(Preset),
+    pinned : Bool,
+    ws_rev : U64,
+    ws_history : List(Str),
+}
 
 title = "JWT Structure Inspector"
 app_id = "jwt-inspect"
-help = "Enter decode and a JWT to see its header and payload as JSON and what each claim means. Enter now and a date, like now 2026-12-15, now 2026-12-15T08:30:00Z or now 1797292800, to check expiry against it. Signatures are never verified."
+help = "Enter decode and a JWT to see its header and payload as JSON and what each claim means. Enter now, leeway <0..3600>, lint, audit, diff <jwtA> <jwtB>, save <name>, load <name>, presets, unsave <name>, history, pin or unpin. Signatures are never verified."
 
 limit : U64
-limit = 4096
+limit = 8192
+
+max_presets : U64
+max_presets = 16
+
+max_history : U64
+max_history = 16
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -56,14 +79,51 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-records : Model -> Str
-records = |model| Panel.records(panel(model))
-
 lines : Model -> List(Str)
 lines = |model| model.lines
 
 init : U64 -> Model
-init = |_seed| { token: "", now: Unset, lines: [], message: help, ok: Bool.True }
+init = |_seed| {
+    token: "",
+    now: Unset,
+    leeway: 0,
+    lines: [],
+    warnings: [],
+    message: help,
+    ok: Bool.True,
+    presets: [],
+    pinned: Bool.False,
+    ws_rev: 0,
+    ws_history: [],
+}
+
+has_ws : Model -> Bool
+has_ws = |model| model.leeway > 0 or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history)
+
+push_history : List(Str), Str -> List(Str)
+push_history = |hist, entry| {
+    if entry == "" {
+        hist
+    } else {
+        appended = List.append(hist, entry)
+        len = List.len(appended)
+        if len > max_history { List.drop_first(appended, len - max_history) } else { appended }
+    }
+}
+
+bump_ws : Model, Str -> Model
+bump_ws = |model, cmd| {
+    ..model,
+    ws_rev: model.ws_rev + 1,
+    ws_history: push_history(model.ws_history, cmd),
+}
+
+is_valid_name : Str -> Bool
+is_valid_name = |name| {
+    bytes = Str.to_utf8(name)
+    len = List.len(bytes)
+    len >= 1 and len <= 40 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 45 or b == 95 or b == 46)
+}
 
 ## The fixture token: HS256, sub 1234567890, issued 2018-01-18, expiring
 ## at the start of 2030.
@@ -71,46 +131,146 @@ sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZ
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 4096 bytes. Enter help for an example.")
-    Multiline => fail(model, "Paste the token on one line.")
+    TooLong => Commands.fail(model, "Use at most 8192 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Paste the token on one line.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
-    Example => apply(apply(model, ["now", "2026-12-15"]), ["decode", sample])
+    Example => show({ ..model, now: At(1797292800), token: sample }, model, Bool.False, "", "")
     Submit(words) => apply(model, words)
 }
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
+Action : [
+    Ready(Model),
+    Refresh({ next : Model, force_ws : Bool, ws_cmd : Str, msg_prefix : Str }),
+]
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match Commands.arg(words, 0) {
-    "decode" => {
-        token = if Commands.arg(words, 1) == "Bearer" { Commands.arg(words, 2) } else { Commands.arg(words, 1) }
-        extra = if Commands.arg(words, 1) == "Bearer" { 3 } else { 2 }
-        if token == "" {
-            fail(model, "Enter decode and the token, like decode ${sample}.")
-        } else if List.len(words) > extra {
-            fail(model, "A JWT has no spaces: paste it as one word.")
-        } else {
-            show({ ..model, token }, model)
+apply = |model, words| {
+    action : Action
+    action = match Commands.arg(words, 0) {
+        "decode" => {
+            token = if Commands.arg(words, 1) == "Bearer" { Commands.arg(words, 2) } else { Commands.arg(words, 1) }
+            extra = if Commands.arg(words, 1) == "Bearer" { 3 } else { 2 }
+            if token == "" {
+                Ready(Commands.fail(model, "Enter decode and the token, like decode ${sample}."))
+            } else if List.len(words) > extra {
+                Ready(Commands.fail(model, "A JWT has no spaces: paste it as one word."))
+            } else {
+                Refresh({ next: { ..model, token }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
+            }
         }
+        "now" => match moment(Commands.arg(words, 1)) {
+            Ok(seconds) => if List.len(words) > 2 {
+                Ready(Commands.fail(model, "Give now one date, like now 2026-12-15."))
+            } else {
+                Refresh({ next: { ..model, now: At(seconds) }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
+            }
+            Err(_) => Ready(Commands.fail(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800."))
+        }
+        "leeway" => {
+            if List.len(words) != 2 {
+                Ready(Commands.fail(model, "Use leeway <seconds> from 0 to 3600."))
+            } else {
+                match number(Str.to_utf8(Commands.arg(words, 1))) {
+                    Ok(secs) if secs <= 3600 => Refresh({ next: { ..model, leeway: secs }, force_ws: Bool.True, ws_cmd: "leeway ${secs.to_str()}", msg_prefix: "" })
+                    _ => Ready(Commands.fail(model, "Give leeway as whole seconds from 0 to 3600."))
+                }
+            }
+        }
+        "lint" | "audit" => Ready(run_lint(model, words))
+        "diff" => Ready(run_diff(model, words))
+        "save" => {
+            pname = Commands.arg(words, 1)
+            if List.len(words) != 2 or !is_valid_name(pname) {
+                Ready(Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
+            } else if model.token == "" {
+                Ready(Commands.fail(model, "Decode a token before saving a preset."))
+            } else if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
+                Ready(Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first."))
+            } else {
+                presets = if List.any(model.presets, |p| p.name == pname) {
+                    List.map(model.presets, |p| if p.name == pname { { name: pname, command: model.token } } else { p })
+                } else {
+                    List.append(model.presets, { name: pname, command: model.token })
+                }
+                Ready(bump_ws({ ..model, presets, ok: Bool.True, message: "Saved JWT preset '${pname}'." }, "save ${pname}"))
+            }
+        }
+        "load" => {
+            pname = Commands.arg(words, 1)
+            if List.len(words) != 2 {
+                Ready(Commands.fail(model, "Use load <name> to load a saved JWT preset."))
+            } else {
+                match List.find_first(model.presets, |p| p.name == pname) {
+                    Err(_) => Ready(Commands.fail(model, "No saved preset named '${pname}'."))
+                    Ok(found) => Refresh({ next: { ..model, token: found.command }, force_ws: Bool.True, ws_cmd: "load ${pname}", msg_prefix: "Loaded preset '${pname}': " })
+                }
+            }
+        }
+        "presets" => {
+            if List.len(words) != 1 {
+                Ready(Commands.fail(model, "Enter presets on its own."))
+            } else if List.is_empty(model.presets) {
+                Ready({ ..model, lines: ["No saved presets."], ok: Bool.True, message: "No saved presets yet. Use save <name>." })
+            } else {
+                rows = List.map(model.presets, |p| "${p.name}: ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(p.command), 32))}...")
+                Ready({ ..model, lines: rows, ok: Bool.True, message: "Listing ${List.len(model.presets).to_str()} saved preset(s)." })
+            }
+        }
+        "unsave" => {
+            pname = Commands.arg(words, 1)
+            if List.len(words) != 2 {
+                Ready(Commands.fail(model, "Use unsave <name> to remove a preset."))
+            } else if !List.any(model.presets, |p| p.name == pname) {
+                Ready(Commands.fail(model, "No saved preset named '${pname}'."))
+            } else {
+                next_presets = List.keep_if(model.presets, |p| p.name != pname)
+                Ready(bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}"))
+            }
+        }
+        "history" => {
+            if List.len(words) != 1 {
+                Ready(Commands.fail(model, "Enter history on its own."))
+            } else {
+                hist = effective_history(model)
+                if List.is_empty(hist) {
+                    Ready({ ..model, lines: ["No command history yet."], ok: Bool.True, message: "No commands recorded yet." })
+                } else {
+                    rows = List.map_with_index(hist, |entry, i| "${(i + 1).to_str()}. ${entry}")
+                    Ready({ ..model, lines: rows, ok: Bool.True, message: "Showing ${List.len(hist).to_str()} history entries." })
+                }
+            }
+        }
+        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") })
+        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") })
+        _ => Ready(Commands.fail(model, help))
     }
-    "now" => match moment(Commands.arg(words, 1)) {
-        Ok(seconds) => if List.len(words) > 2 { fail(model, "Give now one date, like now 2026-12-15.") } else { show({ ..model, now: At(seconds) }, model) }
-        Err(_) => fail(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800.")
+    match action {
+        Ready(m) => m
+        Refresh(r) => show(r.next, model, r.force_ws, r.ws_cmd, r.msg_prefix)
     }
-    _ => fail(model, help)
 }
 
-## Decode `next.token` against `next.now`, or keep `before` and explain.
-show : Model, Model -> Model
-show = |next, before| {
+## Decode `next.token` against `next.now` and `next.leeway`, or keep `before` and explain.
+show : Model, Model, Bool, Str, Str -> Model
+show = |next, before, force_ws, ws_cmd, msg_prefix| {
     if next.token == "" {
-        { ..next, lines: [], ok: Bool.True, message: "Now is ${date_time(now_seconds(next.now))}. Enter decode and a token to check it." }
+        msg = if force_ws { "Clock-skew leeway set to ${next.leeway.to_str()}s." } else { "Now is ${date_time(now_seconds(next.now))}. Enter decode and a token to check it." }
+        base = { ..next, lines: [], warnings: [], ok: Bool.True, message: msg }
+        if force_ws { bump_ws(base, ws_cmd) } else { base }
     } else {
-        match inspect(next.token, next.now) {
-            Ok(view_of) => { ..next, lines: view_of.lines, ok: Bool.True, message: view_of.message }
-            Err(message) => fail(before, message)
+        match inspect(next.token, next.now, next.leeway) {
+            Ok(view_of) => {
+                updated = { ..next, lines: view_of.lines, warnings: view_of.warnings, ok: Bool.True, message: "${msg_prefix}${view_of.message}" }
+                if force_ws {
+                    bump_ws(updated, ws_cmd)
+                } else if has_ws(before) {
+                    bump_ws(updated, "decode ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(next.token), 24))}")
+                } else {
+                    updated
+                }
+            }
+            Err(message) => Commands.fail(before, message)
         }
     }
 }
@@ -121,23 +281,149 @@ now_seconds = |now| match now {
     Unset => 0
 }
 
-inspect : Str, [Unset, At(U64)] -> Try({ lines : List(Str), message : Str }, Str)
-inspect = |token, now| {
+decode_parts_loop : List({ seg : Str, label : Str, idx : U64, start : U64 }), U64, List(Part) -> Try(List(Part), Str)
+decode_parts_loop = |items, i, acc| match List.get(items, i) {
+    Err(_) => Ok(acc)
+    Ok(it) => match part(it.seg, it.label, it.idx, it.start) {
+        Err(e) => Err(e)
+        Ok(p) => decode_parts_loop(items, i + 1, List.append(acc, p))
+    }
+}
+
+decode_parts : Str -> Try({ header : Part, payload : Part, sig_len : U64 }, Str)
+decode_parts = |token| {
     parts = Str.split_on(token, ".")
     match parts {
         [head, body, signature] => {
             body_start = Str.count_utf8_bytes(head) + 2
             sig_start = body_start + Str.count_utf8_bytes(body) + 1
-            match (part(head, "header", 1, 1), part(body, "payload", 2, body_start)) {
-                (Err(message), _) => Err(message)
-                (_, Err(message)) => Err(message)
-                (Ok(header), Ok(payload)) => match Base64.decode_url(signature) {
+            specs = [
+                { seg: head, label: "header", idx: 1, start: 1 },
+                { seg: body, label: "payload", idx: 2, start: body_start },
+            ]
+            match decode_parts_loop(specs, 0, []) {
+                Err(message) => Err(message)
+                Ok([header, payload]) => match Base64.decode_url(signature) {
                     Err(problem) => Err(base64_problem("signature", 3, sig_start, signature, problem))
-                    Ok(sig_bytes) => Ok(describe(header, payload, List.len(sig_bytes), now))
+                    Ok(sig_bytes) => Ok({ header, payload, sig_len: List.len(sig_bytes) })
                 }
+                Ok(_) => Err("A JWT has three parts separated by dots, header.payload.signature.")
             }
         }
         _ => Err("A JWT has three parts separated by dots, header.payload.signature; this has ${List.len(parts).to_str()}.")
+    }
+}
+
+inspect : Str, [Unset, At(U64)], U64 -> Try({ lines : List(Str), warnings : List(Str), message : Str }, Str)
+inspect = |token, now, leeway| match decode_parts(token) {
+    Err(e) => Err(e)
+    Ok(p) => {
+        d = describe(p.header, p.payload, p.sig_len, now, leeway)
+        ws = audit_warnings(p.header, p.payload, p.sig_len, now, leeway)
+        Ok({ lines: d.lines, warnings: ws, message: d.message })
+    }
+}
+
+## Security audit checks (does not verify cryptographic signatures).
+audit_warnings : Part, Part, U64, [Unset, At(U64)], U64 -> List(Str)
+audit_warnings = |header, payload, sig_len, now, leeway| {
+    alg = JsonText.plain(value_of(header.members, "alg") ?? "")
+    is_none = alg == "none" or alg == "None" or alg == "NONE"
+    w0 = if is_none { ["CRITICAL: alg is none (unsigned token)"] } else if alg == "" { ["HIGH: missing alg header"] } else { [] }
+    w1 = if is_none and sig_len > 0 { List.append(w0, "HIGH: non-empty signature present with alg none") } else if !is_none and alg != "" and sig_len == 0 { List.append(w0, "CRITICAL: empty signature with non-none alg ${alg}") } else { w0 }
+    w2 = match value_of(header.members, "crit") {
+        Ok(_) => List.append(w1, "WARN: crit header extension present (RFC 7515 section 4.1.11)")
+        Err(_) => w1
+    }
+    exp_num = match value_of(payload.members, "exp") {
+        Ok(raw) => number(Str.to_utf8(raw))
+        Err(_) => Err(Invalid)
+    }
+    w3 = match value_of(payload.members, "exp") {
+        Err(_) => List.append(w2, "HIGH: missing exp (expiry) claim")
+        Ok(_) => match (exp_num, now) {
+            (Ok(exp), At(secs)) if secs >= exp + leeway => List.append(w2, "HIGH: token expired (leeway ${leeway.to_str()}s)")
+            _ => w2
+        }
+    }
+    w4 = match (value_of(payload.members, "nbf"), now) {
+        (Ok(raw), At(secs)) => match number(Str.to_utf8(raw)) {
+            Ok(nbf) if secs + leeway < nbf => List.append(w3, "WARN: token not yet valid (nbf in future beyond leeway ${leeway.to_str()}s)")
+            _ => w3
+        }
+        _ => w3
+    }
+    iat_num = match value_of(payload.members, "iat") {
+        Ok(raw) => number(Str.to_utf8(raw))
+        Err(_) => Err(Invalid)
+    }
+    w5 = match (iat_num, now) {
+        (Ok(iat), At(secs)) if iat > secs + leeway => List.append(w4, "WARN: iat is in the future beyond leeway ${leeway.to_str()}s")
+        _ => w4
+    }
+    match (exp_num, iat_num) {
+        (Ok(exp), Ok(iat)) if exp > iat and exp - iat > 2592000 => List.append(w5, "WARN: long token lifetime (>30 days: ${((exp - iat) / 86400).to_str()} days)")
+        _ => w5
+    }
+}
+
+run_lint : Model, List(Str) -> Model
+run_lint = |model, words| {
+    if List.len(words) != 1 {
+        Commands.fail(model, "Enter lint or audit on its own after decoding a token.")
+    } else if model.token == "" {
+        Commands.fail(model, "Decode a token first before running lint.")
+    } else {
+        ws = model.warnings
+        out = if List.is_empty(ws) {
+            ["Lint: 0 security warnings (leeway ${model.leeway.to_str()}s; signature not verified)."]
+        } else {
+            List.prepend(ws, "Lint: ${List.len(ws).to_str()} warning(s) (leeway ${model.leeway.to_str()}s; signature not verified):")
+        }
+        bump_ws({ ..model, lines: out, ok: Bool.True, message: "Security lint found ${List.len(ws).to_str()} warning(s)." }, "lint")
+    }
+}
+
+diff_members : Str, List({ key : Str, value : Str }), List({ key : Str, value : Str }) -> List(Str)
+diff_members = |section, a, b| {
+    keys = List.fold(List.concat(List.map(a, |m| m.key), List.map(b, |m| m.key)), [], |acc, k| if List.any(acc, |x| x == k) { acc } else { List.append(acc, k) })
+    List.fold(keys, [], |acc, k| match (value_of(a, k), value_of(b, k)) {
+        (Ok(va), Err(_)) => List.append(acc, "${section}.${k}: removed (${va})")
+        (Err(_), Ok(vb)) => List.append(acc, "${section}.${k}: added (${vb})")
+        (Ok(va), Ok(vb)) if va != vb => List.append(acc, "${section}.${k}: ${va} -> ${vb}")
+        _ => acc
+    })
+}
+
+decode_pair_loop : List(Str), U64, List({ header : Part, payload : Part, sig_len : U64 }) -> Try(List({ header : Part, payload : Part, sig_len : U64 }), Str)
+decode_pair_loop = |toks, i, acc| match List.get(toks, i) {
+    Err(_) => Ok(acc)
+    Ok(tok) => match decode_parts(tok) {
+        Err(e) => Err("Token ${(i + 1).to_str()} error: ${e}")
+        Ok(p) => decode_pair_loop(toks, i + 1, List.append(acc, p))
+    }
+}
+
+run_diff : Model, List(Str) -> Model
+run_diff = |model, words| {
+    if List.len(words) != 3 {
+        Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+    } else {
+        match decode_pair_loop([Commands.arg(words, 1), Commands.arg(words, 2)], 0, []) {
+            Err(e) => Commands.fail(model, e)
+            Ok([pa, pb]) => {
+                hd = diff_members("header", pa.header.members, pb.header.members)
+                pd = diff_members("payload", pa.payload.members, pb.payload.members)
+                all_diffs = List.concat(hd, pd)
+                out = if List.is_empty(all_diffs) {
+                    ["JWT diff: header and payload claims are identical."]
+                } else {
+                    List.prepend(all_diffs, "JWT diff: ${List.len(all_diffs).to_str()} difference(s):")
+                }
+                bump_ws({ ..model, lines: out, ok: Bool.True, message: "Compared two JWTs (${List.len(all_diffs).to_str()} diff(s))." }, "diff")
+            }
+            Ok(_) => Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+        }
     }
 }
 
@@ -186,19 +472,19 @@ value_of = |members, key| match List.find_first(members, |m| m.key == key) {
     Err(_) => Err(Missing)
 }
 
-describe : Part, Part, U64, [Unset, At(U64)] -> { lines : List(Str), message : Str }
-describe = |header, payload, sig_len, now| {
+describe : Part, Part, U64, [Unset, At(U64)], U64 -> { lines : List(Str), message : Str }
+describe = |header, payload, sig_len, now, leeway| {
     alg = JsonText.plain(value_of(header.members, "alg") ?? "\"(none given)\"")
     unsigned = alg == "none"
     signature_line = if sig_len == 0 { "Signature: none" } else { "Signature: ${sig_len.to_str()} bytes, NOT verified" }
     claim_lines = List.fold(claims, [], |acc, claim| match value_of(payload.members, claim.key) {
-        Ok(value) => List.append(acc, claim_line(claim.key, claim.meaning, value, now))
+        Ok(value) => List.append(acc, claim_line(claim.key, claim.meaning, value, now, leeway))
         Err(_) => acc
     })
     shown = List.concat(List.concat(List.prepend(header.lines, "Header"), List.prepend(payload.lines, "Payload")), List.concat(List.prepend(claim_lines, "Claims"), [signature_line]))
     expired = match (value_of(payload.members, "exp"), now) {
         (Ok(exp), At(seconds)) => match number(Str.to_utf8(exp)) {
-            Ok(limit_at) => seconds >= limit_at
+            Ok(limit_at) => seconds >= limit_at + leeway
             Err(_) => Bool.False
         }
         _ => Bool.False
@@ -220,12 +506,12 @@ claims = [
     { key: "jti", meaning: "token ID" },
 ]
 
-claim_line : Str, Str, Str, [Unset, At(U64)] -> Str
-claim_line = |key, meaning, value, now| {
+claim_line : Str, Str, Str, [Unset, At(U64)], U64 -> Str
+claim_line = |key, meaning, value, now, leeway| {
     label = "${key} (${meaning})"
     if key == "exp" or key == "nbf" or key == "iat" {
         match number(Str.to_utf8(value)) {
-            Ok(stamp) if stamp < 253402300800 => "${label}: ${timing(key, stamp, now)}"
+            Ok(stamp) if stamp < 253402300800 => "${label}: ${timing(key, stamp, now, leeway)}"
             _ => "${label}: ${value}, which is not whole Unix seconds up to the year 9999"
         }
     } else {
@@ -235,8 +521,8 @@ claim_line = |key, meaning, value, now| {
 
 ## What a time claim means at `now`. A token is expired at its exp second
 ## and later (RFC 7519 section 4.1.4), and valid from its nbf second.
-timing : Str, U64, [Unset, At(U64)] -> Str
-timing = |key, stamp, now| {
+timing : Str, U64, [Unset, At(U64)], U64 -> Str
+timing = |key, stamp, now, leeway| {
     day = date(stamp)
     clock = "at ${time(stamp)} UTC"
     match now {
@@ -248,9 +534,21 @@ timing = |key, stamp, now| {
         At(seconds) => {
             gap = span(stamp, seconds)
             match key {
-                "exp" => if seconds >= stamp { "expired ${day}, ${gap} ago; ${clock}" } else { "expires ${day}, not yet expired; ${clock}, in ${gap}" }
-                "nbf" => if seconds >= stamp { "valid from ${day}, already valid; ${clock}" } else { "valid from ${day}, not yet valid; ${clock}, in ${gap}" }
-                _ => if stamp > seconds { "issued ${day}, which is after now; ${clock}" } else { "issued ${day}, ${gap} ago; ${clock}" }
+                "exp" => if seconds >= stamp + leeway {
+                    "expired ${day}, ${gap} ago; ${clock}"
+                } else if seconds >= stamp {
+                    "within ${leeway.to_str()}s leeway of expiry ${day}; ${clock}"
+                } else {
+                    "expires ${day}, not yet expired; ${clock}, in ${gap}"
+                }
+                "nbf" => if seconds >= stamp {
+                    "valid from ${day}, already valid; ${clock}"
+                } else if seconds + leeway >= stamp {
+                    "valid from ${day} within ${leeway.to_str()}s leeway; ${clock}"
+                } else {
+                    "valid from ${day}, not yet valid; ${clock}, in ${gap}"
+                }
+                _ => if stamp > seconds + leeway { "issued ${day}, which is after now; ${clock}" } else { "issued ${day}, ${gap} ago; ${clock}" }
             }
         }
     }
@@ -302,7 +600,7 @@ days_from = |year, month, day| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 date : U64 -> Str
 date = |seconds| {
@@ -383,10 +681,59 @@ month_days = |year, month| {
     }
 }
 
-## The token, the clock and the last message; the view is rebuilt from the
-## first two.
-snapshot : Model -> Str
-snapshot = |model| {
+## ---- Records, Graph Plan & Lean JsonText Snapshots --------------------------
+
+json_bool_str : Bool -> Str
+json_bool_str = |b| if b { "true" } else { "false" }
+
+json_str_list : List(Str) -> Str
+json_str_list = |items| "[${Str.join_with(List.map(items, Line.json_quote), ",")}]"
+
+json_presets : List(Preset) -> Str
+json_presets = |presets| "[${Str.join_with(List.map(presets, |p| "{\"name\":${Line.json_quote(p.name)},\"command\":${Line.json_quote(p.command)}}"), ",")}]"
+
+effective_rev : Model -> U64
+effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else if model.token != "" or model.now != Unset { 1 } else { 0 }
+
+effective_history : Model -> List(Str)
+effective_history = |model| {
+    if !List.is_empty(model.ws_history) {
+        model.ws_history
+    } else if model.token != "" {
+        ["decode ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(model.token), 24))}"]
+    } else {
+        []
+    }
+}
+
+persistence_hint : Model -> Str
+persistence_hint = |model| {
+    if model.pinned {
+        "pinned_permanent"
+    } else if model.token == "" and model.now == Unset and List.is_empty(model.presets) and List.is_empty(model.ws_history) and model.leeway == 0 {
+        "ephemeral"
+    } else {
+        "auto_saved"
+    }
+}
+
+workspace_export_str : Model -> Str
+workspace_export_str = |model| {
+    hist = effective_history(model)
+    "{\"schema\":\"id.workspace/v1\",\"app_id\":${Line.json_quote(app_id)},\"rev\":${effective_rev(model).to_str()},\"pinned\":${json_bool_str(model.pinned)},\"preset_count\":${List.len(model.presets).to_str()},\"history_count\":${List.len(hist).to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(hist)}}"
+}
+
+graph_proposal_str : Model -> Str
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+
+records : Model -> Str
+records = |model| {
+    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"lint_warnings\":${json_str_list(model.warnings)},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
+}
+
+legacy_snapshot : Model -> Str
+legacy_snapshot = |model| {
     now_line = match model.now {
         At(seconds) => "now ${seconds.to_str()}"
         Unset => "now unset"
@@ -395,53 +742,179 @@ snapshot = |model| {
     Str.join_with(["jwt-inspect 1", now_line, "token ${model.token}", ok_line, "message ${model.message}"], "\n")
 }
 
-restore : Str -> Model
-restore = |text| {
-    rows = Str.split_on(text, "\n")
-    rebuilt = match rows {
-        ["jwt-inspect 1", now_line, token_line, ok_line, message_line] => {
-            with_now = if now_line == "now unset" { Ok(init(0)) } else {
-                match moment(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(now_line), 4))) {
-                    Ok(seconds) if Str.starts_with(now_line, "now ") => Ok({ ..init(0), now: At(seconds) })
-                    _ => Err(Invalid)
+snapshot : Model -> Str
+snapshot = |model| {
+    if !has_ws(model) {
+        legacy_snapshot(model)
+    } else {
+        now_val = match model.now {
+            At(seconds) => seconds.to_str()
+            Unset => "unset"
+        }
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"now\":${Line.json_quote(now_val)},\"token\":${Line.json_quote(model.token)},\"leeway\":${model.leeway.to_str()},\"lines\":${json_str_list(model.lines)},\"warnings\":${json_str_list(model.warnings)},\"ok\":${json_bool_str(model.ok)},\"message\":${Line.json_quote(model.message)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)}}"
+    }
+}
+
+## Lean top-level JSON array splitter reusing already-imported JsonText for elements.
+split_json_arr : Str -> List(Str)
+split_json_arr = |raw| {
+    bs = Str.to_utf8(raw)
+    len = List.len(bs)
+    if len < 2 or at(bs, 0) != 91 or at(bs, len - 1) != 93 {
+        []
+    } else {
+        arr_walk(bs, 1, len - 1, 1, 0, Bool.False, Bool.False, [])
+    }
+}
+
+arr_walk : List(U8), U64, U64, U64, U64, Bool, Bool, List(Str) -> List(Str)
+arr_walk = |bs, i, stop, start, depth, in_str, esc, acc| {
+    if i >= stop {
+        tail = Str.trim(Str.from_utf8_lossy(List.sublist(bs, { start, len: stop - start })))
+        if tail == "" { acc } else { List.append(acc, tail) }
+    } else {
+        c = at(bs, i)
+        if in_str {
+            if esc {
+                arr_walk(bs, i + 1, stop, start, depth, Bool.True, Bool.False, acc)
+            } else if c == 92 {
+                arr_walk(bs, i + 1, stop, start, depth, Bool.True, Bool.True, acc)
+            } else if c == 34 {
+                arr_walk(bs, i + 1, stop, start, depth, Bool.False, Bool.False, acc)
+            } else {
+                arr_walk(bs, i + 1, stop, start, depth, Bool.True, Bool.False, acc)
+            }
+        } else if c == 34 {
+            arr_walk(bs, i + 1, stop, start, depth, Bool.True, Bool.False, acc)
+        } else if c == 123 or c == 91 {
+            arr_walk(bs, i + 1, stop, start, depth + 1, Bool.False, Bool.False, acc)
+        } else if (c == 125 or c == 93) and depth > 0 {
+            arr_walk(bs, i + 1, stop, start, depth - 1, Bool.False, Bool.False, acc)
+        } else if c == 44 and depth == 0 {
+            elem = Str.trim(Str.from_utf8_lossy(List.sublist(bs, { start, len: i - start })))
+            next_acc = if elem == "" { acc } else { List.append(acc, elem) }
+            arr_walk(bs, i + 1, stop, i + 1, 0, Bool.False, Bool.False, next_acc)
+        } else {
+            arr_walk(bs, i + 1, stop, start, depth, Bool.False, Bool.False, acc)
+        }
+    }
+}
+
+restore_json : Str -> Model
+restore_json = |text| {
+    ms = JsonText.members(text)
+    if List.is_empty(ms) or JsonText.plain(value_of(ms, "schema") ?? "") != "id.workspace/v1" or JsonText.plain(value_of(ms, "app_id") ?? "") != app_id {
+        init(0)
+    } else {
+        now_s = JsonText.plain(value_of(ms, "now") ?? "unset")
+        now_val = if now_s == "" or now_s == "unset" {
+            Ok(Unset)
+        } else {
+            match moment(now_s) {
+                Ok(secs) => Ok(At(secs))
+                Err(_) => Err(Invalid)
+            }
+        }
+        leeway_val = match number(Str.to_utf8(value_of(ms, "leeway") ?? "0")) {
+            Ok(n) if n <= 3600 => Ok(n)
+            _ => Err(Invalid)
+        }
+        match (now_val, leeway_val) {
+            (Ok(now), Ok(leeway)) => {
+                token = JsonText.plain(value_of(ms, "token") ?? "")
+                msg = JsonText.plain(value_of(ms, "message") ?? "")
+                ok_val = (value_of(ms, "ok") ?? "true") != "false"
+                pinned = (value_of(ms, "pinned") ?? "false") == "true"
+                ws_rev = number(Str.to_utf8(value_of(ms, "ws_rev") ?? "0")) ?? 0
+                restored_lines = List.map(List.take_first(split_json_arr(value_of(ms, "lines") ?? "[]"), 64), JsonText.plain)
+                warnings = List.map(List.take_first(split_json_arr(value_of(ms, "warnings") ?? "[]"), 16), JsonText.plain)
+                ws_history = List.map(List.take_first(split_json_arr(value_of(ms, "history") ?? "[]"), max_history), JsonText.plain)
+                presets = List.fold(List.take_first(split_json_arr(value_of(ms, "presets") ?? "[]"), max_presets), [], |acc, raw_p| {
+                    pm = JsonText.members(raw_p)
+                    pname = JsonText.plain(value_of(pm, "name") ?? "")
+                    pcmd = JsonText.plain(value_of(pm, "command") ?? "")
+                    if is_valid_name(pname) and pcmd != "" and Str.count_utf8_bytes(pcmd) <= limit and !List.any(acc, |p| p.name == pname) {
+                        List.append(acc, { name: pname, command: pcmd })
+                    } else {
+                        acc
+                    }
+                })
+                {
+                    token,
+                    now,
+                    leeway,
+                    lines: restored_lines,
+                    warnings,
+                    ok: ok_val,
+                    message: if msg == "" { help } else { msg },
+                    presets,
+                    pinned,
+                    ws_rev,
+                    ws_history,
                 }
             }
-            token = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(token_line), 6))
-            match with_now {
-                Ok(clocked) if Str.starts_with(token_line, "token ") and Str.starts_with(message_line, "message ") and (ok_line == "ok 1" or ok_line == "ok 0") => {
-                    decoded = if token == "" { Ok(clocked) } else {
-                        match inspect(token, clocked.now) {
-                            Ok(view_of) => Ok({ ..clocked, token, lines: view_of.lines })
+            _ => init(0)
+        }
+    }
+}
+
+restore : Str -> Model
+restore = |text| {
+    if text == "" or Str.count_utf8_bytes(text) > 65536 {
+        init(0)
+    } else if Str.starts_with(text, "{") {
+        restore_json(text)
+    } else {
+        rows = Str.split_on(text, "\n")
+        rebuilt = match rows {
+            ["jwt-inspect 1", now_line, token_line, ok_line, message_line] => {
+                with_now = if now_line == "now unset" { Ok(init(0)) } else {
+                    match moment(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(now_line), 4))) {
+                        Ok(seconds) if Str.starts_with(now_line, "now ") => Ok({ ..init(0), now: At(seconds) })
+                        _ => Err(Invalid)
+                    }
+                }
+                token = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(token_line), 6))
+                match with_now {
+                    Ok(clocked) if Str.starts_with(token_line, "token ") and Str.starts_with(message_line, "message ") and (ok_line == "ok 1" or ok_line == "ok 0") => {
+                        decoded = if token == "" { Ok(clocked) } else {
+                            match inspect(token, clocked.now, 0) {
+                                Ok(view_of) => Ok({ ..clocked, token, lines: view_of.lines, warnings: view_of.warnings })
+                                Err(_) => Err(Invalid)
+                            }
+                        }
+                        match decoded {
+                            Ok(state) => Ok({ ..state, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)) })
                             Err(_) => Err(Invalid)
                         }
                     }
-                    match decoded {
-                        Ok(state) => Ok({ ..state, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)) })
-                        Err(_) => Err(Invalid)
-                    }
+                    _ => Err(Invalid)
                 }
-                _ => Err(Invalid)
             }
+            _ => Err(Invalid)
         }
-        _ => Err(Invalid)
-    }
-    match rebuilt {
-        Ok(state) if snapshot(state) == text => state
-        _ => init(0)
+        match rebuilt {
+            Ok(state) if legacy_snapshot(state) == text => state
+            _ => init(0)
+        }
     }
 }
 
-fixture = update(update(init(0), 1, "now 2026-12-15"), 1, "decode ${sample}")
+## The decoded fixture token. A function, not a top-level value: with the
+## pinned Roc nightly a cached top-level value went stale after other apps
+## were checked, and five expects saw the wrong model (#29667).
+fixture : {} -> Model
+fixture = |_| update(update(init(0), 1, "now 2026-12-15"), 1, "decode ${sample}")
 
 # The issue's worked example: exp 1893456000 seen on 2026-12-15.
 expect {
-    shown = lines(fixture)
+    shown = lines(fixture({}))
     List.contains(shown, "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1113 days")
-    and fixture.ok
-    and fixture.message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this."
+    and fixture({}).ok
+    and fixture({}).message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this."
 }
 
-expect lines(fixture) == [
+expect lines(fixture({})) == [
     "Header",
     "{",
     "  \"alg\": \"HS256\",",
@@ -461,16 +934,16 @@ expect lines(fixture) == [
     "Signature: 32 bytes, NOT verified",
 ]
 
-expect lines(update(init(0), 1, "example")) == lines(fixture)
+expect lines(update(init(0), 1, "example")) == lines(fixture({}))
 
 # Expiry is on or after the exp second.
 expect {
-    at_exp = update(fixture, 1, "now 1893456000")
+    at_exp = update(fixture({}), 1, "now 1893456000")
     List.contains(lines(at_exp), "exp (expiry): expired 2030-01-01, 0 seconds ago; at 00:00:00 UTC")
     and at_exp.message == "Decoded. The HS256 signature is NOT verified: anyone can make a token that decodes like this. It has expired."
 }
-expect List.contains(lines(update(fixture, 1, "now 1893455999")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 second")
-expect List.contains(lines(update(fixture, 1, "now 2029-12-31T23:00Z")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 hour")
+expect List.contains(lines(update(fixture({}), 1, "now 1893455999")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 second")
+expect List.contains(lines(update(fixture({}), 1, "now 2029-12-31T23:00Z")), "exp (expiry): expires 2030-01-01, not yet expired; at 00:00:00 UTC, in 1 hour")
 
 # Without a clock the times are shown and expiry is left open.
 expect {
@@ -482,8 +955,8 @@ expect {
 # A malformed payload names its first bad character, in the part and in
 # the whole token, and keeps the previous view.
 expect {
-    broken = update(fixture, 1, "decode eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi*iIxMjM0NTY3ODkwIn0.sig")
-    !broken.ok and lines(broken) == lines(fixture)
+    broken = update(fixture({}), 1, "decode eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi*iIxMjM0NTY3ODkwIn0.sig")
+    !broken.ok and lines(broken) == lines(fixture({}))
     and broken.message == "The payload (part 2) is not base64url: it cannot contain '*' at position 9 (character 46 of the token)."
 }
 expect update(init(0), 1, "decode abc.def").message == "A JWT has three parts separated by dots, header.payload.signature; this has 2."
@@ -500,16 +973,64 @@ expect {
     and List.contains(lines(unsigned), "Signature: none")
 }
 
-expect List.all(["now 2026-13-01", "now 2026-02-29", "now 1969-12-31", "now 2026-12-15T24:00", "now 12:00", "now", "now 2026-12-15 extra", "decode", "decode a b", "verify x"], |command| !update(fixture, 1, command).ok and lines(update(fixture, 1, command)) == lines(fixture))
+expect List.all(["now 2026-13-01", "now 2026-02-29", "now 1969-12-31", "now 2026-12-15T24:00", "now 12:00", "now", "now 2026-12-15 extra", "decode", "decode a b", "verify x"], |command| !update(fixture({}), 1, command).ok and lines(update(fixture({}), 1, command)) == lines(fixture({})))
 expect moment("2024-02-29T12:00:30Z") == Ok(1709208030)
 expect moment("1970-01-01") == Ok(0)
 expect date(253402300799) == "9999-12-31" and time(253402300799) == "23:59:59"
 
 # Snapshots restore the same state and view.
-expect restore(snapshot(fixture)) == fixture
+expect restore(snapshot(fixture({}))) == fixture({})
 expect {
-    failed = update(fixture, 1, "decode abc")
+    failed = update(fixture({}), 1, "decode abc")
     restore(snapshot(failed)) == failed
 }
 expect restore(snapshot(update(init(0), 1, "now 2026-12-15"))) == update(init(0), 1, "now 2026-12-15")
 expect restore("jwt-inspect 1\nnow unset\ntoken abc\nok 1\nmessage hi") == init(0)
+
+# M4 Hardened Oracles: leeway, lint/audit, diff, presets/pin, Graph.plan, Dual-Mode snapshot.
+expect {
+    at_exp = update(fixture({}), 1, "now 1893456000")
+    with_leeway = update(at_exp, 1, "leeway 60")
+    with_leeway.ok and List.contains(lines(with_leeway), "exp (expiry): within 60s leeway of expiry 2030-01-01; at 00:00:00 UTC")
+}
+
+expect {
+    unsigned = update(init(0), 1, "decode eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.")
+    audited = update(unsigned, 1, "lint")
+    rec = records(unsigned)
+    audited.ok
+    and List.contains(lines(audited), "CRITICAL: alg is none (unsigned token)")
+    and List.contains(lines(audited), "HIGH: missing exp (expiry) claim")
+    and Str.contains(rec, "\"lint_warnings\":[")
+    and Str.contains(rec, "CRITICAL: alg is none")
+}
+
+expect {
+    d = update(init(0), 1, "diff ${sample} eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.")
+    d.ok and List.contains(lines(d), "header.alg: \"HS256\" -> \"none\"")
+}
+
+expect {
+    m1 = update(fixture({}), 1, "save prod")
+    m2 = update(m1, 1, "pin")
+    snap = snapshot(m2)
+    restored = restore(snap)
+    rec = records(m2)
+    Str.starts_with(snapshot(fixture({})), "jwt-inspect 1\n")
+    and Str.starts_with(snap, "{")
+    and restored == m2
+    and Str.contains(rec, "\"workspace_schema\":\"id.workspace/v1\"")
+    and Str.contains(rec, "\"persistence_hint\":\"pinned_permanent\"")
+    and Str.contains(rec, "\"graph_proposal\":")
+    and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
+    and restore("{broken") == init(0)
+}
+
+# Regression (N2): mixed-case alg "None" with non-empty signature triggers both CRITICAL and HIGH warnings.
+expect {
+    m = update(init(0), 1, "decode eyJhbGciOiJOb25lIn0.eyJzdWIiOiJ1MSJ9.c2ln")
+    audited = update(m, 1, "lint")
+    audited.ok
+    and List.contains(lines(audited), "CRITICAL: alg is none (unsigned token)")
+    and List.contains(lines(audited), "HIGH: non-empty signature present with alg none")
+}

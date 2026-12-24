@@ -63,8 +63,10 @@ impl WitnessDecision {
         serde_json::to_vec(self)
     }
 
+    /// Decodes a witness decision from a signed event's body bytes, refusing
+    /// repeated JSON object keys (#8794).
     pub fn from_body(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(bytes)
+        id_core::json_unique::from_slice_without_duplicate_keys(bytes)
     }
 }
 
@@ -82,8 +84,10 @@ impl Objection {
         serde_json::to_vec(self)
     }
 
+    /// Decodes an objection from a signed event's body bytes, refusing
+    /// repeated JSON object keys (#8794).
     pub fn from_body(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(bytes)
+        id_core::json_unique::from_slice_without_duplicate_keys(bytes)
     }
 }
 
@@ -281,3 +285,104 @@ impl std::fmt::Display for V1SignError {
 }
 
 impl std::error::Error for V1SignError {}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::{
+        CountingPolicy, GenesisAgreement, Objection, V1MatchState, VERSION, WitnessDecision,
+        WitnessEvidence,
+    };
+    use p2panda_core::Hash;
+
+    fn repeated(prefix: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut out = prefix.to_vec();
+        out.extend_from_slice(&body[1..]);
+        out
+    }
+
+    #[test]
+    fn witness_decision_from_body_refuses_duplicate_keys() {
+        let decision = WitnessDecision {
+            version: VERSION,
+            agreement: Hash::digest(b"agreement"),
+            logic_hash: Hash::digest(b"logic"),
+            outcome: "draw".to_owned(),
+            evidence: WitnessEvidence::Complete {
+                claim_a: Hash::digest(b"claim-a"),
+                claim_b: Hash::digest(b"claim-b"),
+                log_hash_a: Hash::digest(b"log-a"),
+                log_hash_b: Hash::digest(b"log-b"),
+            },
+        };
+        let body = decision.body().unwrap();
+        assert_eq!(WitnessDecision::from_body(&body).unwrap(), decision);
+
+        let err =
+            WitnessDecision::from_body(&repeated(br#"{"outcome":"other","#, &body)).unwrap_err();
+        assert!(err.to_string().contains(r#""outcome""#), "{err}");
+
+        let err_version =
+            WitnessDecision::from_body(&repeated(br#"{"version":99,"#, &body)).unwrap_err();
+        assert!(
+            err_version.to_string().contains(r#""version""#),
+            "{err_version}"
+        );
+    }
+
+    #[test]
+    fn objection_from_body_refuses_duplicate_keys() {
+        let objection = Objection {
+            version: VERSION,
+            target: Hash::digest(b"decision"),
+            grounds: "forged log".to_owned(),
+            author_frontier: vec![Hash::digest(b"head")],
+        };
+        let body = objection.body().unwrap();
+        assert_eq!(Objection::from_body(&body).unwrap(), objection);
+
+        let err = Objection::from_body(&repeated(br#"{"grounds":"other","#, &body)).unwrap_err();
+        assert!(err.to_string().contains(r#""grounds""#), "{err}");
+
+        let err_version = Objection::from_body(&repeated(br#"{"version":2,"#, &body)).unwrap_err();
+        assert!(
+            err_version.to_string().contains(r#""version""#),
+            "{err_version}"
+        );
+    }
+
+    #[test]
+    fn counting_policy_fails_closed_on_unaccepted_state_logic_or_witness() {
+        let logic = Hash::digest(b"logic-v1");
+        let witness = [7u8; 32];
+        let agreement = GenesisAgreement {
+            game_id: "ttt".to_owned(),
+            logic_hash: logic,
+            players: [[1; 32], [2; 32]],
+            witness: Some(witness),
+            objection_window_secs: 60,
+            witness_terms: None,
+        };
+        let policy = CountingPolicy {
+            accepted_states: vec![V1MatchState::Final],
+            accepted_witnesses: vec![witness],
+            accepted_logic_hashes: vec![logic],
+        };
+
+        assert!(policy.counts(&agreement, V1MatchState::Final));
+        assert!(!policy.counts(&agreement, V1MatchState::Witnessed));
+        assert!(!policy.counts(&agreement, V1MatchState::Disputed));
+
+        let wrong_witness = GenesisAgreement {
+            witness: Some([8u8; 32]),
+            ..agreement.clone()
+        };
+        assert!(!policy.counts(&wrong_witness, V1MatchState::Final));
+
+        let wrong_logic = GenesisAgreement {
+            logic_hash: Hash::digest(b"logic-v2"),
+            ..agreement
+        };
+        assert!(!policy.counts(&wrong_logic, V1MatchState::Final));
+    }
+}

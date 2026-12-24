@@ -47,6 +47,20 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
+impl SessionError {
+    /// Whether the host refused the session with an `error` frame.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        matches!(self, Self::Refused(_))
+    }
+
+    /// Whether the frame violated the embedded F13.1 contract.
+    #[must_use]
+    pub const fn is_out_of_contract(&self) -> bool {
+        matches!(self, Self::OutOfContract(_))
+    }
+}
+
 /// What one folded host frame changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
@@ -140,6 +154,37 @@ impl Session {
     #[must_use]
     pub const fn participants(&self) -> &BTreeMap<u64, String> {
         &self.participants
+    }
+
+    /// Whether the session is currently awaiting a contiguous event
+    /// after [`Session::begin_reconnect`].
+    #[must_use]
+    pub const fn is_reconnecting(&self) -> bool {
+        self.resume_expect.is_some()
+    }
+
+    /// Number of durable events folded since the last snapshot.
+    #[must_use]
+    pub fn event_count(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Number of participants recorded in the last snapshot.
+    #[must_use]
+    pub fn participant_count(&self) -> usize {
+        self.participants.len()
+    }
+
+    /// Look up one participant's display name by id from the last snapshot.
+    #[must_use]
+    pub fn participant_name(&self, id: u64) -> Option<&str> {
+        self.participants.get(&id).map(String::as_str)
+    }
+
+    /// Whether a presented view frame has been folded since the last snapshot.
+    #[must_use]
+    pub const fn has_view(&self) -> bool {
+        self.view.is_some()
     }
 
     /// Prepare a reconnect: remember that the next durable event must
@@ -279,4 +324,40 @@ fn valid_blob_hash(hash: &str) -> bool {
         && hash
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{Session, SessionError};
+
+    #[test]
+    fn session_error_predicates_classify_refusal_and_contract_violations() {
+        let refused = SessionError::Refused("denied".to_owned());
+        assert!(refused.is_refused());
+        assert!(!refused.is_out_of_contract());
+
+        let out = SessionError::OutOfContract("unknown frame".to_owned());
+        assert!(!out.is_refused());
+        assert!(out.is_out_of_contract());
+
+        let malformed = SessionError::Malformed("missing sequence");
+        assert!(!malformed.is_refused());
+        assert!(!malformed.is_out_of_contract());
+    }
+
+    #[test]
+    fn fresh_session_queries_and_reconnect_state_transitions() {
+        let mut session = Session::new();
+        assert!(!session.is_reconnecting());
+        assert_eq!(session.event_count(), 0);
+        assert_eq!(session.participant_count(), 0);
+        assert_eq!(session.participant_name(1), None);
+        assert!(!session.has_view());
+
+        session.begin_reconnect();
+        assert!(session.is_reconnecting());
+        assert!(!session.diverged());
+    }
 }

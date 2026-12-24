@@ -1,6 +1,9 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import util.Workspace
+import util.WorkspaceCommands
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -42,101 +45,488 @@ layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| ascii_view(model)
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: help }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
-
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
-Model : { length_m : U64, width_m : U64, tile_cm : U64, waste : U64, joint_mm : U64, depth_mm : U64, per_box : U64, message : Str, ok : Bool }
+signed_u64 : U64, U64 -> Str
+signed_u64 = |a, b| if a >= b { "+${(a - b).to_str()}" } else { "-${(b - a).to_str()}" }
+
+signed_hundredths : U64, U64 -> Str
+signed_hundredths = |a, b| if a >= b { "+${hundredths(a - b)}" } else { "-${hundredths(b - a)}" }
+
+TileSpec : {
+    length_m : U64,
+    width_m : U64,
+    tile_cm : U64,
+    waste : U64,
+    joint_mm : U64,
+    depth_mm : U64,
+    per_box : U64,
+}
+
+Model : {
+    length_m : U64,
+    width_m : U64,
+    tile_cm : U64,
+    waste : U64,
+    joint_mm : U64,
+    depth_mm : U64,
+    per_box : U64,
+    message : Str,
+    ok : Bool,
+    extra_lines : List(Str),
+    workspace : Workspace.State,
+}
 
 title = "Tile & Grout Calculator"
 app_id = "tile-grout-calc"
 help = "Enter floor length and width in metres, tile size in centimetres, waste percent, joint width and depth in millimetres and tiles per box. Try tile 3 4 30 10 3 10 12"
+workspace_help = "Workspace: samples, sample <name>, preset save|load|del <name>, presets, history [clear], pin a|b [<seq>]|clear, compare, undo, redo, export csv|md|json|graph."
+
+builtin_samples : List({ name : Str, cmd : Str, note : Str })
+builtin_samples = [
+    { name: "bath", cmd: "tile 2.5 2 20 10 3 8 25", note: "Small bathroom, 20 cm ceramic" },
+    { name: "kitchen", cmd: "tile 4 3 30 10 3 10 12", note: "Kitchen floor, 30 cm porcelain" },
+    { name: "hall", cmd: "tile 6 1.5 60 15 2 10 4", note: "Hallway, 60 cm rectified" },
+    { name: "patio", cmd: "tile 5 4 45 10 5 12 6", note: "Outdoor patio, 45 cm wide joint" },
+]
 
 init : U64 -> Model
-init = |_seed| { length_m: 0, width_m: 0, tile_cm: 0, waste: 0, joint_mm: 0, depth_mm: 0, per_box: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    length_m: 0,
+    width_m: 0,
+    tile_cm: 0,
+    waste: 0,
+    joint_mm: 0,
+    depth_mm: 0,
+    per_box: 0,
+    message: help,
+    ok: Bool.True,
+    extra_lines: [],
+    workspace: Workspace.initial(Workspace.default_history_cap),
+}
 
 example : Model -> Model
 example = |model| apply(model, ["tile", "3", "4", "30", "10", "3", "10", "12"])
 
-apply : Model, List(Str) -> Model
-apply = |model, words| {
-    length_m = Portions.amount(arg(words, 1), 2)
-    width_m = Portions.amount(arg(words, 2), 2)
-    tile_cm = Portions.amount(arg(words, 3), 0)
-    waste = Portions.amount(arg(words, 4), 0)
-    joint_mm = Portions.amount(arg(words, 5), 0)
-    depth_mm = Portions.amount(arg(words, 6), 0)
-    per_box = Portions.amount(arg(words, 7), 0)
-    if arg(words, 0) != "tile" or List.len(words) != 8 {
-        { ..model, ok: Bool.False, message: help }
-    } else if length_m == 0 or length_m > 9999 or width_m == 0 or width_m > 9999 {
-        { ..model, ok: Bool.False, message: "Enter each floor side from 0.01 to 99.99 metres." }
-    } else if tile_cm == 0 or tile_cm > 200 {
-        { ..model, ok: Bool.False, message: "Enter a square tile size from 1 to 200 centimetres." }
-    } else if waste > 100 {
-        { ..model, ok: Bool.False, message: "Choose a whole waste percentage from 0 to 100." }
-    } else if joint_mm == 0 or joint_mm > 50 {
-        { ..model, ok: Bool.False, message: "Enter a joint width from 1 to 50 millimetres." }
-    } else if depth_mm == 0 or depth_mm > 100 {
-        { ..model, ok: Bool.False, message: "Enter a joint depth from 1 to 100 millimetres." }
-    } else if per_box == 0 or per_box > 999 {
-        { ..model, ok: Bool.False, message: "Enter from 1 to 999 tiles per box." }
+dispatch_submit : Model, List(Str) -> Model
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
+    "samples" => handle_samples(model, words)
+    "sample" => handle_sample(model, words)
+    "preset" => handle_preset(model, words)
+    "presets" => handle_presets(model, words)
+    "history" => handle_history(model, words)
+    "pin" => handle_pin(model, words)
+    "compare" => handle_compare(model, words)
+    "undo" => handle_undo(model, words)
+    "redo" => handle_redo(model, words)
+    "export" => handle_export(model, words)
+    _ => apply(model, words)
+}
+
+parse_tile : List(Str) -> Try(TileSpec, Str)
+parse_tile = |words| {
+    length_m = Portions.amount(Commands.arg(words, 1), 2)
+    width_m = Portions.amount(Commands.arg(words, 2), 2)
+    tile_cm = Portions.amount(Commands.arg(words, 3), 0)
+    waste = Portions.amount(Commands.arg(words, 4), 0)
+    joint_mm = Portions.amount(Commands.arg(words, 5), 0)
+    depth_mm = Portions.amount(Commands.arg(words, 6), 0)
+    per_box = Portions.amount(Commands.arg(words, 7), 0)
+    if Commands.arg(words, 0) != "tile" or List.len(words) != 8 {
+        Err(help)
+    } else if length_m == 0 or length_m == Portions.invalid or length_m > 9999 or width_m == 0 or width_m == Portions.invalid or width_m > 9999 {
+        Err("Enter each floor side from 0.01 to 99.99 metres.")
+    } else if tile_cm == 0 or tile_cm == Portions.invalid or tile_cm > 200 {
+        Err("Enter a square tile size from 1 to 200 centimetres.")
+    } else if waste == Portions.invalid or waste > 100 {
+        Err("Choose a whole waste percentage from 0 to 100.")
+    } else if joint_mm == 0 or joint_mm == Portions.invalid or joint_mm > 50 {
+        Err("Enter a joint width from 1 to 50 millimetres.")
+    } else if depth_mm == 0 or depth_mm == Portions.invalid or depth_mm > 100 {
+        Err("Enter a joint depth from 1 to 100 millimetres.")
+    } else if per_box == 0 or per_box == Portions.invalid or per_box > 999 {
+        Err("Enter from 1 to 999 tiles per box.")
     } else {
-        { length_m, width_m, tile_cm, waste, joint_mm, depth_mm, per_box, ok: Bool.True, message: "Waste applies before rounding up to whole tiles. Grout uses the two-direction joint model in the README." }
+        Ok({ length_m, width_m, tile_cm, waste, joint_mm, depth_mm, per_box })
     }
 }
 
-tiles : Model -> U64
-tiles = |m| {
-    area = m.length_m * m.width_m
-    tile_area = m.tile_cm * m.tile_cm
-    (area * (100 + m.waste) + tile_area * 100 - 1) / (tile_area * 100)
+apply : Model, List(Str) -> Model
+apply = |model, words| match parse_tile(words) {
+    Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
+    Ok(spec) => {
+        next = {
+            ..model,
+            length_m: spec.length_m,
+            width_m: spec.width_m,
+            tile_cm: spec.tile_cm,
+            waste: spec.waste,
+            joint_mm: spec.joint_mm,
+            depth_mm: spec.depth_mm,
+            per_box: spec.per_box,
+            ok: Bool.True,
+            extra_lines: [],
+            message: "Waste applies before rounding up to whole tiles. Grout uses the two-direction joint model in the README.",
+        }
+        commit_calc(model, next)
+    }
 }
 
-grout_hundredths : Model -> U64
-grout_hundredths = |m| {
-    area = m.length_m * m.width_m
-    numerator = area * 2 * m.joint_mm * m.depth_mm
-    denominator = 1000 * m.tile_cm
+commit_calc : Model, Model -> Model
+commit_calc = |prev, next| {
+    input = snapshot(next)
+    summary = summary_text(next)
+    ws = Workspace.finish_calculation(prev.workspace, input, { input, summary })
+    { ..next, workspace: ws, extra_lines: [] }
+}
+
+apply_workspace_snapshot : Model, Workspace.State, Str -> Model
+apply_workspace_snapshot = |model, workspace, msg| {
+    if workspace.active.input == "" {
+        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+    } else {
+        match parse_tile(Str.split_on(workspace.active.input, " ")) {
+            Ok(spec) => {
+                ..model,
+                length_m: spec.length_m,
+                width_m: spec.width_m,
+                tile_cm: spec.tile_cm,
+                waste: spec.waste,
+                joint_mm: spec.joint_mm,
+                depth_mm: spec.depth_mm,
+                per_box: spec.per_box,
+                workspace,
+                ok: Bool.True,
+                extra_lines: [],
+                message: msg,
+            }
+            Err(_) => { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+        }
+    }
+}
+
+handle_samples : Model, List(Str) -> Model
+handle_samples = |model, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use samples with no arguments." }
+    } else {
+        rows = List.map(builtin_samples, |s| "${s.name}: ${s.cmd} (${s.note})")
+        { ..model, ok: Bool.True, extra_lines: rows, message: "Use sample <name> to load a featured preset." }
+    }
+}
+
+handle_sample : Model, List(Str) -> Model
+handle_sample = |model, words| {
+    target = Commands.arg(words, 1)
+    if List.len(words) != 2 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use sample bath|kitchen|hall|patio." }
+    } else {
+        found = List.fold(builtin_samples, Err(NotFound), |acc, s| match acc {
+            Ok(v) => Ok(v)
+            Err(_) => if s.name == target { Ok(s) } else { Err(NotFound) }
+        })
+        match found {
+            Err(_) => { ..model, ok: Bool.False, extra_lines: [], message: "Unknown sample: ${target}. Try samples." }
+            Ok(s) => {
+                updated = apply(model, Str.split_on(s.cmd, " "))
+                { ..updated, message: "Loaded sample ${s.name}: ${s.note}." }
+            }
+        }
+    }
+}
+
+handle_preset : Model, List(Str) -> Model
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+
+handle_presets : Model, List(Str) -> Model
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
+
+handle_history : Model, List(Str) -> Model
+handle_history = |model, words| WorkspaceCommands.history(model, words)
+
+active_entry : Model, Str, Str -> Workspace.Entry
+active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
+
+handle_pin : Model, List(Str) -> Model
+handle_pin = |model, words| {
+    slot = Commands.arg(words, 1)
+    if List.len(words) == 2 and slot == "clear" {
+        workspace = Workspace.clear_slots(model.workspace)
+        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
+    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
+        seq = Portions.amount(Commands.arg(words, 2), 0)
+        if seq == 0 or seq == Portions.invalid {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
+        } else {
+            side = if slot == "a" { SlotA } else { SlotB }
+            label = if slot == "a" { "A" } else { "B" }
+            match Workspace.pin_recent(model.workspace, side, seq) {
+                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${seq.to_str()} not found." }
+                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${seq.to_str()} to slot ${label}." }
+            }
+        }
+    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
+    } else {
+        current = snapshot(model)
+        if current == "" {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
+        } else {
+            entry = active_entry(model, current, summary_text(model))
+            if slot == "a" {
+                workspace = Workspace.pin_slot_a(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
+            } else {
+                workspace = Workspace.pin_slot_b(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
+            }
+        }
+    }
+}
+
+format_slot : Str, Workspace.Slot -> Str
+format_slot = |label, slot| Workspace.format_slot(label, slot)
+
+handle_compare : Model, List(Str) -> Model
+handle_compare = |model, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }
+    } else {
+        ws = model.workspace
+        row_a = format_slot("A", ws.slot_a)
+        row_b = format_slot("B", ws.slot_b)
+        if Workspace.has_comparison(ws) {
+            diff_lines = match (ws.slot_a, ws.slot_b) {
+                (Pinned(a), Pinned(b)) => compare_delta_lines(a.input, b.input)
+                _ => ["Comparison: Incomplete"]
+            }
+            { ..model, ok: Bool.True, extra_lines: List.concat([row_a, row_b], diff_lines), message: "Comparing pinned slots A and B." }
+        } else {
+            { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }
+        }
+    }
+}
+
+compare_delta_lines : Str, Str -> List(Str)
+compare_delta_lines = |input_a, input_b| {
+    if input_a == input_b {
+        ["Delta: Same input"]
+    } else {
+        match (parse_tile(Str.split_on(input_a, " ")), parse_tile(Str.split_on(input_b, " "))) {
+            (Ok(sa), Ok(sb)) => {
+                ta = tiles_for(sa)
+                tb = tiles_for(sb)
+                ba = boxes_for(ta, sa.per_box)
+                bb = boxes_for(tb, sb.per_box)
+                ga = grout_for(sa)
+                gb = grout_for(sb)
+                [
+                    "Delta (B - A): Tiles ${signed_u64(tb, ta)}, Boxes ${signed_u64(bb, ba)}, Grout ${signed_hundredths(gb, ga)} L",
+                ]
+            }
+            _ => ["Delta: Different inputs"]
+        }
+    }
+}
+
+handle_undo : Model, List(Str) -> Model
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
+
+handle_redo : Model, List(Str) -> Model
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
+
+handle_export : Model, List(Str) -> Model
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
+
+tiles_for : TileSpec -> U64
+tiles_for = |s| {
+    area = s.length_m * s.width_m
+    tile_area = s.tile_cm * s.tile_cm
+    (area * (100 + s.waste) + tile_area * 100 - 1) / (tile_area * 100)
+}
+
+boxes_for : U64, U64 -> U64
+boxes_for = |count, per_box| (count + per_box - 1) / per_box
+
+grout_for : TileSpec -> U64
+grout_for = |s| {
+    area = s.length_m * s.width_m
+    numerator = area * 2 * s.joint_mm * s.depth_mm
+    denominator = 1000 * s.tile_cm
     (numerator + denominator / 2) / denominator
 }
 
-lines : Model -> List(Str)
-lines = |m| {
-    if m.length_m == 0 or !m.ok {
+spec_of : Model -> TileSpec
+spec_of = |m| {
+    length_m: m.length_m,
+    width_m: m.width_m,
+    tile_cm: m.tile_cm,
+    waste: m.waste,
+    joint_mm: m.joint_mm,
+    depth_mm: m.depth_mm,
+    per_box: m.per_box,
+}
+
+calc_lines : Model -> List(Str)
+calc_lines = |m| {
+    if m.length_m == 0 {
         []
     } else {
-        count = tiles(m)
-        boxes = (count + m.per_box - 1) / m.per_box
+        spec = spec_of(m)
+        count = tiles_for(spec)
+        boxes = boxes_for(count, m.per_box)
         [
             "Tiles: ${count.to_str()}",
             "Boxes: ${boxes.to_str()}",
-            "Grout: ${hundredths(grout_hundredths(m))} L",
+            "Grout: ${hundredths(grout_for(spec))} L",
         ]
     }
+}
+
+summary_text : Model -> Str
+summary_text = |m| Str.join_with(calc_lines(m), " | ")
+
+lines : Model -> List(Str)
+lines = |m| {
+    if !m.ok {
+        []
+    } else if !List.is_empty(m.extra_lines) {
+        m.extra_lines
+    } else {
+        calc_lines(m)
+    }
+}
+
+sanitize_ascii : Str -> Str
+sanitize_ascii = |text| {
+    cleaned = sanitize_bytes(Str.to_utf8(text), Bool.False, [])
+    match Str.from_utf8(cleaned) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+sanitize_bytes : List(U8), Bool, List(U8) -> List(U8)
+sanitize_bytes = |bytes, in_csi, out| match List.first(bytes) {
+    Err(_) => out
+    Ok(b) => {
+        rest = List.drop_first(bytes, 1)
+        if in_csi {
+            if b >= 64 and b <= 126 {
+                sanitize_bytes(rest, Bool.False, out)
+            } else {
+                sanitize_bytes(rest, Bool.True, out)
+            }
+        } else if b == 27 {
+            match List.first(rest) {
+                Ok(91) => sanitize_bytes(List.drop_first(rest, 1), Bool.True, out)
+                _ => sanitize_bytes(rest, Bool.False, out)
+            }
+        } else if b >= 32 and b <= 126 {
+            sanitize_bytes(rest, Bool.False, List.append(out, b))
+        } else if b == 9 {
+            sanitize_bytes(rest, Bool.False, List.append(out, 32))
+        } else if b >= 192 {
+            sanitize_bytes(rest, Bool.False, List.append(out, 63))
+        } else {
+            sanitize_bytes(rest, Bool.False, out)
+        }
+    }
+}
+
+split_chunks : List(U8), U64, List(Str) -> List(Str)
+split_chunks = |bytes, width, acc| {
+    len = List.len(bytes)
+    if len == 0 {
+        acc
+    } else if len <= width {
+        chunk = match Str.from_utf8(bytes) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        List.append(acc, chunk)
+    } else {
+        head = List.sublist(bytes, { start: 0, len: width })
+        tail = List.sublist(bytes, { start: width, len: len - width })
+        chunk = match Str.from_utf8(head) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        split_chunks(tail, width, List.append(acc, chunk))
+    }
+}
+
+wrap_step : List(Str), Str, List(Str), U64 -> List(Str)
+wrap_step = |words, current, acc, width| match List.first(words) {
+    Err(_) => if current == "" { acc } else { List.append(acc, current) }
+    Ok(word) => {
+        rest = List.drop_first(words, 1)
+        wlen = Str.count_utf8_bytes(word)
+        if wlen > width {
+            flushed = if current == "" { acc } else { List.append(acc, current) }
+            chunks = split_chunks(Str.to_utf8(word), width, [])
+            wrap_step(rest, "", List.concat(flushed, chunks), width)
+        } else if current == "" {
+            wrap_step(rest, word, acc, width)
+        } else if Str.count_utf8_bytes(current) + 1 + wlen <= width {
+            wrap_step(rest, "${current} ${word}", acc, width)
+        } else {
+            wrap_step(rest, word, List.append(acc, current), width)
+        }
+    }
+}
+
+wrap_line : Str, U64 -> List(Str)
+wrap_line = |raw, width| {
+    clean = sanitize_ascii(raw)
+    if clean == "" {
+        [""]
+    } else if Str.count_utf8_bytes(clean) <= width {
+        [clean]
+    } else {
+        wrap_step(Str.split_on(clean, " "), "", [], width)
+    }
+}
+
+wrap_all : List(Str), U64 -> List(Str)
+wrap_all = |rows, width|
+    List.fold(rows, [], |acc, row| List.concat(acc, wrap_line(row, width)))
+
+ascii_view : Model -> Str
+ascii_view = |model| {
+    body = if model.ok {
+        List.concat([title], List.concat(lines(model), Str.split_on(model.message, "\n")))
+    } else {
+        prev = calc_lines(model)
+        header = [title, "Error: ${model.message}"]
+        if List.is_empty(prev) {
+            header
+        } else {
+            List.concat(header, List.concat(["Previous result"], prev))
+        }
+    }
+    Str.join_with(wrap_all(body, 78), "\n")
+}
+
+is_clean_ascii_78 : Str -> Bool
+is_clean_ascii_78 = |text| {
+    rows = Str.split_on(text, "\n")
+    List.all(rows, |row| {
+        bytes = Str.to_utf8(row)
+        List.len(bytes) <= 78 and List.all(bytes, |b| b >= 32 and b <= 126)
+    })
 }
 
 snapshot : Model -> Str
@@ -165,7 +555,90 @@ expect snapshot(update(example(init(0)), 1, "tile bad")) == snapshot(example(ini
 expect lines(update(example(init(0)), 1, "tile bad")) == []
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("drive 12:00 1 1 1") == init(0)
+expect restore("") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Tile & Grout Calculator")
 expect Str.contains(records(example(init(0))), "147")
 expect Str.contains(stdio_view(example(init(0))), "Grout: 2.40 L")
+
+## Workspace oracle: built-in featured samples and custom presets save/load/list/del.
+expect {
+    s0 = update(init(0), 1, "samples")
+    s1 = update(s0, 1, "sample bath")
+    m1 = update(s1, 1, "preset save bath")
+    m2 = update(m1, 1, "example")
+    m3 = update(m2, 1, "presets")
+    m4 = update(m3, 1, "preset load bath")
+    m5 = update(m4, 1, "preset del bath")
+    m6 = update(m5, 1, "presets")
+    List.len(lines(s0)) == 4
+        and s1.ok and snapshot(s1) == "tile 2.50 2.00 20 10 3 8 25"
+        and !update(s1, 1, "sample unknown").ok
+        and m1.ok and m4.ok and snapshot(m4) == "tile 2.50 2.00 20 10 3 8 25"
+        and List.any(lines(m3), |l| Str.contains(l, "bath:"))
+        and m5.ok and lines(m6) == ["No saved presets."]
+        and !update(m5, 1, "preset load bath").ok
+}
+
+## Workspace oracle: history newest-first, clear, pin by seq, A/B compare with deltas.
+expect {
+    m1 = update(init(0), 1, "tile 2 2 50 0 5 10 4")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "pin b 2")
+    h = update(m4, 1, "history")
+    cmp = update(m4, 1, "compare")
+    cleared = update(m4, 1, "history clear")
+    pin_gone = update(cleared, 1, "pin a 1")
+    unpinned = update(cleared, 1, "pin clear")
+    List.len(lines(h)) == 2
+        and Str.contains(Commands.arg(lines(h), 0), "#2 tile 3.00 4.00 30 10 3 10 12")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 tile 2.00 2.00 50 0 5 10 4")
+        and Workspace.has_comparison(m4.workspace)
+        and List.any(lines(cmp), |l| Str.contains(l, "Tiles +131, Boxes +9, Grout +1.60 L"))
+        and cleared.ok and !pin_gone.ok
+        and unpinned.ok and !Workspace.has_comparison(unpinned.workspace)
+}
+
+## Workspace oracle: undo/redo restores active calculation fields and guards empty stacks.
+expect {
+    m1 = update(init(0), 1, "tile 2 2 50 0 5 10 4")
+    m2 = update(m1, 1, "example")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    u1.ok and snapshot(u1) == "tile 2.00 2.00 50 0 5 10 4"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+        and !update(u2, 1, "undo").ok
+        and r1.ok and snapshot(r1) == "tile 2.00 2.00 50 0 5 10 4"
+        and r2.ok and snapshot(r2) == "tile 3.00 4.00 30 10 3 10 12"
+        and !update(r2, 1, "redo").ok
+}
+
+## Workspace oracle: CSV, Markdown, JSON, and ID-graph exports.
+expect {
+    m1 = update(example(init(0)), 1, "preset save kitchen")
+    csv = update(m1, 1, "export csv")
+    md = update(m1, 1, "export md")
+    js = update(m1, 1, "export json")
+    gr = update(m1, 1, "export graph")
+    csv.ok and Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+        and md.ok and Str.contains(Str.join_with(lines(md), "\n"), "# Workspace")
+        and js.ok and Str.contains(Str.join_with(lines(js), "\n"), "id.utility-workspace/v1")
+        and gr.ok and Str.contains(Str.join_with(lines(gr), "\n"), "id.utility/v1:tile-grout-calc:preset:kitchen")
+}
+
+## ASCII view oracle: escape-free printable ASCII wrapped to <= 78 columns across views.
+expect {
+    m1 = update(example(init(0)), 1, "preset save kitchen")
+    m_err = update(m1, 1, "tile bad")
+    m_js = update(m1, 1, "export json")
+    m_gr = update(m1, 1, "export graph")
+    is_clean_ascii_78(stdio_view(init(0)))
+        and is_clean_ascii_78(stdio_view(m1))
+        and is_clean_ascii_78(stdio_view(m_err))
+        and is_clean_ascii_78(stdio_view(m_js))
+        and is_clean_ascii_78(stdio_view(m_gr))
+        and sanitize_ascii("ok\u(001b)[31m!\t€") == "ok! ?"
+}

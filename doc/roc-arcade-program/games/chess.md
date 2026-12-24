@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `chess` |
-| **Title** | Chess (with Checkers Flip Table) |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Classic board game / strategy; turn-based, multi-host, persistent-world, AI; classic-tabletop |
-| **Catalog Issue(s)** | #28437, #28443 (Spec 2 Super backroom chess/checkers flip table), #28449 (Set 4) |
-| **Program Issue(s)** | #27657, #28315, #28318 (multi-host protocol parity) |
-| **Code Location** | `pkgs/id/apps/chess/ and pkgs/id-explorer/super/backroom.mjs` |
-| **Drive Provenance** | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`, lines 81 & 85) — two chairs determine black/white perspective (remove redundant view-flip button); Flip Table switches between persistent Chess and persistent Checkers boards while recording every flip and move in ID Graph. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `chess`                                                                                                                                                                                                                                                                                                   |
+| **Title**              | Chess (with Checkers Flip Table)                                                                                                                                                                                                                                                                          |
+| **Status**             | `implemented-on-main`                                                                                                                                                                                                                                                                                     |
+| **Type**               | `game`                                                                                                                                                                                                                                                                                                    |
+| **Genre / Tags / Era** | Classic board game / strategy; turn-based, multi-host, persistent-world, AI; classic-tabletop                                                                                                                                                                                                             |
+| **Catalog Issue(s)**   | #28437, #28443 (Spec 2 Super backroom chess/checkers flip table), #28449 (Set 4)                                                                                                                                                                                                                          |
+| **Program Issue(s)**   | #27657, #28315, #28318 (multi-host protocol parity)                                                                                                                                                                                                                                                       |
+| **Code Location**      | `pkgs/id/apps/chess/ and pkgs/id-explorer/super/backroom.mjs`                                                                                                                                                                                                                                             |
+| **Drive Provenance**   | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`, lines 81 & 85) — two chairs determine black/white perspective (remove redundant view-flip button); Flip Table switches between persistent Chess and persistent Checkers boards while recording every flip and move in ID Graph. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                                                                                                                                                                              |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Classic chess app supporting eight target surfaces (including telnet, SSH, Gophe
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
+| Field              | Value / Target                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
 | Supported surfaces | `8` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) |
-| Purity / perms | `impure` (`players`) |
-| Dual-board state | Independent persistent Chess + Checkers positions |
+| Purity / perms     | `impure` (`players`)                                                                                            |
+| Dual-board state   | Independent persistent Chess + Checkers positions                                                               |
 
 ## UX & Accessibility Rules
 

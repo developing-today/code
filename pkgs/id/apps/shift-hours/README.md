@@ -6,7 +6,7 @@ Use 24-hour start and end times in HH:MM form. An earlier end falls on the next 
 
 The calculation uses whole wall-clock minutes. It sums those minutes before rounding each displayed decimal to the nearest hundredth of an hour. Clocks changing, pay rules and overtime are outside its scope.
 
-The WebAssembly, world and line hosts use the same Roc logic. `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form. The app uses no network services or device clock.
+Declared in `app.toml` (`id = "shift-hours"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/shift-hours`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) use the same Roc logic (`wants = |_model| "{}"`, 19 inline `expect` tests in `core/App.roc`). `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form. The app uses no network services or device clock.
 
 ## Workspace commands
 
@@ -15,4 +15,3 @@ The WebAssembly, world and line hosts use the same Roc logic. `example` loads th
 - `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
 - `undo`, `redo` — step backward and forward through committed calculations.
 - `export csv`, `export md`, `export json`, `export graph` — export workspace state.
-

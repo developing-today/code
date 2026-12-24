@@ -1,5 +1,9 @@
 # Four-seat sealed-bid cargo auction. Players spend the same 13 ranks.
 # Only completed rounds become public. A tied high bid carries the prize.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -24,45 +28,22 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 char_at : Str, U64 -> Str
 char_at = |s, i| match List.get(Str.to_utf8(s), i) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => ""
 }
 
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 Deck : { cards : List(U64), rng : U64 }
@@ -70,9 +51,9 @@ shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
     order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
     List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = sample(prev.rng, i + 1)
+        pick = Rng.park_miller_sample(prev.rng, i + 1)
         j = pick.index
-        swapped = put(put(prev.cards, i, at(prev.cards, j)), j, at(prev.cards, i))
+        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
         { cards: swapped, rng: pick.rng }
     })
 }
@@ -94,7 +75,7 @@ rounds : Model -> U64
 rounds = |m| List.len(m.spent) / 4
 
 prize : Model -> U64
-prize = |m| at(m.prizes, rounds(m))
+prize = |m| (List.get(m.prizes, rounds(m)) ?? 0)
 
 pot : Model -> U64
 pot = |m| m.carry + prize(m)
@@ -103,7 +84,7 @@ pot = |m| m.carry + prize(m)
 available : Model, U64 -> List(U64)
 available = |m, p| {
     idx = List.map_with_index(List.repeat("", rounds(m)), |_v, i| i * 4 + p - 1)
-    List.keep_if(ranks, |r| !List.any(idx, |j| at(m.spent, j) == r))
+    List.keep_if(ranks, |r| !List.any(idx, |j| (List.get(m.spent, j) ?? 0) == r))
 }
 
 # Cursor zero covers every pass between people, including the first bid.
@@ -124,8 +105,8 @@ policy : Model -> U64
 policy = |m| {
     cards = available(m, m.seat)
     salt = (m.rng + 997 * m.seat + 97 * rounds(m)) % 2147483646 + 1
-    pick = sample(salt, List.len(cards))
-    if m.difficulty == 1 { at(cards, pick.index) }
+    pick = Rng.park_miller_sample(salt, List.len(cards))
+    if m.difficulty == 1 { (List.get(cards, pick.index) ?? 0) }
     else {
         variation = (m.seat + rounds(m) + pick.rng / 17) % 4
         rivals = List.keep_if(seats, |p| p != m.seat)
@@ -136,7 +117,7 @@ policy = |m| {
             else if pot(m) >= 12 { 13 - variation % 2 }
             else if pot(m) <= 4 { 1 + variation }
             else { pot(m) + variation }
-        List.fold(cards, at(cards, 0), |best, rank|
+        List.fold(cards, (List.get(cards, 0) ?? 0), |best, rank|
             if distance(rank, target) < distance(best, target) { rank } else { best })
     }
 }
@@ -153,12 +134,12 @@ submit = |m, rank| {
     else {
         bids = List.drop_first(spent, rounds(m) * 4)
         top = high(bids)
-        leaders = List.keep_if(seats, |p| at(bids, p - 1) == top)
-        winner = at(leaders, 0)
+        leaders = List.keep_if(seats, |p| (List.get(bids, p - 1) ?? 0) == top)
+        winner = (List.get(leaders, 0) ?? 0)
         tied = List.len(leaders) != 1
         done = rounds(next) == 13
         value = pot(m)
-        scores = if tied { m.scores } else { put(m.scores, winner - 1, at(m.scores, winner - 1) + value) }
+        scores = if tied { m.scores } else { put(m.scores, winner - 1, (List.get(m.scores, winner - 1) ?? 0) + value) }
         award =
             if !tied { "P${winner.to_str()} +${value.to_str()}" }
             else if done { "Lost at sea ${value.to_str()}" }
@@ -183,7 +164,7 @@ update = |m, _pid, key|
     else if cpu(m) { if key == "c" { submit(m, policy(m)) } else { m } }
     else if key == "b" { submit(m, policy(m)) }
     else if m.cursor == 0 { if key == "x" { position(m, 11) } else { m } }
-    else if key == "x" { submit(m, at(available(m, m.seat), m.cursor - 1)) }
+    else if key == "x" { submit(m, (List.get(available(m, m.seat), m.cursor - 1) ?? 0)) }
     else if key == "a" or key == "d" {
         n = 13 - rounds(m)
         index = if key == "a" { (m.cursor + n - 2) % n } else { m.cursor % n }
@@ -223,8 +204,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -233,7 +214,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -258,12 +239,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Harbor Auction ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"harbor-auction\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.

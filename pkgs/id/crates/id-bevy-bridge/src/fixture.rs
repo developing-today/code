@@ -32,6 +32,26 @@ impl JournalDelta {
             Self::Upsert { position, .. } | Self::Retract { position, .. } => *position,
         }
     }
+
+    /// Stable ID entity identifier targeted by this delta.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Upsert { id, .. } | Self::Retract { id, .. } => id.as_str(),
+        }
+    }
+
+    /// Whether this delta creates or updates an entity.
+    #[must_use]
+    pub const fn is_upsert(&self) -> bool {
+        matches!(self, Self::Upsert { .. })
+    }
+
+    /// Whether this delta retracts an entity.
+    #[must_use]
+    pub const fn is_retract(&self) -> bool {
+        matches!(self, Self::Retract { .. })
+    }
 }
 
 /// Example recorded prefix.
@@ -125,6 +145,30 @@ impl HostedWorldFixture {
     /// misbehaving or corrupt journal.
     pub fn append_raw(&self, batch: crate::tail::PositionBatch) {
         self.state().journal.push(batch);
+    }
+
+    /// Number of position batches currently recorded in the journal.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.state().journal.len()
+    }
+
+    /// Whether no position batches have been recorded yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.state().journal.is_empty()
+    }
+
+    /// Number of predicates currently denied by this fixture's append gate.
+    #[must_use]
+    pub fn denied_count(&self) -> usize {
+        self.state().denied.len()
+    }
+
+    /// Whether `predicate` is currently denied by this fixture's append gate.
+    #[must_use]
+    pub fn is_predicate_denied(&self, predicate: &str) -> bool {
+        self.state().denied.iter().any(|entry| entry == predicate)
     }
 }
 
@@ -240,5 +284,100 @@ pub fn judge_intent(
             })
         }
         Proposal::Retract { id } => Ok(JournalDelta::Retract { position: 0, id }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn journal_delta_queries_report_id_and_variant() {
+        let fixture = static_fixture();
+        assert_eq!(fixture.len(), 3);
+
+        assert_eq!(fixture[0].position(), 1);
+        assert_eq!(fixture[0].id(), "entity-ada");
+        assert!(fixture[0].is_upsert());
+        assert!(!fixture[0].is_retract());
+
+        assert_eq!(fixture[2].position(), 3);
+        assert_eq!(fixture[2].id(), "entity-ada");
+        assert!(!fixture[2].is_upsert());
+        assert!(fixture[2].is_retract());
+    }
+
+    #[test]
+    fn hosted_world_fixture_tracks_journal_length_and_denied_predicates() {
+        let host = HostedWorldFixture::new();
+        assert!(host.is_empty());
+        assert_eq!(host.len(), 0);
+        assert_eq!(host.head(), None);
+        assert_eq!(host.denied_count(), 0);
+        assert!(!host.is_predicate_denied("secret"));
+
+        host.deny_predicate("secret");
+        assert_eq!(host.denied_count(), 1);
+        assert!(host.is_predicate_denied("secret"));
+        assert!(!host.is_predicate_denied("name"));
+
+        let pos = host.append(vec![JournalDelta::Upsert {
+            position: 0,
+            id: "entity-ada".to_owned(),
+            values: vec![("name".to_owned(), serde_json::json!("Ada"))],
+        }]);
+        assert_eq!(pos, 1);
+        assert!(!host.is_empty());
+        assert_eq!(host.len(), 1);
+        assert_eq!(host.head(), Some(1));
+    }
+
+    #[test]
+    fn judge_intent_enforces_staleness_and_denied_predicates() {
+        let host = HostedWorldFixture::new();
+        host.append(vec![JournalDelta::Upsert {
+            position: 0,
+            id: "entity-ada".to_owned(),
+            values: vec![("name".to_owned(), serde_json::json!("Ada"))],
+        }]);
+        let journal = host.journal();
+        let denied = vec!["secret".to_owned()];
+
+        let fresh_frame = crate::intent::Intent {
+            intent_id: 1,
+            based_on: Some(1),
+            proposal: crate::intent::Proposal::Upsert {
+                id: "entity-ada".to_owned(),
+                values: vec![("name".to_owned(), serde_json::json!("Ada Lovelace"))],
+            },
+        }
+        .to_input_frame();
+        let admitted =
+            judge_intent(&journal, &denied, &fresh_frame).expect("fresh intent admitted");
+        assert_eq!(admitted.id(), "entity-ada");
+        assert!(admitted.is_upsert());
+
+        let stale_frame = crate::intent::Intent {
+            intent_id: 2,
+            based_on: Some(0),
+            proposal: crate::intent::Proposal::Retract {
+                id: "entity-ada".to_owned(),
+            },
+        }
+        .to_input_frame();
+        let stale_err = judge_intent(&journal, &denied, &stale_frame).unwrap_err();
+        assert!(stale_err.contains("stale"));
+
+        let denied_frame = crate::intent::Intent {
+            intent_id: 3,
+            based_on: Some(1),
+            proposal: crate::intent::Proposal::Upsert {
+                id: "entity-babbage".to_owned(),
+                values: vec![("secret".to_owned(), serde_json::json!(true))],
+            },
+        }
+        .to_input_frame();
+        let denied_err = judge_intent(&journal, &denied, &denied_frame).unwrap_err();
+        assert!(denied_err.contains("denied predicate"));
     }
 }

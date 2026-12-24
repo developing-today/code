@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
 
 # Marble Roll: tilt a marble down a seeded course to the goal.
 #
@@ -80,27 +84,6 @@ track = 5
 open_edge : U64
 open_edge = 6
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
 cut = |a, d| if a < 0 { 0 - ((0 - a) / d) } else { a / d }
@@ -141,11 +124,11 @@ wander : Walk -> Walk
 wander = |w|
     if w.x >= columns - 2 { w }
     else {
-        run = sample(w.rng, 3)
+        run = Rng.park_miller_sample(w.rng, 3)
         ran = stride({ ..w, rng: run.rng }, run.index + 2)
         if ran.x >= columns - 2 { ran }
         else {
-            turn = sample(ran.rng, 7)
+            turn = Rng.park_miller_sample(ran.rng, 7)
             wander(climb({ ..ran, rng: turn.rng }, turn.index.to_i64_wrap() - 3))
         }
     }
@@ -168,7 +151,7 @@ rim_one = |difficulty, acc, q|
     if (List.get(acc.kind, q) ?? 1) != hole { acc }
     else if edges(difficulty) == 0 { { ..acc, kind: List.set(acc.kind, q, rim) ?? acc.kind } }
     else if edges(difficulty) == 1 {
-        r = sample(acc.rng, 2)
+        r = Rng.park_miller_sample(acc.rng, 2)
         { rng: r.rng, kind: List.set(acc.kind, q, if r.index == 0 { rim } else { open_edge }) ?? acc.kind }
     } else { { ..acc, kind: List.set(acc.kind, q, open_edge) ?? acc.kind } }
 
@@ -180,7 +163,7 @@ cell_of = |cells, i| List.get(cells, i) ?? missing
 find_gap : List(U64), List(U64), List(U64) -> List(U64)
 find_gap = |cells, kind, height| {
     n = List.len(cells)
-    tries = List.keep_if(indices(2 * n / 3), |i| i >= n / 3)
+    tries = List.keep_if(RocList.indices(2 * n / 3), |i| i >= n / 3)
     fits = List.keep_if(tries, |i| {
         a = cell_of(cells, i)
         b = cell_of(cells, i + 1)
@@ -321,7 +304,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Floor shows its height, # a rim, C a checkpoint, G the goal, = the moving
 ## platform and O the marble. Rows are skewed for an isometric look.
@@ -338,9 +321,9 @@ glyph = |m, c| {
 }
 
 course : Model -> Str
-course = |m| Str.join_with(List.map(indices(rows), |y| {
+course = |m| Str.join_with(List.map(RocList.indices(rows), |y| {
     lead = Str.join_with(List.repeat(" ", rows - 1 - y), "")
-    "${lead}${Str.join_with(List.map(indices(columns), |x| glyph(m, y * columns + x)), "")}"
+    "${lead}${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")}"
 }), "\n")
 
 tilt_name : Model -> Str
@@ -371,44 +354,33 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"marble-roll\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Marble Roll ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"falls\":${m.falls.to_str()},\"par\":${par(m).to_str()},\"ticks\":${m.clock.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "marble-roll", title: "Marble Roll", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "falls", value: m.falls }, { name: "par", value: par(m) }, { name: "ticks", value: m.clock }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every tilt and
 # beat, so restore rebuilds the course and replays the run.
 snapshot : Model -> Str
-snapshot = |m| "MR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("MR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("MR1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "MR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
 of_kind : Model, U64 -> List(U64)
-of_kind = |m, code| List.keep_if(indices(columns * rows), |c| kind_at(m, c) == code)
+of_kind = |m, code| List.keep_if(RocList.indices(columns * rows), |c| kind_at(m, c) == code)
 
 ## Seed 0 on Normal, timed across the platform.
 route_zero : Str

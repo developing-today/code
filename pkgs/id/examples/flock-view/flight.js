@@ -1,4 +1,6 @@
 "use strict";
+// Pure browser `IDFLOCK1` recording player and canvas renderer;
+// invokes no Wasm guest ABI exports (see `../roc-web-wasm/ABI.md` for ABI v1).
 
 const el = id => document.getElementById(id);
 const canvas = el("sky");

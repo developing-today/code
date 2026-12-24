@@ -136,13 +136,18 @@ crates/id-web/src/
 e2e/
 ├── playwright.config.ts        # 3-mode config: local / nix sandbox / VM test
 └── tests/
-    ├── autosave.spec.ts        # 7 autosave tests
-    ├── basic.spec.ts           # 20 UI fundamental tests
-    ├── editor-features.spec.ts # 47 editor feature tests (syntax, lines, wrap, search, etc.)
-    ├── file-operations.spec.ts # 20 tag CRUD, rename, copy, delete, search, theme tests
-    ├── navigation.spec.ts      # 17 settings, peers, SPA nav, browser history tests
-    ├── websocket.spec.ts       # 22 WS + collaboration tests
-    └── world-surface.spec.ts   # 5 world surface tests
+    ├── autosave.spec.ts               # 7 autosave tests
+    ├── basic.spec.ts                  # 20 UI fundamental tests
+    ├── editor-features.spec.ts        # 49 editor feature tests (syntax, lines, wrap, search, etc.)
+    ├── explorer-small-screen.spec.ts  # 1 small-screen file explorer test
+    ├── file-batch.spec.ts             # 2 batch file operation tests
+    ├── file-create-ready.spec.ts      # 2 file creation readiness tests
+    ├── file-operations.spec.ts        # 20 tag CRUD, rename, copy, delete, search, theme tests
+    ├── hosting-persistence.spec.ts    # 1 hosting persistence test
+    ├── navigation.spec.ts             # 17 settings, peers, SPA nav, browser history tests
+    ├── offline-drafts.spec.ts         # 2 offline draft tests
+    ├── offline-service-worker.spec.ts # 3 offline service worker tests
+    └── websocket.spec.ts              # 22 WS + collaboration tests
 ```
 
 ### Justfile Commands
@@ -283,6 +288,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | ----------------------------------------- | --------- | ------------------------------------------------------- |
 | `/`                                       | GET       | Index / home: world list, tagged documents, global chat |
 | `/.well-known/id-transport-advertisement` | GET       | Transport advertisement document                        |
+| `/sw.js`                                  | GET       | Service worker script for offline support               |
 | `/files`                                  | GET       | File browser page                                       |
 | `/world`                                  | GET       | World page (the hosted world's adapter surface)         |
 | `/settings`                               | GET       | Settings page                                           |
@@ -307,6 +313,8 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/blocks/remove`       | POST      | Remove a block                                            |
 | `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)              |
 | `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                 |
+| `/api/talk/object`         | GET       | Fetch a talk object payload                               |
+| `/api/talk/discussions`    | GET, POST | List or create group discussions (16 KiB body limit)      |
 | `/api/save`                | POST      | Save file content                                         |
 | `/api/new`                 | POST      | Create new file                                           |
 | `/api/rename`              | POST      | Rename file (with optional archive)                       |
@@ -317,6 +325,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
 | `/api/hard-delete`         | POST      | Permanently delete file                                   |
 | `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
+| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled)               |
 | `/api/images`              | GET       | Image listing, paged                                      |
 | `/api/tags`                | GET       | Get tags for a file                                       |
 | `/api/tags`                | POST      | Set a tag                                                 |
@@ -348,15 +357,15 @@ program-only router (one listener pinned to one world) registers 10 more.
 Every gallery route answers 404 unless a gallery was wired in with
 `--gallery-dir` or `ID_GALLERY_DIR`.
 
-| Route                                        | Method | Description                           |
-| -------------------------------------------- | ------ | ------------------------------------- |
-| `/api/gallery/records`                       | GET    | Signed bundle records list            |
+| Route                                        | Method | Description                                                                                                      |
+| -------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------- |
+| `/api/gallery/records`                       | GET    | Signed bundle records list                                                                                       |
 | `/api/gallery/bundles/{content_hash}`        | GET    | Bundle bytes as an attachment (`nosniff`), immutable cache; safe ASCII filename is derived from the content hash |
-| `/api/gallery/search`                        | GET    | Search bundles                        |
-| `/api/gallery/authors/{author}`              | GET    | Author page by key                    |
-| `/api/gallery/collections`                   | GET    | Operator-signed featured collections  |
-| `/api/gallery/collections/{operator}/{name}` | GET    | One collection                        |
-| `/api/gallery/transparency`                  | GET    | Removals, refusals and reinstatements |
+| `/api/gallery/search`                        | GET    | Search bundles                                                                                                   |
+| `/api/gallery/authors/{author}`              | GET    | Author page by key                                                                                               |
+| `/api/gallery/collections`                   | GET    | Operator-signed featured collections                                                                             |
+| `/api/gallery/collections/{operator}/{name}` | GET    | One collection                                                                                                   |
+| `/api/gallery/transparency`                  | GET    | Removals, refusals and reinstatements                                                                            |
 
 ### Runs
 

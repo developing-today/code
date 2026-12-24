@@ -4,9 +4,9 @@ A shared Roc graphics package and portable sprite editor. The original collectio
 
 ## First use
 
-1. Run `bash packages/id-sprites/ensure-gallery.sh` from `pkgs/id` in the pinned build environment. This turns the artwork into a Roc module. App build scripts do this automatically.
-2. Import `sprites: "../../../packages/id-sprites/package.roc"` in an app's core package and `import sprites.Sprites` in its module.
-3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target.
+1. Run `bash packages/id-sprites/ensure-gallery.sh` (takes no arguments; exits `2` on unexpected arguments) from `pkgs/id` in the pinned build environment. This generates the ignored `Gallery.roc` module (`Gallery`) from `generate.mjs`, `web/art.mjs`, `web/assets.mjs`, and `web/codec.mjs`. App build scripts do this automatically.
+2. Import `sprites: "../../../packages/id-sprites/package.roc"` (which exposes `Sprites` and `Gallery`) in an app's core package and `import sprites.Sprites` in its module.
+3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target. Additional `Sprites` helpers cover catalog discovery and hash lookup (`for_slot`, `variants`, `by_hash`), auto-tiling and structural validation (`mask` for 4-bit N/E/S/W neighbor masks 1/2/4/8, `tile` for terrain/path lookup by edge mask `0..=15`, `valid` for host-supplied asset bounds `1..=512` px, `1..=256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1..=60,000` ms frame delay, and palette indices `<= 32`, and `compatible` for slot/size/frame-count checks), geometry and frame inspection (`frame_count`, `pixel_count`, `is_animated`, `opaque_pixel_count`, `has_transparency`), timeline editing (`clip`, `hold`, `chain`, `sequence`, `shift`), composition and text rendering (`scene`, `once_layer`, `rows`, `tint_rows`, `icon_rows`, `thumbnails`), and theme pack / manifest interop (`resolve_slot`, `label_for`, `encode_slot_manifest`).
 4. Open [Sprite Studio](../../apps/sprite-studio/) to edit a base. Native users can type `open hero/pilot`, `dot 0 0 17`, `dupe`, `delay 160` and `export`. Web users can paint directly, preview a swap, and export a patch, full sprite, PNG or graph proposal. The editor does not publish on export.
 
 ### Launchpad apps
@@ -23,16 +23,22 @@ import { coreGraph } from "./web/graph.mjs";
 const library = new Library({
   decodeImage,
   graph: coreGraph({ owner: "artist" }).read,
-  file: key => readApprovedFile(key)
+  file: (key) => readApprovedFile(key),
 });
 const base = library.get("hero/scout");
 const candidate = await library.resolve({
-  source: "file", key: "my-skin.idsp.json", name: "user/scout"
+  source: "file",
+  key: "my-skin.idsp.json",
+  name: "user/scout",
 });
 await library.add(candidate);
 library.swap(base.name, candidate.name, { exactTiming: true });
 const art = library.draw(base.name);
-paint(canvas, art, frameIndex(art, elapsed), { theme: "tide", effect: "glint", time: elapsed });
+paint(canvas, art, frameIndex(art, elapsed), {
+  theme: "tide",
+  effect: "glint",
+  time: elapsed,
+});
 ```
 
 `readApprovedFile` is a host callback returning a Uint8Array. Use a map of user-selected files, an authorized graph reader, or a pack manifest. File access is never inferred from a sprite name. Call `library.resolve("sha256:"+digest)` to find installed content. A source descriptor uses `source` set to `file`, `graph`, `url` or `bytes`, a `key` (name, digest, HTTPS address or byte buffer), and an optional SHA-256 `pin`. Only trusted hosts choose network endpoints. Remote servers must allow the browser origin. The standalone browser editor can use HTTPS. Launchpad accepts local files and [public graph artwork](../../apps/sprite-studio/README.md#launchpad-public-gallery). A dedicated import worker can also download a user-entered HTTPS URL without credentials, redirects or referrer. Other editor requests stay on the Launchpad origin. [Graph adapters and materialization](web/GRAPH.md) cover native and same-origin ID stores. Hosts must opt into writes.
@@ -41,15 +47,15 @@ The [Kenney importer](tools/kenney/README.md) creates a manifest and content-add
 
 ## Portable data
 
-The exact UTF-8 JSON encoded by `encode` is the source identity. The fields, in order, are `name`, `slot`, `width`, `height`, `frames`. Each frame contains `ms` and row-major `pixels`. Empty string means transparent. Other inks are #rrggbb or #rrggbbaa. The source hash excludes tags and discovery metadata. A raw file pin covers the actual bytes, including whitespace. A graph object may additionally carry ID's own content identifier. Digests prove the selected revision, not the artist's identity.
+The exact UTF-8 JSON encoded by `encode` is the source identity. The fields, in order, are `name`, `slot`, `width`, `height`, `frames` (`name` and `slot` must pass `validName`: at most 240 chars of slash-separated `[\w.-]+` segments, rejecting `.`, `..`, `__proto__`, `constructor`, and `prototype`). Each frame contains `ms` and row-major `pixels`. Empty string means transparent. Other inks are `#rrggbb` or `#rrggbbaa`. The source hash excludes tags and discovery metadata. A raw file pin covers the actual bytes, including whitespace. A graph object may additionally carry ID's own content identifier. Digests prove the selected revision, not the artist's identity.
 
-An IDSP1 patch stores the base name and SHA-256, a source index for each output frame, its duration and changed [pixel index, ink] pairs. Repeated source indices express duplicates. Reordered indices express frame moves. Ink 0 clears a pixel, and 1 through 32 select the Grove swatches. The web extension allows hex ink strings. Use a full JSON export alongside the diff when a recipient lacks the base. For a custom photo or a new palette, use `--quantize` when generating indexed Roc artwork. Native Studio accepts stock bases up to 24 × 24, 10 frames and indexed edits. Oversized, conflicting, duplicate or out-of-bounds edits are rejected.
+An IDSP1 patch (`{ v: "IDSP1", base, hash, frames }` plus editor defaults `frame`, `ink`, `x`, `y` from `diff()`) stores the base name and SHA-256, a `source` index for each output frame, its `ms` duration, and changed `[pixel index, ink]` pairs in `edits`. Repeated source indices express duplicates. Reordered indices express frame moves. Ink 0 clears a pixel, and 1 through 32 select the Grove swatches. The web extension allows hex ink strings. Use a full JSON export alongside the diff when a recipient lacks the base. For a custom photo or a new palette, use `--quantize` when generating indexed Roc artwork. Native Studio accepts stock bases up to 24 × 24, 10 frames and indexed edits. Oversized, conflicting, duplicate or out-of-bounds edits are rejected.
 
 The web reader accepts at most 8 MiB per file, dimensions up to 512, up to 120 frames, at most 600,000 pixels total and 20–10,000 ms per frame. Graph proposals are limited to 1 MiB. The editor opens a raster's first frame. Use the sheet slicer for multiple frames, or JSON to keep variable timing. The local save shelf uses browser storage and can hit a quota. Keep exported copies of important work.
 
 ## Effects and customization
 
-Eight 32-color themes remap each material consistently. Theme changes leave custom inks intact. The CPU preview and GLSL ES 3 shaders support hue rotation, glint, ripple, ember, nocturne, outline, scanlines and ghost. For WebGL 2, compile `shaders/sprite.vert` and `shaders/sprite.frag`, bind a straight-alpha sprite texture at level zero with nearest filtering and draw three vertices. Supply seconds, hue in radians and the mode index from `effects`. The CPU path also works without a GPU. Neither path runs user-supplied shader code.
+Eight 32-color themes (`grove`, `ember`, `tide`, `dusk`, `orchid`, `frost`, `copper`, `moon`) remap each material consistently. Theme changes leave custom inks intact. The CPU preview and GLSL ES 3 shaders support hue rotation plus the 8 `effects` modes (`natural` at index 0, then `glint`, `ripple`, `ember`, `nocturne`, `outline`, `scanlines`, and `ghost`). For WebGL 2, compile `shaders/sprite.vert` and `shaders/sprite.frag`, bind a straight-alpha sprite texture at level zero with nearest filtering and draw three vertices. Supply seconds, hue in radians and the mode index from `effects`. The CPU path also works without a GPU. Neither path runs user-supplied shader code.
 
 Slots require matching dimensions, role and frame count. The web host can additionally restrict `allowed` names, turn off custom artwork with `allowCustom:false`, require `exactTiming`, or cap nonempty pixels via `coverage` in basis points. Keep hit boxes and action schedules in the authoritative game model. Do not let client art determine either.
 

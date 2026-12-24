@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Summit Series</title>
+    <link rel="stylesheet" href="./race.css" />
+    <script type="module" src="./race.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <canvas aria-label="Race course"></canvas>
+      <header>
+        <div><small id="stage"></small><strong id="name"></strong></div>
+        <div class="race-links">
+          <a href="/try/store/">Launchpad</a>
+          <a href="/try/super/">Super</a>
+          <button id="pause">Pause</button>
+        </div>
+      </header>
+      <section id="telemetry">
+        <b id="speed"></b><b id="time"></b><b id="progress"></b>
+      </section>
+      <div id="meter"><i></i></div>
+      <output></output>
+      <nav>
+        <button id="left" aria-label="Steer left">◀</button
+        ><button id="right" aria-label="Steer right">▶</button><span></span
+        ><button id="brake">Brake</button><button id="action"></button>
+      </nav>
+      <dialog>
+        <small>SUMMIT SERIES</small>
+        <h1></h1>
+        <p id="brief"></p>
+        <p id="best"></p>
+        <button id="go">Start</button><button id="retry">Restart</button>
+        <p id="tips">
+          Drag to steer or use ← → / A D. Space uses your special control. ↓
+          brakes. P pauses.
+        </p>
+        <div id="links"></div>
+      </dialog>
+    </main>
+  </body>
+</html>

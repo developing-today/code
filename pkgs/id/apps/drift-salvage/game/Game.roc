@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A rescue tug drifts under inertia on a toroidal cargo yard. Centered
 # velocities 0..4 encode -2..+2. Both half-steps visit cells, so a fast
@@ -208,12 +209,6 @@ snapshot = |m| {
     "D1${pad}${m.shift.to_str()}${m.pending}${m.logbook}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 queue_key : Model, Str -> Model
 queue_key = |m, key|
     if m.phase == "in_progress" and control(key) { { ..m, pending: key } } else { m }
@@ -224,12 +219,12 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 125 {
         init(0)
     } else {
-        shift = match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 2 }))) {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 2 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = List.fold(List.drop_first(bytes, 5), init(shift), |acc, b| tick(queue_key(acc, as_text([b]))))
-        m = queue_key(played, as_text(List.sublist(bytes, { start: 4, len: 1 })))
+        played = List.fold(List.drop_first(bytes, 5), init(shift), |acc, b| tick(queue_key(acc, RocText.text_of([b]))))
+        m = queue_key(played, RocText.text_of(List.sublist(bytes, { start: 4, len: 1 })))
         if snapshot(m) == text { m } else { init(0) }
     }
 }

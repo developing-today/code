@@ -188,19 +188,22 @@ export function planFreeze(
  * migration and a routing epoch newer than the fence's: the directory
  * moved back to the source at a fresh epoch before the source reopens.
  * Returns the new epoch floor. */
-export function planUnfreeze(current: SourceFence | null, request: FenceRequest): number {
+export function planUnfreeze(current: SourceFence | null, request: FenceRequest, floor = 0): number {
   assertValidFenceRequest(request);
+  if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
+    throw fenceCorrupt();
+  }
   // With no fence standing (the migration aborted before its freeze
-  // landed, or a retried unfreeze) the call still raises the epoch
-  // floor, so a stale coordinator's late freeze is refused.
-  if (current === null) return request.routingEpoch;
+  // landed, or a retried unfreeze) the call never lowers the floor and
+  // raises it when the request names a newer epoch.
+  if (current === null) return Math.max(floor, request.routingEpoch);
   if (current.migration_id !== request.migrationId) {
     throw new FailClosed(409, "fence_held", "another migration holds this store's fence");
   }
   if (current.state === "sealed") {
     throw new FailClosed(409, "fence_sealed", "this migration already switched; the source never unfreezes");
   }
-  if (request.routingEpoch <= current.routing_epoch) {
+  if (request.routingEpoch <= current.routing_epoch || request.routingEpoch <= floor) {
     throw new FailClosed(409, "stale_epoch", "an unfreeze needs a routing epoch newer than the fence's");
   }
   return request.routingEpoch;
@@ -224,4 +227,90 @@ export function planSeal(current: SourceFence | null, request: FenceRequest): { 
     throw new FailClosed(409, "stale_epoch", "a seal cannot name a routing epoch older than the fence's");
   }
   return { fence: { ...current, state: "sealed", routing_epoch: request.routingEpoch }, changed: true };
+}
+
+/** Fast hot-path predicate: any standing fence (frozen or sealed) blocks mutations. */
+export function isMutationBlocked(fence: SourceFence | null): boolean {
+  return fence !== null;
+}
+
+/** Response headers for a mutation refused by a standing fence.
+ * Frozen stores advise clients to retry after `FENCE_RETRY_AFTER_SECONDS`;
+ * sealed stores omit `retry-after` because the source never unfreezes. */
+export function fenceRefusalHeaders(fence: SourceFence): Record<string, string> {
+  if (fence.state === "frozen") {
+    return {
+      "retry-after": String(FENCE_RETRY_AFTER_SECONDS),
+      "x-hosted-fence-state": "frozen",
+    };
+  }
+  return { "x-hosted-fence-state": "sealed" };
+}
+
+export interface FenceStatusSnapshot {
+  state: "open" | FenceState;
+  epochFloor: number;
+  migrationId: string | null;
+  routingEpoch: number | null;
+  watermark: number | null;
+  frozenAgeMs: number | null;
+}
+
+/** Pure observability snapshot of a store's migration fence and epoch floor. */
+export function describeFenceStatus(fence: SourceFence | null, floor: number, nowMs: number): FenceStatusSnapshot {
+  if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
+    throw fenceCorrupt();
+  }
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0) {
+    throw new FailClosed(500, "invalid_timestamp", "nowMs must be a non-negative finite number");
+  }
+  if (fence === null) {
+    return {
+      state: "open",
+      epochFloor: floor,
+      migrationId: null,
+      routingEpoch: null,
+      watermark: null,
+      frozenAgeMs: null,
+    };
+  }
+  return {
+    state: fence.state,
+    epochFloor: Math.max(floor, fence.routing_epoch),
+    migrationId: fence.migration_id,
+    routingEpoch: fence.routing_epoch,
+    watermark: fence.watermark,
+    frozenAgeMs: Math.max(0, nowMs - fence.frozen_at_ms),
+  };
+}
+
+/** Serialize a validated fence record to canonical JSON, failing closed on any invalid field. */
+export function serializeFence(fence: SourceFence): string {
+  const raw = JSON.stringify({
+    v: fence.v,
+    migration_id: fence.migration_id,
+    routing_epoch: fence.routing_epoch,
+    state: fence.state,
+    frozen_at_ms: fence.frozen_at_ms,
+    watermark: fence.watermark,
+  });
+  readFence(raw);
+  return raw;
+}
+
+/** Advance a monotonic epoch floor without allowing regression or invalid integer inputs. */
+export function nextEpochFloor(currentFloor: number, observedEpoch: number): number {
+  if (!Number.isSafeInteger(currentFloor) || currentFloor < 0) {
+    throw fenceCorrupt();
+  }
+  if (!Number.isSafeInteger(observedEpoch) || observedEpoch < 0) {
+    throw new FailClosed(400, "invalid_routing_epoch", "observed epoch must be a non-negative safe integer");
+  }
+  return observedEpoch > currentFloor ? observedEpoch : currentFloor;
+}
+
+/** Non-negative elapsed milliseconds since a fence was frozen (0 on clock skew or non-finite input). */
+export function fenceAgeMs(fence: SourceFence, nowMs: number): number {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(fence.frozen_at_ms)) return 0;
+  return nowMs > fence.frozen_at_ms ? nowMs - fence.frozen_at_ms : 0;
 }

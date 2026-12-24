@@ -4,11 +4,11 @@ Canonical reference for the implemented guest-to-host capability declaration
 (`wants`) and event protocol in `pkgs/id/crates/id-caps/src/world_caps.rs` and
 `pkgs/id/crates/id-caps/src/world_caps/catalog.rs`.
 
-> Note on doc drift: `pkgs/id/examples/roc-world/ABI.md` (outside `id-caps`)
-> currently lists only 11 runtime providers and 6 platform modules and omits
-> `MAX_LOC_WATCHES = 4`, duplicate-key rejection, the `args` object-or-null
-> rule, and the optional advisory `"reason"` field on refusal events. A
-> follow-up issue tracks updating `ABI.md` to match this contract.
+> Note on `ABI.md` alignment: `pkgs/id/examples/roc-world/ABI.md` (outside
+> `id-caps`) is now aligned with this contract on the nine `platform.roc`
+> modules, `MAX_LOC_WATCHES = 4`, duplicate-key rejection, the `args`
+> object-or-null rule, and the optional advisory `"reason"` field on refusal
+> events. This document remains the canonical full provider catalog.
 
 ## 1. Document Schema (`parse_wants`)
 
@@ -18,9 +18,7 @@ A program returns a UTF-8 JSON object from `plaza_wants`:
 {
   "v": 1,
   "subscribe": ["time.tick:1000", "players"],
-  "requests": [
-    { "id": "r0", "cap": "chat.say", "args": { "text": "hello" } }
-  ]
+  "requests": [{ "id": "r0", "cap": "chat.say", "args": { "text": "hello" } }]
 }
 ```
 
@@ -47,18 +45,18 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
 
 ## 2. Enforced Limits
 
-| Constant | Value | Meaning |
-| --- | ---: | --- |
-| `WANTS_VERSION` | `1` | Protocol version expected in optional `"v"` |
-| `MAX_WANTS_BYTES` | `65536` | Largest `wants` JSON document (64 KiB) |
-| `MAX_WANTS_ENTRIES` | `64` | Maximum `subscribe` entries and maximum `requests` entries per document |
-| `MAX_NAME_BYTES` | `64` | Maximum request `id`, subscription spec, or capability name length (bytes) |
-| `MAX_ARGS_BYTES` | `8192` | Maximum serialized request `args` size (8 KiB) |
-| `MAX_EVENT_BYTES` | `65536` | Maximum host-to-guest event JSON size (64 KiB) |
-| `MAX_PENDING_FORMS` | `64` | Maximum open forms an actor may hold for trusted device adapters |
-| `MAX_TICK_INTERVALS` | `4` | Maximum distinct `time.tick` intervals per document |
-| `MAX_LOC_WATCHES` | `4` | Maximum concurrent `loc.watch` subscriptions per document |
-| `MIN_LOC_WATCH_INTERVAL_MS` | `5000` | Minimum `loc.watch` sampling interval (milliseconds) |
+| Constant                    |   Value | Meaning                                                                    |
+| --------------------------- | ------: | -------------------------------------------------------------------------- |
+| `WANTS_VERSION`             |     `1` | Protocol version expected in optional `"v"`                                |
+| `MAX_WANTS_BYTES`           | `65536` | Largest `wants` JSON document (64 KiB)                                     |
+| `MAX_WANTS_ENTRIES`         |    `64` | Maximum `subscribe` entries and maximum `requests` entries per document    |
+| `MAX_NAME_BYTES`            |    `64` | Maximum request `id`, subscription spec, or capability name length (bytes) |
+| `MAX_ARGS_BYTES`            |  `8192` | Maximum serialized request `args` size (8 KiB)                             |
+| `MAX_EVENT_BYTES`           | `65536` | Maximum host-to-guest event JSON size (64 KiB)                             |
+| `MAX_PENDING_FORMS`         |    `64` | Maximum open forms an actor may hold for trusted device adapters           |
+| `MAX_TICK_INTERVALS`        |     `4` | Maximum distinct `time.tick` intervals per document                        |
+| `MAX_LOC_WATCHES`           |     `4` | Maximum concurrent `loc.watch` subscriptions per document                  |
+| `MIN_LOC_WATCH_INTERVAL_MS` |  `5000` | Minimum `loc.watch` sampling interval (milliseconds)                       |
 
 ## 3. Response Events and Error Codes
 
@@ -78,14 +76,14 @@ Subscription refusal (`id_caps::world_caps::subscription_refused_event`):
 
 All 7 stable `CapErrorCode` wire values (never change meaning):
 
-| Variant | Wire code | Meaning |
-| --- | --- | --- |
-| `CapErrorCode::Denied` | `cap_denied` | The world has not granted the capability |
-| `CapErrorCode::Unknown` | `unknown_cap` | The server has no such capability |
-| `CapErrorCode::BadArgs` | `bad_args` | The request's arguments were not acceptable |
-| `CapErrorCode::Failed` | `failed` | The provider failed |
-| `CapErrorCode::ActorDenied` | `actor_denied` | The triggering participant lacks scope for it |
-| `CapErrorCode::OutsideCeiling` | `outside_ceiling` | The server or world capability ceiling excludes it |
+| Variant                        | Wire code          | Meaning                                            |
+| ------------------------------ | ------------------ | -------------------------------------------------- |
+| `CapErrorCode::Denied`         | `cap_denied`       | The world has not granted the capability           |
+| `CapErrorCode::Unknown`        | `unknown_cap`      | The server has no such capability                  |
+| `CapErrorCode::BadArgs`        | `bad_args`         | The request's arguments were not acceptable        |
+| `CapErrorCode::Failed`         | `failed`           | The provider failed                                |
+| `CapErrorCode::ActorDenied`    | `actor_denied`     | The triggering participant lacks scope for it      |
+| `CapErrorCode::OutsideCeiling` | `outside_ceiling`  | The server or world capability ceiling excludes it |
 | `CapErrorCode::ResultTooLarge` | `result_too_large` | Serialized result event exceeded `MAX_EVENT_BYTES` |
 
 ## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 63 entries)
@@ -95,76 +93,76 @@ Total: **50 runtime providers** (requests, subscriptions, events) +
 
 ### 4.1 Runtime providers (50)
 
-| Capability | Kind | Default ceiling |
-| --- | --- | --- |
-| `time.now` | Request | Included |
-| `time.tick` | Subscription | Included |
-| `random.u64` | Request | Included |
-| `players` | Subscription | Included |
-| `players.list` | Request | Included |
-| `chat.say` | Request | Included |
-| `chat.history` | Request | Included |
-| `records.read` | Request | Included |
-| `kv.get` | Request | Included |
-| `kv.set` | Request | Included |
-| `kv.delete` | Request | Included |
-| `blob.put` | Request | Included |
-| `blob.get` | Request | Included |
-| `blob.delete` | Request | Included |
-| `http.fetch` | Request | Excluded |
-| `notify` | Request | Excluded |
-| `schedule.at` | Request | Included |
-| `schedule.cancel` | Request | Included |
-| `world.info` | Request | Included |
-| `device.info` | Request | Included |
-| `form.present` | Request | Included |
-| `form.result` | Event | Included |
-| `form.cancel` | Request | Included |
-| `loc.position` | Request | Excluded (sensor) |
-| `loc.watch` | Subscription | Excluded (sensor) |
-| `speech.transcribe` | Request | Excluded (sensor) |
-| `speech.capture` | Subscription | Excluded (sensor) |
-| `speech.synthesize` | Request | Included |
-| `layout.self` | Request | Included |
-| `embed.slot` | Request | Included |
-| `layout.inspect.page` | Request | Excluded |
-| `layout.inspect.pages` | Request | Excluded |
-| `layout.inspect.background` | Request | Excluded (sensor) |
-| `net.connect` | Request | Excluded |
-| `net.send` | Request | Excluded |
-| `net.close` | Request | Excluded |
-| `http.request` | Request | Excluded |
-| `ws.connect` | Request | Excluded |
-| `ws.send` | Request | Excluded |
-| `ws.close` | Request | Excluded |
-| `exec.python` | Request | Excluded |
-| `ipc.call` | Request | Excluded |
-| `ipc.subscribe` | Subscription | Excluded |
-| `layout.integrate` | Request | Excluded |
-| `portal.send` | Request | Excluded |
-| `stream.post` | Request | Excluded |
-| `clipboard.read` | Request | Excluded |
-| `clipboard.write` | Request | Excluded |
-| `fs.sandbox.read` | Request | Excluded |
-| `fs.sandbox.write` | Request | Excluded |
+| Capability                  | Kind         | Default ceiling   |
+| --------------------------- | ------------ | ----------------- |
+| `time.now`                  | Request      | Included          |
+| `time.tick`                 | Subscription | Included          |
+| `random.u64`                | Request      | Included          |
+| `players`                   | Subscription | Included          |
+| `players.list`              | Request      | Included          |
+| `chat.say`                  | Request      | Included          |
+| `chat.history`              | Request      | Included          |
+| `records.read`              | Request      | Included          |
+| `kv.get`                    | Request      | Included          |
+| `kv.set`                    | Request      | Included          |
+| `kv.delete`                 | Request      | Included          |
+| `blob.put`                  | Request      | Included          |
+| `blob.get`                  | Request      | Included          |
+| `blob.delete`               | Request      | Included          |
+| `http.fetch`                | Request      | Excluded          |
+| `notify`                    | Request      | Excluded          |
+| `schedule.at`               | Request      | Included          |
+| `schedule.cancel`           | Request      | Included          |
+| `world.info`                | Request      | Included          |
+| `device.info`               | Request      | Included          |
+| `form.present`              | Request      | Included          |
+| `form.result`               | Event        | Included          |
+| `form.cancel`               | Request      | Included          |
+| `loc.position`              | Request      | Excluded (sensor) |
+| `loc.watch`                 | Subscription | Excluded (sensor) |
+| `speech.transcribe`         | Request      | Excluded (sensor) |
+| `speech.capture`            | Subscription | Excluded (sensor) |
+| `speech.synthesize`         | Request      | Included          |
+| `layout.self`               | Request      | Included          |
+| `embed.slot`                | Request      | Included          |
+| `layout.inspect.page`       | Request      | Excluded          |
+| `layout.inspect.pages`      | Request      | Excluded          |
+| `layout.inspect.background` | Request      | Excluded (sensor) |
+| `net.connect`               | Request      | Excluded          |
+| `net.send`                  | Request      | Excluded          |
+| `net.close`                 | Request      | Excluded          |
+| `http.request`              | Request      | Excluded          |
+| `ws.connect`                | Request      | Excluded          |
+| `ws.send`                   | Request      | Excluded          |
+| `ws.close`                  | Request      | Excluded          |
+| `exec.python`               | Request      | Excluded          |
+| `ipc.call`                  | Request      | Excluded          |
+| `ipc.subscribe`             | Subscription | Excluded          |
+| `layout.integrate`          | Request      | Excluded          |
+| `portal.send`               | Request      | Excluded          |
+| `stream.post`               | Request      | Excluded          |
+| `clipboard.read`            | Request      | Excluded          |
+| `clipboard.write`           | Request      | Excluded          |
+| `fs.sandbox.read`           | Request      | Excluded          |
+| `fs.sandbox.write`          | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 
-| Module | Kind | Default ceiling |
-| --- | --- | --- |
-| `AudioOut` | PlatformModule | Excluded |
-| `Key` | PlatformModule | Included |
-| `Screen` | PlatformModule | Included |
-| `RocJson` | PlatformModule | Included |
-| `RocGrid` | PlatformModule | Included |
-| `RocCap` | PlatformModule | Included |
-| `RocText` | PlatformModule | Included |
-| `Term` | PlatformModule | Included |
-| `Ui` | PlatformModule | Included |
-| `Line` | PlatformModule | Included |
-| `LayoutPure` | PlatformModule | Included |
-| `Qr` | PlatformModule | Included |
-| `Pdf` | PlatformModule | Included |
+| Module       | Kind           | Default ceiling |
+| ------------ | -------------- | --------------- |
+| `AudioOut`   | PlatformModule | Excluded        |
+| `Key`        | PlatformModule | Included        |
+| `Screen`     | PlatformModule | Included        |
+| `RocJson`    | PlatformModule | Included        |
+| `RocGrid`    | PlatformModule | Included        |
+| `RocCap`     | PlatformModule | Included        |
+| `RocText`    | PlatformModule | Included        |
+| `Term`       | PlatformModule | Included        |
+| `Ui`         | PlatformModule | Included        |
+| `Line`       | PlatformModule | Included        |
+| `LayoutPure` | PlatformModule | Included        |
+| `Qr`         | PlatformModule | Included        |
+| `Pdf`        | PlatformModule | Included        |
 
 ### 4.3 Client-side catalog segment
 

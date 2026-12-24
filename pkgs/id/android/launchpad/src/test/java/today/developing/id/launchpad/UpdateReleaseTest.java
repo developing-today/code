@@ -133,4 +133,20 @@ public final class UpdateReleaseTest {
             assertFalse(unsafe, UpdateRelease.trusted(new URL(unsafe)));
         }
     }
+
+    @Test public void exposesReleaseMetadataAndCheckScheduleHelpers() throws Exception {
+        UpdateRelease release = UpdateRelease.parse(fixture().toString());
+        assertEquals("id-launchpad-v0.7.0", release.tag());
+        assertEquals("ID-Launchpad-0.7.0.apk", release.apkFileName());
+        assertEquals("4c9a581", release.shortCommit());
+        assertTrue(release.isNewerThan(6));
+        assertFalse(release.isNewerThan(7));
+        assertFalse(release.isNewerThan(0));
+
+        long hour = 3_600_000L;
+        long start = 123_456_789L;
+        assertEquals(0L, UpdateRelease.nextCheckAt(0L, 0L));
+        assertEquals(start + 24 * hour, UpdateRelease.nextCheckAt(start, start));
+        assertEquals(start + hour, UpdateRelease.nextCheckAt(start, start - 1));
+    }
 }

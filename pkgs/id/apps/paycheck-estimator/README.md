@@ -11,3 +11,22 @@ Commands work the same on every host:
 - `example`, `reset` and `help`.
 
 All money is in whole cents. Each cheque rounds half up to the cent, and so does each rate's share of a cheque and of the year, so the app notes when the cheques add up to a little more or less than the yearly figure. Rates are the ones you enter: the app knows no tax tables, and its figures are an estimate, not tax advice. It makes no network requests.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "paycheck-estimator"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/paycheck-estimator"`):
+
+- **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/paycheck-estimator-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"`)
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 22 inline `expect` tests):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/paycheck-estimator/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/paycheck-estimator/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paycheck-estimator/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paycheck-estimator/stdio/build.sh
+node pkgs/id/apps/paycheck-estimator/test-web.mjs
+```

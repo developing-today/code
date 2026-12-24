@@ -5,6 +5,10 @@
 //! terminal emulator**. When an app explicitly declares `<embed-slot kind="wasm">`,
 //! lowers that slot to `<roc-wasm-app>` paired with a `<noscript>` semantic
 //! fallback (embedding the WASM platform cleanly inside the HTML platform).
+//!
+//! Website-equivalents serving (`#21555`, `IDEA-0605` — declarative
+//! SEO/OpenGraph/Atom metadata and explicit public-anonymous mode) lives
+//! in [`site_equivalents`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -188,6 +192,39 @@ impl HtmlPlatformState {
 
     fn get_driver(&self, app_id: &str) -> Option<Arc<dyn HtmlAppDriver>> {
         self.apps.lock().ok()?.get(app_id).cloned()
+    }
+
+    /// Number of registered app drivers.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.apps.lock().map_or(0, |g| g.len())
+    }
+
+    /// Whether no app drivers are currently registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether an app driver is registered under `app_id`.
+    #[must_use]
+    pub fn contains(&self, app_id: &str) -> bool {
+        self.apps.lock().is_ok_and(|g| g.contains_key(app_id))
+    }
+
+    /// Sorted list of registered app IDs.
+    #[must_use]
+    pub fn app_ids(&self) -> Vec<String> {
+        self.list_ids()
+    }
+
+    /// Unregister the app driver under `app_id`, returning `true` if one was removed.
+    pub fn unregister(&self, app_id: &str) -> bool {
+        self.apps
+            .lock()
+            .ok()
+            .and_then(|mut g| g.remove(app_id))
+            .is_some()
     }
 
     fn list_ids(&self) -> Vec<String> {
@@ -667,5 +704,44 @@ mod tests {
         assert!(html.contains("data-music-score=\"1\""), "{html}");
         assert!(html.contains("data-ambient-loop=\"1\""), "{html}");
         assert!(html.contains("data-spatial-source=\"1\""), "{html}");
+    }
+
+    #[test]
+    fn html_platform_state_registry_queries_and_unregister() {
+        struct StubHtmlDriver;
+
+        impl HtmlAppDriver for StubHtmlDriver {
+            fn view(&self) -> String {
+                "ok".to_owned()
+            }
+
+            fn handle_input(&self, _input: &str) -> String {
+                "ok".to_owned()
+            }
+        }
+
+        let state = HtmlPlatformState::new();
+        assert!(state.is_empty());
+        assert_eq!(state.len(), 0);
+        assert!(!state.contains("notes"));
+        assert!(state.app_ids().is_empty());
+        assert!(!state.unregister("notes"));
+
+        state.register("zebra", Arc::new(StubHtmlDriver));
+        state.register("alpha", Arc::new(StubHtmlDriver));
+        assert!(!state.is_empty());
+        assert_eq!(state.len(), 2);
+        assert!(state.contains("alpha"));
+        assert!(state.contains("zebra"));
+        assert_eq!(
+            state.app_ids(),
+            vec!["alpha".to_owned(), "zebra".to_owned()]
+        );
+
+        assert!(state.unregister("alpha"));
+        assert!(!state.unregister("alpha"));
+        assert_eq!(state.len(), 1);
+        assert!(!state.contains("alpha"));
+        assert_eq!(state.app_ids(), vec!["zebra".to_owned()]);
     }
 }

@@ -41,6 +41,22 @@ pub enum Proposal {
     },
 }
 
+impl Proposal {
+    /// The ID entity targeted by this proposal.
+    #[must_use]
+    pub fn entity_id(&self) -> &str {
+        match self {
+            Self::Upsert { id, .. } | Self::Retract { id } => id,
+        }
+    }
+
+    /// Whether this proposal retracts the target entity.
+    #[must_use]
+    pub const fn is_retract(&self) -> bool {
+        matches!(self, Self::Retract { .. })
+    }
+}
+
 /// A proposed append, as submitted to the gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
@@ -174,6 +190,18 @@ impl IntentOutbox {
     pub fn queued(&self) -> &[Intent] {
         &self.queued
     }
+
+    /// Number of queued intents waiting to be submitted.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.queued.len()
+    }
+
+    /// Whether no intents are currently queued for submission.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.queued.is_empty()
+    }
 }
 
 /// How an intent ended.
@@ -203,6 +231,27 @@ impl IntentOutcome {
             Self::Confirmed { intent_id, .. } | Self::Rejected { intent_id, .. } => *intent_id,
         }
     }
+
+    /// Whether this outcome confirms that the intent's journal position applied.
+    #[must_use]
+    pub const fn is_confirmed(&self) -> bool {
+        matches!(self, Self::Confirmed { .. })
+    }
+
+    /// Whether the append gate rejected this intent.
+    #[must_use]
+    pub const fn is_rejected(&self) -> bool {
+        matches!(self, Self::Rejected { .. })
+    }
+
+    /// The confirming journal position when confirmed, or `None` when rejected.
+    #[must_use]
+    pub const fn confirmed_position(&self) -> Option<u64> {
+        match self {
+            Self::Confirmed { position, .. } => Some(*position),
+            Self::Rejected { .. } => None,
+        }
+    }
 }
 
 /// Accepted intents waiting for their confirming position, and the
@@ -224,6 +273,24 @@ impl IntentLedger {
     #[must_use]
     pub fn settled(&self) -> &[IntentOutcome] {
         &self.settled
+    }
+
+    /// Number of accepted intents still waiting for their confirming position.
+    #[must_use]
+    pub fn awaiting_count(&self) -> usize {
+        self.awaiting.len()
+    }
+
+    /// Whether any accepted intents are still awaiting confirmation.
+    #[must_use]
+    pub fn has_awaiting(&self) -> bool {
+        !self.awaiting.is_empty()
+    }
+
+    /// Number of intent outcomes settled during the current tick.
+    #[must_use]
+    pub fn settled_count(&self) -> usize {
+        self.settled.len()
     }
 }
 
@@ -321,5 +388,55 @@ pub fn reconcile_predictions(world: &mut World) {
         .collect();
     for entity in stale {
         world.entity_mut(entity).remove::<PredictedPosition>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proposal_outbox_outcome_and_ledger_queries() {
+        let upsert = Proposal::Upsert {
+            id: "entity-1".to_owned(),
+            values: vec![],
+        };
+        assert_eq!(upsert.entity_id(), "entity-1");
+        assert!(!upsert.is_retract());
+
+        let retract = Proposal::Retract {
+            id: "entity-2".to_owned(),
+        };
+        assert_eq!(retract.entity_id(), "entity-2");
+        assert!(retract.is_retract());
+
+        let mut outbox = IntentOutbox::default();
+        assert!(outbox.is_empty());
+        assert_eq!(outbox.len(), 0);
+        let id = outbox.propose(Some(3), upsert);
+        assert_eq!(id, 1);
+        assert!(!outbox.is_empty());
+        assert_eq!(outbox.len(), 1);
+
+        let confirmed = IntentOutcome::Confirmed {
+            intent_id: 1,
+            position: 4,
+        };
+        assert!(confirmed.is_confirmed());
+        assert!(!confirmed.is_rejected());
+        assert_eq!(confirmed.confirmed_position(), Some(4));
+
+        let rejected = IntentOutcome::Rejected {
+            intent_id: 2,
+            reason: "stale".to_owned(),
+        };
+        assert!(!rejected.is_confirmed());
+        assert!(rejected.is_rejected());
+        assert_eq!(rejected.confirmed_position(), None);
+
+        let ledger = IntentLedger::default();
+        assert_eq!(ledger.awaiting_count(), 0);
+        assert!(!ledger.has_awaiting());
+        assert_eq!(ledger.settled_count(), 0);
     }
 }

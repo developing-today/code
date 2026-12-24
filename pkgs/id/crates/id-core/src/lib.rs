@@ -17,8 +17,10 @@
 //!   `WorldLimitArgs` trait the binary crate implements for its CLI
 //!   argument struct. Since step 1 of the split (#4403) `world_limits`
 //!   lives in the `id-caps` crate together with `world_caps` and
-//!   `world_manifest`; `id-caps` depends on this crate (for
-//!   `json_unique`), never the reverse.
+//!   `world_manifest`; `id-caps` depends on this crate for shared leaf
+//!   primitives (`abuse`, `canonical_cbor`, `freshness`, `graph`,
+//!   `id_shape`, `jini_lease`, `json_unique`, `presentation_policy`, and
+//!   `signed_envelope`), never the reverse.
 
 pub mod abuse;
 pub mod access;
@@ -32,8 +34,8 @@ pub mod block_list;
 pub mod boundary;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
-pub mod cbor_time;
 pub mod cap_area;
+pub mod cbor_time;
 pub mod connectivity;
 pub mod content_id;
 pub mod cose_key_thumbprint;
@@ -42,10 +44,12 @@ pub mod deprecation_notice;
 pub mod discovery;
 pub mod discovery_search;
 pub mod durable_write;
+pub mod effect_recovery;
 pub mod existence_receipt;
 pub mod frames;
 pub mod fresh_host_import;
 pub mod freshness;
+pub mod game_persistence;
 pub mod graph;
 pub mod gtfs_schedule;
 pub mod hash_profile;
@@ -58,6 +62,7 @@ pub mod id_uri_format;
 pub mod id_uri_parse;
 pub mod id_uri_v2;
 pub mod idbundle;
+pub mod idbundle_v2;
 pub mod interest_plan;
 pub mod intranet;
 pub mod ip_evidence;
@@ -76,12 +81,14 @@ pub mod localization_bundle;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
+pub mod memo_trust;
 pub mod migration_control;
 pub mod namespace_definition;
 pub mod numeric_order;
 pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
+pub mod partial_replication;
 pub mod pcap_redaction;
 pub mod port;
 pub mod portable_graph;
@@ -89,6 +96,7 @@ pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
 pub mod presentation_policy;
+pub mod private_holders;
 pub mod recovery_codes;
 pub mod rejection;
 pub mod residency;
@@ -104,6 +112,7 @@ pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
 pub mod swarm_fetch;
+pub mod sync_history;
 pub mod sync_method;
 pub mod text;
 pub mod threat_feed;

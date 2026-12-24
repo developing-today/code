@@ -1,4 +1,5 @@
 import util.Workspace
+import lib.RocText
 
 # Sand Factory: deterministic 24x14 falling-sand physics, cellular reactions,
 # conveyor logistics, four factory contracts, blueprints, and shareable
@@ -1401,7 +1402,7 @@ sanitize_bp_name = |raw| {
             or (b >= 48 and b <= 57)
             or b == 95
             or b == 45)
-    as_text(bytes)
+    RocText.text_of(bytes)
 }
 
 load_blueprint : Model, Str -> Model
@@ -1446,7 +1447,7 @@ save_blueprint = |m, raw_name| {
             List.fold(range_u64(0, bw), acc_y, |acc, rx|
                 List.append(acc, get_cell(m.grid, ox + rx, oy + ry))))
         bp : Blueprint
-        bp = { name, w: bw, h: bh, cells: as_text(bytes) }
+        bp = { name, w: bw, h: bh, cells: RocText.text_of(bytes) }
         upd = List.fold(m.blueprints, { list: [], replaced: Bool.False }, |acc, existing|
             if existing.name == name {
                 { list: List.append(acc.list, bp), replaced: Bool.True }
@@ -1540,7 +1541,7 @@ decode_rle = |rle, expected_len| {
         if !acc.ok {
             acc
         } else if is_digit(b) {
-            digit = U64.from_str(as_text([b])) ?? 0
+            digit = U64.from_str(RocText.text_of([b])) ?? 0
             next_count = acc.count * 10 + digit
             if next_count > expected_len {
                 { ..acc, ok: Bool.False }
@@ -1595,7 +1596,7 @@ decode_blueprints = |raw|
                                                 Err(BadBlueprints)
                                             } else {
                                                 match decode_rle(rle, w * h) {
-                                                    Ok(cells) => Ok(List.append(list, { name, w, h, cells: as_text(cells) }))
+                                                    Ok(cells) => Ok(List.append(list, { name, w, h, cells: RocText.text_of(cells) }))
                                                     Err(_) => Err(BadBlueprints)
                                                 }
                                             }
@@ -2013,12 +2014,6 @@ rev_loop = |rem, acc|
 abs_diff : U64, U64 -> U64
 abs_diff = |a, b| if a > b { a - b } else { b - a }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 is_ws : U8 -> Bool
 is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
 
@@ -2029,7 +2024,7 @@ trim_ws = |text| {
     start = scan_left(bytes, 0, len)
     end = scan_right(bytes, len, start)
     if end <= start { "" }
-    else { as_text(List.sublist(bytes, { start, len: end - start })) }
+    else { RocText.text_of(List.sublist(bytes, { start, len: end - start })) }
 }
 
 scan_left : List(U8), U64, U64 -> U64
@@ -2046,7 +2041,7 @@ scan_right = |bytes, pos, min_pos|
 
 to_lower_ascii : Str -> Str
 to_lower_ascii = |text|
-    as_text(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+    RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 blank_sandbox : Model
 blank_sandbox = {

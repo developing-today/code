@@ -3,6 +3,8 @@ id = "twinstick-arena"
 name = "Twin-Stick Arena"
 version = "0.1.0"
 description = "Move and fire independently in a closed room against five fixed waves of chasers, spinners and spawners, rescuing hostages for score multipliers."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

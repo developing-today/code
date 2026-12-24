@@ -151,7 +151,7 @@ pub async fn create_world_from_template(
             dir.display()
         );
     }
-    let programs = import.installs.len() + import.gaps.len();
+    let programs = import.installs.len().saturating_add(import.gaps.len());
     ensure!(
         programs <= 1,
         "a world runs one program, and the template names {programs}"
@@ -489,4 +489,100 @@ pub async fn discover_world_updates(
     let discovery = discovery?;
     let installed = installed.ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
     Ok((installed, discovery))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn template_gaps_filename_is_stable_and_empty_dir_fails_projection() {
+        assert_eq!(TEMPLATE_GAPS_FILE, "template-gaps.json");
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir creation should succeed");
+        };
+        assert!(template_source_from_dir(dir.path(), &[]).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn template_world_clone_eq_and_debug_roundtrip(
+            world_id in "[a-z0-9_-]{1,24}",
+            installed in prop::collection::vec("[0-9a-f]{8,16}", 0..4),
+            state_keys in prop::collection::vec("[a-z0-9_]{1,16}", 0..6),
+        ) {
+            let world = TemplateWorld {
+                world_id,
+                installed,
+                gaps: Vec::new(),
+                state_keys,
+            };
+            prop_assert_eq!(world.clone(), world.clone());
+            prop_assert!(!format!("{world:?}").is_empty(), "debug rendering must be non-empty");
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    mod sandbox_exec_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn template_gaps_write_overwrite_and_remove_roundtrip(
+                first in prop::collection::vec(any::<u8>(), 0..256),
+                second in prop::collection::vec(any::<u8>(), 0..256),
+            ) {
+                let Ok(dir) = tempfile::tempdir() else {
+                    prop_assert!(false, "tempdir creation should succeed");
+                    unreachable!();
+                };
+                let path = dir.path().join(TEMPLATE_GAPS_FILE);
+
+                let w1 = write_template_gaps_with_dir_sync(&path, &first, &|_| Ok(()));
+                prop_assert!(w1.is_ok(), "first write failed: {:?}", w1.err());
+                let r1 = std::fs::read(&path);
+                prop_assert!(r1.is_ok());
+                if let Ok(bytes) = r1 {
+                    prop_assert_eq!(bytes, first);
+                }
+
+                let w2 = write_template_gaps_with_dir_sync(&path, &second, &|_| Ok(()));
+                prop_assert!(w2.is_ok(), "overwrite failed: {:?}", w2.err());
+                let r2 = std::fs::read(&path);
+                prop_assert!(r2.is_ok());
+                if let Ok(bytes) = r2 {
+                    prop_assert_eq!(bytes, second);
+                }
+
+                let rem = remove_template_gaps_with_dir_sync(&path, &|_| Ok(()));
+                prop_assert!(rem.is_ok(), "remove failed: {:?}", rem.err());
+                prop_assert!(!path.exists());
+            }
+
+            #[test]
+            fn template_gaps_propagates_dir_sync_errors(
+                payload in prop::collection::vec(any::<u8>(), 0..128),
+            ) {
+                let Ok(dir) = tempfile::tempdir() else {
+                    prop_assert!(false, "tempdir creation should succeed");
+                    unreachable!();
+                };
+                let path = dir.path().join(TEMPLATE_GAPS_FILE);
+
+                let write_err = write_template_gaps_with_dir_sync(
+                    &path,
+                    &payload,
+                    &|_| Err(anyhow::anyhow!("injected dir sync failure")),
+                );
+                prop_assert!(write_err.is_err());
+
+                let remove_err = remove_template_gaps_with_dir_sync(
+                    &path,
+                    &|_| Err(anyhow::anyhow!("injected dir sync failure")),
+                );
+                prop_assert!(remove_err.is_err());
+            }
+        }
+    }
 }

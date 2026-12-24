@@ -2,7 +2,7 @@
 
 Source: [pkgs/id/tests/embedder_boundary.rs](https://github.com/developing-today/code/blob/main/pkgs/id/tests/embedder_boundary.rs) is the consumer fixture; [pkgs/id/src/graph/](https://github.com/developing-today/code/tree/main/pkgs/id/src/graph) and [pkgs/id/crates/id-core/src/portable_graph.rs](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/portable_graph.rs) hold the code it calls.
 
-The `id` facade re-exports about 90 modules (see [The id facade crate](facade.md)), and none of them carried a compatibility promise. This chapter draws the first explicit one. Code outside the workspace that links `id` may rely on the paths below. Anything else at an `id::` path can still move without notice.
+The `id` facade declares 42 modules of its own code and re-exports 98 sub-crate modules (see [The id facade crate](facade.md)), and none of them carried a compatibility promise. This chapter draws the first explicit one. Code outside the workspace that links `id` may rely on the paths below. Anything else at an `id::` path can still move without notice.
 
 The boundary starts small on purpose: a headless, authorized read of a graph snapshot, and a renderer that consumes only a projection of it. The fixture is an integration test, so it sees the crate exactly as an outside embedder does. If a promised path moves, the fixture stops compiling, and the change has to be argued as a compatibility break.
 
@@ -55,4 +55,4 @@ The boundary refuses rather than guesses. Each of these is an error, never an em
 
 ## Not yet promised
 
-The rest of the facade, including events, sync, worlds, the did-it view and the web server, stays outside the boundary until each has its own consumer fixture. Composing the first app (#2031) from the did-it evaluator (#3788) and writer-set projection (#3789) through this boundary is the next slice of #23180.
+The rest of the facade, including events, sync, worlds, the did-it view and the web server, stays outside the boundary until each has its own consumer fixture. The #2031 first-app PoC (#3790) has since landed in `pkgs/id/tests/first_app_poc.rs` (documented in [pkgs/id/examples/first-app-poc/README.md](https://github.com/developing-today/code/blob/main/pkgs/id/examples/first-app-poc/README.md)) directly over `EventStore`, `id::didit` (#3788), and `id::idset` (#3789); extending this promised compatibility boundary beyond `id::graph` to those surfaces remains future work under #23180.

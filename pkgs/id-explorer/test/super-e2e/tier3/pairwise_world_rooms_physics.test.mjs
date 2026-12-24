@@ -800,17 +800,17 @@ defineSuperCase(
       ctx.assert.equal(denied.request, 2);
       ctx.assert.equal(denied.reason, "occupied");
 
-      // A attempts illegal teleport straight into LockedRoom (2800, 400) -> recover!
+      // A attempts illegal teleport straight into LockedRoom (470, 500) -> recover!
       aWs.ws.sendJson({
         type: "pose",
         name: "SitterA",
         color: "#85daca",
-        points: [{ x: 2800, y: 400, n: aWs.n + 1, ms: 500 }],
+        points: [{ x: 470, y: 500, n: aWs.n + 1, ms: 500 }],
       });
       const rec = await aWs.ws.nextJson("recover");
-      ctx.assert.equal(rec.x < 2630 || rec.y > 570, true);
+      const enteredLocked = rec.x >= 72 && rec.x <= 840 && rec.y >= 220 && rec.y <= 780;
+      ctx.assert.equal(enteredLocked, false);
 
-      const enteredLocked = rec.x >= 2630 && rec.y <= 570;
       ctx.assertOracle("ORA-PHYSICS-COLL", { lockedRoomEntered: enteredLocked }, "LockedRoom breached");
       ctx.assertOracle("ORA-ACCESS-ACL", { room: enteredLocked ? "LockedRoom" : "Reception", testingLockedRoom: true, lockedRoomEntered: enteredLocked }, "LockedRoom ACL breached");
       ctx.assertOracle("ORA-WORLD-AUTH", { clientStates: [pA.seat, chair] }, "chair seat divergence");
@@ -1398,7 +1398,7 @@ defineSuperCase(
     try {
       await Promise.all([
         walkWaypoints(insideUser, [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 1500 }, { x: 2430, y: 1500 }, { x: 2430, y: 900 }]),
-        walkWaypoints(switchUser, [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 1500 }, { x: 1990, y: 1380 }]),
+        walkWaypoints(switchUser, [{ x: -550, y: 3200 }, { x: 960, y: 3200 }, { x: 960, y: 1400 }, { x: 884, y: 1380 }]),
       ]);
       const dRev = switchUser.welcome.state.den?.rev ?? 0;
       switchUser.ws.sendJson({ type: "edit", key: "den", rev: dRev, value: true });

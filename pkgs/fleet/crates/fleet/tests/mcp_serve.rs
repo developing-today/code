@@ -10,6 +10,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fleet-mcp-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -18,7 +27,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn fleet(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fleet"));
+    let mut command = Command::new(fleet_bin());
     command
         .current_dir(dir)
         .env("HOME", dir)
@@ -754,8 +763,11 @@ fn register_into_mcpx_is_idempotent() {
     }
     let listed = entries(&dir);
     assert_eq!(listed.len(), 1, "entries: {listed:?}");
-    let exe = env!("CARGO_BIN_EXE_fleet");
-    assert_eq!(listed[0], format!("fleet|{exe}|mcp serve --standalone"));
+    let exe = fleet_bin();
+    assert_eq!(
+        listed[0],
+        format!("fleet|{}|mcp serve --standalone", exe.display())
+    );
     let adds = fs::read_to_string(dir.join("mcpx-state/adds")).unwrap();
     assert_eq!(adds.lines().count(), 1, "adds: {adds}");
 }

@@ -22,39 +22,19 @@ FrameDelta := {}.{
 
     ## Decline a whole malformed edit set before building its result.
     apply : List(U8), List(Edit), U64 -> Try(List(U8), Failure)
-    apply = |old, edits, max_bytes| {
-        limit = budget(max_bytes)
-        size = List.len(old)
-        count = List.len(edits)
-        if size > limit or count > limit { Err(Failure.OverBudget) }
-        else if count > size { Err(Failure.Malformed) }
-        else {
-            checked = List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
-                Err(reason) => Break(Err(reason))
-                Ok(next_index) => {
-                    if edit.index < next_index or edit.index >= size { Break(Err(Failure.Malformed)) }
-                    else { match List.get(old, edit.index) {
-                        Err(_) => Break(Err(Failure.Malformed))
-                        Ok(previous) => if previous == edit.byte { Break(Err(Failure.Malformed)) }
-                            else { Continue(Ok(edit.index + 1)) }
-                    } }
-                }
-            })
-            match checked {
-                Err(reason) => Err(reason)
-                Ok(_) => {
-                    built = List.fold_with_index(old, { cursor: 0.U64, bytes: [] }, |acc, byte, i| {
-                        match List.get(edits, acc.cursor) {
-                            Ok(edit) => if edit.index == i {
-                                { cursor: acc.cursor + 1, bytes: List.append(acc.bytes, edit.byte) }
-                            } else { { ..acc, bytes: List.append(acc.bytes, byte) } }
-                            Err(_) => { ..acc, bytes: List.append(acc.bytes, byte) }
-                        }
-                    })
-                    Ok(built.bytes)
-                }
-            }
-        }
+    apply = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(build_slice(old, edits, 0))
+    }
+
+    ## Prepare an undo delta against the frame that applying edits would
+    ## produce. The caller still owns history and picks the correct frame.
+    ## Validate all edits without building the full resulting frame.
+    reverse_edits : List(U8), List(Edit), U64 -> Try(List(Edit), Failure)
+    reverse_edits = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.map(edits, |edit|
+            { index: edit.index, byte: List.get(old, edit.index) ?? edit.byte }))
     }
 
     ## Version 1, little-endian U16 frame size and edit count, then
@@ -111,9 +91,29 @@ FrameDelta := {}.{
         } }
     }
 
+    Storage := [Raw, Sparse].{}
+    Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }.{}
+
+    ## Compare payload sizes without allocating edits or a wire buffer.
+    ## This excludes any caller framing. Ties favor the independent raw frame.
+    measure_between : List(U8), List(U8), U64 -> Try(Measurement, Failure)
+    measure_between = |old, next, max_bytes| {
+        limit = budget(max_bytes)
+        raw_bytes = List.len(old)
+        if raw_bytes > limit or List.len(next) > limit { Err(Failure.OverBudget) }
+        else if raw_bytes != List.len(next) { Err(Failure.LengthMismatch) }
+        else {
+            changed = List.fold_with_index(next, 0.U64, |count, byte, index|
+                if (List.get(old, index) ?? byte) != byte { count + 1 } else { count })
+            sparse_bytes = wire_size(changed)
+            smaller = if sparse_bytes < raw_bytes { Storage.Sparse } else { Storage.Raw }
+            Ok({ raw_bytes, sparse_bytes, changed, smaller })
+        }
+    }
+
     ## Wire byte length of an encoded envelope holding `edits`.
     encoded_len : List(Edit) -> U64
-    encoded_len = |edits| 5 + List.len(edits) * 3
+    encoded_len = |edits| wire_size(List.len(edits))
 
     ## True when a delta carries no byte replacements.
     is_noop : List(Edit) -> Bool
@@ -154,6 +154,17 @@ FrameDelta := {}.{
         }
     }
 
+    ## Collapse two successive edit lists against their actual base.
+    ## Validate the second list against the intermediate frame.
+    compose : List(U8), List(Edit), List(Edit), U64 -> Try(List(Edit), Failure)
+    compose = |old, first, second, max_bytes| match apply(old, first, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(intermediate) => match apply(intermediate, second, max_bytes) {
+            Err(reason) => Err(reason)
+            Ok(final_frame) => between(old, final_frame, max_bytes)
+        }
+    }
+
     ## Compute and encode the sparse frame delta between `old` and `next` in one step.
     encode_between : List(U8), List(U8), U64 -> Try(List(U8), Failure)
     encode_between = |old, next, max_bytes| match between(old, next, max_bytes) {
@@ -161,6 +172,88 @@ FrameDelta := {}.{
         Ok(edits) => encode({ size: List.len(old), edits }, max_bytes)
     }
 
+    WindowFailure := [InvalidDelta(Failure), Outside].{}
+
+    ## Validate every edit against the actual caller-supplied base,
+    ## then rebuild only the specified half-open output window.
+    apply_window : List(U8), List(Edit), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    apply_window = |old, edits, offset, length, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+        Ok(_) => {
+            size = List.len(old)
+            if offset > size or length > size - offset { Err(WindowFailure.Outside) }
+            else {
+                slice = List.take_first(List.drop_first(old, offset), length)
+                relevant = List.keep_if(edits, |edit| edit.index >= offset and edit.index < offset + length)
+                Ok(build_slice(slice, relevant, offset))
+            }
+        }
+    }
+
+    ## Read a v1 envelope and return only the requested reconstructed bytes.
+    ## A matching declared base length still does not identify the base.
+    decode_and_apply_window : List(U8), List(U8), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    decode_and_apply_window = |old, encoded_delta, offset, length, max_bytes| {
+        if List.len(old) > budget(max_bytes) { Err(WindowFailure.InvalidDelta(Failure.OverBudget)) }
+        else { match decode(encoded_delta, max_bytes) {
+            Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+            Ok(envelope) => if List.len(old) != envelope.size { Err(WindowFailure.InvalidDelta(Failure.LengthMismatch)) }
+                else { apply_window(old, envelope.edits, offset, length, max_bytes) }
+        } }
+    }
+
+    ## True when an envelope contains no byte replacements.
+    envelope_is_noop : Envelope -> Bool
+    envelope_is_noop = |envelope| List.is_empty(envelope.edits)
+
+    ## Encoded wire byte length for `envelope` (`5 + 3 * len(edits)`).
+    envelope_wire_len : Envelope -> U64
+    envelope_wire_len = |envelope| wire_size(List.len(envelope.edits))
+
+    ## True when sparse delta encoding is strictly smaller than storing raw bytes.
+    prefers_sparse : Measurement -> Bool
+    prefers_sparse = |m| match m.smaller {
+        Storage.Sparse => Bool.True
+        Storage.Raw => Bool.False
+    }
+
+    ## Number of bytes saved by sparse encoding relative to raw storage (`0` when raw is smaller or equal).
+    bytes_saved : Measurement -> U64
+    bytes_saved = |m| if m.raw_bytes > m.sparse_bytes { m.raw_bytes - m.sparse_bytes } else { 0 }
+
+}
+
+check_edits : List(U8), List(FrameDelta.Edit), U64 -> Try(U64, FrameDelta.Failure)
+check_edits = |old, edits, max_bytes| {
+    limit = budget(max_bytes)
+    size = List.len(old)
+    count = List.len(edits)
+    if size > limit or count > limit { Err(FrameDelta.Failure.OverBudget) }
+    else if count > size { Err(FrameDelta.Failure.Malformed) }
+    else {
+        List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
+            Err(reason) => Break(Err(reason))
+            Ok(next_index) => if edit.index < next_index or edit.index >= size { Break(Err(FrameDelta.Failure.Malformed)) }
+                else { match List.get(old, edit.index) {
+                    Err(_) => Break(Err(FrameDelta.Failure.Malformed))
+                    Ok(previous) => if previous == edit.byte { Break(Err(FrameDelta.Failure.Malformed)) }
+                        else { Continue(Ok(edit.index + 1)) }
+                } }
+        })
+    }
+}
+
+build_slice : List(U8), List(FrameDelta.Edit), U64 -> List(U8)
+build_slice = |source, edits, offset| {
+    built = List.fold_with_index(source, { cursor: 0.U64, bytes: List.with_capacity(List.len(source)) }, |acc, byte, i| {
+        match List.get(edits, acc.cursor) {
+            Ok(edit) => if edit.index == i + offset {
+                { cursor: acc.cursor + 1, bytes: List.append(acc.bytes, edit.byte) }
+            } else { { ..acc, bytes: List.append(acc.bytes, byte) } }
+            Err(_) => { ..acc, bytes: List.append(acc.bytes, byte) }
+        }
+    })
+    built.bytes
 }
 
 budget : U64 -> U64
@@ -209,3 +302,15 @@ expect match FrameDelta.encode_between([10, 20, 30], [10, 25, 30], 64) {
     }
     Err(_) => Bool.False
 }
+
+wire_size : U64 -> U64
+wire_size = |count| 5 + count * 3
+
+expect FrameDelta.envelope_is_noop({ size: 8, edits: [] }) == Bool.True
+expect FrameDelta.envelope_is_noop({ size: 8, edits: [{ index: 0, byte: 1 }] }) == Bool.False
+expect FrameDelta.envelope_wire_len({ size: 8, edits: [] }) == 5
+expect FrameDelta.envelope_wire_len({ size: 8, edits: [{ index: 0, byte: 1 }, { index: 2, byte: 3 }] }) == 11
+expect FrameDelta.prefers_sparse({ raw_bytes: 32, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Sparse }) == Bool.True
+expect FrameDelta.prefers_sparse({ raw_bytes: 4, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Raw }) == Bool.False
+expect FrameDelta.bytes_saved({ raw_bytes: 32, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Sparse }) == 24
+expect FrameDelta.bytes_saved({ raw_bytes: 4, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Raw }) == 0

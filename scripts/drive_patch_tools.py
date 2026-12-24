@@ -51,6 +51,14 @@ CLIPPY_DENY_PATTERNS = (
     "unimplemented!(",
     "dbg!(",
 )
+RUST_PROP_ASSERT_INLINE_FORMAT_RE = re.compile(
+    r'\bprop_assert!\(.*\bformat!\(\s*"[^"]*\{[A-Za-z_]'
+)
+RUST_PROP_ASSERT_MATCHES_BRACE_RE = re.compile(r"\bprop_assert!\(\s*matches!\([^)]*\{")
+JAVA_COLLECTION_OF_RE = re.compile(r"\b(?:Set|Map|List)\.of\(")
+JAVA_INSTANCEOF_PATTERN_RE = re.compile(
+    r"\binstanceof\s+[A-Z][A-Za-z0-9_<>]*\s+[a-z][A-Za-z0-9_]*\b"
+)
 
 
 def strip_rust_comments_and_strings(line: str) -> str:
@@ -199,6 +207,35 @@ def audit_patch_bytes(
                                 f"in non-test Rust source: {added.strip()}"
                             )
                             break
+                uncommented = added.split("//", 1)[0]
+                if RUST_PROP_ASSERT_INLINE_FORMAT_RE.search(uncommented):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): inline `format!` variable capture "
+                        f"inside `prop_assert!` fails macro expansion: {added.strip()}"
+                    )
+                if RUST_PROP_ASSERT_MATCHES_BRACE_RE.search(code):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): `{{` inside `prop_assert!(matches!(...))` "
+                        f"breaks format-string expansion; bind bool first: {added.strip()}"
+                    )
+            elif (
+                current_file
+                and current_file.startswith("pkgs/id/android/")
+                and current_file.endswith(".java")
+            ):
+                jcode = added.split("//", 1)[0]
+                if JAVA_COLLECTION_OF_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 9+ Set/Map/List.of() "
+                        f"incompatible with minSdk 26: {added.strip()}"
+                    )
+                if current_file.startswith(
+                    "pkgs/id/android/app/"
+                ) and JAVA_INSTANCEOF_PATTERN_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 16+ pattern-matching instanceof "
+                        f"rejected by check-android-shell.sh -source 8: {added.strip()}"
+                    )
         elif line.startswith("-"):
             seen_old += 1
         elif line.startswith(" "):

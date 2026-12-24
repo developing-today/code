@@ -10,6 +10,7 @@ then runs `wrangler secret put` with cwd = this script's directory.
 Modeled on ~/tools/cloudflare/wrangler-secret.py, which hardcodes the
 nix-cache project dir and so cannot be reused here.
 """
+
 import pathlib
 import subprocess
 import sys

@@ -13,6 +13,16 @@ Use `Err(Genesis)` for an empty journal and `Ok(object_id)` for an existing head
 - `previous_id`: unchanged latest ID or genesis;
 - `entry_cbor`: exactly the bound encoder's output.
 
+`Journal.is_genesis(handle)` returns `Bool.True` when `latest_id` is
+`Err(Genesis)`, and `Journal.receipt_matches_handle(handle, receipt)` reports
+whether a receipt belongs to `handle`'s journal and continues directly from
+`handle.latest_id`. `Journal.request_size(request)` and
+`Journal.is_empty_request(request)` inspect an `AppendRequest`'s encoded CBOR
+byte length. `Journal.receipt_id_bytes(receipt)` and
+`Journal.batch_id_bytes(receipts)` return the UTF-8 byte length of the
+identifier fields carried by one `AppendReceipt` or a batch of receipts,
+matching the accounting used by `reopen_with_limits`.
+
 Append does not advance the handle. Concurrent requests from the same handle
 share an expected predecessor. The host must enforce chain membership,
 authority, signatures and conflict handling, then return an authenticated head
@@ -47,9 +57,25 @@ Use `append_with_limit(handle, entry, max_bytes)` for an optional byte
 budget on the encoded descriptor. An oversized result returns
 `EntryTooLarge(size)` without changing the handle. The caller's encoder
 still runs first, so this does not bound encoder memory/work, validate
-CBOR, or replace host limits and receipt verification.
+CBOR, or replace host limits and receipt verification. Use
+`append_checked(handle, entry, max_bytes)` to also reject 0-byte encodings
+with `Err(EmptyEntry)` alongside `Err(EntryTooLarge(size))`.
 
-Use `reopen_to_expected_head_with_limits` when a recovery caller must bound
-receipt count and UTF-8 identifier bytes and also match an independently
-expected head. An incomplete prefix returns no replay handle. The caller
-still authenticates the receipts and expected head.
+For bounded batch replay without an expected-head check:
+
+- `reopen_at_receipts_with_limit(handle, receipts, max_receipts)` refuses
+  oversized batches with `Err(TooManyReceipts)` before inspecting predecessors
+  (otherwise `Err(DifferentJournalAt(index))` or `Err(StalePredecessorAt(index))`).
+- `reopen_with_limits(handle, receipts, { receipts, id_bytes })` enforces both
+  a receipt count limit (`Err(TooManyReceipts)`) and a total UTF-8 identifier
+  byte budget (`Err(IdentifierBudgetExceeded)`), charging repeated IDs each
+  time supplied.
+
+For recovery callers that must also verify an independently expected final
+head (`Err(UnexpectedHead)` on mismatch, returning no prefix handle):
+
+- `reopen_to_expected_head(handle, receipts, max_receipts, expected)` combines
+  `reopen_at_receipts_with_limit` with the final-head check.
+- `reopen_to_expected_head_with_limits(handle, receipts, { receipts, id_bytes }, expected)`
+  combines `reopen_with_limits` with the final-head check. The caller still
+  authenticates the receipts and expected head.

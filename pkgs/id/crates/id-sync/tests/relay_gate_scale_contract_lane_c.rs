@@ -24,7 +24,12 @@ fn account_id(seed: u8) -> String {
     hex_encode_bytes(&key(seed).verifying_key().to_bytes())
 }
 
-fn signed_msg(origin_seed: u8, group: &str, sequence: u64, payload: &[u8]) -> Result<RelayedMessage, String> {
+fn signed_msg(
+    origin_seed: u8,
+    group: &str,
+    sequence: u64,
+    payload: &[u8],
+) -> Result<RelayedMessage, String> {
     let env = ChainedEnvelope::signed(
         &key(origin_seed),
         group,
@@ -41,7 +46,8 @@ fn signed_msg(origin_seed: u8, group: &str, sequence: u64, payload: &[u8]) -> Re
 }
 
 #[test]
-fn unauthorized_and_forged_traffic_never_pollutes_dedupe_or_forwarded_count() -> Result<(), String> {
+fn unauthorized_and_forged_traffic_never_pollutes_dedupe_or_forwarded_count() -> Result<(), String>
+{
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("ops", &account_id(1));
     let mut gate = RelayGate::new(&key(10), frontier);
@@ -67,7 +73,10 @@ fn unauthorized_and_forged_traffic_never_pollutes_dedupe_or_forwarded_count() ->
 
     // Legitimate message forwards once and dedupes on redelivery.
     let valid = signed_msg(1, "ops", 0, b"legit")?;
-    assert!(matches!(gate.decide(&valid, 2_002), GateDecision::Forward(_)));
+    assert!(matches!(
+        gate.decide(&valid, 2_002),
+        GateDecision::Forward(_)
+    ));
     assert_eq!(gate.forwarded(), 1);
     assert_eq!(
         gate.decide(&valid, 2_003),
