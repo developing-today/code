@@ -4,7 +4,7 @@
 - **Batch**: `21513-b483` (`offset-producer-seat`)
 - **Base Commit**: `402ea62c4c2bc38c68dc1f11df9ec82a1bdf89ec`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes SIG Network, *KEP-3178: Cleaning up IPTables Chain Ownership* ([kubernetes/enhancements#3178](https://github.com/kubernetes/enhancements/issues/3178)); Kubernetes Blog, *Kubernetes's IPTables Chains Are Not API* ([kubernetes.io/blog/2022/09/07/iptables-chains-not-api](https://kubernetes.io/blog/2022/09/07/iptables-chains-not-api/))
+- **Primary Source**: Kubernetes SIG Network, _KEP-3178: Cleaning up IPTables Chain Ownership_ ([kubernetes/enhancements#3178](https://github.com/kubernetes/enhancements/issues/3178)); Kubernetes Blog, _Kubernetes's IPTables Chains Are Not API_ ([kubernetes.io/blog/2022/09/07/iptables-chains-not-api](https://kubernetes.io/blog/2022/09/07/iptables-chains-not-api/))
 
 ## 1. Problem Statement
 
@@ -19,12 +19,12 @@ This split ownership caused two recurring operational problems:
 
 KEP-3178 establishes clean ownership boundaries so `kubelet` stops creating unused `iptables` chains and `kube-proxy` avoids relying on legacy `KUBE-MARK-DROP` jumps for `LoadBalancerSourceRanges` and "no local endpoints" handling.
 
-| Stage | Feature Gate / Milestone | Key Changes |
-| --- | --- | --- |
-| **Alpha (v1.25)** | `IPTablesOwnershipCleanup` (off by default) | `kubelet` skips creating legacy `KUBE-MARK-DROP`, `KUBE-MARK-MASQ`, and `KUBE-POSTROUTING` chains when enabled; `kube-proxy` removes `KUBE-MARK-DROP` usage for `LoadBalancerSourceRanges` and local-endpoint drops. |
-| **Beta (v1.27)** | `IPTablesOwnershipCleanup` (enabled by default) | Cleanup behavior enabled by default; accompanying rule fixups in `kube-proxy` and `iptables-wrappers` heuristic updates. |
-| **GA (v1.28)** | `IPTablesOwnershipCleanup` graduated to Stable | Chain ownership cleanup becomes standard behavior across clusters. |
-| **Post-GA (v1.30)** | Gate & deprecated flags removed | `IPTablesOwnershipCleanup` feature gate removed (`kubernetes#122137`) and deprecated `kubelet` command-line flags removed (`kubernetes#122363`). |
+| Stage               | Feature Gate / Milestone                        | Key Changes                                                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Alpha (v1.25)**   | `IPTablesOwnershipCleanup` (off by default)     | `kubelet` skips creating legacy `KUBE-MARK-DROP`, `KUBE-MARK-MASQ`, and `KUBE-POSTROUTING` chains when enabled; `kube-proxy` removes `KUBE-MARK-DROP` usage for `LoadBalancerSourceRanges` and local-endpoint drops. |
+| **Beta (v1.27)**    | `IPTablesOwnershipCleanup` (enabled by default) | Cleanup behavior enabled by default; accompanying rule fixups in `kube-proxy` and `iptables-wrappers` heuristic updates.                                                                                             |
+| **GA (v1.28)**      | `IPTablesOwnershipCleanup` graduated to Stable  | Chain ownership cleanup becomes standard behavior across clusters.                                                                                                                                                   |
+| **Post-GA (v1.30)** | Gate & deprecated flags removed                 | `IPTablesOwnershipCleanup` feature gate removed (`kubernetes#122137`) and deprecated `kubelet` command-line flags removed (`kubernetes#122363`).                                                                     |
 
 ## 3. Core Architectural Rule: IPTables Chains Are Not an API
 

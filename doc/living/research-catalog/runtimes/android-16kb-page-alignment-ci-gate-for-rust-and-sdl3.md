@@ -13,11 +13,14 @@ related_items:
 # Adding an `Android 15`/`16` `16 KB` ELF `LOAD` Alignment CI Gate for Rust `cdylib` & `SDL3` APKs
 
 ## Starter Summary
+
 Designs an automated CI check enforcing [`16 KB` ELF `LOAD` alignment (`-Wl,-z,max-page-size=16384`) and APK zip alignment](android-15-16-16kb-page-size-elf-alignment-and-dlopen-abi-traps-2026.md) for all Android `.so` artifacts.
 
 ## Key Questions for `r2` Promotion
+
 1. **CI Check Script**: Verify `llvm-readelf -l` `Align >= 0x4000` on every `.so` inside built APKs/AABs.
 2. **Transitive `.so` Audit**: Confirm `SDL3` and Rust `cdylib` targets inherit the linker flag uniformly.
 
 ## Primary Citations
+
 - [PyJNIus `1.8.0` Docs — Android `16 KB` Page Alignment](https://pyjnius.readthedocs.io/en/latest/android-wheel.html)

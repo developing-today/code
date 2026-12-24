@@ -32,7 +32,10 @@ fn shared_edit_queue_refuses_owner_offers_and_unknown_decisions() {
     assert_eq!(err, OfferRefusal::NotAnAgent);
     assert!(!err.code().is_empty());
 
-    assert_eq!(queue.deny(999, "owner-1", 101), Err(DecideError::NotPending));
+    assert_eq!(
+        queue.deny(999, "owner-1", 101),
+        Err(DecideError::NotPending)
+    );
     assert!(queue.pending().is_empty());
     assert!(queue.resolutions().is_empty());
     assert!(queue.expire(500).is_empty());

@@ -11,8 +11,8 @@ state directory for the latest log and append-only run history.
 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md);
 update it in the same change as any deployed schedule.
 
-| Job                       | Route                      | Cadence | State                                                                                 |
-| ------------------------- | -------------------------- | ------- | ------------------------------------------------------------------------------------- |
+| Job                       | Route                      | Cadence                                                          | State                                                                                 |
+| ------------------------- | -------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `quota-freshness-summary` | `opencode-route/workhorse` | `OnCalendar=hourly` (`RandomizedDelaySec=5m`, `Persistent=true`) | enabled 2026-11-21 after explicit pilot decision; first hourly firing observed exit 0 |
 
 The pilot reads `~/.local/state/pm-aggregator/quota-current.json`, but

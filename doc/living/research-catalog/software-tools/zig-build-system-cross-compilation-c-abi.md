@@ -22,11 +22,11 @@ Zig's compiler binary (`zig`) is simultaneously a systems-language compiler, a D
 
 ## 3. Design Trade-offs: `zig cc` + `cargo-zigbuild` vs. Nix / Native Toolchains
 
-| Mechanism | Strengths | Trade-offs & Limits |
-| --- | --- | --- |
-| **`zig build` (C/C++/Zig)** | Single binary, content-addressed cache, zero CMake/Autotools sprawl, native cross-compilation | Pre-1.0 API churn (`0.13` -> `0.14` -> `0.15` break `build.zig` and `std.Io`) |
-| **`cargo-zigbuild` (Rust -> Linux/macOS/Win)** | Targets exact minimum glibc (e.g., `aarch64-unknown-linux-gnu.2.17`); no sysroot containers | Requires matching `libclang` (Clang 18+ for Zig 0.15+ `libc++ 19` headers when using `bindgen`); no static glibc via `+crt-static` |
-| **Nix `pkgsCross`** | Full-system reproducibility across non-C dependencies, patchable derivations | Heavy rebuilds if not cached; requires careful binary-cache hygiene |
+| Mechanism                                      | Strengths                                                                                     | Trade-offs & Limits                                                                                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **`zig build` (C/C++/Zig)**                    | Single binary, content-addressed cache, zero CMake/Autotools sprawl, native cross-compilation | Pre-1.0 API churn (`0.13` -> `0.14` -> `0.15` break `build.zig` and `std.Io`)                                                      |
+| **`cargo-zigbuild` (Rust -> Linux/macOS/Win)** | Targets exact minimum glibc (e.g., `aarch64-unknown-linux-gnu.2.17`); no sysroot containers   | Requires matching `libclang` (Clang 18+ for Zig 0.15+ `libc++ 19` headers when using `bindgen`); no static glibc via `+crt-static` |
+| **Nix `pkgsCross`**                            | Full-system reproducibility across non-C dependencies, patchable derivations                  | Heavy rebuilds if not cached; requires careful binary-cache hygiene                                                                |
 
 ## 4. Failure Modes & Operational Gotchas
 

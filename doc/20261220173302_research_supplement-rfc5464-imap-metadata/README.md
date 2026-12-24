@@ -17,6 +17,7 @@ RFC 5464 extends IMAP with key-value annotations attached either to individual m
 ## 2. Protocol Commands & Options
 
 Available in IMAP authenticated or selected state:
+
 1. **`GETMETADATA`**:
    - Accepts a mailbox name (`""` for server-level annotations) and entry list.
    - Supports `MAXSIZE` (caps returned value octet length to prevent oversized payloads) and `DEPTH` (`0`, `1`, `infinity`) for hierarchical subtree traversal.

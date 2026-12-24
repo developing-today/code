@@ -11,14 +11,14 @@ Introduced in PostgreSQL 13, `pg_stat_progress_basebackup` provides live progres
 
 ## 2. Schema and Column Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `pid` | `integer` | Process ID of the `walsender` backend performing the base backup. |
-| `phase` | `text` | Current processing phase of the backup lifecycle. |
-| `backup_total` | `bigint` | Estimated total bytes to stream (`NULL` if size estimation was disabled via `--no-estimate-size` or not yet computed). |
-| `backup_streamed` | `bigint` | Total bytes streamed so far during the `streaming database files` phase. |
-| `tablespaces_total` | `bigint` | Total number of tablespaces to be backed up. |
-| `tablespaces_streamed` | `bigint` | Number of tablespaces completely streamed so far. |
+| Column                 | Type      | Meaning                                                                                                                |
+| ---------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `pid`                  | `integer` | Process ID of the `walsender` backend performing the base backup.                                                      |
+| `phase`                | `text`    | Current processing phase of the backup lifecycle.                                                                      |
+| `backup_total`         | `bigint`  | Estimated total bytes to stream (`NULL` if size estimation was disabled via `--no-estimate-size` or not yet computed). |
+| `backup_streamed`      | `bigint`  | Total bytes streamed so far during the `streaming database files` phase.                                               |
+| `tablespaces_total`    | `bigint`  | Total number of tablespaces to be backed up.                                                                           |
+| `tablespaces_streamed` | `bigint`  | Number of tablespaces completely streamed so far.                                                                      |
 
 ## 3. Lifecycle Phases
 

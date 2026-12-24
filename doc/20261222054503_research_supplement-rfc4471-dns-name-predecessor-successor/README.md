@@ -2,13 +2,13 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track E (`E697-E699`)
-- **Primary Standard**: IETF RFC 4471 (September 2006), *Derivation of DNS Name Predecessor and Successor*
+- **Primary Standard**: IETF RFC 4471 (September 2006), _Derivation of DNS Name Predecessor and Successor_
 - **Related Standards**: RFC 4034 Section 6.1 (Canonical DNS Name Order), RFC 4470 (Minimally Covering NSEC Records), RFC 1035 (Domain Name Wire Format)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
 ## 1. Scope and Motivation
 
-RFC 4470 (*Minimally Covering NSEC Records and DNSSEC On-line Signing*) mitigates DNSSEC zone enumeration by synthesizing `NSEC` records whose owner name and Next Domain Name tightly bracket a queried non-existent name `Q`. RFC 4471 defines the exact mathematical and algorithmic derivation of the **canonical predecessor** and **canonical successor** of any DNS domain name `Q` within a zone `Z` under RFC 4034 Section 6.1 canonical DNS name order, respecting DNS wire-format constraints (max 63 octets per label, max 255 octets per full domain name).
+RFC 4470 (_Minimally Covering NSEC Records and DNSSEC On-line Signing_) mitigates DNSSEC zone enumeration by synthesizing `NSEC` records whose owner name and Next Domain Name tightly bracket a queried non-existent name `Q`. RFC 4471 defines the exact mathematical and algorithmic derivation of the **canonical predecessor** and **canonical successor** of any DNS domain name `Q` within a zone `Z` under RFC 4034 Section 6.1 canonical DNS name order, respecting DNS wire-format constraints (max 63 octets per label, max 255 octets per full domain name).
 
 ## 2. Canonical DNS Name Ordering Recap (RFC 4034 Section 6.1)
 
@@ -20,6 +20,7 @@ RFC 4470 (*Minimally Covering NSEC Records and DNSSEC On-line Signing*) mitigate
 ## 3. Alphabet and Wire-Length Constraints
 
 Let `A` be the ordered alphabet of valid label octets (`0x00`..`0xFF` excluding uppercase `0x41`--`0x5A` after canonical lowercasing, or a restricted operational subset such as hostname/LDH characters or `\000`..`\255`).
+
 - Let `min_octet` be the smallest octet in `A` (typically `0x00`, or `0x2D` `-` in restricted alphabets) and `max_octet` be the largest octet in `A` (typically `0xFF`, or `0x7A` `z` in restricted alphabets).
 - **Label length limit**: `1 <= len(label) <= 63`.
 - **Total wire-length limit**: `len(wire(name)) <= 255` octets (including length octets and the trailing `0x00` root label).
@@ -29,6 +30,7 @@ Let `A` be the ordered alphabet of valid label octets (`0x00`..`0xFF` excluding 
 ### 4.1 Canonical Successor of `Q` within Zone `Z`
 
 To find the immediate canonical successor `succ(Q)` in zone `Z`:
+
 1. **Case 1 -- Can prepend a child label**: If `len(wire(Q)) + 2 <= 255` (room for a 1-octet length byte plus a 1-octet label), prepend the single-octet label `[min_octet]` to `Q`:
    - `succ(Q) = [min_octet] . Q` (e.g., `\000.example.com.`).
 2. **Case 2 -- Wire length full (cannot prepend a child label)**: Inspect the leftmost label `L` of `Q`:
@@ -39,6 +41,7 @@ To find the immediate canonical successor `succ(Q)` in zone `Z`:
 ### 4.2 Canonical Predecessor of `Q` within Zone `Z`
 
 To find the immediate canonical predecessor `pred(Q)` in zone `Z`:
+
 1. **Case 1 -- `Q == Z` (Zone Apex)**: `pred(Z)` is the canonical maximum name in zone `Z` (constructed by prepending maximum-length labels of `max_octet` until hitting the 255-octet wire limit).
 2. **Case 2 -- Leftmost label `L` equals `[min_octet]`**: Strip `L` from `Q`; the parent name is the immediate canonical predecessor (`pred(\000.example.) = example.`).
 3. **Case 3 -- General leftmost label `L`**:

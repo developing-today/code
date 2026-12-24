@@ -15,7 +15,9 @@ Embedding Rust, Zig, or C++ engines inside Android apps requires mastering two d
 ## 2. Architecture, Mechanics & Best Practices
 
 ### 2.1 JNI Boundary Discipline & Zero-Copy Buffers
-Android's official NDK JNI guidelines emphasize minimizing both the *frequency* and *footprint* of JNI crossings ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips), [android/ndk JNI Wiki](https://github.com/android/ndk/wiki/JNI)):
+
+Android's official NDK JNI guidelines emphasize minimizing both the _frequency_ and _footprint_ of JNI crossings ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips), [android/ndk JNI Wiki](https://github.com/android/ndk/wiki/JNI)):
+
 - **Thread-local `JNIEnv`**: A `JNIEnv*` is strictly thread-local and valid only for the duration of a native call. Native worker threads must attach to `JavaVM` (`AttachCurrentThread`) to obtain their own `JNIEnv*` and detach before exiting; never cache or share a `JNIEnv*` across threads ([android/ndk JNI Wiki](https://github.com/android/ndk/wiki/JNI)).
 - **Coarse-grained calls + `@CriticalNative`**: Batch data across the boundary rather than issuing per-item JNI calls. For ultra-hot primitive-only fast paths (e.g., writing a scalar handle/state), Android supports splitting a native method into a `@CriticalNative` fast path with a standard fallback ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips)).
 - **Direct `ByteBuffer` (`GetDirectBufferAddress`) vs. `GetByteArrayElements`**: Passing a `ByteBuffer.allocateDirect(...)` gives native code a raw memory pointer via `GetDirectBufferAddress` with zero copying or GC pinning. When using `Get*ArrayElements`, you **must** always call `Release*ArrayElements` — even when `*isCopy == JNI_FALSE` — using mode `0` (copy back + free/unpin), `JNI_COMMIT`, or `JNI_ABORT` ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips)).
@@ -23,12 +25,15 @@ Android's official NDK JNI guidelines emphasize minimizing both the *frequency* 
 - **Symbol hiding + `RegisterNatives` in `JNI_OnLoad`**: Compile native `.so` libraries with `-fvisibility=hidden` or a linker version script so only `JNI_OnLoad` (and `ANativeActivity_OnCreate` if applicable) is exported; register native methods explicitly inside `JNI_OnLoad` to catch signature mismatches immediately at load time and shrink dynamic symbol tables ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips)).
 
 ### 2.2 Low-Latency Native Audio via Google Oboe / AAudio
+
 For games, chiptune synths, and real-time voice/media on Android, Java `AudioTrack` adds jitter and GC pressure; **Google Oboe** wraps **AAudio** (Android 8.1+ / API 27+) with automatic fallback to OpenSL ES (API 16+) and a device-specific `QuirksManager` ([Google Oboe GitHub](https://github.com/google/oboe), [Android Low-Latency Audio Guide](https://developer.android.com/games/sdk/oboe/low-latency-audio)):
+
 - Request `PerformanceMode::LowLatency`, `SharingMode::Exclusive` (for direct DSP MMAP buffer access where supported), and `Usage::Game` (critical for Bluetooth headset latency routing).
 - Leave the sample rate unspecified to adopt the hardware's native rate (typically `48000 Hz`) and avoid the high-latency framework resampler; set buffer size to `2 * framesPerBurst` (double buffering) and monitor `getXRunCount()`.
 - **Strict real-time callback contract**: Never allocate/free memory, perform file/network I/O, sleep, or wait on a mutex inside the Oboe/AAudio data callback — feed it via lock-free SPSC ring buffers ([Android Low-Latency Audio Guide](https://developer.android.com/games/sdk/oboe/low-latency-audio)).
 
 ### 2.3 Native `.so` Packaging (`cargo-ndk` & `jniLibs`)
+
 - **`cargo-ndk`** automates NDK linker selection and populates Android's standard `jniLibs/<abi>/lib*.so` layout (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for Gradle `.aab` / `.apk` packaging ([`cargo-ndk` on crates.io](https://crates.io/crates/cargo-ndk/2.4.0)).
 - Keep asynchronous UI updates inside Kotlin/Coroutines (one Kotlin background coroutine makes a blocking native call and posts results to the UI thread) rather than bouncing native callbacks back into the JVM ([Android NDK JNI Tips](https://developer.android.com/ndk/guides/jni-tips)).
 

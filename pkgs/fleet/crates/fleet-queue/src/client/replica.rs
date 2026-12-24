@@ -467,6 +467,24 @@ pub(super) fn sync_up_via_broker(
 /// is the scoped rich `/list` read `show` uses.
 struct TransportBroker;
 
+// A successful envelope alone is not proof of ownership. Unconfirmed
+// receipts take the existing broker readback path, so a competing claim
+// is reported as a conflict rather than silently counted as synced.
+fn replay_confirmed(resp: &Value, claim: &ReplicaClaim) -> bool {
+    let Some(row) = resp.get("row") else {
+        return false;
+    };
+    resp.get("ok").and_then(Value::as_bool) == Some(true)
+        && row.get("id").and_then(Value::as_i64) == Some(claim.task_id)
+        && row.get("status").and_then(Value::as_str) == Some("claimed")
+        && row.get("worker_id").and_then(Value::as_str) == Some(claim.worker.as_str())
+        && match row.get("lane_id") {
+            Some(Value::String(lane)) => lane == &claim.lane,
+            Some(Value::Null) => claim.lane.is_empty(),
+            _ => false,
+        }
+}
+
 impl BrokerClaims for TransportBroker {
     fn broker_row(&self, task_id: i64) -> Option<Value> {
         let resp =
@@ -497,11 +515,11 @@ impl BrokerClaims for TransportBroker {
                 .unwrap_or("claim-by-id refused")
                 .to_string());
         }
-        if resp.get("row").is_some_and(|r| !r.is_null()) {
+        if replay_confirmed(&resp, claim) {
             Ok(())
         } else {
             Err(format!(
-                "claim-by-id refused for task {}: no row",
+                "claim-by-id did not confirm ownership for task {}",
                 claim.task_id
             ))
         }
@@ -916,6 +934,42 @@ mod tests {
             self.hold(claim.task_id, &claim.worker, &claim.lane);
             Ok(())
         }
+    }
+
+    #[test]
+    fn replay_receipt_must_prove_the_exact_claim() {
+        // #8583: a different holder must never count toward zero lost claims.
+        let mut claim = ReplicaClaim {
+            task_id: 11,
+            worker: "worker-a".to_string(),
+            lane: "lane-x".to_string(),
+            lease_seconds: 300,
+        };
+        let receipt = json!({"ok": true, "row": {
+            "id": 11, "status": "claimed", "worker_id": "worker-a", "lane_id": "lane-x"
+        }});
+        assert!(replay_confirmed(&receipt, &claim));
+        for (key, wrong) in [
+            ("id", json!(12)),
+            ("status", json!("done")),
+            ("worker_id", json!("worker-b")),
+            ("lane_id", json!("lane-y")),
+            ("lane_id", Value::Null),
+        ] {
+            let mut changed = receipt.clone();
+            changed["row"][key] = wrong;
+            assert!(!replay_confirmed(&changed, &claim), "{key}");
+        }
+        for wrong in [json!({}), json!({"ok": true, "row": null}), json!(false)] {
+            assert!(!replay_confirmed(&wrong, &claim));
+        }
+        let mut failed = receipt.clone();
+        failed["ok"] = json!(false);
+        assert!(!replay_confirmed(&failed, &claim));
+        claim.lane.clear();
+        let mut unscoped = receipt;
+        unscoped["row"]["lane_id"] = Value::Null;
+        assert!(replay_confirmed(&unscoped, &claim));
     }
 
     #[test]

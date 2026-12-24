@@ -8,11 +8,12 @@ Two top-level families sit outside the file/world/group families: `host`, which 
 
 Host mode (#10693) runs and operates a **data root**: a directory holding one subdirectory per world (each with `journal.jsonl` and `modules/`, the same layout a laptop host uses) plus the host file `host.json`, which records each world's lifecycle state — **live**, **asleep**, or **archived** — and its recorded transitions. Exports are signed with `host.key` in the data root, created on first run.
 
-The `id host` verbs fall into six groups:
+The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 
+- **Host loop** — `run` starts host mode over a data root, replays live worlds, and serves operator commands on `host.sock` until Ctrl-C.
 - **Read-only** — `list`, `propose-archive`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 - **Host-file editors** — `pin`, `wake-mode`, `disk-limit`, `jurisdiction`, `region`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
-- **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
+- **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
 - **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` require no host to hold the world live).
 - **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.

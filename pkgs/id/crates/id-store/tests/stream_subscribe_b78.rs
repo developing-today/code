@@ -18,10 +18,8 @@ fn stream_cursor_genesis_and_canonical_roundtrip() {
     let genesis_bytes = genesis.canonical_bytes().unwrap();
     assert_eq!(StreamCursor::decode(&genesis_bytes).unwrap(), genesis);
 
-    let rid = ChunkRecordId::from_content_id(ContentId::new(
-        HashProfile::RawBlake3_256,
-        [0x77u8; 32],
-    ));
+    let rid =
+        ChunkRecordId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x77u8; 32]));
     let cursor = StreamCursor::new(5, Some(rid)).unwrap();
     assert_eq!(cursor.sequence(), 5);
     assert_eq!(cursor.record_id(), Some(rid));

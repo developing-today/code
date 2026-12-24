@@ -15,6 +15,7 @@
 ## 2. Modular Crate Architecture & 2026 Evolution (Verified)
 
 ### Current Release State (`p2panda` 0.7.1, Late 2026)
+
 - **Crate Registry (Verified):** `p2panda` reached **`0.7.1`** in late 2026 (MSRV Rust `1.96.0`, ~88.6 KiB top-level crate, `MIT OR Apache-2.0`) ([crates.io/crates/p2panda](https://crates.io/crates/p2panda/versions)).
 - **Core Crate Decomposition ([p2panda.org](https://p2panda.org/)):**
   - `p2panda-core`: Append-only signed operation headers, `Signer`/`Provenance` traits, `AnyHeader`/`AnyOperation` type-erased containers, and `Cursor` log-height tracking.
@@ -26,6 +27,7 @@
   - `p2panda-encryption` & `p2panda-spaces`: Decentralized group encryption (DCGKA) with post-compromise security, optional forward secrecy (`hpke-rs 0.6.1`), and multi-device `Space` management—identified by the maintainers as the final major feature before **p2panda v1.0** ([p2panda Releases](https://github.com/p2panda/p2panda/releases)).
 
 ### Key 2026 Protocol Stabilizations (Verified)
+
 1. **Stabilized Operation Header & Postcard Wire Codec:** `p2panda-core` stabilized its operation header (`payload_size` and `seq_num` narrowed to `u32`, `version` to `u16`, wall-clock `timestamp` removed from the core header for determinism, strict canonical CBOR enforced when decoding headers/extensions `#1374`), while **all wire protocols migrated from CBOR to framed Postcard (`#1198`)** for faster, smaller Rust serialization ([p2panda Releases](https://github.com/p2panda/p2panda/releases)).
 2. **Crash-Resilient SQLite Persistence:** Replaced in-memory test stores with SQLite-backed `CursorStore` (`#1104`, `#1022`) so nodes can replay event streams from any acknowledged cursor after sudden mobile/desktop crashes without losing operation ordering.
 
@@ -33,8 +35,8 @@
 
 - **Real-World Deployments ([p2panda.org](https://p2panda.org/)):** **Dash Chat** (Tauri iOS/Android/Desktop offline-first encrypted P2P messenger built for internet shutdowns), **Toolkitty** (Tauri iOS/Android/Desktop collective calendar/resource coordinator), **Reflection** (GNOME GTK collaborative editor pairing p2panda with **Loro CRDT**), and **rhio** (P2P message router & file sync).
 - **Trade-Offs vs. Willow & Automerge:**
-  - *Strengths:* Production Rust crates already running on **Iroh 1.0**, clean separation between transport/sync (`p2panda-net`/`p2panda-sync`) and data model (plug in Loro, Automerge, or custom event logs), built-in offline Access Control CRDT (`p2panda-auth`), and MIT/Apache-2.0 licensing.
-  - *Limitations:* Pre-1.0 (`0.7.x`) still ships breaking API changes ahead of v1; high MSRV (`Rust 1.96.0`); browser Wasm support is secondary to native Rust/Tauri (Android/iOS/Desktop) because `p2panda-net` relies on native Iroh QUIC sockets rather than browser WebTransport.
+  - _Strengths:_ Production Rust crates already running on **Iroh 1.0**, clean separation between transport/sync (`p2panda-net`/`p2panda-sync`) and data model (plug in Loro, Automerge, or custom event logs), built-in offline Access Control CRDT (`p2panda-auth`), and MIT/Apache-2.0 licensing.
+  - _Limitations:_ Pre-1.0 (`0.7.x`) still ships breaking API changes ahead of v1; high MSRV (`Rust 1.96.0`); browser Wasm support is secondary to native Rust/Tauri (Android/iOS/Desktop) because `p2panda-net` relies on native Iroh QUIC sockets rather than browser WebTransport.
 
 ## 4. Failure Modes & Cross-Platform / Wasm / Android Implications
 

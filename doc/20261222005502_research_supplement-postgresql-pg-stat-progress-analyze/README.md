@@ -10,21 +10,21 @@ Introduced in PostgreSQL 13, `pg_stat_progress_analyze` exposes real-time progre
 
 ## 2. View Columns
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `pid` | `integer` | Process ID of the backend running `ANALYZE`. |
-| `datid` | `oid` | OID of the database to which the backend is connected. |
-| `datname` | `name` | Name of the database. |
-| `relid` | `oid` | OID of the table being analyzed. |
-| `phase` | `text` | Current processing phase of the analyze operation. |
-| `sample_blks_total` | `bigint` | Total number of blocks to sample in the target table. |
-| `sample_blks_scanned` | `bigint` | Number of blocks scanned so far during sampling. |
-| `ext_stats_total` | `bigint` | Total number of extended statistics objects (`CREATE STATISTICS`) to compute. |
-| `ext_stats_computed` | `bigint` | Number of extended statistics objects computed so far. |
-| `child_tables_total` | `bigint` | Total number of child tables to scan for inherited/partitioned statistics. |
-| `child_tables_done` | `bigint` | Number of child tables completed so far. |
-| `current_child_table_relid` | `oid` | OID of the child table currently being scanned (when applicable). |
-| `delay_time` | `double precision` | Cumulative milliseconds spent sleeping due to cost-based vacuum delay (PostgreSQL 18+). |
+| Column                      | Type               | Meaning                                                                                 |
+| --------------------------- | ------------------ | --------------------------------------------------------------------------------------- |
+| `pid`                       | `integer`          | Process ID of the backend running `ANALYZE`.                                            |
+| `datid`                     | `oid`              | OID of the database to which the backend is connected.                                  |
+| `datname`                   | `name`             | Name of the database.                                                                   |
+| `relid`                     | `oid`              | OID of the table being analyzed.                                                        |
+| `phase`                     | `text`             | Current processing phase of the analyze operation.                                      |
+| `sample_blks_total`         | `bigint`           | Total number of blocks to sample in the target table.                                   |
+| `sample_blks_scanned`       | `bigint`           | Number of blocks scanned so far during sampling.                                        |
+| `ext_stats_total`           | `bigint`           | Total number of extended statistics objects (`CREATE STATISTICS`) to compute.           |
+| `ext_stats_computed`        | `bigint`           | Number of extended statistics objects computed so far.                                  |
+| `child_tables_total`        | `bigint`           | Total number of child tables to scan for inherited/partitioned statistics.              |
+| `child_tables_done`         | `bigint`           | Number of child tables completed so far.                                                |
+| `current_child_table_relid` | `oid`              | OID of the child table currently being scanned (when applicable).                       |
+| `delay_time`                | `double precision` | Cumulative milliseconds spent sleeping due to cost-based vacuum delay (PostgreSQL 18+). |
 
 ## 3. Lifecycle Phases
 

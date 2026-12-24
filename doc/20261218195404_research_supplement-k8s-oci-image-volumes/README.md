@@ -3,7 +3,7 @@
 - **Batch**: `21513-b361` (`offset-producer-seat`)
 - **Track / Cells**: Track F (`F478`-`F480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Use an Image Volume With a Pod* -- https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/
+- **Primary Source**: Kubernetes Documentation, _Use an Image Volume With a Pod_ -- https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/
 
 ## 1. OCI Artifact Mounting via `spec.volumes[*].image` (F478)
 

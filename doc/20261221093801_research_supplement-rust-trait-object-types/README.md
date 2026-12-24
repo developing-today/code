@@ -4,7 +4,7 @@
 - **Batch**: `21513-b485` (`offset-producer-seat`)
 - **Base Commit**: `0b76babe884f7f9362155acf8bda78329afb481a`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Trait object types* (`[type.trait-object]`, [doc.rust-lang.org/reference/types/trait-object.html](https://doc.rust-lang.org/reference/types/trait-object.html)) and *Traits -- Dyn compatibility* (`[items.traits.dyn-compatible]`, [doc.rust-lang.org/beta/reference/items/traits.html](https://doc.rust-lang.org/beta/reference/items/traits.html))
+- **Primary Source**: The Rust Reference, _Trait object types_ (`[type.trait-object]`, [doc.rust-lang.org/reference/types/trait-object.html](https://doc.rust-lang.org/reference/types/trait-object.html)) and _Traits -- Dyn compatibility_ (`[items.traits.dyn-compatible]`, [doc.rust-lang.org/beta/reference/items/traits.html](https://doc.rust-lang.org/beta/reference/items/traits.html))
 
 ## 1. Semantics and Wide-Pointer Representation
 
@@ -19,10 +19,10 @@ Because the size and alignment of `T` are erased at compile time, trait objects 
 
 Not every trait can be used as `dyn Trait`. A trait is **dyn-compatible** (historically called "object-safe") only if **all** of its supertraits are dyn-compatible and every associated function satisfies one of two categories:
 
-| Associated Function Category | Requirements |
-| --- | --- |
-| **Dispatchable** (callable via `dyn Trait`) | Must have no type parameters (lifetime parameters are permitted); must have a receiver whose type is `&Self`, `&mut Self`, `Box<Self>`, `Rc<Self>`, `Arc<Self>`, or `Pin<P>` where `P` is one of those; must not reference `Self` anywhere outside the receiver type; must not have an opaque return type (such as `async fn` or return-position `impl Trait`); must not carry a `where Self: Sized` bound; and must not be C-variadic (`...`). |
-| **Explicitly non-dispatchable** (excluded from vtable) | Must include a `where Self: Sized` bound on the method. Such methods remain callable on concrete `Sized` types `T: Trait` but are omitted from the `vtable` and cannot be invoked through `dyn Trait`. |
+| Associated Function Category                           | Requirements                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dispatchable** (callable via `dyn Trait`)            | Must have no type parameters (lifetime parameters are permitted); must have a receiver whose type is `&Self`, `&mut Self`, `Box<Self>`, `Rc<Self>`, `Arc<Self>`, or `Pin<P>` where `P` is one of those; must not reference `Self` anywhere outside the receiver type; must not have an opaque return type (such as `async fn` or return-position `impl Trait`); must not carry a `where Self: Sized` bound; and must not be C-variadic (`...`). |
+| **Explicitly non-dispatchable** (excluded from vtable) | Must include a `where Self: Sized` bound on the method. Such methods remain callable on concrete `Sized` types `T: Trait` but are omitted from the `vtable` and cannot be invoked through `dyn Trait`.                                                                                                                                                                                                                                          |
 
 ## 3. Architectural Tradeoffs in Rust Codebases
 

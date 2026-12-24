@@ -14,11 +14,14 @@ related_items:
 # Kubernetes `VolumeAttributesClass` (GA 1.34) & Online CSI `ModifyVolume` for LINSTOR/DRBD
 
 ## Starter Summary
+
 Graduated to **Stable in Kubernetes 1.34**, **`VolumeAttributesClass`** enables online vertical modification of PersistentVolume performance and replication attributes (such as provisioned IOPS/throughput) via CSI `ModifyVolume` without recreating PVCs or restarting stateful pods.
 
 ## Key Questions for `r2` Promotion
+
 1. **CSI Driver Support Matrix**: Do `linstor-csi` (`1.7+`), Ceph-CSI, and cloud block drivers implement `ModifyVolume` for live DRBD replica-count or QoS/IOPS changes?
 2. **Failure & Rollback Semantics**: How does Kubernetes report and recover from partially applied `VolumeAttributesClass` transitions on multi-replica DRBD volumes?
 
 ## Primary Citations
+
 - [Kubernetes v1.34 Release Blog (`VolumeAttributesClass` Stable)](https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/)

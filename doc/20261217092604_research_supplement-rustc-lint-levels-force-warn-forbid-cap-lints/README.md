@@ -10,14 +10,14 @@
 
 `rustc` classifies every lint at one of six levels (each lint also ships with a compiler-defined default level):
 
-| Level | Attribute Form | CLI Flag | Behavior |
-| :--- | :--- | :--- | :--- |
-| `allow` | `#[allow(lint)]` | `-A lint` | Suppresses the lint completely |
-| `expect` | `#[expect(lint)]` | N/A (attribute-only) | Suppresses the lint **and** emits `unfulfilled_lint_expectations` if the lint does not actually trigger in the annotated scope |
-| `warn` | `#[warn(lint)]` | `-W lint` | Emits a compiler warning without failing compilation |
-| `force-warn` | N/A (CLI-only) | `--force-warn lint` | Forces the lint to emit a warning even if overridden in source via `#[allow]` or `#[deny]` (useful for CI/migration audits without breaking builds) |
-| `deny` | `#[deny(lint)]` | `-D lint` | Turns the lint into a hard compile error, unless lowered in an inner scope via `#[allow]` / `#[warn]` |
-| `forbid` | `#[forbid(lint)]` | `-F lint` | Turns the lint into a hard compile error and **prevents** inner attributes (such as `#[allow]` or `#[warn]`) from lowering it |
+| Level        | Attribute Form    | CLI Flag             | Behavior                                                                                                                                            |
+| :----------- | :---------------- | :------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`      | `#[allow(lint)]`  | `-A lint`            | Suppresses the lint completely                                                                                                                      |
+| `expect`     | `#[expect(lint)]` | N/A (attribute-only) | Suppresses the lint **and** emits `unfulfilled_lint_expectations` if the lint does not actually trigger in the annotated scope                      |
+| `warn`       | `#[warn(lint)]`   | `-W lint`            | Emits a compiler warning without failing compilation                                                                                                |
+| `force-warn` | N/A (CLI-only)    | `--force-warn lint`  | Forces the lint to emit a warning even if overridden in source via `#[allow]` or `#[deny]` (useful for CI/migration audits without breaking builds) |
+| `deny`       | `#[deny(lint)]`   | `-D lint`            | Turns the lint into a hard compile error, unless lowered in an inner scope via `#[allow]` / `#[warn]`                                               |
+| `forbid`     | `#[forbid(lint)]` | `-F lint`            | Turns the lint into a hard compile error and **prevents** inner attributes (such as `#[allow]` or `#[warn]`) from lowering it                       |
 
 ## 2. Precedence Between CLI Flags and Source Attributes
 

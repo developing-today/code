@@ -24,19 +24,19 @@ environment [COMPARATOR] [MATCH-TYPE] <name: string> <key-list: string-list>
 
 RFC 5183 registers eight baseline environment items:
 
-| Item Name | Semantics |
-| --- | --- |
-| `domain` | Primary DNS domain associated with the Sieve interpreter host. |
-| `host` | Fully qualified domain name (FQDN) of the host running the interpreter. |
-| `location` | Stage category: `"MTA"` (transfer agent), `"MDA"` (delivery agent), `"MUA"` (user agent), or `"MS"` (message store). |
-| `name` | Product name of the Sieve interpreter implementation. |
-| `phase` | Execution phase: `"pre"` (before final receipt/acceptance), `"during"` (during SMTP transaction), or `"post"` (after acceptance). |
-| `remote-host` | Verified or reverse-DNS hostname of the peer SMTP client (when applicable and available). |
-| `remote-ip` | IPv4 or IPv6 literal address of the peer SMTP client (when applicable). |
-| `version` | Version string of the Sieve interpreter implementation. |
+| Item Name     | Semantics                                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `domain`      | Primary DNS domain associated with the Sieve interpreter host.                                                                    |
+| `host`        | Fully qualified domain name (FQDN) of the host running the interpreter.                                                           |
+| `location`    | Stage category: `"MTA"` (transfer agent), `"MDA"` (delivery agent), `"MUA"` (user agent), or `"MS"` (message store).              |
+| `name`        | Product name of the Sieve interpreter implementation.                                                                             |
+| `phase`       | Execution phase: `"pre"` (before final receipt/acceptance), `"during"` (during SMTP transaction), or `"post"` (after acceptance). |
+| `remote-host` | Verified or reverse-DNS hostname of the peer SMTP client (when applicable and available).                                         |
+| `remote-ip`   | IPv4 or IPv6 literal address of the peer SMTP client (when applicable).                                                           |
+| `version`     | Version string of the Sieve interpreter implementation.                                                                           |
 
 ## 4. Extensibility and Security Considerations
 
-- **IANA Registry**: RFC 5183 establishes the *Sieve Environment Items* registry so later extensions (e.g., IMAP Sieve / RFC 6785 adding `imap.mailbox`, `imap.cause`, `imap.user`, `imap.changedflags`) can expose structured runtime context without minting new top-level test verbs.
+- **IANA Registry**: RFC 5183 establishes the _Sieve Environment Items_ registry so later extensions (e.g., IMAP Sieve / RFC 6785 adding `imap.mailbox`, `imap.cause`, `imap.user`, `imap.changedflags`) can expose structured runtime context without minting new top-level test verbs.
 - **Information disclosure**: Exposing `host`, `name`, `version`, or internal topology strings to untrusted user-authored scripts can aid reconnaissance in multi-tenant mail systems. RFC 5183 notes that implementations MAY restrict or omit sensitive items (causing tests to return `false`) based on administrative policy.
 - **Portability pattern**: Because `phase` and `location` distinguish SMTP-time filtering from post-delivery filtering, shared corporate or ISP Sieve libraries can branch safely around actions (such as `reject` vs. `fileinto`) that behave differently across execution stages.

@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b449` / Track F (`F595-F597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *KEP-3141: Prevent unauthorised volume mode conversion*, `https://www.kubernetes.dev/resources/keps/3141/`
+- **Primary Source**: _KEP-3141: Prevent unauthorised volume mode conversion_, `https://www.kubernetes.dev/resources/keps/3141/`
 
 ## 1. Security Problem Statement
 

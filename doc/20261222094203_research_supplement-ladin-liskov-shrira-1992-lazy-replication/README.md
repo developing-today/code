@@ -2,13 +2,14 @@
 
 - **Batch**: `21513-b533` (`offset-producer-seat`, Track A, cells `A709-A711`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Rivka Ladin, Barbara Liskov, Liuba Shrira, and Sanjay Ghemawat, "Providing High Availability Using Lazy Replication", *ACM Transactions on Computer Systems (TOCS)*, Vol. 10, No. 4, November 1992, pp. 360-391 (`https://dl.acm.org/doi/10.1145/138873.138877`)
+- **Primary Source**: Rivka Ladin, Barbara Liskov, Liuba Shrira, and Sanjay Ghemawat, "Providing High Availability Using Lazy Replication", _ACM Transactions on Computer Systems (TOCS)_, Vol. 10, No. 4, November 1992, pp. 360-391 (`https://dl.acm.org/doi/10.1145/138873.138877`)
 
 ## 1. Core Thesis and Architecture
 
 Ladin, Liskov, Shrira, and Ghemawat (1992) introduced **Lazy Replication**, a foundational replicated-service architecture that decouples client-facing latency and availability from cross-replica consensus. Rather than running a synchronous total-order broadcast protocol (such as Paxos or Viewstamped Replication) on every write, Lazy Replication lets clients specify the **exact ordering constraint** each operation actually needs, while replicas propagate updates asynchronously in the background via **gossip messages**.
 
 The architecture separates concerns between:
+
 - **Front Ends (Clients)**: Maintain a local vector timestamp (`prev`) tracking the causal history of operations observed by that client, and submit queries or updates to any reachable replica.
 - **Replica Managers**: Maintain a local value (`val`), a multipart timestamp reflecting applied updates (`val_ts`), a replica timestamp (`rep_ts`), an update log (`log`), and a timestamp table (`ts_table`) summarizing what other replicas have received.
 
@@ -16,11 +17,11 @@ The architecture separates concerns between:
 
 Lazy Replication exploits application semantics by offering three operation classes with escalating coordination cost:
 
-| Operation Class | Ordering Guarantee | Execution Cost |
-| --- | --- | --- |
-| **Causal** | Ordered after all updates in the client's `prev` vector timestamp; concurrent causal updates may execute in different orders at different replicas unless commutative. | **No synchronous inter-replica coordination**; a single reachable replica accepts and returns immediately once `prev <= rep_ts` (or buffers until gossip catches up). |
-| **Forced** | Globally ordered in the same total order relative to all other **forced** updates across all replicas (while still respecting `prev` causal dependencies). | Coordinated via a lightweight primary/timestamp-ordering mechanism among replicas without blocking unrelated causal operations. |
-| **Immediate** | Globally ordered relative to **all** operations (both causal and forced) across the system. | Highest cost; requires synchronous coordination across replicas before returning (equivalent to linearizable state-machine replication). |
+| Operation Class | Ordering Guarantee                                                                                                                                                     | Execution Cost                                                                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Causal**      | Ordered after all updates in the client's `prev` vector timestamp; concurrent causal updates may execute in different orders at different replicas unless commutative. | **No synchronous inter-replica coordination**; a single reachable replica accepts and returns immediately once `prev <= rep_ts` (or buffers until gossip catches up). |
+| **Forced**      | Globally ordered in the same total order relative to all other **forced** updates across all replicas (while still respecting `prev` causal dependencies).             | Coordinated via a lightweight primary/timestamp-ordering mechanism among replicas without blocking unrelated causal operations.                                       |
+| **Immediate**   | Globally ordered relative to **all** operations (both causal and forced) across the system.                                                                            | Highest cost; requires synchronous coordination across replicas before returning (equivalent to linearizable state-machine replication).                              |
 
 ## 3. Multipart Timestamps and Gossip Propagation
 

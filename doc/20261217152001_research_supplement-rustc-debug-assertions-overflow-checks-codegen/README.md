@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track I (`I400`-`I402`)
 - **Primary Source**:
-  - The `rustc` Book, *Codegen Options*: https://doc.rust-lang.org/rustc/codegen-options/index.html
+  - The `rustc` Book, _Codegen Options_: https://doc.rust-lang.org/rustc/codegen-options/index.html
 
 ## 1. Default Coupling Between `opt-level`, `debug-assertions`, and `overflow-checks`
 

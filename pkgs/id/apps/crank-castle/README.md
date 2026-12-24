@@ -3,19 +3,19 @@
 Rescue the chimes across the clocktower. Two local players guide Amber and Blue on a shared sliding floor. Catch both rings on every floor before the beat limit runs out.
 
 | Clocksmith | Wind left | Brake | Wind right | Hook | Coil grapple |
-| --- | --- | --- | --- | --- | --- |
-| Amber | A | S | D | X | W |
-| Blue | J | K | L | M | I |
+| ---------- | --------- | ----- | ---------- | ---- | ------------ |
+| Amber      | A         | S     | D          | X    | W            |
+| Blue       | J         | K     | L          | M    | I            |
 
 The first command starts the clock. Each beat lasts 1.2 seconds. On line hosts, send `tick` (or `time.tick`) to resolve one beat. Each player has one order slot; their latest command before the beat replaces their previous one. Single-letter orders accept uppercase or lowercase.
 
 ## Modes
 
-| Mode | Command | Floors | Beat Limit | Par | Starting Coils | Modifiers |
-| --- | --- | --- | --- | --- | --- | --- |
-| Classic | `classic` / `mode 0` | 5 | 45 | 24 | 3 | Steady gear (original puzzle) |
-| Clockwork | `clockwork` / `mode 1` | 6 | 52 | 30 | 2 | Escapement Drift (`->` / `<-`) |
-| Master | `master` / `mode 2` | 7 | 56 | 36 | 1 | Drift + Heavy gears |
+| Mode      | Command                | Floors | Beat Limit | Par | Starting Coils | Modifiers                      |
+| --------- | ---------------------- | ------ | ---------- | --- | -------------- | ------------------------------ |
+| Classic   | `classic` / `mode 0`   | 5      | 45         | 24  | 3              | Steady gear (original puzzle)  |
+| Clockwork | `clockwork` / `mode 1` | 6      | 52         | 30  | 2              | Escapement Drift (`->` / `<-`) |
+| Master    | `master` / `mode 2`    | 7      | 56         | 36  | 1              | Drift + Heavy gears            |
 
 Use `mode` to cycle to the next tower.
 

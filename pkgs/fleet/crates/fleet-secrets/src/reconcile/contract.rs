@@ -179,7 +179,10 @@ impl PlannedEffect {
     fn canonical_line(&self) -> String {
         match self {
             PlannedEffect::CreateCounterpart { logical_id } => {
-                format!("create-counterpart:{}", escape_colon_field(logical_id.as_str()))
+                format!(
+                    "create-counterpart:{}",
+                    escape_colon_field(logical_id.as_str())
+                )
             }
             PlannedEffect::UpdateNativeField { binding, field_id } => format!(
                 "update-native-field:{}:{}:{}",

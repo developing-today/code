@@ -12,17 +12,17 @@ If an operator is absent from the index's operator family in `pg_amop` for the p
 
 ## 2. Catalog Schema and Column Semantics
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier. |
-| `amopfamily` | `oid` | Reference to `pg_opfamily.oid` (the operator family containing this entry). |
-| `amoplefttype` | `oid` | Left-hand operand data type (`pg_type.oid`). |
-| `amoprighttype` | `oid` | Right-hand operand data type (`pg_type.oid`). |
-| `amopstrategy` | `int2` | Access-method-specific strategy number (for B-tree: `1`=`<`, `2`=`<=`, `3`=`=`, `4`=`>=`, `5`=`>`). |
-| `amoppurpose` | `char` | `'s'` for **search** operators (`WHERE` qualification) or `'o'` for **ordering** operators (kNN `ORDER BY col <-> const` in GiST/SP-GiST). |
-| `amopopr` | `oid` | Reference to `pg_operator.oid`. |
-| `amopmethod` | `oid` | Reference to `pg_am.oid` (denormalized copy of `pg_opfamily.opfmethod` for fast lookup). |
-| `amopsortfamily` | `oid` | For ordering operators (`amoppurpose = 'o'`), the B-tree operator family (`pg_opfamily.oid`) defining the sort order of the operator's result type; `0` for search operators. |
+| Column           | Type   | Semantics                                                                                                                                                                     |
+| ---------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`            | `oid`  | Row identifier.                                                                                                                                                               |
+| `amopfamily`     | `oid`  | Reference to `pg_opfamily.oid` (the operator family containing this entry).                                                                                                   |
+| `amoplefttype`   | `oid`  | Left-hand operand data type (`pg_type.oid`).                                                                                                                                  |
+| `amoprighttype`  | `oid`  | Right-hand operand data type (`pg_type.oid`).                                                                                                                                 |
+| `amopstrategy`   | `int2` | Access-method-specific strategy number (for B-tree: `1`=`<`, `2`=`<=`, `3`=`=`, `4`=`>=`, `5`=`>`).                                                                           |
+| `amoppurpose`    | `char` | `'s'` for **search** operators (`WHERE` qualification) or `'o'` for **ordering** operators (kNN `ORDER BY col <-> const` in GiST/SP-GiST).                                    |
+| `amopopr`        | `oid`  | Reference to `pg_operator.oid`.                                                                                                                                               |
+| `amopmethod`     | `oid`  | Reference to `pg_am.oid` (denormalized copy of `pg_opfamily.opfmethod` for fast lookup).                                                                                      |
+| `amopsortfamily` | `oid`  | For ordering operators (`amoppurpose = 'o'`), the B-tree operator family (`pg_opfamily.oid`) defining the sort order of the operator's result type; `0` for search operators. |
 
 ## 3. Diagnostic Queries
 

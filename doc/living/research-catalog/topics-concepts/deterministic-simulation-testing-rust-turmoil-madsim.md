@@ -28,7 +28,9 @@ As documented in S2.dev's production Tokio DST engineering report ([Deterministi
 4. **I/O (Network + Disk)**: Intercept every socket and filesystem call so the simulator can inject deterministic "hardship": packet latency, reordering, drops, asymmetric partitions, host crashes, and torn disk writes.
 
 ### `turmoil` Crate Family Architecture
+
 Per [`tokio-rs/turmoil`](https://github.com/tokio-rs/turmoil), Turmoil now decomposes deterministic I/O into four MIT-licensed crates:
+
 - **`turmoil`**: Core multi-host single-threaded simulation orchestrator with manual or seeded-RNG fault injection.
 - **`turmoil-net`**: Drop-in deterministic replacement for `tokio::net` TCP/UDP sockets.
 - **`turmoil-fs`**: Drop-in deterministic replacement for `std::fs` / `tokio::fs` supporting crash/torn-write simulation.
@@ -41,12 +43,12 @@ Per [`tokio-rs/turmoil`](https://github.com/tokio-rs/turmoil), Turmoil now decom
 
 ## 4. Failure Modes & Practical Trade-Offs
 
-| Pitfall | Root Cause | Mitigation |
-|---|---|---|
-| **Silent Seed Drift** | Third-party crate calls `getrandom`, `SystemTime`, or default `RandomState` | Run dual-run `TRACE`-log equality meta-test in CI; use `BTreeMap` or fixed-seed `ahash`/`foldhash` |
-| **Mocked-Away Real Bugs** | Over-simplified fake filesystem misses `fsync` directory-entry durability rules | Use `turmoil-fs` / `turmoil-io-uring` torn-write & power-loss models |
-| **Slow Shrink / Debugging** | Failing seed triggers after 50,000 virtual ticks | Emit structured event traces + invariant assertions at every step; pair with `proptest` / `bolero` |
-| **C/FFI Dependencies** | Embedded SQLite/libSQL or C crypto libraries bypass Rust I/O shims | Use custom SQLite VFS shims or isolate FFI behind deterministic host traits |
+| Pitfall                     | Root Cause                                                                      | Mitigation                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Silent Seed Drift**       | Third-party crate calls `getrandom`, `SystemTime`, or default `RandomState`     | Run dual-run `TRACE`-log equality meta-test in CI; use `BTreeMap` or fixed-seed `ahash`/`foldhash` |
+| **Mocked-Away Real Bugs**   | Over-simplified fake filesystem misses `fsync` directory-entry durability rules | Use `turmoil-fs` / `turmoil-io-uring` torn-write & power-loss models                               |
+| **Slow Shrink / Debugging** | Failing seed triggers after 50,000 virtual ticks                                | Emit structured event traces + invariant assertions at every step; pair with `proptest` / `bolero` |
+| **C/FFI Dependencies**      | Embedded SQLite/libSQL or C crypto libraries bypass Rust I/O shims              | Use custom SQLite VFS shims or isolate FFI behind deterministic host traits                        |
 
 ## 5. Cross-Platform, Wasm & Edge Implications
 

@@ -6,9 +6,10 @@ New plans go in this folder. Name a plan `<short-name>.md`, or `<UTC datetime>_<
 
 ## Plans in this folder
 
-| Plan                                         | Covers                                                                                                                                     | State                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- |
-| [Results first](2026-11-21_results-first.md) | Priorities and next work for `id` and the fleet: an `id` gate before merge, feature slices in the queue, closing Phase 12, one #9106 slice | Draft, proposed 2026-11-21. |
+| Plan                                             | Covers                                                                                                                                     | State                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- |
+| [Results first](2026-11-21_results-first.md)     | Priorities and next work for `id` and the fleet: an `id` gate before merge, feature slices in the queue, closing Phase 12, one #9106 slice | Draft, proposed 2026-11-21. |
+| [Tracker refresh](2026-12-24_tracker-refresh.md) | The 84 open trackers: order, next step, missing labels, and the issue changes to make                                                      | Draft, 2026-12-24.          |
 
 ## Plans written before this folder existed
 

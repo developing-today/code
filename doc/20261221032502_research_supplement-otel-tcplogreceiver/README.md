@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b472` (`code-producer-seat`, Track G, cells `G625-G627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *TCP Log Receiver (`receiver/tcplogreceiver/README.md`)* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/tcplogreceiver/README.md`)
+- **Primary Source**: OpenTelemetry Collector Contrib, _TCP Log Receiver (`receiver/tcplogreceiver/README.md`)_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/tcplogreceiver/README.md`)
 
 ## 1. Purpose and Component Naming
 
@@ -29,6 +29,7 @@ The OpenTelemetry Collector Contrib **TCP Log Receiver** (`tcp_log`; deprecated 
 ## 4. Relevance to Telemetry Config Validation
 
 For Collector pipeline spec-generation and config linting (`developing-today/code`):
+
 - Require `listen_address` and reject configs setting both `line_start_pattern` and `line_end_pattern` simultaneously in `multiline`.
 - Validate unique `id` values whenever duplicate operator `type` entries appear in `operators`.
 - Recommend non-zero `max_connections` and `connection_idle_timeout` alongside `tls` for internet-facing or multi-tenant TCP log ingestion.

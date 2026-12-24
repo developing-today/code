@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  RunSession, exportRunJson, reimportRunBundle, sha256HexSync, verifyRunTranscript,
+  RunSession, exportRunJson, reimportRunBundle, sha256HexSync, validateRawInputPayload, verifyRunTranscript,
 } from "../web/live-session.mjs";
 import { WebWasmApp } from "../web/runtime.mjs";
 
-// Use the committed, import-free Roc Lounge build. Its plaza_* entry points
-// have the same calling convention as the web_* operations used in this test.
+// Use the committed, import-free Roc Lounge build (`../../roc-world/ABI.md`
+// `plaza_*` ABI v1 + capability protocol). Its `plaza_*` entry points share
+// the same calling convention as the `web_*` operations (`../ABI.md`) used
+// in this test.
 const bytes = readFileSync(new URL("../../lounge/lounge.wasm", import.meta.url));
 const wasm = new WebAssembly.Module(bytes);
 const build = sha256HexSync(bytes);
@@ -252,4 +254,32 @@ test("offline codecs reject matching nonnumeric scores in both summary record pa
       assert.throws(() => exportRunJson(bundle), /Invalid summary records score/);
     }
   }
+});
+
+test("a null nowMs uses the recorder clock exactly like an omitted one", () => {
+  // Oracle: the same calls with nowMs omitted. A lagging clock after an
+  // explicit later timestamp clamps rather than failing as non-monotonic.
+  const recorded = [];
+  for (const nowMs of [undefined, null]) {
+    let now = 100;
+    const run = new RunSession({ appId: "lounge", guest: lounge(), clock: () => now });
+    run.start({ nowMs });
+    run.input("hello", { nowMs: 5000 });
+    now = 200;
+    run.input("again", { nowMs });
+    const { header, frames } = run.exportBundle();
+    recorded.push({ startedAt: header.startedAt, frames });
+  }
+  assert.equal(recorded[0].startedAt, 100);
+  assert.deepEqual(recorded[1], recorded[0]);
+  assert.deepEqual(recorded[1].frames.slice(-1).map(f => [f.nowMs, f.dtMs]), [[5000, 0]]);
+});
+
+test("the standalone raw input check rejects values the wire codecs reject", () => {
+  for (const value of [1n, () => 1, Symbol("s"), { nested: 2n }, [() => 3]]) {
+    assert.throws(() => validateRawInputPayload({ __idRunRaw: "value", value }), /plain JSON/);
+  }
+  assert.throws(() => validateRawInputPayload({ __idRunRaw: "object", value: { fn: () => 1 } }), /plain JSON/);
+  validateRawInputPayload({ __idRunRaw: "value", value: [1, "two", { three: null }] });
+  validateRawInputPayload({ __idRunRaw: "object", value: { n: 1 }, actorType: "ai" });
 });

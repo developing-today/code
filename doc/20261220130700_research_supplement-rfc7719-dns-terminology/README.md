@@ -14,7 +14,7 @@ RFC 7719 was the first unified IETF glossary consolidating DNS terms defined acr
 
 - **RR and RRset**: An **RR** (resource record, RFC 1034) is bound to an **owner name**; an **RRset** (RFC 2181) is the set of resource records sharing the same owner name, class, and type, with distinct RDATA.
 - **TTL Bounds**: An unsigned 31-bit maximum time-to-live ranging from `0` to `2147483647` ($2^{31} - 1$).
-- **Delegation and Referrals**: **Delegation** occurs at a zone cut when a parent zone publishes an `NS` RRset for a child origin. **Referrals** carry authority-section zone-cut `NS` records (and optional glue) in a non-authoritative answer -- critically, referrals at zone cuts are *not* authoritative data.
+- **Delegation and Referrals**: **Delegation** occurs at a zone cut when a parent zone publishes an `NS` RRset for a child origin. **Referrals** carry authority-section zone-cut `NS` records (and optional glue) in a non-authoritative answer -- critically, referrals at zone cuts are _not_ authoritative data.
 - **Stub Resolver**: A resolver (RFC 1123 Section 6.1.3.1) that cannot perform full recursive resolution itself and delegates resolution to an upstream recursive resolver.
 - **Primary vs Secondary (Replacing Master/Slave)**: RFC 7719 documents the shift in operational DNS terminology away from legacy RFC 1996 "master"/"slave" phrasing toward **primary** and **secondary** servers (while preserving the formal SOA `MNAME` "primary master" reference from RFC 1996 / RFC 2136).
 - **Wildcards**: Resource records whose owner name begins with the `*` label, noted as historically confusing in RFC 1034 and clarified in later DNS/DNSSEC RFCs.

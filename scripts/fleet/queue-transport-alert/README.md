@@ -82,3 +82,11 @@ recording fake. Covered: one incident per window, dedupe onto an open
 incident, quiet continuing outage, one recovery note and no close,
 quiet sub-threshold blips, retry after a failed write,
 observe mode, corrupt state, and the command/TCP probes.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (§3 and §6, #17365, #6369, #16242):
+
+- **User systemd timer (`systemd/queue-transport-alert.timer`):** `OnBootSec=5m`, `OnUnitActiveSec=10m`, `RandomizedDelaySec=30s` (`WantedBy=timers.target`), invoking `systemd/queue-transport-alert.service` (`--tcp 100.99.113.103:4801 --probe-timeout 10`, overriding the 60s CLI default, and adding `--apply` only when `~/.config/queue-transport-alert/mode` reads `apply`).
+- **Retired Cloudflare Worker sibling:** the former `*/10 * * * *` Worker cron trigger (`pkgs/queue-transport-alert/worker/`) was retired on 2026-11-27 (#16242) once the PM console edge took over broker probing (#13503 slice 2).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/scripts-test.yml` runs `scripts/fleet/queue-transport-alert/test_check_transport.py`.

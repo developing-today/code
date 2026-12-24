@@ -8,19 +8,19 @@
 
 Rust defines lexical whitespace strictly as the 11 Unicode scalar values carrying the **`Pattern_White_Space`** property (UAX #31), **not** the broader `White_Space` property returned by `char::is_whitespace()`:
 
-| Code Point | Name | Notes |
-| --- | --- | --- |
-| `U+0009` | Horizontal Tab (`\t`) | Standard ASCII whitespace. |
-| `U+000A` | Line Feed (`\n`) | Line terminator. |
-| `U+000B` | Vertical Tab | Accepted as lexical whitespace. |
-| `U+000C` | Form Feed | Accepted as lexical whitespace. |
-| `U+000D` | Carriage Return (`\r`) | Normalized when paired in `\r\n`; isolated `\r` is rejected in literals/doc comments. |
-| `U+0020` | Space (` `) | Standard ASCII space. |
-| `U+0085` | Next Line (NEL) | C1 control whitespace in `Pattern_White_Space`. |
-| `U+200E` | Left-to-Right Mark (LRM) | Bidirectional control; invisible in editors (linted by `text_direction_codepoint_in_literal`). |
-| `U+200F` | Right-to-Left Mark (RLM) | Bidirectional control; invisible in editors. |
-| `U+2028` | Line Separator | Unicode line break. |
-| `U+2029` | Paragraph Separator | Unicode paragraph break. |
+| Code Point | Name                     | Notes                                                                                          |
+| ---------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `U+0009`   | Horizontal Tab (`\t`)    | Standard ASCII whitespace.                                                                     |
+| `U+000A`   | Line Feed (`\n`)         | Line terminator.                                                                               |
+| `U+000B`   | Vertical Tab             | Accepted as lexical whitespace.                                                                |
+| `U+000C`   | Form Feed                | Accepted as lexical whitespace.                                                                |
+| `U+000D`   | Carriage Return (`\r`)   | Normalized when paired in `\r\n`; isolated `\r` is rejected in literals/doc comments.          |
+| `U+0020`   | Space (` `)              | Standard ASCII space.                                                                          |
+| `U+0085`   | Next Line (NEL)          | C1 control whitespace in `Pattern_White_Space`.                                                |
+| `U+200E`   | Left-to-Right Mark (LRM) | Bidirectional control; invisible in editors (linted by `text_direction_codepoint_in_literal`). |
+| `U+200F`   | Right-to-Left Mark (RLM) | Bidirectional control; invisible in editors.                                                   |
+| `U+2028`   | Line Separator           | Unicode line break.                                                                            |
+| `U+2029`   | Paragraph Separator      | Unicode paragraph break.                                                                       |
 
 ### Key Distinction from `char::is_whitespace()`
 

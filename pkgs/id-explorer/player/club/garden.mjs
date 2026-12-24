@@ -654,7 +654,7 @@ export async function mountGarden(host) {
   fraction.id="garden-trail-count";
   const hint=item("p");
   hint.setAttribute("aria-live","polite");
-  caption.append(heading,fraction,hint);
+  caption.append(heading," ",fraction,hint);
   const actions=item("div","bc-actions");
   const start=button("garden-start","Start here",()=>selectTrail(nextTrail(-1)));
   const meet=button("garden-meet","Daily meetup",()=>openPlot(meetupPlot(snapshot.day,zone),0));

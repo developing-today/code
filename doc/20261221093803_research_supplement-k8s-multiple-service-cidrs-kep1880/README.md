@@ -4,7 +4,7 @@
 - **Batch**: `21513-b485` (`offset-producer-seat`)
 - **Base Commit**: `0b76babe884f7f9362155acf8bda78329afb481a`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes SIG Network, *KEP-1880: Multiple Service CIDRs* ([github.com/kubernetes/enhancements/blob/master/keps/sig-network/1880-multiple-service-cidrs/README.md](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/1880-multiple-service-cidrs/README.md)); Kubernetes Blog, *Kubernetes v1.33: Octarine* ([kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/](https://kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/))
+- **Primary Source**: Kubernetes SIG Network, _KEP-1880: Multiple Service CIDRs_ ([github.com/kubernetes/enhancements/blob/master/keps/sig-network/1880-multiple-service-cidrs/README.md](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/1880-multiple-service-cidrs/README.md)); Kubernetes Blog, _Kubernetes v1.33: Octarine_ ([kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/](https://kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/))
 
 ## 1. Motivation and Graduation Timeline
 
@@ -14,14 +14,14 @@ Historically, Kubernetes allocated `Service` ClusterIPs from a single static IP 
 
 ## 2. Core API Objects and Lifecycle Semantics
 
-| Component | Design and Operational Behavior |
-| --- | --- |
-| **`ServiceCIDR` object** | Declares one or more IPv4/IPv6 CIDR blocks available for Service ClusterIP allocation. Administrators can create additional `ServiceCIDR` objects at runtime to expand available Service IP space without restarting control-plane components or rebuilding the cluster. |
-| **`IPAddress` object** | Represents an individual allocated ClusterIP with a **1-to-1 relationship** to the owning `Service`, reconciled by the control-plane controller. |
-| **Deletion protection (finalizer)** | Deleting a `ServiceCIDR` is guarded by a **finalizer** while any `IPAddress` object still references an address within that CIDR, preventing dangling allocations or accidental IP reuse during range migrations. |
-| **Overlapping `ServiceCIDR`s** | Overlapping `ServiceCIDR` definitions are **permitted**; combined with `IPAddress` uniqueness and finalizer protection, this allows operators to grow, shrink, or smoothly rotate CIDR ranges in place. |
-| **Bootstrap `default` `ServiceCIDR`** | `kube-apiserver` ensures a **`default` `ServiceCIDR`** exists matching `--service-cluster-ip-range` so core bootstrap services such as `kubernetes.default` remain continuously allocatable and backward-compatible. |
-| **IPv6 range sizing** | Replacing the legacy bitmap allocator removes the previous IPv6 CIDR size limitation for Service IP ranges. |
+| Component                             | Design and Operational Behavior                                                                                                                                                                                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`ServiceCIDR` object**              | Declares one or more IPv4/IPv6 CIDR blocks available for Service ClusterIP allocation. Administrators can create additional `ServiceCIDR` objects at runtime to expand available Service IP space without restarting control-plane components or rebuilding the cluster. |
+| **`IPAddress` object**                | Represents an individual allocated ClusterIP with a **1-to-1 relationship** to the owning `Service`, reconciled by the control-plane controller.                                                                                                                         |
+| **Deletion protection (finalizer)**   | Deleting a `ServiceCIDR` is guarded by a **finalizer** while any `IPAddress` object still references an address within that CIDR, preventing dangling allocations or accidental IP reuse during range migrations.                                                        |
+| **Overlapping `ServiceCIDR`s**        | Overlapping `ServiceCIDR` definitions are **permitted**; combined with `IPAddress` uniqueness and finalizer protection, this allows operators to grow, shrink, or smoothly rotate CIDR ranges in place.                                                                  |
+| **Bootstrap `default` `ServiceCIDR`** | `kube-apiserver` ensures a **`default` `ServiceCIDR`** exists matching `--service-cluster-ip-range` so core bootstrap services such as `kubernetes.default` remain continuously allocatable and backward-compatible.                                                     |
+| **IPv6 range sizing**                 | Replacing the legacy bitmap allocator removes the previous IPv6 CIDR size limitation for Service IP ranges.                                                                                                                                                              |
 
 ## 3. Operational Takeaways for Cluster Networking
 
