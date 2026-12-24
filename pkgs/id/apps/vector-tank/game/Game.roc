@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -384,10 +385,11 @@ update_event = |model, raw| match RocJson.decode(raw) {
         } else if string_field(doc, "cap") == "time.tick" {
             act(model, wait)
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x
+            y = tap.y
             if !valid or x >= screen_width or y >= screen_height {
                 model
             } else if button == "secondary" {
