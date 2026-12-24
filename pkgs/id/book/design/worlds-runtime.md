@@ -65,6 +65,12 @@ Worlds are long-lived, so the design gives them time:
 
 `2026-11-02T00-53-51Z_feature_world_host_view` (2026-11-02) records the authenticated, read-only world host view shipped in [#4104](https://github.com/developing-today/code/pull/4104). `GET /api/world/host-view` returns the host snapshot and bounded records pages without joining as a guest or registering guest presence. It accepts the existing world admin secret in `x-world-admin-token` or an `Authorization: Bearer` header, never in the URL. The browser host view does not send guest input or grant new write authority.
 
+### Function host recovery at a tick boundary
+
+The [FunctionHost source](https://github.com/developing-today/code/blob/add151b92c09ca6ef4e9b78ce90728cf0c4640ca/pkgs/id/crates/id-worlds/src/world_function_host.rs) already implements several of the boundaries originally listed as future work in [#22137](https://github.com/developing-today/code/issues/22137). A trap keeps the active version binding but discards the poisoned instance; further calls for that function wait until the next tick can re-instantiate the recorded version and restore its last good state. A failed candidate restore keeps the old instance. Calls on this host are synchronous, so a tick-boundary swap cannot happen mid-call. This is not an asynchronous draining protocol.
+
+Admission checks that the full call allowance fits both the function's and the world's remaining tick budget. Actual fuel spent charges both. A checkpoint carries version coordinates, last good state, budget configuration and crash/recovery logs. It does not contain module binaries, the current tick's accounting, or the pure-call memo. On restore, the loader still needs the exact recorded artifacts. Measure a concurrent-drain or cross-host handoff separately before advertising its guarantees; a synchronous fixture is not that evidence.
+
 ## The shell contract's evolution
 
 Worlds are useless without shells, and the design separates the two with a contract. The prose record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), "The id shell contract, version 1", which the survey homes in the shells chapter. The normative form lives in `pkgs/id/contract/`: `shell-contract.v1.json` is contract `id-shell`, version 1, currently at revision 30 (56 client frames, 47 server frames). The contract as recorded there:
