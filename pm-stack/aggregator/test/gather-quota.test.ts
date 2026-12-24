@@ -1183,3 +1183,201 @@ test("snapshot sink failure publishes a failed embedded and standalone heartbeat
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("META_RENEWAL_DISABLED=1 omits meta from explicit-ask argv and skips meta-renewal.json alerts (code#15114)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "gather-quota-meta-disabled-"));
+
+  try {
+    const currentPath = join(dir, "quota-current.json");
+    const heartbeatPath = join(dir, "quota-gatherer-heartbeat.json");
+    const statePath = join(dir, "quota-gatherer-state.json");
+    const snapshotsDir = join(dir, "snapshots");
+    const outboxPath = join(dir, "snapshots.outbox.jsonl");
+    const subcommandPath = join(dir, "quota-subcommand.mjs");
+    const argvLogPath = join(dir, "subcommand-argv.jsonl");
+    const opendesignRenewalPath = join(dir, "opendesign-renewal.json");
+    const metaRenewalPath = join(dir, "meta-renewal.json");
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+
+    await writeFile(
+      opendesignRenewalPath,
+      JSON.stringify({ status: "valid", checkedAt: nowIso, alert: null, alertSince: null }),
+      "utf8",
+    );
+    // A stale attention-state meta-renewal.json left on disk after retirement
+    // must NOT be read or projected when META_RENEWAL_DISABLED=1.
+    await writeFile(
+      metaRenewalPath,
+      JSON.stringify({
+        status: "attention",
+        checkedAt: "2026-11-25T00:00:00.000Z",
+        alert: "dev.meta.ai session expired",
+        alertSince: "2026-11-25T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+
+    const providerResult = {
+      providerId: "cline-pass",
+      providerName: "ClinePass",
+      ok: true,
+      configured: true,
+      fetchedAt: now,
+      usage: { windows: { weekly: { usedPercent: 10, windowSeconds: 604_800, resetAt: now + 604_800_000 } } },
+    };
+    await writeFile(
+      subcommandPath,
+      [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(argvLogPath)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+        `console.log(${JSON.stringify(JSON.stringify([providerResult]))});`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const result = spawnSync(process.execPath, [GATHERER_SCRIPT], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        QUOTA_CURRENT_PATH: currentPath,
+        QUOTA_HEARTBEAT_PATH: heartbeatPath,
+        QUOTA_GATHERER_STATE_PATH: statePath,
+        QUOTA_SNAPSHOTS_DIR: snapshotsDir,
+        USAGE_SNAPSHOT_OUTBOX_PATH: outboxPath,
+        QUOTA_SUBCOMMAND: `${process.execPath} ${subcommandPath}`,
+        QUOTA_SUBCOMMAND_TIMEOUT_MS: "5000",
+        OPENDESIGN_RENEWAL_DISABLED: "1",
+        OPENDESIGN_RENEWAL_STATE_PATH: opendesignRenewalPath,
+        META_RENEWAL_DISABLED: "1",
+        META_RENEWAL_STATE_PATH: metaRenewalPath,
+        TURSO_QUOTA_SINK: "0",
+      },
+    });
+
+    if (result.error || result.status !== 0) {
+      throw new Error(`gatherer failed: ${result.error?.message ?? result.stderr}\n${result.stdout}`);
+    }
+
+    // Oracle: invocation 0 is the bare listing; invocation 1 is the explicit ask,
+    // which must equal the non-disabled explicit-ask set without "meta".
+    const argvCalls = (await readFile(argvLogPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    expect(argvCalls).toEqual([[], ["_commandcode", "deepseek", "mistral"]]);
+
+    // Oracle: providerAuth keeps opendesign and omits the retired meta keeper.
+    const output = JSON.parse(await readFile(currentPath, "utf8"));
+    expect(output.providerAuth.map((a: { provider: string }) => a.provider)).toEqual(["opendesign"]);
+    expect(output.providerAuth[0].reporting).toBe("ok");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("unsetting META_RENEWAL_DISABLED or setting it to 0 re-enables meta explicit-ask and providerAuth (code#15114)", async () => {
+  for (const mode of ["unset", "0"] as const) {
+    const dir = await mkdtemp(join(tmpdir(), `gather-quota-meta-enabled-${mode}-`));
+
+    try {
+      const currentPath = join(dir, "quota-current.json");
+      const heartbeatPath = join(dir, "quota-gatherer-heartbeat.json");
+      const statePath = join(dir, "quota-gatherer-state.json");
+      const snapshotsDir = join(dir, "snapshots");
+      const outboxPath = join(dir, "snapshots.outbox.jsonl");
+      const subcommandPath = join(dir, "quota-subcommand.mjs");
+      const argvLogPath = join(dir, "subcommand-argv.jsonl");
+      const opendesignRenewalPath = join(dir, "opendesign-renewal.json");
+      const metaRenewalPath = join(dir, "meta-renewal.json");
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+
+      await writeFile(
+        opendesignRenewalPath,
+        JSON.stringify({ status: "valid", checkedAt: nowIso, alert: null, alertSince: null }),
+        "utf8",
+      );
+      await writeFile(
+        metaRenewalPath,
+        JSON.stringify({
+          status: "valid",
+          checkedAt: nowIso,
+          alert: null,
+          alertSince: null,
+          lastGoodAt: nowIso,
+        }),
+        "utf8",
+      );
+
+      const providerResult = {
+        providerId: "cline-pass",
+        providerName: "ClinePass",
+        ok: true,
+        configured: true,
+        fetchedAt: now,
+        usage: { windows: { weekly: { usedPercent: 10, windowSeconds: 604_800, resetAt: now + 604_800_000 } } },
+      };
+      await writeFile(
+        subcommandPath,
+        [
+          'import { appendFileSync } from "node:fs";',
+          `appendFileSync(${JSON.stringify(argvLogPath)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+          `console.log(${JSON.stringify(JSON.stringify([providerResult]))});`,
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      const env: Record<string, string> = {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        QUOTA_CURRENT_PATH: currentPath,
+        QUOTA_HEARTBEAT_PATH: heartbeatPath,
+        QUOTA_GATHERER_STATE_PATH: statePath,
+        QUOTA_SNAPSHOTS_DIR: snapshotsDir,
+        USAGE_SNAPSHOT_OUTBOX_PATH: outboxPath,
+        QUOTA_SUBCOMMAND: `${process.execPath} ${subcommandPath}`,
+        QUOTA_SUBCOMMAND_TIMEOUT_MS: "5000",
+        OPENDESIGN_RENEWAL_DISABLED: "1",
+        OPENDESIGN_RENEWAL_STATE_PATH: opendesignRenewalPath,
+        META_RENEWAL_STATE_PATH: metaRenewalPath,
+        META_CREDENTIAL_PATH: join(dir, "no-meta-credential.json"),
+        META_EXPORTER_LATEST_PATH: join(dir, "no-meta-latest.json"),
+        TURSO_QUOTA_SINK: "0",
+      };
+      if (mode === "0") env.META_RENEWAL_DISABLED = "0";
+
+      const result = spawnSync(process.execPath, [GATHERER_SCRIPT], {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 30_000,
+        env,
+      });
+
+      if (result.error || result.status !== 0) {
+        throw new Error(
+          `gatherer failed (mode=${mode}): ${result.error?.message ?? result.stderr}\n${result.stdout}`,
+        );
+      }
+
+      // Oracle: with META_RENEWAL_DISABLED unset or "0", explicit ask includes
+      // "meta" first and providerAuth includes both "opendesign" and "meta".
+      const argvCalls = (await readFile(argvLogPath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]);
+      expect(argvCalls).toEqual([[], ["meta", "_commandcode", "deepseek", "mistral"]]);
+
+      const output = JSON.parse(await readFile(currentPath, "utf8"));
+      expect(output.providerAuth.map((a: { provider: string }) => a.provider)).toEqual(["opendesign", "meta"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+}, 60_000);
+
