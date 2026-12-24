@@ -477,7 +477,7 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
   assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
-  assert.match(sw, /id-super-shell-42/)
+  assert.match(sw, /id-super-shell-43/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
   assert.match(history, /api\.local\('history-cloud-'\+id,true\) !== false/)
   assert.match(hotel, /#panel\.game-view\.framed:not\(\.tools-open\) > header > :is\(h2, img, a\)/)
@@ -734,6 +734,49 @@ test('R5-M3 i3 • cabinetView hides Scores on Pool, dedupes viewerWindow withou
         data: {type: 'id-cabinet-close'},
       }))
       assert.equal(closeCount, 1)
+    }
+
+    // Result timing oracle: local records appear before the network.
+    // A later sync refreshes the still-open drawer once, even without a reload.
+    {
+      const {dialog, header} = makeDialog()
+      const api = makeApi({id:'asteroids',title:'Asteroids'})
+      const frame = new MiniEl('iframe')
+      const win = frame.contentWindow = new EventTarget()
+      const recent = {appId:'asteroids',owner:'local',local:true,frameCount:5,
+        runId:'device-001',startedAt:20,endedAt:50,score:83,replayable:true,offline:true}
+      win.idCabinetHistory = {recent: async () => [recent]}
+      let release, requests=0
+      const waiting = new Promise(resolve => { release=resolve })
+      globalThis.fetch = async url => {
+        if(!url.startsWith('/try/league/api'))return {ok:true,json:async()=>({items:[]})}
+        const n=++requests
+        if(n===1)await waiting
+        return {ok:true,json:async()=>({rows:n===1?[]:[
+          {displayName:'Night',score:95,rank:1,runId:'remote-001',trust:'verified'}
+        ]})}
+      }
+      cabinetView(api,dialog,frame,{fullScreen:false})
+      frame.dispatchEvent(new Event('load'))
+      win.dispatchEvent(new Event('id-cabinet-finished'))
+      header.querySelector('.cabinet-scores-toggle').onclick()
+      await new Promise(resolve => setTimeout(resolve,0))
+      const drawer=dialog.querySelector('.cabinet-scores')
+      assert.match(drawer.allText(),/Best 83/)
+      const localReplay=drawer.querySelector('.cabinet-score-row')
+      assert.equal(localReplay.tagName,'BUTTON')
+      assert.match(localReplay.textContent,/Offline \*.* · Watch$/)
+      assert.doesNotMatch(drawer.allText(),/No scores yet|0 public/)
+      release()
+      await new Promise(resolve => setTimeout(resolve,0))
+      assert.doesNotMatch(drawer.allText(),/No scores yet/)
+      const sync=()=>win.dispatchEvent(Object.assign(new Event('id-sync-state'),{detail:{state:'synced'}}))
+      sync()
+      sync()
+      await new Promise(resolve => setTimeout(resolve,0))
+      assert.equal(requests,2)
+      assert.match(drawer.allText(),/Night · 95 · Verified · Watch/)
+      api.close()
     }
 
     // 3. viewerWindow overlap dedupe without runId, totalPlayers: 0, and loadMore() HTTP 500 recovery
