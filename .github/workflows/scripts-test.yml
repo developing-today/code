@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lease-outbox/dependency-graph/completion/checkpoint tests (#9209 #9208 #9517 #9465 lane-IM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lease_fencing_outbox.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_dependency_graph.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_completion_state_machine.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_checkpoint_handoff_snapshot.py' -v
+          python3 scripts/lease_fencing_outbox.py
+          python3 scripts/typed_dependency_graph.py
+          python3 scripts/completion_state_machine.py
+          python3 scripts/checkpoint_handoff_snapshot.py
       - name: Run ecs-preflight/kitty-fastpath/fleet-init-token/cert-dns-plan tests (#21853 #21541 #13952 #13724 lane-IW)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_ecs_workload_preflight.py' -v
