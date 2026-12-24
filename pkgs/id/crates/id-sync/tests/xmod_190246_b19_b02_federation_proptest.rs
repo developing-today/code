@@ -19,8 +19,8 @@ use id_sync::federation::slices::b02_key_revocation::{
     RevocationSubject,
 };
 use id_sync::federation::slices::b19_signed_receipt::{
-    Assertion, Holding, Issuer, ReceiptContext, ReceiptError, SignedReceipt, check_presence,
-    presence_response,
+    Assertion, Holding, InventoryObservation, Issuer, ReceiptContext, ReceiptError, SignedReceipt,
+    check_presence, presence_response,
 };
 use proptest::prelude::*;
 
@@ -76,8 +76,9 @@ proptest! {
 
         // Retention exceeding cap is rejected with UnboundedRetention.
         let over_cap = issued_at + max_retention + 1;
+        let over_cap_result = issuer.retain_until(payload_digest, &scope, over_cap, ctx);
         prop_assert!(matches!(
-            issuer.retain_until(payload_digest, &scope, over_cap, ctx),
+            over_cap_result,
             Err(ReceiptError::UnboundedRetention { .. })
         ));
 
@@ -97,7 +98,12 @@ proptest! {
         );
 
         // Unverified holding never admits content.
-        prop_assert!(!Holding::StoredUnverified.admits_content());
+        let unverified = Holding::StoredUnverified(InventoryObservation {
+            payload_digest,
+            observed_at: issued_at,
+            location: String::new(),
+        });
+        prop_assert!(!unverified.admits_content());
     }
 
     #[test]
@@ -139,8 +145,9 @@ proptest! {
             recorded_at: t_effective,
         };
         prop_assert!(!inverted.interval_valid());
+        let inverted_result = registry.apply_revocation(inverted);
         prop_assert!(matches!(
-            registry.apply_revocation(inverted),
+            inverted_result,
             Err(RevocationError::InvertedInterval { .. })
         ));
 

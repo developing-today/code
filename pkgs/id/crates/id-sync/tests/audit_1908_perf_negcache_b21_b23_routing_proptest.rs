@@ -147,7 +147,7 @@ proptest! {
 
         // Cached short-circuit enforces reauthorization predicate.
         let cached = coord.observe(req_1, rsv_2, expires_at, now);
-        prop_assert_eq!(cached.clone().reauthorized(|_| true), cached);
+        prop_assert_eq!(cached.clone().reauthorized(|_| true), cached.clone());
         prop_assert_eq!(
             cached.reauthorized(|_| false),
             ShortCircuit::ReauthorizationDenied
