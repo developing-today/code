@@ -462,9 +462,6 @@ set_moves = |model| {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Every bank puzzle, under every transform, has a valid solution that
 ## agrees with its clues, and the clues alone are not already a solution.
 expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| {
@@ -506,16 +503,16 @@ expect update(deal(0, 5), 0, "row 1 14455").cells == List.concat([0, 4, 4, 5, 5]
 expect update(deal(0, 5), 0, "row 1 .4.5.").cells == List.concat([0, 4, 0, 5, 0], List.repeat(0, 20))
 expect {
     g = deal(0, 5)
-    a = update(g, 0, click("primary", 1, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("secondary", 1, 0))
-    d = update(c, 0, click("secondary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
+    a = update(g, 0, Pointer.click("primary", 1, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("secondary", 1, 0))
+    d = update(c, 0, Pointer.click("secondary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
     a.history == ["set 1 2 1"] and value_at(b.cells, 1) == 2 and c.cells == a.cells and d.cells == g.cells and List.last(e.history) == Ok("set 1 2 9")
 }
-expect update(deal(0, 5), 0, click("primary", 0, 0)) == deal(0, 5)
-expect update(deal(0, 5), 0, click("middle", 1, 0)) == deal(0, 5)
-expect update(deal(0, 5), 0, click("primary", 5, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("primary", 0, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("middle", 1, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("primary", 5, 0)) == deal(0, 5)
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 6, 7], |size| {

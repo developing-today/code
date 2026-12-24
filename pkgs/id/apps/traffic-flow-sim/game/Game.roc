@@ -499,9 +499,6 @@ number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 host_tick : Str
 host_tick = "{\"cap\":\"time.tick\"}"
 
@@ -566,19 +563,19 @@ expect {
 
 ## Clicks on an intersection lengthen its street or avenue green.
 expect {
-    m = update(update(init(0), 0, click("primary", 4, 4)), 0, click("secondary", 10, 10))
+    m = update(update(init(0), 0, Pointer.click("primary", 4, 4)), 0, Pointer.click("secondary", 10, 10))
     plan_of(m.plans, 0) == { ns: 9, ew: 8, offset: 0 } and plan_of(m.plans, 3) == { ns: 8, ew: 9, offset: 0 }
 }
 expect {
     m = play(init(0), ["plan 2 20 5 24"])
-    wrapped = update(m, 0, click("primary", 4, 10))
+    wrapped = update(m, 0, Pointer.click("primary", 4, 10))
     plan_of(wrapped.plans, 2) == { ns: 1, ew: 5, offset: 0 }
 }
 
 ## Illegal input leaves the state unchanged.
 expect {
     m = advance(init(2), 7)
-    List.all(["", "go", "tick 0", "tick 401", "plan 4 5 5 0", "plan 0 0 5 0", "plan 0 5 31 0", "plan 0 5 5 10", "plan 0 8 8 0", "plan 0 5 5", "new x", click("primary", 5, 4), click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m) and update(init(2), 0, "reset") == init(2)
+    List.all(["", "go", "tick 0", "tick 401", "plan 4 5 5 0", "plan 0 0 5 0", "plan 0 5 31 0", "plan 0 5 5 10", "plan 0 8 8 0", "plan 0 5 5", "new x", Pointer.click("primary", 5, 4), Pointer.click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m) and update(init(2), 0, "reset") == init(2)
 }
 
 ## Snapshot and restore round-trip, and a restored run continues exactly.
