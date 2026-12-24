@@ -19,8 +19,8 @@ use id_sync::federation::slices::b02_key_revocation::{
     RevocationSubject,
 };
 use id_sync::federation::slices::b19_signed_receipt::{
-    Assertion, Holding, Issuer, ReceiptContext, ReceiptError, SignedReceipt, check_presence,
-    presence_response,
+    Assertion, Holding, InventoryObservation, Issuer, ReceiptContext, ReceiptError, SignedReceipt,
+    check_presence, presence_response,
 };
 use proptest::prelude::*;
 
@@ -76,10 +76,12 @@ proptest! {
 
         // Retention exceeding cap is rejected with UnboundedRetention.
         let over_cap = issued_at + max_retention + 1;
-        prop_assert!(matches!(
-            issuer.retain_until(payload_digest, &scope, over_cap, ctx),
+        let over_cap_result = issuer.retain_until(payload_digest, &scope, over_cap, ctx);
+        let over_cap_rejected = matches!(
+            over_cap_result,
             Err(ReceiptError::UnboundedRetention { .. })
-        ));
+        );
+        prop_assert!(over_cap_rejected);
 
         // Presence receipt verifies for exact content and rejects mutated content.
         let present = issuer
@@ -97,7 +99,12 @@ proptest! {
         );
 
         // Unverified holding never admits content.
-        prop_assert!(!Holding::StoredUnverified.admits_content());
+        let unverified = Holding::StoredUnverified(InventoryObservation {
+            payload_digest,
+            observed_at: issued_at,
+            location: String::new(),
+        });
+        prop_assert!(!unverified.admits_content());
     }
 
     #[test]
@@ -139,10 +146,12 @@ proptest! {
             recorded_at: t_effective,
         };
         prop_assert!(!inverted.interval_valid());
-        prop_assert!(matches!(
-            registry.apply_revocation(inverted),
+        let inverted_result = registry.apply_revocation(inverted);
+        let inverted_rejected = matches!(
+            inverted_result,
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        );
+        prop_assert!(inverted_rejected);
 
         // Valid bounded revocation blocks key_a inside [effective_from, effective_until)
         // and leaves unrelated key_b allowed.
