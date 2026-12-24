@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run event-drain/secrets-plane/fleet-surface/backup-mesh tests (#9570 #13948 #10389 #9093 lane-JK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_drain_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secrets_plane_delta_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_surface_routing_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_mesh_policy.py' -v
+          python3 scripts/event_pipeline_drain_policy.py
+          python3 scripts/secrets_plane_delta_guard.py
+          python3 scripts/fleet_surface_routing_guard.py
+          python3 scripts/backup_mesh_policy.py
       - name: Run otel-pprof/nodelocal-dnscache/mta-sts-tlsrpt/display-fromstr tests (#25751 #25746 #25741 #25734 lane-JG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_otel_pprof_extension_audit.py' -v
