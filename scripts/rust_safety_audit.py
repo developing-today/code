@@ -36,7 +36,7 @@ PIN_RE = re.compile(r"Pin::new_unchecked|map_unchecked_mut")
 PIN_JUSTIFY_RE = re.compile(
     r"SAFETY:.*(unpin|drop|packed|pin)", re.IGNORECASE)
 ASSERT_RE = re.compile(r"AssertUnwindSafe\s*\(")
-ASSERT_MARKER = "UnwindSafe justification:"
+ASSERT_MARKER_RE = re.compile(r"UnwindSafe justification\b")
 DISCRIMINANT_TRANSMUTE_RE = re.compile(
     r"transmute[^\n;]*Discriminant|Discriminant[^\n;]*transmute")
 SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
@@ -86,7 +86,7 @@ def audit_rust_source(relpath, text):
     violations = []
     raw_lines = text.splitlines()
     code_lines = _blank_comments_and_strings(text).splitlines()
-    file_justified = ASSERT_MARKER in text
+    file_justified = bool(ASSERT_MARKER_RE.search(text))
     for idx, line in enumerate(code_lines):
         lineno = idx + 1
         if PIN_RE.search(line):
@@ -99,7 +99,7 @@ def audit_rust_source(relpath, text):
         if (ASSERT_RE.search(line) and not _is_test_path(relpath)
                 and not line.lstrip().startswith("use ")):
             window = "\n".join(raw_lines[max(0, idx - 8):idx + 1])
-            if not file_justified and ASSERT_MARKER not in window:
+            if not file_justified and not ASSERT_MARKER_RE.search(window):
                 violations.append(
                     f"{relpath}:{lineno}: AssertUnwindSafe without an "
                     "'UnwindSafe justification:' comment (#25959)")
