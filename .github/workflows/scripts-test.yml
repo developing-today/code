@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run update-channel/semantic-degradation/conformance-shortfall/android-client tests (#8546 #21537 #21467 #7938 lane-JX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_program_update_channel_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_semantic_component_degradation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_platform_conformance_shortfall.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_android_client_policy.py' -v
+          python3 scripts/program_update_channel_policy.py
+          python3 scripts/semantic_component_degradation.py
+          python3 scripts/platform_conformance_shortfall.py
+          python3 scripts/android_client_policy.py
       - name: lane-JP effort/m tranche 13 checks
         run: |
           python3 scripts/h2_window_reset_budget.py
