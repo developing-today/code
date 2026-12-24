@@ -56,6 +56,7 @@ pub type Id32 = [u8; 32];
 
 /// What the history keeps about one peer on one topic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PeerSyncRecord {
     /// When the last session completed, in Unix milliseconds.
     pub last_completed_ms: u64,
@@ -90,6 +91,7 @@ pub struct SyncHistory {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Persisted {
     version: u8,
     rows: Vec<(Id32, Id32, PeerSyncRecord)>,
