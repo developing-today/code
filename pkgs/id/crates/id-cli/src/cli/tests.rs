@@ -4455,6 +4455,29 @@ fn test_cli_parse_hosted_actions() {
 }
 
 #[test]
+fn test_cli_parse_hosted_export() {
+    let args = [
+        "id",
+        "hosted",
+        "export",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+        "--out",
+        "backup",
+    ];
+    match parse_hosted(&args).expect("export parses").1 {
+        HostedCommand::Export { out, target } => {
+            assert_eq!(out, PathBuf::from("backup"));
+            assert_eq!(target.binding, HOSTED_BINDING);
+        }
+        other => panic!("expected export, got {other:?}"),
+    }
+    assert!(parse_hosted(&args[..8]).is_err(), "--out is required");
+}
+
+#[test]
 fn test_cli_parse_hosted_pull_log_options() {
     let base = [
         "id",

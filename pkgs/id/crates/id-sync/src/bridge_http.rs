@@ -243,7 +243,7 @@ struct HttpErrorBody {
 }
 
 /// Returns the response when it succeeded, or its named refusal.
-fn ensure_success(response: &HttpResponse) -> Result<()> {
+pub(crate) fn ensure_success(response: &HttpResponse) -> Result<()> {
     if (200..300).contains(&response.status) {
         return Ok(());
     }
@@ -703,7 +703,7 @@ impl BridgeHttpClient {
     /// since), and the server then refuses the proof before acting,
     /// so that one refusal is retried once with a fresh challenge. A
     /// server that hands on no nonce simply costs the challenge.
-    async fn signed_leg<H: BridgeHttp>(
+    pub(crate) async fn signed_leg<H: BridgeHttp>(
         &self,
         http: &mut H,
         method: &str,
