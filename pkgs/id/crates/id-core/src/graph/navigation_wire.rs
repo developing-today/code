@@ -65,6 +65,7 @@ pub fn direction(name: &str) -> Option<Direction> {
 
 /// One node of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNode {
     /// The node's id.
     pub id: String,
@@ -76,6 +77,7 @@ pub struct WireNode {
 
 /// One edge of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireEdge {
     /// The edge kind's record name.
     pub kind: String,
@@ -99,6 +101,7 @@ fn is_false(value: &bool) -> bool {
 
 /// A typed graph snapshot as JSON, with the viewer's hidden set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireGraph {
     /// The nodes.
     #[serde(default)]
@@ -116,6 +119,7 @@ pub struct WireGraph {
 
 /// A disputed thread candidate for an object, without a canonical `talk-for` edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireDisputedThread {
     /// Candidate chat-thread node ID.
     pub thread: String,
@@ -217,6 +221,7 @@ pub enum WireOp {
 
 /// One operation call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireRequest {
     /// The operation.
     pub op: WireOp,
@@ -261,6 +266,7 @@ impl WireRequest {
 
 /// A node as an answer carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNodeOut {
     /// The node's id.
     pub id: String,
@@ -286,6 +292,7 @@ impl From<&Node> for WireNodeOut {
 
 /// One step as an answer carries it: the edge and its far node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireStep {
     /// The edge kind's record name.
     pub edge: String,
@@ -331,6 +338,7 @@ pub enum WireItem {
 
 /// The truncation marker as an answer carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireTruncation {
     /// The bound that cut the result.
     pub bound: WireBound,
@@ -382,7 +390,7 @@ pub enum WireErrorCode {
 
 /// One operation's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "kebab-case")]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireResponse {
     /// A page of a paged operation.
     Page {
