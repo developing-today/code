@@ -15,9 +15,7 @@ fn bridge_declaration_parses_valid_toml_and_rejects_zero_quota() {
     assert_eq!(MAX_MESSAGE_ID_BYTES, 128);
     assert_eq!(MAX_KNOWN_MESSAGES, 4096);
 
-    assert_eq!(BridgeDeclaration::from_app_toml("[app]
-id = "x"
-").unwrap(), None);
+    assert_eq!(BridgeDeclaration::from_app_toml("[app]\nid = \"x\"\n").unwrap(), None);
 
     let valid = r##"
 [bridge]
@@ -52,7 +50,5 @@ alice = "principal-alice"
     assert_eq!(cfg.speaks_as.as_str(), "idbot");
     assert_eq!(cfg.identities.len(), 1);
 
-    assert!(OperatorConfig::from_toml("network = ""
-speaks_as = "idbot"
-").is_err());
+    assert!(OperatorConfig::from_toml("network = \"\"\nspeaks_as = \"idbot\"\n").is_err());
 }

@@ -15,9 +15,7 @@ fn curator_declaration_and_outline_extraction() {
     assert_eq!(MAX_TITLE_CHARS, 256);
 
     assert_eq!(
-        CuratorDeclaration::from_app_toml("[app]
-id = "plain"
-").unwrap(),
+        CuratorDeclaration::from_app_toml("[app]\nid = \"plain\"\n").unwrap(),
         None
     );
 
@@ -36,5 +34,5 @@ Body line
 ");
     assert_eq!(parsed.title.as_deref(), Some("Capsule Home"));
     assert_eq!(parsed.links.len(), 1);
-    assert_eq!(parsed.links[0].url, "gemini://example.com/a");
+    assert_eq!(parsed.links[0].target, "gemini://example.com/a");
 }

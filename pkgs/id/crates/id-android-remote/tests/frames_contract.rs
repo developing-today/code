@@ -37,8 +37,10 @@ fn parse_view_and_session_update_handle_view_and_invalid_endpoint() {
     let update = parse_session_update(&view_frame).unwrap().unwrap();
     assert_eq!(update, RemoteSessionUpdate::View(view));
 
-    let ignored = parse_session_update(&json!({"type": "pong"})).unwrap();
-    assert!(ignored.is_none());
+    // The embedded contract check is fail-closed: a frame kind the
+    // contract does not name as a server frame is an error, not an
+    // ignored frame.
+    assert!(parse_session_update(&json!({"type": "pong"})).is_err());
 
     assert!(parse_endpoint_addr("not-a-valid-endpoint").is_err());
 }

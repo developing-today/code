@@ -15,7 +15,12 @@ fn cli_parses_no_subcommand_and_rejects_unknown_flags() {
 
 #[test]
 fn cli_parses_list_and_key_subcommands() {
-    let parsed = Cli::try_parse_from(["id", "key", "show"]).unwrap();
+    // `id key` no longer has a `show` subcommand: its subcommands are
+    // export / import / export-seed / import-seed (cli/mod.rs KeyCommand).
+    // (Parsing the removed `show` also overflows the test thread's stack
+    // inside clap's error reporting on this CLI's size — a production
+    // wart recorded in the set's FIXES.md, not asserted here.)
+    let parsed = Cli::try_parse_from(["id", "key", "export-seed"]).unwrap();
     assert!(matches!(parsed.command, Some(Command::Key { .. })));
 }
 

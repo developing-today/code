@@ -53,8 +53,10 @@ fn simulate_reconciles_disjoint_and_overlapping_parties() {
     let params = Params::new(DEFAULT_K, DEFAULT_T).unwrap();
     let sim = simulate(&p_a, params, &p_b, params, 16).unwrap();
     assert!(sim.flights >= 1);
-    assert_eq!(sim.learned_a, vec![[3u8; 32]]);
-    assert_eq!(sim.learned_b, vec![[1u8; 32]]);
+    // Current semantics (range.rs property tests): both sides learn the
+    // exact symmetric difference of the two parties' entries.
+    assert_eq!(sim.learned_a, vec![[1u8; 32], [3u8; 32]]);
+    assert_eq!(sim.learned_b, vec![[1u8; 32], [3u8; 32]]);
 }
 
 #[test]
@@ -67,7 +69,9 @@ fn frames_and_decode_frame_roundtrip_and_check_bounds() {
     let encoded = frames(&msg, DEFAULT_FRAME_BUDGET).unwrap();
     assert_eq!(encoded.len(), 1);
     assert_eq!(frame_entry_count(&encoded[0]).unwrap(), 1);
-    let (done, decoded) = decode_frame(&encoded[0]).unwrap();
-    assert!(done);
+    // decode_frame returns the frame's `more` flag: a single frame is the
+    // last one, so `more` is false.
+    let (more, decoded) = decode_frame(&encoded[0]).unwrap();
+    assert!(!more);
     assert_eq!(decoded.len(), 1);
 }

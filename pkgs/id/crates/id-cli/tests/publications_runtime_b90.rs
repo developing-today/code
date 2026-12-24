@@ -25,7 +25,7 @@ impl LiveListener for FakeListener {
 struct FakeFactory;
 
 impl ListenerFactory for FakeFactory {
-    fn bind(&self, _world: &str, addr: SocketAddr) -> Result<Box<dyn LiveListener>> {
+    fn bind(&mut self, _world: &str, addr: SocketAddr) -> Result<Box<dyn LiveListener>> {
         let actual = if addr.port() == 0 {
             SocketAddr::new(addr.ip(), 41234)
         } else {
@@ -41,7 +41,11 @@ struct FakeMountSink {
 }
 
 impl MountSink for FakeMountSink {
-    fn mount(&self, world: &str, path: &str) -> Result<()> {
+    fn has_explorer(&self) -> bool {
+        true
+    }
+
+    fn mount(&mut self, world: &str, path: &str) -> Result<()> {
         self.mounts
             .lock()
             .unwrap()
@@ -49,7 +53,7 @@ impl MountSink for FakeMountSink {
         Ok(())
     }
 
-    fn unmount(&self, path: &str) -> Result<()> {
+    fn unmount(&mut self, path: &str) -> Result<()> {
         let removed = self.mounts.lock().unwrap().remove(path);
         ensure!(removed.is_some(), "not mounted: {path}");
         Ok(())

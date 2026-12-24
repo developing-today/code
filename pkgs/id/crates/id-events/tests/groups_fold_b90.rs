@@ -26,7 +26,7 @@ fn fold_create_event_initializes_active_group_and_members() {
         group: None,
         at: Some(100),
         body: Body::Create(Create {
-            template: Template::Team,
+            template: Template::Channel,
             policy: Policy::default(),
             members: vec![(admin, Role::Admin), (writer, Role::Write)],
             admins_on_create: true,
