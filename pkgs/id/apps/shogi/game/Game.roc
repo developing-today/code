@@ -657,7 +657,7 @@ legal_names = |model| List.map(legal_moves(model.pos), usi)
 records : Model -> Str
 records = |model| {
     pos = model.pos
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("shogi") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -679,6 +679,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -687,7 +688,7 @@ records = |model| {
 ## Canonical complete state: the seed, the move list (USI text and
 ## `resign`) and the selection. The SFEN is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -695,6 +696,7 @@ snapshot = |model| encode(
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
+    "{}",
 )
 
 ## Replay the moves from the standard setup; a move that does not apply, a
@@ -702,17 +704,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !has_numeric_field(doc, "seed") or !has_numeric_field(doc, "selected") {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") or !RocJson.has_number_u64(doc, "selected") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "moves"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "moves", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            sel = number_field(doc, "selected")
+            sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == no_selection or (m.status == "play" and ((sel < 81 and side_of(cell(m.pos.board, sel)) == m.pos.turn) or (sel >= 101 and sel <= 107 and hand_count(m.pos, m.pos.turn, sel - 100) > 0)))
-            consistent = replayed.ok and sel_ok and string_field(doc, "sfen") == sfen(m.pos, List.len(m.history))
+            consistent = replayed.ok and sel_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
             if consistent { { ..m, selected: sel } } else { init(0) }
         }
     }
@@ -720,17 +722,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

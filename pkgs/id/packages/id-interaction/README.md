@@ -60,8 +60,10 @@ expect match Form.text(entries, "page") {
   `after_remove_range`, and `after_insert_range` adjust selections across edits.
   `bounds` returns a half-open interval, with [0, 0) for an empty selection. Also
   exposes `select_all`, `is_empty`, `is_single`, `is_all`, `count`,
-  `contains`, `step` (clamped `Up`/`Down` cursor stepping with an `extend`
-  flag), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
+  `contains`, `is_reversed` (true when `cursor < anchor`), `step` (clamped
+  `Up`/`Down` cursor stepping with an `extend` flag), `jump` (`ToStart`/
+  `ToEnd` edge jump with an `extend` flag), `toggle` (single-row toggle),
+  `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
   `collapse_to_cursor`, and `collapse_to_anchor`.
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`

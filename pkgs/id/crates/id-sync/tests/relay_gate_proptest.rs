@@ -78,9 +78,10 @@ proptest! {
             }
         };
 
-        prop_assert_eq!(forwarded.envelope, msg.envelope);
+        prop_assert_eq!(&forwarded.envelope, &msg.envelope);
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
         prop_assert_eq!(gate.forwarded(), 1);
 
         // Redelivering the original message hits Duplicate without changing count.

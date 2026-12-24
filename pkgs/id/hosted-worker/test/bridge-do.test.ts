@@ -1258,3 +1258,31 @@ test("a push can answer with its batch's authors' heads alone (#29956)", async (
   // Not asked: every author, as before.
   assert.deepEqual(await push(as.slice(1)), [a.publicHex, b.publicHex, c.publicHex].sort());
 });
+
+test("a push asking for its batch's heads gets its batch's conflicts alone (#30230)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(96));
+  const { doA } = makeDO();
+  const [a, c] = await Promise.all([97, 98].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { conflicts: { author: string }[] }).conflicts.map((r) => r.author);
+  };
+  const other = (k: IdKey, body: string) =>
+    signEvent(k, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode(body) });
+  await push([await other(a, "one")]);
+  // a forks at seq 0.
+  assert.deepEqual(await push([await other(a, "two")]), [a.publicHex]);
+  // c's batch, asking for its own: a's fork is not repeated.
+  assert.deepEqual(await push([await other(c, "one")], { "x-bridge-heads-for": "batch" }), []);
+  // Not asked: every fork, as before.
+  assert.deepEqual(await push([await other(c, "one")]), [a.publicHex]);
+});
