@@ -388,7 +388,7 @@ records : Model -> Str
 records = |model| {
     outcome = if model.over { "finished" } else { "in_progress" }
     rows = List.map(four, |r| bytes_to_str(List.sublist(model.grid, { start: r * side, len: side }), ""))
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("letter-lattice") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "board", value: RocJson.String(model.puzzle.to_str()) },
@@ -413,7 +413,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
@@ -429,7 +429,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -502,12 +501,12 @@ expect {
 expect {
     m = play(3, ["a1", "a2", "back", "clear", "end", "new", "b2"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
         { key: "history", value: RocJson.Array(List.map(m.history, |line| RocJson.String(line))) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["A1", "A2", "back", "clear", "end", "new", "B2"] and m.message == "Path: A." and hash(m) == 3976548215525606633 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 

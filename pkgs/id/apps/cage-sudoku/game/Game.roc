@@ -1217,6 +1217,9 @@ records = |m| {
     solved_n = List.len(m.solved_ids)
     confs = conflict_count(p, m.board)
     pts = score_of(m)
+    squares = List.map_with_index(m.board, |_, i| i)
+    clashes = List.keep_if(squares, |i| cell_has_conflict(p, m.board, i))
+    listed = |parts| "[${Str.join_with(parts, ",")}]"
     summary = "Cage Sudoku ${m.phase}, puzzle #${p.id.to_str()} ${p.name}, solved ${solved_n.to_str()}/4, hints ${m.hints_used.to_str()}, moves ${m.moves.to_str()}"
     app_result = Str.join_with([
         "{\"app_id\":\"cage-sudoku\"",
@@ -1237,6 +1240,10 @@ records = |m| {
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"moves\":${m.moves.to_str()}",
         "\"conflicts\":${confs.to_str()}",
+        "\"cells\":\"${Str.join_with(List.map(m.board, |d| d.to_str()), "")}\"",
+        "\"notes\":${listed(List.map(m.notes, |marks| json_quote(Str.join_with(List.map(marks, |d| d.to_str()), ""))))}",
+        "\"clashes\":${listed(List.map(clashes, |i| i.to_str()))}",
+        "\"cages\":${listed(List.map(p.cages, |c| "{\"goal\":${json_quote(cage_tag(c))},\"cells\":${listed(List.map(c.cells, |i| i.to_str()))}}"))}",
         "\"score\":${pts.to_str()}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1593,4 +1600,13 @@ expect {
         all_lines_fit(vn, 78) and
         layout(init(0), 80, 24) == view(init(0)) and
         Str.contains(wants(init(0)), "\"v\":1")
+}
+
+# 35. Records carry the whole board, so a screen can draw it without parsing text.
+expect {
+    m = play(init(0), ["set 1 1 2", "set 1 2 2", "note 2 1 3", "note 2 1 4"])
+    r = records(m)
+    p = puzzle_by_id(m.puzzle_id)
+    Str.contains(r, "\"cells\":\"22") and Str.contains(r, "\"clashes\":[0,1") and Str.contains(r, "\"34\"") and
+        List.all(p.cages, |c| Str.contains(r, "{\"goal\":\"${cage_tag(c)}\",\"cells\":["))
 }

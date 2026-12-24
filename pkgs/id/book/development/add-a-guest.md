@@ -26,7 +26,7 @@ Worked examples live in `pkgs/id/examples/`. Each app is a directory holding its
 | `examples/rust-orbit/`                           | A Rust Plaza arcade guest for `orbit-arcade/edge-descent` (#13606). Queue one steer/fire order per tick, advance the single logical clock with manual `Tick` inputs, and clear the wave before the formation reaches the cannon row. Its Wasm oracle and the `ORBIT_WASM` host test replay the literal vector.           |
 | `examples/rust-colony/`                          | A Rust Plaza hauling guest for `colony/two-deliveries` (#13605). Mine adjacent ore one at a time, walk it to the stockpile and deposit it until two ore are delivered; a full pack refuses mining. Its Wasm oracle and the `COLONY_WASM` host test replay the literal vector.                                            |
 | `examples/rust-sketch/`                          | Not Roc: the `sketch/redo-as-new-stroke` guest (#13608) on `plaza_sdk` — draft vertices stay transient, confirmed strokes are immutable, undo leaves a tombstone, and copy assigns a fresh ID with provenance. Its host load/play fixture is `tests/sketch_host_play.rs` (#13656); `just test-sketch` runs both.         |
-| `apps/tic-tac-toe/`                              | One of the 373 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                                      |
+| `apps/tic-tac-toe/`                              | One of the 375 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                                      |
 | `examples/tutorials/notes-wall/`                 | The App development tutorial app: one pure `core/` package with `program/`, `web/` and `stdio/` shims, a sidecar `specializations.toml`, and `verify.sh`, which builds it and runs it on stdio, web Wasm, HTTP, Gemini and telnet. Walked through in [App development: start with a portable guest](app-development.md). |
 
 ## Scaffold a new app
@@ -79,6 +79,15 @@ Most packaged apps under `apps/` are no longer a single `program/main.roc`. They
 - `app.toml` gains a `[platforms]` table: `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, and optional `[platforms.transport]` (#21549). The shipped parser (`id-cli/src/app_manifest.rs`) enforces `#[serde(deny_unknown_fields)]` and now also accepts optional `[specializations]`, `[purity]`, `[performance]`, and `[assets]` tables (though the `notes-wall` tutorial still keeps its sidecar `specializations.toml` pending tutorial cutover).
 
 The protocol shells lower the same `Ui` document through `id-render` (`lower_semantic_html`, `lower_semantic_terminal`, `lower_semantic_gopher`, `lower_semantic_gemini`); the matching Roc reference platforms are `examples/roc-{html,gopher,gemini,telnet,ssh}/`. Run `roc test core/main.roc` (the package, not `core/App.roc` alone) to execute an app's expects. The walk-through, with a runnable verifier, is [App development: start with a portable guest](app-development.md).
+
+## Make a game playable by touch
+
+In the store's player, a guest that returns a semantic view (`Ui.button`, `Ui.form`) is tappable as it is. A guest that returns text can only be typed at, which on a phone means not played. Give such a game a touch screen in `pkgs/id-explorer/player/touch/`:
+
+- Add an entry under the app's id to `puzzles.mjs`, `arcade.mjs` or `tables.mjs`. It is a pure function from the guest's records and text to a screen: a status line, a board, and groups of buttons whose `do` is a command the guest already reads. `view.mjs` lists the fields and does the drawing.
+- Read boards and state from `records` rather than from the text, so that rewording a message never breaks the buttons. Publish what the screen needs there: Shogi lists its `legal_moves`, Cage Sudoku its `cells` and `cages`.
+- A tool that waits for a command such as `split 42.50 3 18` gets labelled fields instead: one line per job in `tools.mjs`, like `"Split a bill: split {Bill|42.50} {People|3} {Tip, %|18}"`. The starting values must be a working example, because the build submits them.
+- `node test/play-catalog.mjs built/try <app-id>` plays the staged game with nothing but its touch screen. It fails when a state has nothing to press, or when a button sends something the game does not understand. The store's build runs it for every game.
 
 ## The Plaza ABI v1 contract
 

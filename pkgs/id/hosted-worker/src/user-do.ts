@@ -2263,7 +2263,7 @@ export class UserDO {
           {
             committed: true,
             pendingDelivery: (await store.waitingCount()) > 0,
-            acceptedBy: (await store.heads()).some((h) => h.next_seq > 0) ? bindingId : null,
+            acceptedBy: (await store.hasAppliedChain()) ? bindingId : null,
             retainedUntil: null,
           },
           new Date().toISOString(),
@@ -2374,7 +2374,11 @@ export class UserDO {
               // batch's authors only (#29956), and is spared every
               // author's chain on every batch.
               heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
-              conflicts: await store.conflictReports(),
+              // And their conflicts alone (#30230); a push without the
+              // header still gets every fork's report.
+              conflicts: batchHeadsOnly
+                ? await store.conflictReports([...batchAuthors])
+                : await store.conflictReports(),
             });
           }),
         );

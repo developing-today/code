@@ -74,8 +74,13 @@ def compare_counts(
     return out
 
 
-def compare_task_ids(d1_ids: list[int], turso_ids: list[int]) -> dict[str, int]:
-    """Compare task primary-key sets; the oracle is exact set membership."""
+def compare_task_ids(
+    d1_ids: list[int],
+    turso_ids: list[int],
+    d1_only_statuses: dict[str, int] | None = None,
+    turso_only_statuses: dict[str, int] | None = None,
+) -> dict[str, object]:
+    """Compare task keys and source statuses; the oracle is exact key membership."""
     if any(type(value) is not int for value in (*d1_ids, *turso_ids)):
         raise ParityError("task ID query returned a non-integer primary key")
     d1_set, turso_set = set(d1_ids), set(turso_ids)
@@ -87,6 +92,8 @@ def compare_task_ids(d1_ids: list[int], turso_ids: list[int]) -> dict[str, int]:
         "common_ids": len(d1_set & turso_set),
         "d1_only_ids": len(d1_set - turso_set),
         "turso_only_ids": len(turso_set - d1_set),
+        "d1_only_task_statuses": d1_only_statuses or {},
+        "turso_only_task_statuses": turso_only_statuses or {},
     }
 
 
@@ -141,9 +148,12 @@ def task_status_counts(
         if type(task_id) is not int or task_id not in expected or task_id in found:
             raise ParityError("task status query returned an unexpected task key")
         found.add(task_id)
-        label = status if status in (
-            "queued", "claimed", "parked", "blocked", "done", "failed", "cancelled"
-        ) else "unknown"
+        label = (
+            status
+            if status
+            in ("queued", "claimed", "parked", "blocked", "done", "failed", "cancelled")
+            else "unknown"
+        )
         counts[label] = counts.get(label, 0) + 1
     if found != expected:
         counts["missing"] = len(expected - found)
@@ -489,9 +499,16 @@ def build_report(
     for item in comparison:
         status = str(item["status"])
         summary[status] = summary.get(status, 0) + 1
+
     # Compare only the stable INTEGER PRIMARY KEY for tasks. This shows
     # whether count deltas are extra/missing identities without fetching
     # payloads or claiming column-level parity.
+    def d1_statuses(sql: str) -> list[dict[str, object]]:
+        return _task_statuses_from_d1(_read_d1(sql, d1_token, post))
+
+    def turso_statuses(sql: str) -> list[dict[str, object]]:
+        return _task_statuses_from_turso(_read_turso(sql, turso_token, post))
+
     if "repo_task_lane_ledger" in d1_names and "repo_task_lane_ledger" in turso_names:
         d1_task_ids = _fetch_all_keys(
             "tasks", "id", lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post))
@@ -501,7 +518,14 @@ def build_report(
             "id",
             lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
         )
-        task_identity = compare_task_ids(d1_task_ids, turso_task_ids)
+        d1_task_set, turso_task_set = set(d1_task_ids), set(turso_task_ids)
+
+        task_identity = compare_task_ids(
+            d1_task_ids,
+            turso_task_ids,
+            read_status_counts(sorted(d1_task_set - turso_task_set), d1_statuses),
+            read_status_counts(sorted(turso_task_set - d1_task_set), turso_statuses),
+        )
         d1_ledger_keys = _fetch_all_keys(
             "repo_task_lane_ledger",
             "task_id",
@@ -517,9 +541,17 @@ def build_report(
         )
     else:
         task_id_sql = "SELECT id FROM tasks ORDER BY id"
+        d1_task_ids = _task_ids_from_d1(_read_d1(task_id_sql, d1_token, post))
+        turso_task_ids = _task_ids_from_turso(
+            _read_turso(task_id_sql, turso_token, post)
+        )
+        d1_task_set, turso_task_set = set(d1_task_ids), set(turso_task_ids)
+
         task_identity = compare_task_ids(
-            _task_ids_from_d1(_read_d1(task_id_sql, d1_token, post)),
-            _task_ids_from_turso(_read_turso(task_id_sql, turso_token, post)),
+            d1_task_ids,
+            turso_task_ids,
+            read_status_counts(sorted(d1_task_set - turso_task_set), d1_statuses),
+            read_status_counts(sorted(turso_task_set - d1_task_set), turso_statuses),
         )
         ledger_identity = None
     if "leases" in d1_names and "leases" in turso_names:
@@ -536,12 +568,6 @@ def build_report(
         d1_lease_set, turso_lease_set = set(d1_lease_ids), set(turso_lease_ids)
         d1_only_ids = sorted(d1_lease_set - turso_lease_set)
         turso_only_ids = sorted(turso_lease_set - d1_lease_set)
-
-        def d1_statuses(sql: str) -> list[dict[str, object]]:
-            return _task_statuses_from_d1(_read_d1(sql, d1_token, post))
-
-        def turso_statuses(sql: str) -> list[dict[str, object]]:
-            return _task_statuses_from_turso(_read_turso(sql, turso_token, post))
 
         lease_identity = compare_lease_identity(
             d1_lease_ids,

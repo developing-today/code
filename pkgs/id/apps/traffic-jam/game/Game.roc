@@ -517,7 +517,7 @@ records : Model -> Str
 records = |model| {
     level = level_of(model.episode)
     chosen = if model.selected == 0 { "" } else { byte_str(model.selected) }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("traffic-jam") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -544,6 +544,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -553,7 +554,7 @@ records = |model| {
 ## replays every slide, selection, undo, restart and episode change. The
 ## rest is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -563,6 +564,7 @@ snapshot = |model| encode(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Replay from the seed; any command that does not apply, or a field that
@@ -570,15 +572,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "history"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, command| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
                 next = apply(acc.model, command)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 and List.last(next.history) == Ok(command) }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "episode") == m.episode + 1 and strings_field(doc, "rows") == grid_rows(m) and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -598,17 +600,6 @@ set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

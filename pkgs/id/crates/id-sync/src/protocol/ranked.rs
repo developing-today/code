@@ -119,9 +119,7 @@ impl RankedFind {
                     _ => self
                         .ranks
                         .get_mut(rank.saturating_add(1)..)
-                        .and_then(|buckets| {
-                            buckets.iter_mut().rev().find_map(VecDeque::pop_back)
-                        }),
+                        .and_then(|buckets| buckets.iter_mut().rev().find_map(VecDeque::pop_back)),
                 };
                 let Some(old) = evicted else {
                     return Ok(());

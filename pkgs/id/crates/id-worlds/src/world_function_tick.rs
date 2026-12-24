@@ -784,7 +784,7 @@ mod proptests {
             prop_assert!(matches!(
                 err,
                 FunctionTickDriverCheckpointError::DuplicateBinding { .. }
-            ));
+            ), "expected duplicate binding refusal");
         }
     }
 }

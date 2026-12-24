@@ -152,6 +152,23 @@ pub fn build_purge_dry_run_plan(report: &InventoryReport) -> Result<PurgeDryRunP
     })
 }
 
+/// Revalidate a dry-run plan against an immediate fresh inventory before an
+/// executor considers mutation. This function is intentionally read-only and
+/// does not authorize or perform a purge.
+pub fn validate_purge_dry_run_plan(
+    plan: &PurgeDryRunPlan,
+    fresh_report: &InventoryReport,
+) -> Result<Vec<i64>> {
+    let fresh_plan = build_purge_dry_run_plan(fresh_report)?;
+    if &fresh_plan != plan {
+        return Err(Error::fatal(
+            "purge dry-run plan is stale or does not match the fresh inventory",
+        ));
+    }
+
+    Ok(fresh_plan.candidate_source_ids)
+}
+
 /// One source chunk and the destination record it maps to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingEntry {

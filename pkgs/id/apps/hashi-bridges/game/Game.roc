@@ -625,7 +625,7 @@ records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     selected = if model.selected == no_cell { "" } else { cell_name(model.selected) }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("hashi-bridges") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
@@ -649,7 +649,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${bridge_count(model).to_str()} bridges, ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
@@ -665,7 +665,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -740,12 +739,12 @@ expect {
 expect {
     m = play(3, ["a1", "new", "select a1", "undo"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
         { key: "history", value: RocJson.Array(List.map(m.history, |entry| RocJson.String(entry))) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     full = play(0, ["a1", "a5", "a1 d1", "bridge d3 d7 2", "a1"])
     m.history == ["select A1", "new"] and hash(m) == 12126919310639008335 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0) and restore(snapshot(full)) == full
 }
