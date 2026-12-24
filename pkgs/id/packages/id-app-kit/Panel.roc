@@ -141,10 +141,10 @@ Panel := {}.{
     ## Older snapshots, with no status line, come back whole as the body
     ## with `has_status` false.
     split_status : Str -> { body : Str, has_status : Bool, message : Str, ok : Bool }
-    split_status = |text| {
-        parts = Str.split_on(text, status_marker)
+    split_status = |snapshot_text| {
+        parts = Str.split_on(snapshot_text, status_marker)
         n = List.len(parts)
-        whole = { body: text, has_status: Bool.False, message: "", ok: Bool.True }
+        whole = { body: snapshot_text, has_status: Bool.False, message: "", ok: Bool.True }
         if n < 2 {
             whole
         } else {
