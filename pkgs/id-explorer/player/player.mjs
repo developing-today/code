@@ -414,7 +414,9 @@ function isRunHosted() {
 
 function collectRunSettings() {
   const s = { appVersion: meta?.version ?? "1" };
-  if (table) s.opponent = table.mode();
+  // Go has a board but no computer opponent, and a run refuses an undefined setting.
+  const opponent = table?.mode();
+  if (opponent) s.opponent = opponent;
   if (id === "pacifism" && arena) {
     const rec = (() => { try { return app?.records(); } catch { return null; } })();
     s.walls = rec?.initial?.walls ?? "classic";

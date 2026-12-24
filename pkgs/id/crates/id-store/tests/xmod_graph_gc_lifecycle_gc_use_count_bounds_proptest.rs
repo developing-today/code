@@ -8,9 +8,7 @@ use proptest::prelude::*;
 use id_store::graph_gc::{
     GcError, KeepReason, PHYSICAL_DELETION_ENABLED, PlanAction, ReferenceIndex, RetentionPolicy,
 };
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 
 fn obj_id(tag: u8, n: u64) -> [u8; 32] {
     let mut out = [0u8; 32];

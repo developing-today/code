@@ -16,6 +16,12 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted and every ASCII view stays within 78 columns.
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `ghost-armada` (`name = "Ghost Armada"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy", "id-graph", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/ghost-armada` (`mode = "adapter"`, `wasm_bundle = "web/ghost-armada-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+
 ## Arena & Mechanics
 
 - **16×10 Tactical Grid**: Central asteroid clusters (`#`) block movement and `Visibility` line-of-sight; sensor nebulae (`~`) reduce firing damage by 25% when crossed by `GridLine.trace`. Left (`x=0..3`) and right (`x=12..15`) deployment zones stay clear.
