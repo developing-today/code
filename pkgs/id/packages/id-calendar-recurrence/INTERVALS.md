@@ -72,6 +72,17 @@ and does not consume `COUNT`. `LastDay` substitutes that month's last
 day and does consume `COUNT`. Neither policy changes the original anchor
 for later months.
 
+`Monthly` also exports two query helpers that share `Monthly.preview`'s
+validation and `Monthly.Failure` errors:
+
+- `Monthly.occurs_on(rule, date)` (`Rule, Recurrence.Date -> Try(Bool, Failure)`):
+  returns `Ok(Bool.True)` when `date` is a non-excluded occurrence of `rule`.
+- `Monthly.next_on_or_after(rule, from, through)`
+  (`Rule, Recurrence.Date, Recurrence.Date -> Try(Next, Failure)`):
+  returns `Ok(Next.On(date))` for the first non-excluded occurrence in the
+  inclusive `[from, through]` window, or `Ok(Next.None)` when none fits
+  (`Next := [On(Recurrence.Date), None]`).
+
 This series begins January 31, 2026. February's substituted day is
 excluded, but it consumes one of the four slots. March returns to the
 31st; April substitutes the 30th.
