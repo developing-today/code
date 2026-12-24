@@ -173,9 +173,8 @@ pub fn did_web_url(did: &str) -> Result<String> {
     let Some(path) = path else {
         return Ok(format!("https://{host}/.well-known/did.json"));
     };
-    let mut url = String::with_capacity(
-        "https://".len() + host.len() + 1 + path.len() + "/did.json".len(),
-    );
+    let mut url =
+        String::with_capacity("https://".len() + host.len() + 1 + path.len() + "/did.json".len());
     url.push_str("https://");
     url.push_str(&host);
     for segment in path.split(':') {
