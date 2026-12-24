@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OY kind/bug tranche 42 guards (#19567 #16904 #16096 #18656)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dispatch_saturation_backpressure_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_telemetry_null_stamp_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_stamp_store_binding_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_reserve_attribution_guard.py' -v
+          python3 scripts/dispatch_saturation_backpressure_guard.py
+          python3 scripts/queue_telemetry_null_stamp_guard.py
+          python3 scripts/metadata_stamp_store_binding_guard.py
+          python3 scripts/pool_expiry_reserve_attribution_guard.py
+          echo LANE-OY-VERIFY-PASS
       - name: lane-OP priority/normal tranche 37 guards (#18142 #18632 #21470 #22003)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_atlas_reranker_bakeoff_guard.py' -v
