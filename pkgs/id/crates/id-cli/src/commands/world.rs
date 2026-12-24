@@ -31,6 +31,7 @@ mod contract_check;
 mod invitation;
 pub use invitation::{TicketRelease, TicketTarget};
 #[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod invitation_refusal_tests;
 mod join;
 mod journal;

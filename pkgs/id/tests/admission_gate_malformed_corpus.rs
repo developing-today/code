@@ -321,9 +321,9 @@ fn corpus() -> Vec<CorpusEntry> {
         "unsupported-body-version",
         "wrong-magic-version",
         wrong_version,
-        "malformed",
+        "unsupported",
         Some("unsupported body version 2"),
-        "signed_envelope.rs Body::from_value: a version other than BODY_VERSION is UnsupportedVersion; admit_canonical maps decode failure to Malformed (stage 1, before signature verification)",
+        "signed_envelope.rs Body::from_value: a version other than BODY_VERSION is UnsupportedVersion; admission_gate.rs unsupported_envelope_feature maps it to Unsupported (stage 1, before signature verification)",
     ));
     // Suite text "ed25519" -> "ed25518": decodes, round-trips, then
     // stage 2 refuses the suite.
@@ -348,9 +348,9 @@ fn corpus() -> Vec<CorpusEntry> {
         "unknown-payload-profile-token",
         "wrong-magic-version",
         wrong_profile,
-        "malformed",
+        "unsupported",
         None,
-        "signed_envelope.rs content_id_from: an unknown profile token is IdShapeError::UnsupportedProfile at decode; admit_canonical maps decode failure to Malformed",
+        "signed_envelope.rs content_id_from: an unknown profile token is IdShapeError::UnsupportedProfile at decode; admission_gate.rs unsupported_envelope_feature maps it to Unsupported",
     ));
 
     // --- Length mismatch --------------------------------------------

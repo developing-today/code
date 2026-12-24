@@ -4,9 +4,11 @@ This chapter is the Lab Book's live issue inventory and native
 dependency graph, captured from GitHub GraphQL on **2026-11-30**
 (`2026-11-30T10:29Z`). It enumerates every open core Lab issue,
 separates **physical / on-site / hands gates** from **software /
-cluster native-blocked tasks**, documents the
-`#6073 ↔ #6067/#6068` cycle-inversion trap, and records live graph
-hygiene items awaiting remediation.
+cluster native-blocked tasks**, documents the switch-1 sequencing
+decision recorded on 2026-12-23, and records live graph hygiene items
+awaiting remediation. The census figures below
+remain the 2026-11-30 snapshot; the switch subgraph section records its
+later verified change.
 
 The programme tracker
 [#13905 — Code Book + Lab Book programme](https://github.com/developing-today/code/issues/13905)
@@ -14,16 +16,16 @@ closed `COMPLETED` on **2026-11-26** after all four initial
 deliverables landed; no active open Lab Book tracker issue
 currently exists, and follow-up work continues on its own owning
 issues (`#13910`, `#13920`, `#17071`, and the cluster programme below).
-This chapter expands the 46-issue 7-label (`app/lab-cluster`, `epic/lab-cluster*`, `primary-parent/lab-cluster*`, `roadmap/lab-cluster`) census with the full 49-issue union, native dependency DAG, `#6073 ↔ #6067/#6068` cycle-inversion guard, and hygiene ledger.
+This chapter expands the 46-issue 7-label (`app/lab-cluster`, `epic/lab-cluster*`, `primary-parent/lab-cluster*`, `roadmap/lab-cluster`) census with the full 49-issue union, native dependency DAG, the switch-1 sequence decision, and hygiene ledger.
 
 ## Scope and snapshot summary (`2026-11-30T10:29Z`)
 
 | Metric                                           | Live count | Notes                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Core open Lab issues                             | **49**     | **42** `epic/lab-cluster` (`12` in milestone `Lab cluster program`, `28` in milestone `Lab cluster`, `2` unmilestoned: `#1813`, `#14017`) + **7** Lab-scoped non-epic issues (`#1280`, `#5783`, `#10417`, `#12461`, `#13643`, `#13910`, `#13920`). Reconciles the earlier review count of 48 by accounting for all `42 + 7 = 49` live open union members. |
-| Internal open→open native `blockedBy` edges      | **35**     | Across 3 graph components (14 cluster spine + 14 inventory/firmware/egress/storage/power + 7 switches/routing/mesh/interconnect).                                                                                                                                                                                                                         |
+| Internal open→open native `blockedBy` edges      | **35**     | 2026-11-30 census baseline across 3 graph components (14 cluster spine + 14 inventory/firmware/egress/storage/power + 7 switches/routing/mesh/interconnect); the 2026-12-23 switch-1 update adds one edge.                                                                                                                                                |
 | Cross-program open→open native `blockedBy` edges | **1**      | `#6066 → #6052` (Atlas search storage/deployment wait on home lab physical build-out).                                                                                                                                                                                                                                                                    |
-| Cycles in native graph                           | **0**      | Must remain 0 — see the `#6073 ↔ #6067/#6068` cycle-inversion warning below.                                                                                                                                                                                                                                                                              |
+| Cycles in native graph                           | **0**      | Must remain 0. The switch-1 dependency change was made remove-before-add and verified cycle-free on 2026-12-23.                                                                                                                                                                                                                                           |
 | Closed native parents                            | **0**      | Every live parent reference on core Lab issues is open.                                                                                                                                                                                                                                                                                                   |
 | Stale closed `blockedBy` edges                   | **1**      | `#1086 ← #1084` (`#1084` closed `2026-11-10` via PR `#7763`).                                                                                                                                                                                                                                                                                             |
 | `status/in-progress` with open native blockers   | **0**      | Reduced from 1 after `#5203` was corrected live on `2026-11-30T09:20Z` (`status/in-progress` → `status/blocked`).                                                                                                                                                                                                                                         |
@@ -48,55 +50,38 @@ dependency graph:
 
 ---
 
-## Cycle-inversion warning: `#6073 ↔ #6067/#6068`
+## Switch 1 follows edge routing and mesh Wi-Fi
 
-> **CRITICAL — DO NOT WIRE `#6073 blockedBy #6067, #6068` NAIVELY.**
-> The live native dependency graph and the live prose on `#6073`
-> point in **opposite directions**. Adding `#6073 blockedBy #6067`
-> and `#6073 blockedBy #6068` without first removing
-> `#6067 blockedBy #6073` creates **both a 2-node cycle
-> (`#6073 ↔ #6067`) and a 3-node cycle
-> (`#6073 → #6067 → #6068 → #6073`)**.
+### Switch subgraph verified `2026-12-23`
 
-### Live state verified `2026-11-30T10:27Z`
+The recorded 2026-11-12 answer for `lab-switch-install-6073` places switch 1
+after AP mesh and router. On 2026-12-23 the decision was recorded on
+[#6073](https://github.com/developing-today/code/issues/6073#issuecomment-8012635938)
+and the native edges were changed safely: remove `#6067 blockedBy #6073`
+first, then add `#6073 blockedBy #6067` and `#6073 blockedBy #6068`.
+Switches 2 and 3 retain their existing sequence before edge routing.
 
-**Live native GraphQL edges (switches BEFORE router and mesh Wi-Fi):**
+**Live native GraphQL edges (switches 2 and 3, then router, mesh, switch 1):**
 
 | Issue                                                                                 | Native `blockedBy`        | Native `blocking` | Safety labels                                                                 |
 | ------------------------------------------------------------------------------------- | ------------------------- | ----------------- | ----------------------------------------------------------------------------- |
-| [#6073](https://github.com/developing-today/code/issues/6073) — rack Dell switch 1    | _(none)_                  | `#6067`, `#6077`  | `status/blocked`, `mode/physical`, `user/escalated`                           |
+| [#6073](https://github.com/developing-today/code/issues/6073) — rack Dell switch 1    | `#6067`, `#6068`          | `#6077`           | `status/blocked`, `mode/physical`, `user/escalated`                           |
 | [#6074](https://github.com/developing-today/code/issues/6074) — rack Dell switch 2    | _(none)_                  | `#6067`, `#6077`  | `status/blocked`, `mode/physical`, `user/escalated`                           |
 | [#6075](https://github.com/developing-today/code/issues/6075) — rack Dell switch 3    | _(none)_                  | `#6067`, `#6077`  | `status/blocked`, `mode/physical`, `user/escalated`                           |
-| [#6067](https://github.com/developing-today/code/issues/6067) — edge routing & rewire | `#6073`, `#6074`, `#6075` | `#6068`           | `status/blocked`, `mode/physical`                                             |
-| [#6068](https://github.com/developing-today/code/issues/6068) — mesh Wi-Fi rewire     | `#6067`                   | _(none)_          | `queue/queued`, `mode/physical`, `work/assigned` _(missing `status/blocked`)_ |
+| [#6067](https://github.com/developing-today/code/issues/6067) — edge routing & rewire | `#6074`, `#6075`          | `#6068`, `#6073`  | `status/blocked`, `mode/physical`                                             |
+| [#6068](https://github.com/developing-today/code/issues/6068) — mesh Wi-Fi rewire     | `#6067`                   | `#6073`           | `queue/queued`, `mode/physical`, `work/assigned` _(missing `status/blocked`)_ |
 | [#6077](https://github.com/developing-today/code/issues/6077) — cluster interconnect  | `#6073`, `#6074`, `#6075` | _(none)_          | `status/blocked`, `mode/physical`                                             |
 
-**Contradictory prose records (unreconciled):**
-
-1. **`#6073` body `hands:v1` marker (router and mesh BEFORE switch 1):**
-   `action="After #6067 and #6068 close, rack Dell switch 1 on its rails in the server room and record its model, hostname, and management address here."`
-2. **`#6073` comments citing Drew's `2026-11-12` answer** (census comment `7257135697` on `2026-11-29T14:13:23Z` and Felix safety-stop comment `7274171504` on `2026-11-30T09:24:45Z`): switches go in `"sometime soon but after ap mesh and router"`, aligning with Drew's `2026-11-05` networking priority (`router and Wi-Fi first`, recorded in [The Osseo site](../site/the-osseo-site.md)).
-3. **`#6067` body (filed `2026-11-04`, switches BEFORE router):**
-   `"Sequencing: after the Dell switches are racked and configured (see #6066)."` (Consistent with the live native edges; `#6074` and `#6075`'s `hands:v1` markers do not carry the `"After #6067 and #6068 close"` prefix.)
-4. **`#6068` body:** `"after edge routing"` (consistent with native `#6067 → #6068`).
-
-**Live safety stop:** On `2026-11-30T09:24:45Z` (comment `7274171504` on `#6073`), automation verified the live GraphQL edges and intentionally **did not flip them** because `#6073`, `#6074`, and `#6075` carry `user/escalated` and prose contradicts itself across `#6073` versus `#6067`/`#6066`. Per [Keeping this book current](../development/keeping-this-book-current.md), this book flags the contradiction as unreconciled and does not pick a winner editorially.
-
-### Mandatory P1.1 remove-before-add safe-flip sequence
-
-Execute the graph mutation **only after Drew posts an explicit owner ruling** on `#6073` (clarifying whether `#6067 → #6068` precedes `#6073` alone or all three Dell switches `#6073–#6075`, or whether `#6066`'s switches-first order stands):
-
-1. **Confirm owner ruling (hard gate):** Do not mutate any `user/escalated` issue (`#6073`, `#6074`, `#6075`) without Drew's explicit sign-off on `#6073`.
-2. **Remove conflicting native edges first:** Delete `#6067 blockedBy #6073` (and delete `#6067 blockedBy #6074` and `#6067 blockedBy #6075` if Drew rules that all three Dell switches follow router and mesh Wi-Fi).
-3. **Add inverted native edges second:** Only after Step 2 succeeds, add `#6073 blockedBy #6067` and `#6073 blockedBy #6068` (plus `#6074`/`#6075` if included in Drew's ruling).
-4. **Verify zero cycles and label hygiene:** Confirm the updated subgraph has 0 cycles (either `#6067 → #6068 → #6073/#6074/#6075 → #6077` or `#6074/#6075 → #6067 → #6068 → #6073 → #6077`) and add `status/blocked` to `#6068`.
-5. **Synchronize prose and book chapters:** Update `#6067`'s body sequencing line (or `#6073`'s `hands:v1` marker if switches-first is reaffirmed) and update [The Osseo site](../site/the-osseo-site.md), [Switches](../network/switches.md), and this chapter in the same pass.
+The `user/escalated` labels remain because the physical switch installation still
+requires a person on site. They no longer represent an unresolved sequence choice.
+The original inversion warning is resolved; future edge edits should preserve the
+verified order and keep the graph cycle-free.
 
 ---
 
 ## Live native dependency DAG
 
-Solid arrows (`-->`) show the **35 internal open→open native `blockedBy` edges** plus the **1 cross-program native edge (`#6066 → #6052`)** live on `2026-11-30T10:29Z`. Dashed arrows (`-.->`) show prose-only dependencies, the stale closed edge (`#1084 → #1086`), and the `#6073 ↔ #6067/#6068` inversion conflict.
+Solid arrows (`-->`) show the **35 internal open→open native `blockedBy` edges** plus the **1 cross-program native edge (`#6066 → #6052`)** in the 2026-11-30 census. The switch subgraph was updated on 2026-12-23; it has one additional internal edge. Dashed arrows (`-.->`) show prose-only dependencies and the stale closed edge (`#1084 → #1086`).
 
 ```mermaid
 flowchart LR
@@ -166,7 +151,7 @@ flowchart LR
     n1810 --> n1813
   end
 
-  subgraph C3["Component 3: Switches, Edge Routing, Mesh & Interconnect (7 native edges - INVERSION WARNING)"]
+  subgraph C3["Component 3: Switches, Edge Routing, Mesh & Interconnect (8 native edges)"]
     n6073["#6073 Dell switch 1 (physical, escalated)"]
     n6074["#6074 Dell switch 2 (physical, escalated)"]
     n6075["#6075 Dell switch 3 (physical, escalated)"]
@@ -174,15 +159,14 @@ flowchart LR
     n6068["#6068 Mesh Wi-Fi rewire (missing status/blocked)"]
     n6077["#6077 Cluster interconnect (physical)"]
 
-    n6073 --> n6067
     n6074 --> n6067
     n6075 --> n6067
     n6067 --> n6068
+    n6067 --> n6073
+    n6068 --> n6073
     n6073 --> n6077
     n6074 --> n6077
     n6075 --> n6077
-    n6067 -. "INVERSION CONFLICT (prose)" .-> n6073
-    n6068 -. "INVERSION CONFLICT (prose)" .-> n6073
   end
 
   subgraph XPROG["Cross-Program Seams"]
@@ -252,19 +236,19 @@ count (see [Closed reference summary](#closed-reference-summary)).
 
 ### Group C — Physical build-out, switches, edge routing, mesh and interconnect (11 issues)
 
-| #                                                               | Title                                                                                                    | Milestone   | Parent       | Native `blockedBy`            | Native `blocking`      | Key status / mode / priority labels                                                     | Gate class / hygiene notes                                                                       |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------- | ------------ | ----------------------------- | ---------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| [#6066](https://github.com/developing-today/code/issues/6066)   | epic(lab): home lab build-out — racking, switches, edge routing, mesh Wi-Fi, cluster bring-up (tracking) | Lab cluster | —            | —                             | **`#6052` (Atlas, O)** | `meta/epic`, `status/triaged`, `priority/normal`                                        | Physical build-out tracker (natively blocks Atlas `#6052`)                                       |
-| [#6070](https://github.com/developing-today/code/issues/6070)   | ops(lab): another 4 each of racking (as dictated)                                                        | Lab cluster | —            | —                             | —                      | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate (Gap 5)                                                                    |
-| [#6071](https://github.com/developing-today/code/issues/6071)   | ops(lab): install 3 more Celestia DX010 units                                                            | Lab cluster | —            | —                             | —                      | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate (Gap 4); prose-related to `#6073`                                          |
-| [#6073](https://github.com/developing-today/code/issues/6073)   | ops(lab): rack Dell switch 1 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | —                             | **`#6067`**, `#6077`   | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | **CYCLE-INVERSION TRAP** (`#6073 ↔ #6067/#6068`); physical root                                  |
-| [#6074](https://github.com/developing-today/code/issues/6074)   | ops(lab): rack Dell switch 2 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | —                             | `#6067`, `#6077`       | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate; part of `#6073–#6075` switch group                                        |
-| [#6075](https://github.com/developing-today/code/issues/6075)   | ops(lab): rack Dell switch 3 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | —                             | `#6067`, `#6077`       | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate; part of `#6073–#6075` switch group                                        |
-| [#6067](https://github.com/developing-today/code/issues/6067)   | ops(lab): reconfigure the edge routing and rewire                                                        | Lab cluster | —            | **`#6073`, `#6074`, `#6075`** | `#6068`                | `status/blocked`, `mode/physical`, `priority/normal`                                    | **CYCLE-INVERSION TRAP** — native-blocked by `#6073–#6075`; contradicts `#6073` prose            |
-| [#6068](https://github.com/developing-today/code/issues/6068)   | ops(lab): rewire the mesh Wi-Fi                                                                          | Lab cluster | —            | `#6067`                       | —                      | `queue/queued`, `mode/physical`, `work/assigned`, `priority/normal`                     | Native-blocked (`#6067`) + physical; **missing `status/blocked`**; part of `#6073` inversion set |
-| [#6077](https://github.com/developing-today/code/issues/6077)   | ops(lab): cluster interconnect — connect the dozen cluster machines + 2–3 mini PCs                       | Lab cluster | —            | `#6073`, `#6074`, `#6075`     | —                      | `status/blocked`, `mode/physical`, `priority/normal`                                    | Native-blocked by switches + physical; prose-only gates `#1086` & `#1087`                        |
-| [#13920](https://github.com/developing-today/code/issues/13920) | Lab: switches — complete the inventory, then integrate and rack                                          | —           | —            | —                             | —                      | `status/blocked`, `roadmap/lab-cluster`, `priority/normal`                              | Physical / hands gate; owns merged-list item 4 (overlaps `#6073–#6075`)                          |
-| [#1280](https://github.com/developing-today/code/issues/1280)   | Home network: IPv6 uplink stalls on payload transfers (PMTUD/router/ISP)                                 | —           | `#12461` (O) | —                             | —                      | `status/blocked`, `user/escalated`, **`priority/high`**, `epic/lab-cluster-maintenance` | Home WAN / router / ISP physical gate                                                            |
+| #                                                               | Title                                                                                                    | Milestone   | Parent       | Native `blockedBy`        | Native `blocking`      | Key status / mode / priority labels                                                     | Gate class / hygiene notes                                                                |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------- | ------------ | ------------------------- | ---------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [#6066](https://github.com/developing-today/code/issues/6066)   | epic(lab): home lab build-out — racking, switches, edge routing, mesh Wi-Fi, cluster bring-up (tracking) | Lab cluster | —            | —                         | **`#6052` (Atlas, O)** | `meta/epic`, `status/triaged`, `priority/normal`                                        | Physical build-out tracker (natively blocks Atlas `#6052`)                                |
+| [#6070](https://github.com/developing-today/code/issues/6070)   | ops(lab): another 4 each of racking (as dictated)                                                        | Lab cluster | —            | —                         | —                      | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate (Gap 5)                                                             |
+| [#6071](https://github.com/developing-today/code/issues/6071)   | ops(lab): install 3 more Celestia DX010 units                                                            | Lab cluster | —            | —                         | —                      | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate (Gap 4); prose-related to `#6073`                                   |
+| [#6073](https://github.com/developing-today/code/issues/6073)   | ops(lab): rack Dell switch 1 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | `#6067`, `#6068`          | `#6077`                | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical hands step after edge routing and mesh Wi-Fi; see the recorded sequence decision |
+| [#6074](https://github.com/developing-today/code/issues/6074)   | ops(lab): rack Dell switch 2 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | —                         | `#6067`, `#6077`       | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate; part of `#6073–#6075` switch group                                 |
+| [#6075](https://github.com/developing-today/code/issues/6075)   | ops(lab): rack Dell switch 3 — rails, firmware, initial config, config stored, labels                    | Lab cluster | —            | —                         | `#6067`, `#6077`       | `status/blocked`, `mode/physical`, `user/escalated`, `priority/normal`                  | Physical / hands gate; part of `#6073–#6075` switch group                                 |
+| [#6067](https://github.com/developing-today/code/issues/6067)   | ops(lab): reconfigure the edge routing and rewire                                                        | Lab cluster | —            | `#6074`, `#6075`          | `#6068`, `#6073`       | `status/blocked`, `mode/physical`, `priority/normal`                                    | After switches 2/3; before mesh Wi-Fi and switch 1                                        |
+| [#6068](https://github.com/developing-today/code/issues/6068)   | ops(lab): rewire the mesh Wi-Fi                                                                          | Lab cluster | —            | `#6067`                   | `#6073`                | `queue/queued`, `mode/physical`, `work/assigned`, `priority/normal`                     | After edge routing and before switch 1; **missing `status/blocked`**                      |
+| [#6077](https://github.com/developing-today/code/issues/6077)   | ops(lab): cluster interconnect — connect the dozen cluster machines + 2–3 mini PCs                       | Lab cluster | —            | `#6073`, `#6074`, `#6075` | —                      | `status/blocked`, `mode/physical`, `priority/normal`                                    | Native-blocked by switches + physical; prose-only gates `#1086` & `#1087`                 |
+| [#13920](https://github.com/developing-today/code/issues/13920) | Lab: switches — complete the inventory, then integrate and rack                                          | —           | —            | —                         | —                      | `status/blocked`, `roadmap/lab-cluster`, `priority/normal`                              | Physical / hands gate; owns merged-list item 4 (overlaps `#6073–#6075`)                   |
+| [#1280](https://github.com/developing-today/code/issues/1280)   | Home network: IPv6 uplink stalls on payload transfers (PMTUD/router/ISP)                                 | —           | `#12461` (O) | —                         | —                      | `status/blocked`, `user/escalated`, **`priority/high`**, `epic/lab-cluster-maintenance` | Home WAN / router / ISP physical gate                                                     |
 
 ### Group D — Egress, cloud extension, platform design, inventory and microcontrollers (11 issues)
 
@@ -312,11 +296,10 @@ The following graph-hygiene items were verified live on
 - **Cycle-safe prose-only edges not yet wired natively (8 same-repo + 1 Lab→ID):**
   - `#1080 → #1810` (or deduplicate `#1810` into `#1080`/`#1095–#1098`)
   - `#5030 → #5203` (egress design ratification gates measured egress budgets)
-  - `#6073 → #6071`, `#6073 → #6074`, `#6073 → #6075`, `#6074 → #6075` (switch-racking ordering notes)
+  - `#6073 → #6071`, `#6074 → #6075` (switch inventory and switch-racking ordering notes)
   - `#6077 → #1086`, `#6077 → #1087` (physical cluster interconnect precedes Talos bootstrap and Cozystack)
   - `#1086 → #10697` (Lab→ID cross-program seam for hosted-worlds basement deployment)
-- **Cycle-inversion trap (DO NOT wire naively):**
-  `#6073 ↔ #6067/#6068` (gated on Drew's owner ruling per P1.1 above).
+- **Resolved sequence:** `#6074/#6075 → #6067 → #6068 → #6073 → #6077`.
 
 ### Closed reference summary
 

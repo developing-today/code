@@ -456,7 +456,8 @@ mod tests {
             prop_assert!(name.len() <= 96);
             prop_assert!(name.is_ascii() && name.bytes().all(|b| !b.is_ascii_uppercase()));
             let digest = relabeled.key_digest();
-            prop_assert!(name.ends_with(&format!("--{}.json", &digest["sha256:".len()..][..32])));
+            let expected_suffix = format!("--{}.json", &digest["sha256:".len()..][..32]);
+            prop_assert!(name.ends_with(&expected_suffix));
         }
 
         /// Oracle: distinct stable repository IDs remain distinct even when

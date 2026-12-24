@@ -57,6 +57,15 @@ east, 1 west, 2 south, 3 north; turn is the intersection where it turns, or
 a 32-bit FNV-1a `hash` of the whole state. Snapshots hold the full state
 with that hash, and `restore` refuses one whose hash does not match.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (web route `/traffic-flow-sim`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/traffic-flow-sim-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` subscribes to `time.tick:100` while `m.tick < horizon`)
+- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
 ## Tests
 
 - `roc test apps/traffic-flow-sim/game/main.roc` checks the demand and

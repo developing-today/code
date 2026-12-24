@@ -57,3 +57,7 @@ bash stdio/build.sh
 The shared Roc core is used by all three entry points. The web and terminal
 builds are the required surfaces for this slice; `program/` is the packaged
 Plaza world entry point.
+
+## Manifest metadata
+
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/lending` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lending-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 6 inline `expect` tests).

@@ -1,4 +1,6 @@
 """Play both rescue puzzles through the actual standalone terminal."""
+# Native stdio smoke test for `main.roc`/`build.sh` on `../roc-stdio/platform.roc`;
+# invokes no Wasm guest ABI exports (see `../roc-world/ABI.md` for Wasm32 ABI v1).
 from pathlib import Path
 import re
 import subprocess
@@ -93,3 +95,15 @@ assert undo[12][-1] == "EVACUATED both valves sealed", undo
 assert undo[14][0] == "BASTION TURN relay turn=12/13 sealed=0/2", undo
 assert undo[15][-1] == deadline.rsplit(",", 1)[0] and undo[16][-1] == "OUT OF TIME", undo
 print("ID_BASTION_UNDO_NATIVE_OK")
+
+near = done.rsplit(",", 1)[0]
+stranded = deadline.rsplit(",", 1)[0]
+guided = transcript(("load|" + near, "hint", "hint", "checkpoint", "e", "hint",
+                     "load|" + stranded, "hint", "checkpoint", "quit"))
+assert guided[1][:-1] == guided[2][:-1] == guided[3][:-1], guided
+assert guided[2][-1] == guided[3][-1] == "HINT try e" and guided[4][-1] == near, guided
+assert guided[5][-1] == "EVACUATED both valves sealed", guided
+assert guided[6][:-1] == guided[5][:-1] and guided[6][-1] == "HINT already evacuated", guided
+assert guided[8][:-1] == guided[7][:-1], guided
+assert guided[8][-1] == "HINT no route within remaining turns" and guided[9][-1] == stranded, guided
+print("ID_BASTION_HINT_NATIVE_OK")

@@ -77,3 +77,19 @@ expect {
             HiddenView.by_card_visibility(viewer, flags, alternative) == expected)
     })
 }
+
+## Oracle: hand_len, is_visible, visible_cards, visible_slots, count_face_up, and all_face_down
+## preserve redaction invariants while exposing public counts and visible items cleanly.
+expect {
+    projected = HiddenView.own_only(1, hands)
+    List.map(projected, HiddenView.hand_len) == [2, 1, 3] and
+        List.map(projected, HiddenView.is_visible) == [Bool.False, Bool.True, Bool.False] and
+        List.map(projected, HiddenView.visible_cards) == [[], [21], []]
+}
+
+expect {
+    slots = [FaceUp("A"), FaceDown, FaceUp("K"), FaceDown]
+    HiddenView.visible_slots(slots) == ["A", "K"] and
+        HiddenView.count_face_up(slots) == 2 and
+        HiddenView.all_face_down([["A"], [], ["K", "Q"]]) == [[FaceDown], [], [FaceDown, FaceDown]]
+}

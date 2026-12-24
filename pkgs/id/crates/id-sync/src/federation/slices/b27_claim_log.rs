@@ -478,4 +478,88 @@ impl ClaimLog {
             subject: event.body.subject.clone(),
         })
     }
+
+    /// Whether the log holds an event with `event_id`.
+    #[must_use]
+    pub fn contains(&self, event_id: &EventId) -> bool {
+        self.ids.contains(event_id)
+    }
+
+    /// Count logged claims and replies naming `subject`.
+    #[must_use]
+    pub fn count_for_subject(&self, subject: &str) -> usize {
+        self.events
+            .iter()
+            .filter(|event| event.body.subject == subject)
+            .count()
+    }
+
+    /// All logged replies directly targeting `target`, in admission order.
+    #[must_use]
+    pub fn replies_to(&self, target: &EventId) -> Vec<&SignedEvent> {
+        self.events
+            .iter()
+            .filter(|event| event.body.in_reply_to.as_ref() == Some(target))
+            .collect()
+    }
+
+    /// Point-in-time observability summary of claims, replies, and distinct participants.
+    #[must_use]
+    pub fn summary(&self) -> ClaimLogSummary {
+        let mut claims = 0usize;
+        let mut replies = 0usize;
+        let mut authors = BTreeSet::new();
+        let mut subjects = BTreeSet::new();
+        for event in &self.events {
+            match event.body.kind {
+                EventKind::Claim => claims += 1,
+                EventKind::Reply => replies += 1,
+            }
+            authors.insert(event.body.author.as_str());
+            subjects.insert(event.body.subject.as_str());
+        }
+        ClaimLogSummary {
+            total_events: self.events.len(),
+            claims,
+            replies,
+            distinct_authors: authors.len(),
+            distinct_subjects: subjects.len(),
+        }
+    }
+}
+
+/// Point-in-time telemetry snapshot of a [`ClaimLog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClaimLogSummary {
+    /// Total logged events (claims plus replies).
+    pub total_events: usize,
+    /// Logged claim events.
+    pub claims: usize,
+    /// Logged reply events.
+    pub replies: usize,
+    /// Number of distinct author identities represented in the log.
+    pub distinct_authors: usize,
+    /// Number of distinct subject identities represented in the log.
+    pub distinct_subjects: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ClaimLog, EventKind};
+
+    #[test]
+    fn empty_claim_log_queries_and_summary() {
+        let log = ClaimLog::new();
+        let summary = log.summary();
+        assert_eq!(summary.total_events, 0);
+        assert_eq!(summary.claims, 0);
+        assert_eq!(summary.replies, 0);
+        assert_eq!(summary.distinct_authors, 0);
+        assert_eq!(summary.distinct_subjects, 0);
+        assert!(!log.contains(&[9u8; 32]));
+        assert_eq!(log.count_for_subject("peer-x"), 0);
+        assert!(log.replies_to(&[9u8; 32]).is_empty());
+        assert_eq!(EventKind::Claim.as_str(), "claim");
+        assert_eq!(EventKind::Reply.as_str(), "reply");
+    }
 }

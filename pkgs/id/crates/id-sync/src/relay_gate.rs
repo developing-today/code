@@ -228,6 +228,17 @@ pub struct RelayGate<F> {
     max_hops: usize,
 }
 
+impl<F> std::fmt::Debug for RelayGate<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayGate")
+            .field("relay_secret", &"<redacted>")
+            .field("relay_id", &self.relay_id)
+            .field("dedupe", &self.dedupe)
+            .field("max_hops", &self.max_hops)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<F: MembershipFrontier> RelayGate<F> {
     /// A gate for `relay_key`'s identity over `frontier`, under the
     /// default hop cap

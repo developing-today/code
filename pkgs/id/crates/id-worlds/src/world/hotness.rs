@@ -112,6 +112,10 @@ pub struct HotnessThresholds {
     pub journal_latency_warning_us: u64,
     /// Journal-latency p95 critical bound, microseconds (§2: 10 ms).
     pub journal_latency_critical_us: u64,
+    /// Minimum queue-depth increase for a critical growth signal.
+    pub queue_growth_critical_min_delta: u64,
+    /// Minimum elapsed time across the window for critical queue growth.
+    pub queue_growth_critical_min_span_ms: u64,
     /// Minimum samples before any rule may fire (§2: 3+ snapshots).
     pub min_samples: usize,
 }
@@ -124,6 +128,8 @@ impl Default for HotnessThresholds {
             command_latency_critical_us: 50_000,
             journal_latency_warning_us: 2_000,
             journal_latency_critical_us: 10_000,
+            queue_growth_critical_min_delta: 10,
+            queue_growth_critical_min_span_ms: 60_000,
             min_samples: 3,
         }
     }
@@ -181,15 +187,24 @@ pub fn evaluate(samples: &[HotnessSample], thresholds: &HotnessThresholds) -> Ho
     }
 
     let mut fired: Vec<FiredSignal> = Vec::with_capacity(4);
-    let queue_band = if monotonic_queue {
-        Some(HotnessBand::Critical)
-    } else if samples.len() >= 2
-        && samples
-            .last()
-            .zip(samples.first())
-            .is_some_and(|(last, first)| last.queue_depth > first.queue_depth)
-    {
-        Some(HotnessBand::Warning)
+    let queue_band = if samples.len() >= 2 {
+        samples
+            .first()
+            .zip(samples.last())
+            .and_then(|(first, last)| {
+                let elapsed_ms = last.at_ms.checked_sub(first.at_ms)?;
+                if monotonic_queue
+                    && last.queue_depth.saturating_sub(first.queue_depth)
+                        >= thresholds.queue_growth_critical_min_delta
+                    && elapsed_ms >= thresholds.queue_growth_critical_min_span_ms
+                {
+                    Some(HotnessBand::Critical)
+                } else if last.queue_depth > first.queue_depth {
+                    Some(HotnessBand::Warning)
+                } else {
+                    None
+                }
+            })
     } else {
         None
     };
@@ -254,8 +269,15 @@ fn command_rate_band(
     let commands = last.commands_total.saturating_sub(first.commands_total);
     // Commands per minute, scaled by 100 so the band comparison stays
     // in integers: rate_pct = commands * 60_000 * 100 / (elapsed * ceiling).
-    let rate_pct = u128::from(commands) * 60_000 * 100
-        / (u128::from(elapsed_ms) * u128::from(thresholds.command_rate_ceiling_per_minute));
+    let numerator = u128::from(commands)
+        .saturating_mul(60_000)
+        .saturating_mul(100);
+    let denominator = u128::from(elapsed_ms)
+        .saturating_mul(u128::from(thresholds.command_rate_ceiling_per_minute));
+    if denominator == 0 {
+        return None;
+    }
+    let rate_pct = numerator / denominator;
     if rate_pct >= 70 {
         Some(HotnessBand::Critical)
     } else if rate_pct >= 40 {
@@ -317,10 +339,9 @@ mod tests {
 
     #[test]
     fn queue_growth_is_detected_from_the_gauge_trend() {
-        // Monotonic growth across 3+ snapshots is critical (§2), even
-        // though no single depth is large.
+        // Meaningful monotonic growth sustained for a minute is critical.
         let samples: Vec<_> = (0..4)
-            .map(|i| sample(i * 60_000, 100, i + 1, Some(100), Some(100)))
+            .map(|i| sample(i * 20_000, 100, i * 10, Some(100), Some(100)))
             .collect();
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Critical);
@@ -328,6 +349,18 @@ mod tests {
             signal: HotnessSignal::QueueGrowth,
             band: HotnessBand::Critical,
         }));
+
+        // Tiny request-driven increases across three immediate snapshots
+        // do not manufacture a critical signal.
+        let samples = vec![
+            sample(10, 100, 0, Some(100), Some(100)),
+            sample(11, 100, 1, Some(100), Some(100)),
+            sample(12, 100, 2, Some(100), Some(100)),
+        ];
+        assert_ne!(
+            evaluate(&samples, &HotnessThresholds::default()).band,
+            HotnessBand::Critical
+        );
 
         // Net growth without monotonic growth is a warning.
         let samples = vec![
@@ -403,7 +436,10 @@ mod tests {
         ];
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Critical);
-        assert_eq!(report.fired.first().map(|s| s.signal), Some(HotnessSignal::JournalLatency));
+        assert_eq!(
+            report.fired.first().map(|s| s.signal),
+            Some(HotnessSignal::JournalLatency)
+        );
         assert!(report.fired.contains(&FiredSignal {
             signal: HotnessSignal::CommandLatency,
             band: HotnessBand::Warning,
@@ -412,5 +448,157 @@ mod tests {
             signal: HotnessSignal::QueueGrowth,
             band: HotnessBand::Warning,
         }));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn hotness_report_json_round_trip(
+            band_idx in 0u8..3u8,
+            fired_raw in proptest::collection::vec((0u8..4u8, 0u8..3u8), 0..4),
+            samples in 0usize..1000usize,
+        ) {
+            let to_band = |i: u8| match i {
+                0 => HotnessBand::Healthy,
+                1 => HotnessBand::Warning,
+                _ => HotnessBand::Critical,
+            };
+            let to_sig = |i: u8| match i {
+                0 => HotnessSignal::CommandRate,
+                1 => HotnessSignal::QueueGrowth,
+                2 => HotnessSignal::CommandLatency,
+                _ => HotnessSignal::JournalLatency,
+            };
+            let report = HotnessReport {
+                band: to_band(band_idx),
+                fired: fired_raw
+                    .into_iter()
+                    .map(|(s, b)| FiredSignal {
+                        signal: to_sig(s),
+                        band: to_band(b),
+                    })
+                    .collect(),
+                samples,
+            };
+            let json = serde_json::to_string(&report).expect("HotnessReport serializes");
+            let decoded: HotnessReport =
+                serde_json::from_str(&json).expect("HotnessReport deserializes");
+            proptest::prop_assert_eq!(decoded, report);
+        }
+
+        #[test]
+        fn evaluate_enforces_min_samples_and_worst_first_band_sorting(
+            raw in proptest::collection::vec(
+                (
+                    proptest::num::u64::ANY,
+                    proptest::num::u64::ANY,
+                    proptest::num::u64::ANY,
+                    proptest::option::of(proptest::num::u64::ANY),
+                    proptest::option::of(proptest::num::u64::ANY),
+                ),
+                0..10
+            ),
+            min_samples in 0usize..6usize,
+            ceiling in proptest::num::u64::ANY,
+        ) {
+            let samples: Vec<HotnessSample> = raw
+                .into_iter()
+                .map(|(at_ms, commands_total, queue_depth, command_p95_us, journal_p95_us)| {
+                    HotnessSample {
+                        at_ms,
+                        commands_total,
+                        queue_depth,
+                        command_p95_us,
+                        journal_p95_us,
+                    }
+                })
+                .collect();
+            let thresholds = HotnessThresholds {
+                command_rate_ceiling_per_minute: ceiling,
+                min_samples,
+                ..HotnessThresholds::default()
+            };
+
+            let report = evaluate(&samples, &thresholds);
+            proptest::prop_assert_eq!(report.samples, samples.len());
+            if samples.is_empty() || samples.len() < min_samples {
+                proptest::prop_assert_eq!(report.band, HotnessBand::Healthy);
+                proptest::prop_assert!(report.fired.is_empty());
+            } else {
+                for pair in report.fired.windows(2) {
+                    proptest::prop_assert!(pair[0].band >= pair[1].band);
+                }
+                let expected_band = report
+                    .fired
+                    .first()
+                    .map_or(HotnessBand::Healthy, |f| f.band);
+                proptest::prop_assert_eq!(report.band, expected_band);
+            }
+        }
+
+        #[test]
+        fn single_healthy_sample_suppresses_sustained_latency_alerts(
+            len in 3usize..10usize,
+            healthy_pos in 0usize..10usize,
+            use_none in proptest::bool::ANY,
+        ) {
+            let thresholds = HotnessThresholds::default();
+            let idx = healthy_pos % len;
+            let mut samples: Vec<HotnessSample> = (0..len)
+                .map(|i| {
+                    sample(
+                        (i as u64).saturating_mul(60_000),
+                        100,
+                        0,
+                        Some(thresholds.command_latency_critical_us),
+                        Some(thresholds.journal_latency_critical_us),
+                    )
+                })
+                .collect();
+            samples[idx].command_p95_us = if use_none {
+                None
+            } else {
+                Some(thresholds.command_latency_warning_us.saturating_sub(1))
+            };
+            samples[idx].journal_p95_us = if use_none {
+                None
+            } else {
+                Some(thresholds.journal_latency_warning_us.saturating_sub(1))
+            };
+
+            let report = evaluate(&samples, &thresholds);
+            proptest::prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|f| matches!(f.signal, HotnessSignal::CommandLatency | HotnessSignal::JournalLatency))
+            );
+        }
+
+        #[test]
+        fn command_rate_handles_extreme_u64_and_backward_clock_without_panic(
+            first_ts in proptest::num::u64::ANY,
+            last_ts in proptest::num::u64::ANY,
+            first_cmds in proptest::num::u64::ANY,
+            last_cmds in proptest::num::u64::ANY,
+            ceiling in proptest::num::u64::ANY,
+        ) {
+            let thresholds = HotnessThresholds {
+                command_rate_ceiling_per_minute: ceiling,
+                min_samples: 2,
+                ..HotnessThresholds::default()
+            };
+            let samples = vec![
+                sample(first_ts, first_cmds, 0, None, None),
+                sample(last_ts, last_cmds, 0, None, None),
+            ];
+            let report = evaluate(&samples, &thresholds);
+            let rate_fired = report
+                .fired
+                .iter()
+                .find(|f| f.signal == HotnessSignal::CommandRate);
+            if last_ts <= first_ts || ceiling == 0 {
+                proptest::prop_assert!(rate_fired.is_none());
+            }
+        }
     }
 }
