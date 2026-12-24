@@ -52,6 +52,8 @@ on:
       - "pkgs/id/nix/roc.nix"
       - "pkgs/id/nix/roc-version"
       - "pkgs/id/examples/roc-toolchain.sh"
+      - "pkgs/id/examples/wasm-size-budget.sh"
+      - "pkgs/id/examples/wasm-size-budgets.txt"
       - "pkgs/id/examples/bloom-commons/**"
       - "pkgs/id/scripts/roc-kit.py"
       - "pkgs/id/scripts/roc_kit_*.py"

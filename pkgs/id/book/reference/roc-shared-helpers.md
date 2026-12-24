@@ -129,4 +129,5 @@ bash scripts/roc-check-apps.sh --tests
 
 `roc-check-apps.sh` runs `roc check` on every app entrypoint and, with
 `--tests`, `roc test` on every app package. The nightly Roc game workflow
-runs it.
+runs it. `--changed origin/main` limits both to what a branch changed and
+everything that imports it.

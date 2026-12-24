@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: roc-check-apps.sh [--jobs N] [--tests]
+# Usage: roc-check-apps.sh [--jobs N] [--tests] [--changed REF]
 #
 # Run `roc check` on every app entrypoint (apps/*/*/main.roc) and fail if any
 # of them reports an error. roc-test.sh runs the expects of a
@@ -10,6 +10,10 @@
 # dependencies', and on every shared package's own suite
 # (packages/*/tests/package.roc), most of which no other CI job runs.
 #
+# With --changed REF it checks and tests only what differs from REF and every
+# app or package that imports a changed package (scripts/roc_changed_scope.py),
+# which is the quick check to dispatch before merging a branch.
+#
 # Generated sources are refreshed first (packages/id-sprites/Gallery.roc), so
 # Pacifism and Sprite Studio check like every other app. Run it inside
 # `nix develop` so the pinned Roc toolchain is on PATH.
@@ -17,22 +21,31 @@ set -euo pipefail
 
 jobs=8
 tests=0
+changed=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --tests)
     tests=1
     shift
     ;;
+  --changed)
+    if [[ $# -lt 2 || -z $2 ]]; then
+      printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] [--changed REF] (--changed needs a git revision)\n' >&2
+      exit 2
+    fi
+    changed="$2"
+    shift 2
+    ;;
   --jobs)
     if [[ $# -lt 2 || ! $2 =~ ^[1-9][0-9]*$ ]]; then
-      printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (--jobs needs a positive whole number)\n' >&2
+      printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] [--changed REF] (--jobs needs a positive whole number)\n' >&2
       exit 2
     fi
     jobs="$2"
     shift 2
     ;;
   *)
-    printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] (unexpected argument %s)\n' "$1" >&2
+    printf 'Usage: roc-check-apps.sh [--jobs N] [--tests] [--changed REF] (unexpected argument %s)\n' "$1" >&2
     exit 2
     ;;
   esac
@@ -54,8 +67,21 @@ check_one() {
 }
 export -f check_one
 
-find apps -mindepth 3 -maxdepth 3 -name main.roc -print0 | sort -z |
-  xargs -0 -P "$jobs" -I{} bash -c 'check_one "$1"' _ {} >"$results"
+# Print the entrypoints (check) or suites (test) to run, NUL-separated.
+targets() {
+  if [[ -n $changed ]]; then
+    python3 -B scripts/roc_changed_scope.py "$changed" --kind "$1" | tr '\n' '\0'
+  elif [[ $1 == check ]]; then
+    find apps -mindepth 3 -maxdepth 3 -name main.roc -print0 | sort -z
+  else
+    {
+      find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0
+      find packages -mindepth 3 -maxdepth 3 -path 'packages/*/tests/package.roc' -print0
+    } | sort -z
+  fi
+}
+
+targets check | xargs -0 -r -P "$jobs" -I{} bash -c 'check_one "$1"' _ {} >"$results"
 
 test_one() {
   local main="$1" out
@@ -69,11 +95,8 @@ test_one() {
 export -f test_one
 
 if [[ $tests -eq 1 ]]; then
-  {
-    find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0
-    find packages -mindepth 3 -maxdepth 3 -path 'packages/*/tests/package.roc' -print0
-  } | sort -z |
-    xargs -0 -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >"$results.tests"
+  targets test |
+    xargs -0 -r -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >"$results.tests"
   # A package that failed gets one more run on its own with the compilation
   # cache off: the pinned nightly can reuse a cached build from another app
   # and fail expects that pass from scratch (JWT Inspect does this after a
