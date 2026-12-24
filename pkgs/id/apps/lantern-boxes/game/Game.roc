@@ -649,17 +649,6 @@ grid_lines = |m| {
     List.append(rows, across_row(m, m.dim))
 }
 
-pad_right : Str, U64 -> Str
-pad_right = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width {
-        text
-    } else {
-        pad = List.fold(List.repeat(" ", width - len), "", |acc, sp| "${acc}${sp}")
-        "${text}${pad}"
-    }
-}
-
 sidebar_lines : Model -> List(Str)
 sidebar_lines = |m| {
     a = score(m.boxes, "A")
@@ -711,7 +700,7 @@ compose_body = |m| {
             Ok(r) => r
             Err(_) => ""
         }
-        "${pad_right(left, col_w)}| ${right}"
+        "${RocText.pad_right(left, col_w)}| ${right}"
     })
     join_lines(merged)
 }
