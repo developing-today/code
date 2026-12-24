@@ -81,7 +81,7 @@ proptest! {
         };
         let b_key = block.key();
         let b_val = block.encode();
-        prop_assert_eq!(Block::decode(&b_key, &b_val).unwrap(), block);
+        prop_assert_eq!(Block::decode(&b_key, &b_val).unwrap(), block.clone());
 
         // Active strictly before expiry, inactive at or after expiry.
         prop_assert!(block.is_active(expiry - 1));

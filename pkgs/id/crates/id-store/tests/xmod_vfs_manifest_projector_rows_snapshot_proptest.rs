@@ -191,7 +191,7 @@ proptest! {
         body.offline = Some(export1.offline.clone());
         let verified = verify_snapshot(&export1.bytes, &body).unwrap();
         prop_assert_eq!(verified.len(), rows.len());
-        prop_assert_eq!(projection_digest(&verified), body.projection);
+        prop_assert_eq!(&projection_digest(&verified), &body.projection);
 
         let mut tampered = export1.bytes.clone();
         tampered[0] ^= 0xFF;
@@ -266,6 +266,6 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&[m1, bad_m2]),
             Err(ManifestError::Chain { .. })
-        ));
+        ), "assertion failed");
     }
 }

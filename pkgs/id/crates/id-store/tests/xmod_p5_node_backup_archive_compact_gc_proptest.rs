@@ -29,7 +29,7 @@ proptest! {
         let out_dir = tempdir()?;
         let dst_dir = tempdir()?;
 
-        fs::write(src_dir.path().join("sample.bin"), &payload)?;
+        fs::write(src_dir.path().join("sample.json"), &payload)?;
 
         let archive_path = out_dir.path().join("node.idb2");
         let opts = NodeBackupOptions::new(node_id.clone(), created_at_ms);
@@ -49,7 +49,7 @@ proptest! {
             &NodeRestoreOptions::default(),
         )?;
         prop_assert_eq!(restored.manifest_digest, summary.manifest_digest);
-        let restored_bytes = fs::read(restore_target.join("sample.bin"))?;
+        let restored_bytes = fs::read(restore_target.join("sample.json"))?;
         prop_assert_eq!(restored_bytes, payload);
     }
 

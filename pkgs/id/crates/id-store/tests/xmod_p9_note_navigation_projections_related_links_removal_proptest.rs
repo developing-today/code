@@ -191,7 +191,7 @@ proptest! {
 
         let present = resolve_link(&link_a, |_| true);
         let missing = resolve_link(&link_a, |_| false);
-        prop_assert_ne!(present, missing);
+        prop_assert_ne!(present, missing.clone());
         prop_assert!(matches!(missing, LinkResolution::Dangling { .. }), "assertion failed");
     }
 

@@ -39,7 +39,7 @@ proptest! {
                 0,
                 now_ms,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Blank identifier must be rejected fail-closed.
         prop_assert!(store
@@ -51,7 +51,7 @@ proptest! {
                 epoch,
                 now_ms,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Valid creation persists and is retrievable via get_instance and list_instances.
         let rec = store
@@ -82,7 +82,7 @@ proptest! {
                 epoch,
                 now_ms + 1,
             )
-            .is_err());
+            .is_err(), "assertion failed");
 
         // Fresh instance with no autosaves can be deleted cleanly.
         prop_assert!(store.delete_fresh_instance(&inst_id).unwrap());

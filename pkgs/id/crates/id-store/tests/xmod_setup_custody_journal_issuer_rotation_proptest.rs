@@ -210,7 +210,7 @@ proptest! {
         let chain_b = fold_rotation_chain(&root_id, &currency_id, None, &shuffled);
 
         prop_assert_eq!(&chain_a, &chain_b);
-        prop_assert_eq!(chain_a.status, ChainStatus::Settled);
+        prop_assert!(matches!(chain_a.status, ChainStatus::Settled));
         prop_assert_eq!(chain_a.active_generation(), steps as u64);
         prop_assert_eq!(*chain_a.active_key(), issuer_id_ed(gen_keys.last().unwrap()));
         for (g, k) in gen_keys.iter().enumerate() {
@@ -340,7 +340,7 @@ proptest! {
         let shuffled = apply_permutation(&all, &perm_keys);
 
         let resolved = fold_rotation_chain(&root_id, &currency_id, Some(&rec_commit), &shuffled);
-        prop_assert_eq!(resolved.status, ChainStatus::Settled);
+        prop_assert!(matches!(resolved.status, ChainStatus::Settled));
         prop_assert_eq!(resolved.active_generation(), 1);
         prop_assert_eq!(*resolved.active_key(), issuer_id_ed(&rec_succ_key));
         prop_assert_eq!(resolved.recoveries.len(), 1);

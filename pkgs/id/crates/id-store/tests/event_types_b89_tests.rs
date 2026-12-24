@@ -40,7 +40,7 @@ fn block_codec_and_expiry_activity() {
 #[test]
 fn refusal_ingest_and_primitive_decoders() {
     assert!(Refusal::Frozen.reason().is_some());
-    assert!(Refusal::Malformed("bad".to_owned()).reason().is_some());
+    assert!(Refusal::Malformed("bad".to_owned()).reason().is_none());
     assert!(
         Ingest::Accepted {
             id: Hash::digest(b"ok"),

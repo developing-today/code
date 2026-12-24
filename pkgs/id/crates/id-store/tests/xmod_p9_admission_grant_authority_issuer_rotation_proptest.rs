@@ -74,12 +74,17 @@ proptest! {
             RotationMode::CompromiseRecovery
         };
 
+        let prev_rotation = if from_gen == 0 {
+            None
+        } else {
+            Some(Hash::digest(b"p9-prev-rotation"))
+        };
         let mut rot = IssuerRotation::unsigned(
             mode,
             iss_id,
             currency,
             from_gen,
-            None,
+            prev_rotation,
             succ_id,
             None,
         );

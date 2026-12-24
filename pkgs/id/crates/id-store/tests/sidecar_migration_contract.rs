@@ -6,7 +6,7 @@ use id_store::sidecar_migration::{
 
 #[test]
 fn sidecar_migration_verifies_double_read_and_digest_attestation() {
-    let raw = br#"{"tags":[],"links":[]}"#;
+    let raw = br#"{"version":1,"tags":[]}"#;
     let doc = parse_legacy(raw).unwrap();
     assert!(doc.tags.is_empty());
 
@@ -18,7 +18,7 @@ fn sidecar_migration_verifies_double_read_and_digest_attestation() {
     let attested = LegacySourceView::attested(raw, &digest).unwrap();
     assert_eq!(attested.source_digest(), digest);
 
-    let mismatch = LegacySourceView::from_double_read(raw, br#"{"tags":[]}"#).unwrap_err();
+    let mismatch = LegacySourceView::from_double_read(raw, br#"{"version":2,"tags":[]}"#).unwrap_err();
     assert!(matches!(mismatch, MigrationError::InconsistentReads { first: _, second: _ }));
     assert!(!mismatch.class().is_empty());
 

@@ -164,7 +164,7 @@ proptest! {
             .map(|&(c, l)| (content_id_for(c), locator_str(l), "public"))
             .collect();
 
-        let snap1 = build_snapshot(1, None, &pub_assertions, &key);
+        let snap1 = build_snapshot(0, None, &pub_assertions, &key);
         let snap1_id = snap1.snapshot_id().unwrap();
 
         let mut base_index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
@@ -179,7 +179,7 @@ proptest! {
                 (content_id_for(c), locator_str(l), cls)
             })
             .collect();
-        let snap2 = build_snapshot(2, Some(snap1_id), &priv_assertions, &key);
+        let snap2 = build_snapshot(1, Some(snap1_id), &priv_assertions, &key);
         extended_index.apply_snapshot(&snap2, &ProfileDispatch::default()).unwrap();
 
         let external_callers = [
@@ -222,7 +222,7 @@ proptest! {
             .iter()
             .map(|&(c, l, cls)| (content_id_for(c), locator_str(l), cls))
             .collect();
-        let snap = build_snapshot(1, None, &assertions, &key);
+        let snap = build_snapshot(0, None, &assertions, &key);
         let mut index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
         index.apply_snapshot(&snap, &ProfileDispatch::default()).unwrap();
 
@@ -232,7 +232,7 @@ proptest! {
             } else {
                 TombstoneKind::Stale
             };
-            let tomb = build_tombstone(1, 1, kind, c, loc, &key);
+            let tomb = build_tombstone(0, 1, kind, c, loc, &key);
             index.apply_tombstone(&tomb).unwrap();
         }
 
@@ -276,16 +276,19 @@ proptest! {
         let loc = TypedLocator::parse_tagged(&loc_s).unwrap();
 
         let mut index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
-        if pre_existing {
-            let snap = build_snapshot(1, None, &[(cid, loc_s.clone(), "public")], &key);
-            index.apply_snapshot(&snap, &ProfileDispatch::default()).unwrap();
-        }
+        let initial_assertions: Vec<(ContentId, String, &'static str)> = if pre_existing {
+            vec![(cid, loc_s.clone(), "public")]
+        } else {
+            Vec::new()
+        };
+        let snap = build_snapshot(0, None, &initial_assertions, &key);
+        index.apply_snapshot(&snap, &ProfileDispatch::default()).unwrap();
 
-        let del = build_tombstone(u64::from(pre_existing), 1, TombstoneKind::Delete, &cid, &loc_s, &key);
+        let del = build_tombstone(0, 1, TombstoneKind::Delete, &cid, &loc_s, &key);
         index.apply_tombstone(&del).unwrap();
 
         if follow_with_stale {
-            let stale = build_tombstone(u64::from(pre_existing), 2, TombstoneKind::Stale, &cid, &loc_s, &key);
+            let stale = build_tombstone(0, 2, TombstoneKind::Stale, &cid, &loc_s, &key);
             index.apply_tombstone(&stale).unwrap();
         }
 

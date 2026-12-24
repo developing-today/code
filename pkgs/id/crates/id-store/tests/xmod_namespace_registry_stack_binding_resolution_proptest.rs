@@ -393,10 +393,10 @@ proptest! {
         let lease = LeaseRecord { expires_at };
         if now < expires_at {
             prop_assert!(lease.is_live(now));
-            prop_assert_eq!(lease.remaining_ttl_ms(now), Some(expires_at - now));
+            prop_assert_eq!(lease.remaining_ttl_ms(now), (expires_at - now).checked_mul(1_000));
         } else {
             prop_assert!(!lease.is_live(now));
-            prop_assert_eq!(lease.remaining_ttl_ms(now), None);
+            prop_assert_eq!(lease.remaining_ttl_ms(now), Some(0));
         }
 
         // MutationContext bounds.

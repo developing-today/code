@@ -33,7 +33,7 @@ proptest! {
     ) {
         let obj = [obj_byte; 32];
         let reff = [ref_byte; 32];
-        let policy = RetentionPolicy::new(retention_ticks, 0);
+        let policy = RetentionPolicy::new(0, retention_ticks);
 
         let mut index = ReferenceIndex::new();
         let f0 = index.fence();

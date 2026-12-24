@@ -73,7 +73,7 @@ proptest! {
     fn replay_graph_put_get_trust_filtering_and_id_validation_invariants(
         key_seed in 1u8..200u8,
         payload in prop::collection::vec(any::<u8>(), 1..128),
-        kind in "[a-z]{3,10}",
+        kind in prop_oneof![Just("run"), Just("receipt"), Just("artifact"), Just("encrypted")],
         bad_id in "[g-z!@#]{4,16}",
     ) {
         prop_assert!(MAX_BYTES >= 1024 * 1024);

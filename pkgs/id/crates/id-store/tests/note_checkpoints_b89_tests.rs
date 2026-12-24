@@ -73,10 +73,10 @@ fn concurrent_heads_require_explicit_merge() {
     let mut store = NoteCheckpoints::new();
     store.create(note_id, owner, doc(b"base")).unwrap();
     store
-        .checkpoint_on_heads(note_id, branch_a, owner, doc(b"a"))
+        .checkpoint(note_id, branch_a, owner, doc(b"a"), vec![note_id])
         .unwrap();
     store
-        .checkpoint_on_heads(note_id, branch_b, owner, doc(b"b"))
+        .checkpoint(note_id, branch_b, owner, doc(b"b"), vec![note_id])
         .unwrap();
 
     assert_eq!(store.heads(note_id).unwrap().len(), 2);

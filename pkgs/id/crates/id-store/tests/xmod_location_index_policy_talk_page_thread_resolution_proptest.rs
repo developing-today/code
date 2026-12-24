@@ -29,6 +29,7 @@ use id_store::location_index::{
     LocationTombstoneV1, ScopeCursor, TOMBSTONE_DOMAIN, TombstoneBodyV1, TombstoneKind,
 };
 use id_store::location_policy::{AckResult, ExternalAck, ScopeAuthorization};
+use id_store::sidecar_snapshot::SnapshotId;
 use id_store::talk_page::{
     BodyMaterial, ChainError, ChangeKind, EntryDraft, EntryRef, PostDraft, Redaction,
     RedactionReason, RedactionTarget, Rendered, SignedEntry, TalkPost, render_post, verify_chain,
@@ -201,8 +202,11 @@ proptest! {
 
         let entry = make_entry(content_id, locator, AccessClass::Scope, LocationState::Fresh, observed_at);
         let cursor = ScopeCursor {
-            head_generation: None,
-            head_snapshot_id: None,
+            head_generation: Some(0),
+            head_snapshot_id: Some(SnapshotId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [7u8; 32],
+            ))),
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };

@@ -130,6 +130,8 @@ fn drain_snapshot(
                 }
                 break;
             }
+            SubEvent::Resumed { .. } => {}
+            SubEvent::Heartbeat { .. } | SubEvent::Stalled { .. } => break,
             SubEvent::GapReset { .. } | SubEvent::Terminated { .. } => break,
         }
     }

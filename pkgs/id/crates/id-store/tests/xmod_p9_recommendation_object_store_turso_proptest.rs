@@ -178,33 +178,39 @@ proptest! {
         let snap = RecommendationSnapshot::sign(spec, "signer-1", &key).unwrap();
         let snap_id = snap.id.clone();
 
-        store
-            .admit_parent(
-                &tenant,
-                &IdempotencyKey("idem-hold-1".to_owned()),
-                &snap,
-                &key.verifying_key(),
-            )
-            .unwrap();
+        store.admit_parent(&tenant, snap.envelope.clone()).unwrap();
 
         // Cross-tenant read must be rejected.
         prop_assert!(matches!(
-            store.get_parent(&other_tenant, &snap_id),
-            Err(StoreError::Unauthorized)
+            store.snapshot(&other_tenant, &snap_id),
+            Err(StoreError::NotFound)
         ));
 
         if apply_hold {
-            store.set_legal_hold(&tenant, &snap_id, true).unwrap();
+            let admin = Principal {
+                tenant: "tenant-hold".to_owned(),
+                id: "admin-1".to_owned(),
+                admin: true,
+            };
+            store
+                .set_legal_hold(
+                    &admin,
+                    &IdempotencyKey("idem-hold-set".to_owned()),
+                    &snap_id,
+                    true,
+                    None,
+                )
+                .unwrap();
         }
 
         let sweep_now = created_at.saturating_add(ttl).saturating_add(extra_elapsed);
         let _sweep = store.sweep(sweep_now).unwrap();
 
-        let after = store.get_parent(&tenant, &snap_id).unwrap();
+        let after = store.snapshot(&tenant, &snap_id);
         if apply_hold {
-            prop_assert!(after.is_some());
+            prop_assert!(after.is_ok());
         } else {
-            prop_assert!(after.is_none());
+            prop_assert!(matches!(after, Err(StoreError::NotFound)));
         }
     }
 }

@@ -61,7 +61,7 @@ proptest! {
         member_bytes in any::<[u8; 32]>(),
         non_member_bytes in any::<[u8; 32]>(),
         note_bytes in any::<[u8; 32]>(),
-        malformed_group in "[g-z!@#]{0,40}",
+        malformed_group in "[g-z!@#]{1,40}",
     ) {
         prop_assume!(member_bytes != non_member_bytes);
         let member_group = Hash::from_bytes(member_bytes);

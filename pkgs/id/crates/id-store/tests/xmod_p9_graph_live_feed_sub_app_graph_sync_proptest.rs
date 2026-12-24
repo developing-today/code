@@ -138,7 +138,7 @@ proptest! {
         unknown_sub in 10_000u64..=99_999,
     ) {
         let vis_key = VisKey::from(vis_bytes);
-        let mut adapter = GraphIndexLiveAdapter::new(HostConfig::default());
+        let mut adapter = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 16 });
         let mut handles = Vec::with_capacity(session_count);
         for _ in 0..session_count {
             let h = adapter.open_session();
@@ -152,7 +152,7 @@ proptest! {
             prop_assert!(!adapter.close_session(h));
         }
 
-        let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
+        let mut bridge = GraphLiveSubBridge::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 16 });
         let b_head = bridge.head(&vis_key);
         prop_assert_eq!(bridge.head(&vis_key), b_head);
         bridge.bump_policy_epoch(&vis_key);

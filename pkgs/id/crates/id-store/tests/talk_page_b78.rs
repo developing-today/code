@@ -14,7 +14,7 @@ fn constants_and_change_kind_tokens() {
     assert_eq!(TALK_POST_DOMAIN, "id.talk-post/v1");
     assert_eq!(TALK_POST_KIND, "talk.post.v1");
     assert_eq!(CHANGELOG_ENTRY_DOMAIN, "id.changelog-entry/v1");
-    assert_eq!(RECORD_VERSION, 1);
+    assert_eq!(RECORD_VERSION, 2);
     assert_eq!(MAX_OBJECT_ID_BYTES, 128);
     assert_eq!(MAX_BODY_BYTES, 64 * 1024);
     assert_eq!(MAX_SUMMARY_BYTES, 1024);

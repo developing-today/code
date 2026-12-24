@@ -176,7 +176,7 @@ proptest! {
         prop_assert!(store.contains(&ev.id).unwrap());
         prop_assert!(store.get(&ev.id, false).is_err());
         let (fetched, bytes) = store.get(&ev.id, true).unwrap();
-        prop_assert_eq!(fetched.id, ev.id);
+        prop_assert_eq!(fetched.id, ev.id.clone());
         prop_assert_eq!(bytes, raw.as_bytes());
         let page_pinned = store.page(None, false).unwrap();
         prop_assert!(page_pinned.is_empty());
