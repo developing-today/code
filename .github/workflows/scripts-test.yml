@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run id-pcap/bedside-enforcement/cron-conversion/feature-composition tests (#21453 #11756 #17079 #14056 lane-KP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_pcap_replay_verifier.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_enforcement_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cron_conversion_cycle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_feature_composition_guard.py' -v
+          python3 scripts/id_pcap_replay_verifier.py
+          python3 scripts/bedside_enforcement_guard.py
+          python3 scripts/cron_conversion_cycle_guard.py
+          python3 scripts/feature_composition_guard.py
       - name: Run queue-priority-repair/telemetry-rollup/staging-finalize/tmp-durable-root guard tests (#23208 #16904 #3860 #1862 lane-KZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_repair_guard.py' -v
