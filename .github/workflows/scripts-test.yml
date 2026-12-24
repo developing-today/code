@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run cargo-fetch/cargo-add/cargo-remove/csi-capacity guard tests (#25870 #25879 #25888 #25894 lane-KH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_fetch_layer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_add_dryrun_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_remove_prune_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_csi_storage_capacity_guard.py' -v
+          python3 scripts/cargo_fetch_layer_guard.py --self-check
+          python3 scripts/cargo_add_dryrun_guard.py --self-check
+          python3 scripts/cargo_remove_prune_guard.py --self-check
+          python3 scripts/csi_storage_capacity_guard.py --self-check
       - name: lane-JP effort/m tranche 13 checks
         run: |
           python3 scripts/h2_window_reset_budget.py
