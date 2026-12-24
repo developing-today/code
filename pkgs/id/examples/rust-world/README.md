@@ -9,8 +9,13 @@ module (the contract in `../roc-world/ABI.md`).
 A guest is a `cdylib` crate that implements `plaza_sdk::World`
 (`init` / `update` / `view`, with optional `layout` / `records` /
 `wants` / `snapshot` / `restore`) and invokes `plaza_sdk::plaza_guest!`
-once. The macro emits all 14 documented `plaza_*` exports with the
-ABI's exact signatures; the model is an opaque pointer the host passes
+once. The macro emits the 14 core `plaza_*` exports (`plaza_abi_version`,
+`plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`,
+`plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`,
+`plaza_restore`, `plaza_out_len`, `plaza_error_ptr`, `plaza_error_len`)
+with the ABI's exact signatures (omitting the optional paired
+`plaza_compiler_dialect_version` / `plaza_state_codec_version` getters
+in the 16-export `../roc-world/ABI.md` contract); the model is an opaque pointer the host passes
 back, outputs go through the one shared output slot, and host inputs
 arrive in `plaza_alloc` memory the host frees with `plaza_free`.
 

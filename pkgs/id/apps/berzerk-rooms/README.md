@@ -7,3 +7,15 @@ On each beat you act first, then the robots, then every shot in flight, then Ott
 Robots act every third beat on Easy, every second on Normal and two beats in three on Hard. After 60, 45 or 30 beats in a room Otto comes in through your door and walks straight at you, through walls; he cannot be shot. V before play picks the level. Rooms, their wall arms and where the robots stand come from a stream seeded by the run, so the same inputs always replay the same run.
 
 Every robot you get rid of earns 50 points, leaving a room with no robots left adds 100, and getting out of the third room adds 500. The first key starts the beat, one every 250 ms; in the terminal, enter `tick` for one beat. Saves replay at most 1000 inputs, beats included.
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `berzerk-rooms` (web adapter route `/berzerk-rooms`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/berzerk-rooms-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
+
+Build each target from `pkgs/id` using `bash apps/berzerk-rooms/program/build.sh`, `bash apps/berzerk-rooms/web/build.sh`, and `bash apps/berzerk-rooms/stdio/build.sh`.

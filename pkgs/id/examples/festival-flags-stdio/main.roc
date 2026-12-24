@@ -5,6 +5,11 @@ app [program] {
 
 import engine.Mastermind
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds `FF1` checkpoints to
+## 96 UTF-8 bytes, and returns escape-free newline-delimited text from `view`.
+
 Round : [Harbor, Orchard, Summit]
 Records : { harbor : U64, orchard : U64, summit : U64 }
 Model : { round : Round, game : Try(Mastermind.State, Mastermind.Failure), records : Records, practice : Bool, reply : Str }
