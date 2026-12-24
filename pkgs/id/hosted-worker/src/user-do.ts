@@ -80,6 +80,7 @@ import {
   exportSetsToWire,
   HOSTED_STATE_FORMAT_V1,
   produceTwoSourceExport,
+  type BlobContentIndex,
 } from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
@@ -475,6 +476,10 @@ export class UserDO {
       sql.exec(
         "CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL)",
       );
+      // #29830: each blob's BLAKE3, learned the first time an export
+      // reads it, so later exports read only the blobs objects cite.
+      // A fact about immutable bytes; not migrated, relearned after.
+      sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -1636,6 +1641,29 @@ export class UserDO {
     return res;
   }
 
+  /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
+   * migration source learns nothing new, so its export stays a read. */
+  private blobContentIndex(): BlobContentIndex {
+    const sql = this.state.storage.sql;
+    return {
+      known: (hashes) => {
+        const out = new Map<string, string>();
+        for (let i = 0; i < hashes.length; i += 90) {
+          const chunk = hashes.slice(i, i + 90);
+          const rows = sql
+            .exec(`SELECT hash, blake3 FROM blob_content WHERE hash IN (${chunk.map(() => "?").join(", ")})`, ...chunk)
+            .toArray();
+          for (const r of rows) out.set(String(r.hash), String(r.blake3));
+        }
+        return out;
+      },
+      record: (hash, blake3Hex) => {
+        if (this.sourceFence() !== null) return;
+        sql.exec("INSERT OR IGNORE INTO blob_content (hash, blake3) VALUES (?, ?)", hash, blake3Hex);
+      },
+    };
+  }
+
   private meta(key: string): string | null {
     const rows = this.state.storage.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray();
     return rows.length === 0 ? null : String(rows[0].value);
@@ -2375,6 +2403,7 @@ export class UserDO {
               if (!obj) return null;
               return new Uint8Array(await new Response(obj.body).arrayBuffer());
             },
+            { contentIndex: this.blobContentIndex() },
           );
           return json({ ...exportSetsToWire(sets), watermarks, state });
         } catch (e) {

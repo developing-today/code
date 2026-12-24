@@ -94,3 +94,11 @@ A D1 store that held a sync set before the index existed is now rebuilt the firs
 Verified: a parity test corrupts a three-author D1 store's buckets, then rebuilds it through `rangeIndex()` and again one author per run, and both equal a recomputation.
 
 What remains on #29782: slice 4 (migration and rehome carry or rebuild the index; today both rebuild, because neither table is migrated and a rehome target starts empty), and the DO rebuild still lists the sync set once in memory, because the DO's proof header table has no position columns for the SQL form.
+
+---
+
+## 2026-12-24T06-55-00Z Update: slice 4 needs no code
+
+Neither index table is migrated, and both moves already end with an exact index. A D1 rehome target is a fresh database: its schema batch marks the empty store ready, and the import's inserts fill the index by trigger. The rehome test now checks that the target's buckets equal both a recomputation and the source's. A DO migration target receives the sync-set tables without a `ready` row, so its first session rebuilds the index (synchronously, so no write can interleave), as `test/range-index.test.ts` covers for a store filled before its index. The snapshot digest is unchanged because the index is not part of it.
+
+#29782 is done with this. Left for later, only if a store large enough to need it appears: the DO rebuild lists the sync set in memory once, because the DO's proof header table has no position columns for the SQL form slice 3b uses on D1.
