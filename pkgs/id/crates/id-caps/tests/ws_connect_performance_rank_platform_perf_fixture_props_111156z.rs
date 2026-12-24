@@ -77,7 +77,7 @@ proptest! {
             "idle_timeout_ms": idle_ms,
         }))
         .unwrap();
-        prop_assert_eq!(custom_ws.host, host);
+        prop_assert_eq!(custom_ws.host, host.clone());
         prop_assert_eq!(custom_ws.protocols, vec![proto.clone()]);
         prop_assert_eq!(custom_ws.max_message_bytes, max_msg);
         prop_assert_eq!(custom_ws.idle_timeout_ms, idle_ms);

@@ -27,7 +27,7 @@ proptest! {
             &release_id,
             initial,
             table_ver,
-            BaselineHistoryKind::Established,
+            BaselineHistoryKind::Accept,
             "2026-12-23T08:53:39Z",
         );
         prop_assert!(baseline.key_is_current());

@@ -131,7 +131,7 @@ proptest! {
             prop_assert_eq!(res2, Err(expected.clone()));
             let audit = audit_for_refusal(PORTAL_SEND_ACTION, &expected, &sender, &receiver, msg_bytes);
             prop_assert_eq!(audit.outcome, "refused");
-            prop_assert_eq!(audit.parameters["refusal"], serde_json::json!(expected.code()));
+            prop_assert_eq!(audit.parameters["refusal"].clone(), serde_json::json!(expected.code()));
         } else {
             prop_assert_eq!(res2, Ok(()));
             let send_audit = audit_for_send(&sender, &receiver, msg_bytes);

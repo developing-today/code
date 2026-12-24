@@ -23,7 +23,7 @@ use id_caps::ceiling_audit::{
 };
 use id_caps::lock_diff::{LockChange, LockEffect, assess_effect, diff_locks, lock_or_pass};
 use id_caps::world_caps::PROVIDER_REGISTRY;
-use id_caps::world_caps::purity::PurityLevel;
+use id_caps::world_caps::PurityLevel;
 use proptest::prelude::*;
 
 fn arb_verb() -> impl Strategy<Value = Verb> {

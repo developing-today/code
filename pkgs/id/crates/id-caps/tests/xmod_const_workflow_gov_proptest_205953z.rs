@@ -86,7 +86,7 @@ proptest! {
 
         let mut queue = PreApprovalQueue::new();
         let submitted = queue.submit(&charter, submission_id);
-        prop_assert_eq!(submitted, Ok(QueueState::Queued { approvals: 0 }));
+        prop_assert_eq!(submitted, Ok(QueueState::Queued { approvals: 0, required: reviewers }));
         prop_assert!(!queue.is_published(submission_id));
 
         // Empty reviewer is always rejected
@@ -99,7 +99,7 @@ proptest! {
                 return Ok(());
             };
             if idx + 1 < reviewers {
-                prop_assert_eq!(state, QueueState::Queued { approvals: idx + 1 });
+                prop_assert_eq!(state, QueueState::Queued { approvals: idx + 1, required: reviewers });
                 prop_assert!(!queue.is_published(submission_id));
             } else {
                 prop_assert_eq!(state, QueueState::Published);

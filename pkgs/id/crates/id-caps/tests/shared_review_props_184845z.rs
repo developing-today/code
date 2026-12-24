@@ -165,7 +165,7 @@ proptest! {
             prop_assert_eq!(wrong, Err(DecideError::Expired));
             prop_assert!(queue.pending().is_empty());
             prop_assert_eq!(queue.resolutions().len(), 1);
-            prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Expired);
+            prop_assert!(queue.resolutions()[0].decision == SharedDecision::Expired);
             // Subsequent decision is NotPending.
             prop_assert_eq!(queue.deny(id, "owner", now), Err(DecideError::NotPending));
             return Ok(());
@@ -192,7 +192,7 @@ proptest! {
             prop_assert_eq!(queue.deny(id, "owner", now), Ok(()));
             prop_assert!(queue.pending().is_empty());
             prop_assert_eq!(queue.resolutions().len(), 1);
-            prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Denied);
+            prop_assert!(queue.resolutions()[0].decision == SharedDecision::Denied);
         }
 
         // One-shot: a second decision always fails with NotPending.

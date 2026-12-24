@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::agent_quota_ledger::{AgentQuotaLedger, QuotaLedgerStore};
-use id_caps::composition::CompositionMode;
+use id_caps::composition_purity::CompositionMode;
 use id_caps::mcp_policy::Quota;
 use id_caps::membrane::{Boundary, HandleId, Membrane, MembraneError};
 use id_caps::role_config::{QuotaClass, Replenishment};

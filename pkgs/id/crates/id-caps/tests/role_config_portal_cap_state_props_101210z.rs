@@ -63,7 +63,7 @@ proptest! {
         prop_assert!(window.admit(t0 + PORTAL_RATE_WINDOW_MS).is_ok());
 
         let audit = audit_for_send(&from_world, &peer, 64);
-        prop_assert_eq!(audit.parameters["bytes"], 64);
+        prop_assert_eq!(audit.parameters["bytes"].clone(), serde_json::json!(64));
     }
 
     #[test]

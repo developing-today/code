@@ -48,7 +48,7 @@ fn build_agreement(
             (
                 name.clone(),
                 NarrowedCapGrant {
-                    name: name.clone(),
+                    cap: name.clone(),
                     params: BTreeMap::new(),
                 },
             )
@@ -99,7 +99,7 @@ proptest! {
         tampered.agreement_hash[0] ^= 0xff;
         prop_assert!(matches!(
             tampered.verify_integrity(),
-            Err(AgreementVerificationError::HashMismatch { .. })
+            Err(AgreementVerificationError::DigestMismatch { .. })
         ), "expected AgreementVerificationError");
 
         // SessionCapInspection fails closed iff any invoked cap is absent from granted.
@@ -117,7 +117,7 @@ proptest! {
         } else {
             prop_assert!(matches!(
                 inspection.verify(),
-                Err(InspectionError::UngrantedInvocation { .. })
+                Err(InspectionError::UngrantedCapabilityInvoked { .. })
             ), "expected InspectionError");
         }
     }

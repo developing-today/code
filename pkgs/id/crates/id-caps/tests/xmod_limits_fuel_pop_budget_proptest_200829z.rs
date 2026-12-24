@@ -193,6 +193,6 @@ proptest! {
         prop_assert!(matches!(
             meter.charge(&policy, "speaker", after_window),
             Charge::Charged { .. }
-        ));
+        ), "expected Charged");
     }
 }

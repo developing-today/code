@@ -18,7 +18,7 @@ use id_caps::factory_discreetness::{
 };
 use id_caps::platform_declaration::roc_world_platform_declaration;
 use id_caps::used_caps::{PurityPartition, UsedCaps};
-use id_caps::world_caps::{ImpurityKind, PROVIDER_REGISTRY};
+use id_caps::world_caps::{ImpurityKind, PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 
 proptest! {
@@ -62,7 +62,7 @@ proptest! {
         impure_cap in "[a-z]{3,8}\\.[a-z]{3,8}",
     ) {
         let declared = BTreeSet::new();
-        let uncertified = UsedCaps::default();
+        let uncertified = UsedCaps::new(BTreeSet::new(), false, BTreeSet::new(), false, BTreeSet::new()).unwrap();
         prop_assert_eq!(
             verify_factory_discreetness(&uncertified, &declared),
             Err(DiscreetnessRefusal::UncertifiedScan)
@@ -74,9 +74,15 @@ proptest! {
         ambient_reads.insert(ambient_cap.clone());
 
         let clean_part = PurityPartition {
-            pure: pure.clone(),
-            ambient_reads: ambient_reads.clone(),
-            impure: BTreeMap::new(),
+            used_pure: pure.clone(),
+            used_impure: ambient_reads.clone(),
+            impurities: ambient_reads
+                .iter()
+                .map(|name| (name.clone(), ImpurityKind::AmbientRead))
+                .collect(),
+            certified: false,
+            certified_pure: false,
+            derived_level: PurityLevel::L1Pure,
         };
         let proj = sense_key_projection(&clean_part).unwrap();
         prop_assert!(proj.read_only.contains(&pure_cap));
@@ -85,9 +91,12 @@ proptest! {
         let mut impure = BTreeMap::new();
         impure.insert(impure_cap.clone(), ImpurityKind::ExternalIo);
         let dirty_part = PurityPartition {
-            pure,
-            ambient_reads,
-            impure,
+            used_pure: pure,
+            used_impure: impure.keys().cloned().collect(),
+            impurities: impure,
+            certified: false,
+            certified_pure: false,
+            derived_level: PurityLevel::L1Pure,
         };
         let err = sense_key_projection(&dirty_part).unwrap_err();
         prop_assert_eq!(err.capability, impure_cap);

@@ -132,20 +132,20 @@ proptest! {
         prop_assert_eq!(eff.void[0].domain.as_str(), domain_ref(&child_id));
         prop_assert!(eff.void[0].script_caps.contains("http.fetch"));
         prop_assert!(eff.void[0].asset_classes.contains("audio"));
-        prop_assert_eq!(eff.script_caps, BTreeSet::from(["kv.get".to_owned()]));
+        prop_assert_eq!(eff.script_caps.clone(), BTreeSet::from(["kv.get".to_owned()]));
         prop_assert_eq!(eff.expires_at_ms, Some(exp_a.min(exp_b)));
 
         if ban_world {
             prop_assert_eq!(eff.banned_by.as_deref(), Some(WORLD_DOMAIN));
-            prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
+            prop_assert_eq!(eff.scopes.clone(), WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::JOIN, now_ms));
         } else if ban_child {
-            prop_assert_eq!(eff.banned_by, Some(domain_ref(&child_id)));
-            prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
+            prop_assert_eq!(eff.banned_by.clone(), Some(domain_ref(&child_id)));
+            prop_assert_eq!(eff.scopes.clone(), WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::JOIN, now_ms));
         } else {
-            prop_assert_eq!(eff.banned_by, None);
-            prop_assert_eq!(eff.scopes, WorldScopes::JOIN);
+            prop_assert_eq!(eff.banned_by.clone(), None);
+            prop_assert_eq!(eff.scopes.clone(), WorldScopes::JOIN);
             prop_assert_eq!(eff.allows(WorldScopes::JOIN, now_ms), now_ms < exp_a.min(exp_b));
             prop_assert!(!eff.allows(WorldScopes::CHAT, now_ms));
         }

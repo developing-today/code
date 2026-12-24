@@ -52,7 +52,7 @@ proptest! {
         let mut surfaces = WorkSurfaces::with_retention("world-ws", 2);
         let registry = RoleRegistry::new("world-ws");
         let owner = SurfaceActor::owner("owner-1");
-        let agent = SurfaceActor::agent(AgentId::from_bytes([9_u8; 32]), "participant");
+        let agent = SurfaceActor::agent(AgentId([9_u8; 32]), "participant");
 
         let mut def = BoardDefinition::starter("sprint");
         def.claim_lease_secs = lease_secs;

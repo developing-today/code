@@ -16,7 +16,7 @@ fn arb_direction() -> impl Strategy<Value = CouplingDirection> {
     prop::sample::select(vec![
         CouplingDirection::HostToChild,
         CouplingDirection::ChildToHost,
-        CouplingDirection::Bidirectional,
+        CouplingDirection::Both,
     ])
 }
 

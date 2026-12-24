@@ -92,7 +92,7 @@ proptest! {
             .read(|s| s.document(&reg, &editor(1), "plan", T0 + 100))
             .expect("document read succeeds");
         prop_assert_eq!(view.revision, edits.len() as u64);
-        prop_assert_eq!(view.content, edits[edits.len() - 1]);
+        prop_assert_eq!(view.content, edits[edits.len() - 1].clone());
     }
 
     #[test]
@@ -189,7 +189,7 @@ proptest! {
                 .read(|s| s.document(&reg, &editor(1), "plan", T0 + 2))
                 .expect("read succeeds");
             prop_assert_eq!(view.revision, 1);
-            prop_assert_eq!(view.content, text);
+            prop_assert_eq!(view.content, text.clone());
         }
     }
 

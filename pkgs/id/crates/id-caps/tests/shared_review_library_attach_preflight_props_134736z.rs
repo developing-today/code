@@ -84,7 +84,7 @@ proptest! {
         let _ = reg.grant("observer", AgentId([5; 32]), "owner", now);
 
         let mut surfaces = WorkSurfaces::new("studio");
-        let _ = surfaces.define_board(BoardDefinition::starter("work"), "owner", now);
+        let _ = surfaces.define_board(&SurfaceActor::owner("owner"), BoardDefinition::starter("work"), now);
 
         let mut queue = SharedEditQueue::new(ttl);
         let op = SharedOp::Create {

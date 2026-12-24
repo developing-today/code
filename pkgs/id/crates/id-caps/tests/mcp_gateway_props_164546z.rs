@@ -122,7 +122,7 @@ proptest! {
         let Some(ping_resp) = gw.handle_line(&ping_line) else {
             return Err(TestCaseError::fail("expected ping response"));
         };
-        prop_assert_eq!(ping_resp["result"], json!({}));
+        prop_assert_eq!(ping_resp["result"].clone(), json!({}));
 
         // Unknown method returns -32601.
         let bad_method = json!({ "jsonrpc": "2.0", "id": req_id, "method": unknown_method }).to_string();

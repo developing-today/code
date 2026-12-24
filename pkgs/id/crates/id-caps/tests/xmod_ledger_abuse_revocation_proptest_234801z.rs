@@ -155,7 +155,7 @@ proptest! {
             prop_assert!(false, "idempotent stricter_of must succeed");
             return Ok(());
         };
-        prop_assert_eq!(aa, a);
+        prop_assert_eq!(aa, a.clone());
 
         let ab = a.stricter_of(&b);
         let ba = b.stricter_of(&a);

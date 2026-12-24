@@ -14,7 +14,8 @@ use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, PathIssueError, QueryCap, QueryPathCap, ServeError, serve,
     serve_path,
 };
-use id_caps::world_caps::{CapabilityProfile, PROVIDER_REGISTRY, PurityLevel};
+use id_caps::composition_purity::CapabilityProfile;
+use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use id_caps::cap_expr::{CapExpr, CapOfferSet, CapRequirementsDoc, OptionalClause, ParamVal};
-use id_caps::declaration::ContractVersion;
+use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::PlatformDeclaration;
 use id_caps::session_synth::wire_serde::{
     CapExprToml, CapOfferSetWire, CapRequirementsToml, ContractVersionWire,
@@ -89,7 +89,7 @@ proptest! {
         let wire = CapOfferSetWire::from_offer_set(&offer);
         prop_assert_eq!(wire.to_offer_set(), offer);
 
-        let cv = ContractVersion::new(major, minor);
+        let cv = ContractVersion { major: major, minor: minor };
         let cv_wire = ContractVersionWire::from(cv);
         let cv_back = ContractVersion::from(cv_wire);
         prop_assert_eq!(cv_back, cv);
@@ -107,9 +107,9 @@ proptest! {
         let decl = PlatformDeclaration {
             format_version: 1,
             platform: "tui-client".to_owned(),
-            identity,
+            identity: ProviderIdentity(identity),
             epoch,
-            version: ContractVersion::new(major, minor),
+            version: ContractVersion { major: major, minor: minor },
             issued_at,
             expires_at: ttl.map(|d| issued_at.saturating_add(d)),
             components: vec!["renderer".to_owned()],

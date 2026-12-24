@@ -5,9 +5,9 @@ use id_caps::http_fetch_url::{
     http_fetch_entry_admits, normalize_http_fetch_host, validate_http_fetch_entry,
     validate_http_fetch_url,
 };
-use id_caps::quota_cap::drf::DrfScheduler;
-use id_caps::quota_cap::token::{QuotaCapToken, is_valid_subscope};
-use id_caps::quota_cap::{QuotaCapError, ResourceVector};
+use id_caps::quota_cap::{
+    DrfScheduler, QuotaCapError, QuotaCapToken, ResourceVector, is_valid_subscope,
+};
 use id_core::jini_lease::{
     LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
     LocalLeaseWindow,
@@ -46,7 +46,7 @@ proptest! {
         let upper = host.to_ascii_uppercase();
         prop_assert_eq!(normalize_http_fetch_host(&upper), host.clone());
         let entry = validate_http_fetch_entry(&upper);
-        prop_assert_eq!(entry, Ok(host.clone()));
+        prop_assert_eq!(entry.ok(), Some(host.clone()));
         let url = format!("https://{host}/{path}");
         prop_assert!(validate_http_fetch_url(&url).is_ok());
         prop_assert!(http_fetch_entry_admits(&host, &url));

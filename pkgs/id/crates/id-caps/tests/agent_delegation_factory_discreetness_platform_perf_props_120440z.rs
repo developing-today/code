@@ -141,7 +141,7 @@ proptest! {
             impurities: BTreeMap::from([(a_name.clone(), ImpurityKind::AmbientRead)]),
             certified: true,
             certified_pure: false,
-            derived_level: PurityLevel::Pure,
+            derived_level: PurityLevel::L1Pure,
         };
         let projected = sense_key_projection(&ok_partition).unwrap();
         prop_assert!(projected.read_only.contains(&p_name));

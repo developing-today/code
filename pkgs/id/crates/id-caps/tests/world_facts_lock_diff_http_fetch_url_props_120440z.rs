@@ -88,7 +88,7 @@ proptest! {
         let signed = SignedWorldFacts::sign(facts, &op_key);
         let wire = signed.to_bytes();
         let decoded = SignedWorldFacts::from_bytes(&wire).unwrap();
-        prop_assert_eq!(decoded, signed);
+        prop_assert_eq!(decoded, signed.clone());
         prop_assert_eq!(decoded.verify_and_validate(&platform, Some(epoch - 1)), Ok(()));
 
         // Non-forward epoch is refused.

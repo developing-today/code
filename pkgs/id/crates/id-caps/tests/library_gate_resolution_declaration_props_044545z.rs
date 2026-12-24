@@ -113,7 +113,7 @@ proptest! {
         });
         let verified_rec =
             resolve_import_with_url_bytes(&reg, &url_req, surface, &payload).unwrap();
-        prop_assert_eq!(verified_rec.outcome, ResolutionOutcome::Resolved);
+        prop_assert_eq!(&verified_rec.outcome, &ResolutionOutcome::Resolved);
         prop_assert!(!verified_rec.declared_only);
 
         // Uncertified discovered_used must always be refused by check_import.

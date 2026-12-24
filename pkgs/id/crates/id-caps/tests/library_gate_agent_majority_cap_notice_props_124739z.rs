@@ -180,7 +180,7 @@ proptest! {
             visitors.act(&reg, &human_key, &override_act, now + 3),
             Err(VisitorError::OwnerOnly)
         );
-        let agent_holder = SurfaceActor::Agent { key: agent_key };
+        let agent_holder = SurfaceActor::Agent { agent: agent_key, role: "member".to_owned() };
         let item_act = VisitorAct::Item {
             board: "main".to_owned(),
             item: 1,

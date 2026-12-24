@@ -7,7 +7,7 @@ use id_caps::constitution::{
     Charter, ConstitutionError, MAX_APPEAL_LEVELS, MAX_PERIOD_MS, MAX_PRE_APPROVAL_REVIEWERS,
     Power, Proposal, Tally, Threshold, ratify,
 };
-use id_caps::lease_policy::bridges::{
+use id_caps::lease_policy::{
     AGENT_DELEGATION_LEASE_SCOPE_DOMAIN, SESSION_AGREEMENT_LEASE_SCOPE_DOMAIN,
 };
 use id_caps::lease_policy::{
@@ -69,10 +69,10 @@ proptest! {
             prop_assert!(policy.validate(domain).is_ok());
             prop_assert!(policy.recommended_renew_after_ms(policy.default_ttl_ms) <= policy.default_ttl_ms);
             prop_assert!(policy.is_within_renewal_window(0));
-            prop_assert!(table.validate_batch_size(domain, 0).is_err());
+            prop_assert!(table.validate_batch_size(scope, 0).is_err());
             prop_assert!(
                 table
-                    .validate_batch_size(domain, MAX_POLICY_BATCH_SIZE + extra_batch)
+                    .validate_batch_size(scope, MAX_POLICY_BATCH_SIZE + extra_batch)
                     .is_err()
             );
         } else {

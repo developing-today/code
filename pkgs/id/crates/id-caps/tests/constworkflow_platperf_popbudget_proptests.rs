@@ -8,7 +8,7 @@ use id_caps::constitution_workflow::{
     Appeal, AppealError, AppealStatus, AppealedDecision, PreApprovalQueue, QueueState,
 };
 use id_caps::declaration::ProviderIdentity;
-use id_caps::platform_declaration::roc_world_platform_declaration;
+use id_caps::platform_declaration::{SignedPlatformDeclaration, roc_world_platform_declaration};
 use id_caps::platform_performance::{
     PERFORMANCE_EVIDENCE_FORMAT_VERSION, PlatformPerformanceEvidence,
     SignedPlatformPerformanceEvidence, assess_update_budget,
@@ -63,7 +63,7 @@ proptest! {
         let mut queue = PreApprovalQueue::new();
         let submitted = queue.submit(&charter, 1);
         prop_assert!(submitted.is_ok());
-        if let Ok(QueueState::Pending { .. }) = submitted {
+        if let Ok(QueueState::Queued { .. }) = submitted {
             prop_assert_eq!(queue.reject(1, "mod-a"), Ok(QueueState::Rejected));
             prop_assert!(!queue.is_published(1));
         }
@@ -106,7 +106,8 @@ proptest! {
         };
         let signed = SignedPlatformPerformanceEvidence::sign(ev.clone(), &key);
         prop_assert_eq!(signed.verify_for(&platform), Ok(()));
-        let budget_status = assess_update_budget(&ev, required_ups);
+        let signed_decl = SignedPlatformDeclaration::sign(platform, &key);
+        let budget_status = assess_update_budget(&signed_decl, Some(&signed), &signed.evidence.host_profile, required_ups);
         prop_assert_eq!(budget_status.meets_budget(), min_ups >= required_ups);
     }
 
@@ -135,7 +136,7 @@ proptest! {
         prop_assert_eq!(pop.count("participant"), cap as usize);
         prop_assert_eq!(
             pop.admit(&policy, "participant", "overflow-key"),
-            Err(PopulationRefusal::AtCap {
+            Err(PopulationRefusal::CapReached {
                 role: "participant".to_owned(),
                 cap,
             })
@@ -143,13 +144,13 @@ proptest! {
 
         let mut meter = EventMeter::new();
         for _ in 0..events {
-            prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Admitted { .. }), "condition must hold");
+            prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Charged { .. }), "condition must hold");
         }
         prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Exhausted(_)));
         // After window elapses, charging succeeds again
         prop_assert!(matches!(
             meter.charge(&policy, "participant", 1_000 + window_secs),
-            Charge::Admitted { .. }
+            Charge::Charged { .. }
         ), "condition must hold");
     }
 }

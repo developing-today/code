@@ -113,7 +113,7 @@ proptest! {
 
 #[test]
 fn provider_registry_has_no_side_contract_violation_and_unique_names() {
-    assert_eq!(PROVIDER_REGISTRY.side_contract_violation(), None);
+    assert!(PROVIDER_REGISTRY.entries().iter().all(|entry| entry.side_contract_violation().is_none()));
     let mut seen = BTreeSet::new();
     for entry in CATALOG_ENTRIES {
         assert!(seen.insert(entry.name), "duplicate catalog name: {}", entry.name);

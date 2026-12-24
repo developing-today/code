@@ -79,7 +79,7 @@ proptest! {
                 prop_assert_eq!(narrowed.query_digest, cap.query_digest);
                 prop_assert_eq!(narrowed.frontier_pin, cap.frontier_pin);
             }
-            Err(AttenuateError::WidenedExpiry { requested, current }) => {
+            Err(AttenuateError::LaterExpiry { requested, cap_expires_at: current }) => {
                 prop_assert!(candidate_expiry > expires_at);
                 prop_assert_eq!(requested, candidate_expiry);
                 prop_assert_eq!(current, expires_at);
@@ -150,7 +150,7 @@ proptest! {
             prop_assert!(path_cap.names(&q2));
             prop_assert!(serve_path(&path_cap, &q1, &snap, &Profile::INITIAL, 0).is_ok());
 
-            let kept = std::collections::BTreeSet::from([q1.digest()]);
+            let kept = vec![q1.digest()];
             let att = path_cap.attenuate(&kept, narrow_exp);
             if narrow_exp <= expires_at {
                 prop_assert!(att.is_ok());
@@ -160,7 +160,7 @@ proptest! {
                     prop_assert_eq!(narrowed.expires_at, narrow_exp);
                 }
             } else {
-                prop_assert!(matches!(att, Err(PathAttenuateError::WidenedExpiry { .. })), "expected PathAttenuateError");
+                prop_assert!(matches!(att, Err(PathAttenuateError::LaterExpiry { .. })), "expected PathAttenuateError");
             }
         }
     }

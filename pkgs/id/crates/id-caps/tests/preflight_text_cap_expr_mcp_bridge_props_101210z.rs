@@ -9,7 +9,7 @@ use id_caps::cap_expr::{
 };
 use id_caps::mcp_bridge::{BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions};
 use id_caps::preflight_text::render_compatibility;
-use id_caps::preflight::preflight_check;
+use id_caps::preflight::{DeclaredSide, ScannedSide, preflight_against_declaration};
 use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
@@ -61,8 +61,8 @@ proptest! {
         let mut tampered = defs.clone();
         tampered.push(ToolDefinition {
             name: FORBIDDEN_TOOL_NAMES[forbidden_idx].to_owned(),
-            description: "forbidden".to_owned(),
-            input_schema: serde_json::json!({ "type": "object" }),
+            command: "forbidden".to_owned(),
+            ceiling: "forbidden".to_owned(),
         });
         prop_assert!(BridgeSession::start(&tampered).is_err());
         prop_assert!(session.verify_definitions(&tampered).is_err());
@@ -78,7 +78,17 @@ proptest! {
         let decl = surface.declaration(default_surface_identity(surface), epoch, issued_at);
         let empty_req = parse_requirements_toml("schema_version = 1\n")
             .expect("empty schema v1 requirements must parse");
-        let report = preflight_check(&decl, &empty_req, &BTreeSet::new(), &PROVIDER_REGISTRY);
+        let report = preflight_against_declaration(
+            &DeclaredSide {
+                capabilities: BTreeSet::new(),
+                components: BTreeSet::new(),
+            },
+            &ScannedSide {
+                capabilities: BTreeSet::new(),
+                certified: false,
+            },
+            &decl,
+        );
         let rendered = render_compatibility(&report);
         prop_assert!(!rendered.is_empty());
     }

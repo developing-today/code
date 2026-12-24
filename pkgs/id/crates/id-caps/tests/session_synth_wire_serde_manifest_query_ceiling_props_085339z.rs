@@ -90,8 +90,18 @@ proptest! {
             .expect("wire platform declaration must roundtrip");
         prop_assert_eq!(roundtripped, decl);
 
-        prop_assert!(ApprovalDecisionWire::AutoApproved.is_auto_approved());
-        prop_assert!(!ApprovalDecisionWire::Denied.is_auto_approved());
+        let wire_diff = id_caps::session_synth::wire_serde::AgreementDiffWire {
+            baseline_hash: "0".repeat(64),
+            candidate_hash: "0".repeat(64),
+            cap_diffs: vec![],
+            optional_diffs: vec![],
+            doc_changes: vec![],
+            disclosure_diff: None,
+            compound_escalation_added: vec![],
+            is_equivalent: true,
+        };
+        prop_assert!(ApprovalDecisionWire::AutoApproveEquivalent { diff: wire_diff.clone() }.is_auto_approved());
+        prop_assert!(!ApprovalDecisionWire::RequireExplicitConsent { triggers: vec![], diff: wire_diff }.is_auto_approved());
     }
 
     #[test]
