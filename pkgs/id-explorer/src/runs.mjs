@@ -97,6 +97,8 @@ export const runsPublicSchemaSql = [
     updated_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS runs_public_board ON runs_public(app_id, settings_hash, trust, replayed, offline, score DESC)",
+  // Rank finished scores for one settings cohort without sorting unrelated trust groups.
+  "CREATE INDEX IF NOT EXISTS runs_public_board_rank ON runs_public(app_id, settings_hash, score DESC, updated_at ASC) WHERE status='ended' AND score IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS runs_public_recent ON runs_public(started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_app ON runs_public(app_id, started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_owner ON runs_public(owner, started_at DESC, run_id DESC)",

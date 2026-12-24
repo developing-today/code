@@ -60,6 +60,7 @@ control points with a lead.
 - `replay` — toggle the simultaneous multi-bot replay overlay view
 - `replay tick <n>` — seek the overlay playhead to tick `n`
 - `history` — display match ledger summary (win rate, nemesis bot, best clear ticks)
+- `arena` — switch back to the live arena view
 - `records` — (stdio) print full JSON record (`app_result`, `overlay`, `history`)
 - `help` / `?` — show command summary
 - `wipe` — hard reset to `init(seed)`
@@ -99,3 +100,10 @@ MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ```sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
+## Engine Limits, Wants & Manifest
+
+`game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `{"v":1,"subscribe":[],"requests":[]}` from `wants` (no live subscriptions or runtime capability requests).
+
+`app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+
+Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`), `stdio/` (`main.roc`), and `web/` (`main.roc`, `build.sh`).

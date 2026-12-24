@@ -34,6 +34,34 @@ DirectionInput := {}.{
         north = state.keyboard.north or state.pad.north or state.touch.north
         { x: bit(east) - bit(west), y: bit(south) - bit(north) }
     }
+
+    ## True when a direction is currently held by any input source.
+    is_held : State, Direction -> Bool
+    is_held = |state, direction| match direction {
+        Direction.North => state.keyboard.north or state.pad.north or state.touch.north
+        Direction.East => state.keyboard.east or state.pad.east or state.touch.east
+        Direction.South => state.keyboard.south or state.pad.south or state.touch.south
+        Direction.West => state.keyboard.west or state.pad.west or state.touch.west
+    }
+
+    ## True when any direction is held by any source.
+    any_held : State -> Bool
+    any_held = |state|
+        is_held(state, Direction.North)
+        or is_held(state, Direction.East)
+        or is_held(state, Direction.South)
+        or is_held(state, Direction.West)
+
+    ## True when the combined directional axes are both zero.
+    is_neutral : State -> Bool
+    is_neutral = |state| {
+        a = axes(state)
+        a.x == 0 and a.y == 0
+    }
+
+    ## Release all directions across keyboard, pad, and touch sources.
+    clear_all : State -> State
+    clear_all = |_| { keyboard: clear, pad: clear, touch: clear }
 }
 
 clear : DirectionInput.Held
@@ -49,3 +77,40 @@ toggle = |held, direction, down| match direction {
 
 bit : Bool -> I64
 bit = |value| if value { 1 } else { 0 }
+
+expect {
+    s0 = DirectionInput.start({})
+    DirectionInput.is_neutral(s0) and !DirectionInput.any_held(s0)
+}
+
+expect {
+    s0 = DirectionInput.start({})
+    s1 = DirectionInput.set(s0, DirectionInput.Source.Keyboard, DirectionInput.Direction.East, Bool.True)
+    s2 = DirectionInput.set(s1, DirectionInput.Source.Touch, DirectionInput.Direction.South, Bool.True)
+    a = DirectionInput.axes(s2)
+    a.x == 1
+    and a.y == 1
+    and DirectionInput.is_held(s2, DirectionInput.Direction.East)
+    and DirectionInput.is_held(s2, DirectionInput.Direction.South)
+    and !DirectionInput.is_neutral(s2)
+}
+
+expect {
+    s0 = DirectionInput.start({})
+    s1 = DirectionInput.set(s0, DirectionInput.Source.Keyboard, DirectionInput.Direction.East, Bool.True)
+    s2 = DirectionInput.set(s1, DirectionInput.Source.Pad, DirectionInput.Direction.West, Bool.True)
+    # Opposite directions cancel to neutral while still marked held.
+    DirectionInput.is_neutral(s2) and DirectionInput.any_held(s2)
+}
+
+expect {
+    s0 = DirectionInput.start({})
+    s1 = DirectionInput.set(s0, DirectionInput.Source.Keyboard, DirectionInput.Direction.North, Bool.True)
+    s2 = DirectionInput.set(s1, DirectionInput.Source.Touch, DirectionInput.Direction.East, Bool.True)
+    s3 = DirectionInput.cancel(s2, DirectionInput.Source.Touch)
+    s4 = DirectionInput.clear_all(s3)
+    DirectionInput.is_held(s3, DirectionInput.Direction.North)
+    and !DirectionInput.is_held(s3, DirectionInput.Direction.East)
+    and !DirectionInput.any_held(s4)
+    and DirectionInput.is_neutral(s4)
+}

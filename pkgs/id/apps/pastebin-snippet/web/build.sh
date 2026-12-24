@@ -16,3 +16,5 @@ mv pastebin-snippet-web.wasm.opt pastebin-snippet-web.wasm
 $WASM_TOOLS strip pastebin-snippet-web.wasm -o pastebin-snippet-web.wasm.stripped
 mv pastebin-snippet-web.wasm.stripped pastebin-snippet-web.wasm
 $WASM_TOOLS validate pastebin-snippet-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pastebin-snippet pastebin-snippet-web.wasm

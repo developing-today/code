@@ -72,20 +72,27 @@ Defining a new profile is a config act, not a code act. A user profile
 is a TOML table in exactly the built-in format — `name`, optional
 `extends`, `features`, optional `group_select`, optional `aliases` —
 validated by the same path (unknown features, group violations, and
-unrepresentable names refuse identically), hashed identically
-(`profile` name is not a hash input; only the resolved set is), and
-registered the same way. Built-ins are expressed in the same format so
+unrepresentable names refuse identically), hashed by the same canonical
+CBOR procedure (aliases resolve to their canonical `profile` name before
+encoding, and the canonical `profile` field is included in the hashed
+manifest alongside the resolved feature set per
+`composition-hash-spec.md`), and registered the same way. Built-ins are expressed in the same format so
 there is one definition mechanism and one validation path.
 
 ## Examples
 
-`examples/` holds three valid manifests under this schema:
+`examples/` holds three illustrative manifests for this schema (note:
+these S1 example files currently omit the required `schema = 1` key, and
+`validate.py` does not yet enforce `schema` on them):
 
-- `basement-store-node.toml` — the plan §5.1 example verbatim.
-- `headless-alias.toml` — the same composition via the `basement`
-  alias; resolves and hashes identically to the `headless` form.
-- `user-profile.toml` — a user-defined profile extending `headless`,
-  showing the open-set mechanism (a served team profile, not built-in).
+- `basement-store-node.toml` — the plan §5.1 example verbatim, using the
+  `basement` alias (`profile = "basement"`).
+- `headless-alias.toml` — the same composition written with the
+  canonical `headless` profile (`profile = "headless"`); resolves and
+  hashes identically to `basement-store-node.toml`.
+- `user-profile.toml` — a served-team manifest building on `headless`
+  with `transport-mqtt` and `dht` (showing the open-set mechanism; not a
+  built-in profile).
 
 ## What S7 builds from this
 

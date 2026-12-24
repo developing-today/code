@@ -16,3 +16,5 @@ mv stitch-row-counter-web.wasm.opt stitch-row-counter-web.wasm
 $WASM_TOOLS strip stitch-row-counter-web.wasm -o stitch-row-counter-web.wasm.stripped
 mv stitch-row-counter-web.wasm.stripped stitch-row-counter-web.wasm
 $WASM_TOOLS validate stitch-row-counter-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget stitch-row-counter stitch-row-counter-web.wasm

@@ -16,3 +16,5 @@ mv jwt-inspect-web.wasm.opt jwt-inspect-web.wasm
 $WASM_TOOLS strip jwt-inspect-web.wasm -o jwt-inspect-web.wasm.stripped
 mv jwt-inspect-web.wasm.stripped jwt-inspect-web.wasm
 $WASM_TOOLS validate jwt-inspect-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget jwt-inspect jwt-inspect-web.wasm

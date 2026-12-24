@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import rng.Rng
 
 App := {}.{
     State : Model
@@ -377,7 +378,7 @@ check = |model, raw| {
 draw : Model, U64 -> Model
 draw = |model, count| {
     out = List.fold(List.repeat(0, count), { r: model.rng, picked: [] }, |acc, _k| {
-        r1 = xorshift(acc.r)
+        r1 = Rng.step(acc.r)
         next = { r: r1, picked: List.append(acc.picked, r1 % list_size) }
         next
     })
@@ -469,14 +470,6 @@ restore = |text| {
         if st.good and allowed and next.ok { kept } else { failed }
     })
     if replayed.good { replayed.model } else { init(0) }
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 # --- tests -----------------------------------------------------------------------

@@ -320,6 +320,56 @@ pub(super) async fn api_backup_download_get(
     resp
 }
 
+/// `DELETE /api/backup/{backup_id}`
+pub(super) async fn api_backup_delete(
+    State(state): State<AppState>,
+    Path(backup_id): Path<String>,
+) -> Response {
+    if !is_valid_backup_id(&backup_id) {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_backup_id",
+            "backup_id contains unsafe path characters",
+        );
+    }
+    let removed = {
+        let mut guard = state
+            .default_home
+            .routes_state()
+            .persistence_backup
+            .inner
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.backups.remove(&backup_id)
+    };
+    let Some(removed_record) = removed else {
+        return error_json(
+            StatusCode::NOT_FOUND,
+            "backup_not_found",
+            format!("backup `{backup_id}` not found"),
+        );
+    };
+    if let Some(resp) = persist_namespace(&state).await {
+        let mut guard = state
+            .default_home
+            .routes_state()
+            .persistence_backup
+            .inner
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.backups.entry(backup_id).or_insert(removed_record);
+        return resp;
+    }
+    json_nosniff(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "deleted": true,
+            "backup_id": backup_id,
+        }),
+    )
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct VerifyQuery {
     store: Option<String>,

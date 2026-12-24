@@ -656,7 +656,7 @@ function initWorld(): void {
     workingSetResults.replaceChildren();
     for (const id of saved.ids) {
       const row = document.createElement("li");
-      row.textContent = Object.prototype.hasOwnProperty.call(saved.savedRecords, id)
+      row.textContent = Object.hasOwn(saved.savedRecords, id)
         ? `${id}: saved, authorization unverified`
         : `${id}: missing`;
       workingSetResults.append(row);

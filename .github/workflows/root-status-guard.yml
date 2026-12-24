@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: root-status-guard-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: root-status-guard-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

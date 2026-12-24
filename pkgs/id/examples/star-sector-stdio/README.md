@@ -51,3 +51,13 @@ type `confirm` or `cancel`. No purchase, flight, or sale occurs while
 reviewing; the effective terms are checked again at confirmation.
 Any successful ship change, undo, load, or restart drops the review.
 SS1 stores ordinary actions only, not a review that hasn't been confirmed.
+
+## Frame format, bounds, and wire replies
+
+Implemented in [`main.roc`](main.roc):
+
+- **Frame layout**: Five lines per turn — `STAR SECTOR <hub|mine|garden> milestone=<open|complete>`, ship status (`credits=<c> fuel=<f>/9 ore=<o> food=<fd> hold=<used>/6`), `MARKET ore=<buy>/<sell> food=<buy>/<sell> fuel=<price>`, `ROUTES hub=<d> mine=<d> garden=<d>`, and a status reply line.
+- **Additional commands**: `look` (`Current ship.`), `help` (prints the command summary), and `quit` (`BYE star-sector`). Blank lines leave state unchanged; unrecognized commands reply `Unknown command. Type help.`.
+- **Unit and history bounds**: `read_amount` accepts a single ASCII digit `1`–`9` (`fuel <units>` replies `ERROR enter units 1 through 9.` on invalid input; `buy`/`sell` error replies state `1` through `6` matching the 6-unit hold, and the fuel tank caps at `9`). Single actions refuse at `>= 256` history entries (`Voyage limit reached. Undo or restart.`); `trade` and `review` require three history slots and refuse when history exceeds `253` entries (`Trade needs three voyage slots. Undo or restart.`).
+- **`SS1` checkpoint format**: `save` emits `SS1|-` (empty history) or `SS1|<csv>` of action codes (`j:<port>`, `r:<units>`, `b:<ore|food>:<units>`, `s:<ore|food>:<units>`). `load <token>` and `audit <token>` enforce a `2307`-byte UTF-8 cap on `<token>`, replying `LOADED SS1`, `AUDIT ...`, or `ERROR invalid SS1 checkpoint.`.
+- **Key replies and refusals**: `ARRIVED`, `REFUELED`, `BOUGHT`, `SOLD`, `UNDONE` / `No action to undo.`, `QUOTE ...`, `GAUGES ...` (`empty`, `critical`, `low`, `normal`, `full`), `LEDGER ...`, `Trade review cleared.`, `No reviewed trade to confirm.`, `Trade terms changed. Review again.`, and domain refusals (`Already docked there.`, `Not enough fuel.`, `Not enough credits.`, `Cargo hold is full.`, `Not enough cargo aboard.`, `Fuel would exceed tank capacity.`, `Sale would exceed the credit cap.`, `ERROR units outside bounds.`, `ERROR invalid ship state.`).

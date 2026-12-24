@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseStoredOfflineWorkingSet, planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
+import {
+  parseStoredOfflineWorkingSet,
+  planOfflineWorkingSet,
+  type OfflineWorkingSetObject,
+} from "./offline-working-set";
 
 describe("bounded offline working sets", () => {
   it("reports each readiness state in request order without returning object metadata", () => {

@@ -25,6 +25,9 @@ def live_page(root, web, wasm):
         "./river.mjs": web / "river.mjs",
     }.items():
         source = module.read_text(encoding="utf-8")
+        if specifier == "./session.mjs":
+            replay = (shared / "run-replay.mjs").read_text(encoding="utf-8")
+            source = source.replace('"./run-replay.mjs"', f'"{data_module(replay)}"')
         script = script.replace(f'"{specifier}"', f'"{data_module(source)}"')
     if 'const embedded = "";' not in script:
         raise ValueError("live.mjs is missing the embedded Wasm binding")

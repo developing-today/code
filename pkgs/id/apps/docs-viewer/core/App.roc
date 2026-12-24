@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import pdf.Pdf
+import lib.RocText
 
 ## Pure Multi-Platform Docs / Books / PDF Viewer.
 ##
@@ -156,8 +157,8 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "page" {
         doc = parse_markdown(model.markdown)
         total = section_count(doc)
-        arg_str = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
-        wanted = parse_u64_or(arg_str, 1)
+        arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
+        wanted = RocText.digits_u64_or(arg_str, 19, 1)
         clamped = clamp_page(wanted, total)
         {
             markdown: model.markdown,
@@ -172,7 +173,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
         }
     } else if cmd == "toc" {
-        show = bytes_to_str(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
+        show = RocText.text_of(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
         doc = parse_markdown(model.markdown)
         titles = List.map(doc.sections, |s| "${U64.to_str(s.page)}. ${s.title}")
         {
@@ -188,7 +189,7 @@ update = |model, _pid, raw_ev| {
             last_msg: if show { "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}" } else { "TOC hidden" },
         }
     } else if cmd == "search" {
-        query = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        query = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         doc = parse_markdown(model.markdown)
         hits = search_document(doc, query)
         {
@@ -217,7 +218,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "SEARCH cleared",
         }
     } else if cmd == "load" {
-        decoded_md = bytes_to_str(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
+        decoded_md = RocText.text_of(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
         new_md = if decoded_md == "" { default_markdown } else { decoded_md }
         doc = parse_markdown(new_md)
         total = section_count(doc)
@@ -375,7 +376,7 @@ parse_markdown = |md| {
                         has_cur: Bool.True,
                     }
                 } else {
-                    line_str = Line.format_line(bytes_to_str(trimmed))
+                    line_str = Line.format_line(RocText.text_of(trimmed))
                     if acc.has_cur {
                         {
                             doc_title: acc.doc_title,
@@ -422,7 +423,7 @@ parse_heading_bytes = |bytes| {
     len = List.len(bytes)
     if hashes >= 1 and hashes <= 6 and hashes < len and byte_at(bytes, hashes) == 32 {
         title_bytes = trim_ascii_ws(List.sublist(bytes, { start: hashes + 1, len: len - hashes - 1 }))
-        title = Line.format_line(bytes_to_str(title_bytes))
+        title = Line.format_line(RocText.text_of(title_bytes))
         lvl = hashes.to_u8_wrap()
         { level: lvl, title: if title == "" { "Section" } else { title } }
     } else {
@@ -525,15 +526,15 @@ classify_line = |line| {
     bytes = Str.to_utf8(line)
     len = List.len(bytes)
     if len >= 2 and (byte_at(bytes, 0) == 45 or byte_at(bytes, 0) == 42) and byte_at(bytes, 1) == 32 {
-        body = bytes_to_str(trim_ascii_ws(List.sublist(bytes, { start: 2, len: len - 2 })))
+        body = RocText.text_of(trim_ascii_ws(List.sublist(bytes, { start: 2, len: len - 2 })))
         { kind: "bullet", body: body }
     } else {
         dot_pos = find_numbered_prefix(bytes, 0, len)
         if dot_pos > 0 and dot_pos + 1 < len and byte_at(bytes, dot_pos) == 46 and byte_at(bytes, dot_pos + 1) == 32 {
-            body = bytes_to_str(trim_ascii_ws(List.sublist(bytes, { start: dot_pos + 2, len: len - dot_pos - 2 })))
+            body = RocText.text_of(trim_ascii_ws(List.sublist(bytes, { start: dot_pos + 2, len: len - dot_pos - 2 })))
             { kind: "numbered", body: body }
         } else {
-            { kind: "paragraph", body: bytes_to_str(bytes) }
+            { kind: "paragraph", body: RocText.text_of(bytes) }
         }
     }
 }
@@ -737,7 +738,7 @@ records = |model| {
         0
     }
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("docs-viewer") },
             { key: "doc_title", value: RocJson.String(doc.doc_title) },
@@ -755,12 +756,12 @@ records = |model| {
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "markdown", value: RocJson.String(model.markdown) },
@@ -774,7 +775,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -783,7 +784,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "markdown", "")
+            md = RocJson.get_string_or(obj, "markdown", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -793,14 +794,14 @@ restore = |raw| {
                 {
                     markdown: md,
                     page: p,
-                    search_query: json_str_or(obj, "search_query", ""),
-                    show_toc: json_bool_or(obj, "show_toc", Bool.True),
-                    exported_pdf: json_bool_or(obj, "exported_pdf", Bool.False),
-                    parse_status: json_str_or(obj, "parse_status", "idle"),
-                    parse_kind: json_str_or(obj, "parse_kind", ""),
-                    parse_error: json_str_or(obj, "parse_error", ""),
+                    search_query: RocJson.get_string_or(obj, "search_query", ""),
+                    show_toc: RocJson.get_bool_or(obj, "show_toc", Bool.True),
+                    exported_pdf: RocJson.get_bool_or(obj, "exported_pdf", Bool.False),
+                    parse_status: RocJson.get_string_or(obj, "parse_status", "idle"),
+                    parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
+                    parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -826,7 +827,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -980,76 +981,11 @@ trim_end_ws = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

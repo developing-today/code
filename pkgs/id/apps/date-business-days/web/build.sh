@@ -16,3 +16,5 @@ mv date-business-days-web.wasm.opt date-business-days-web.wasm
 $WASM_TOOLS strip date-business-days-web.wasm -o date-business-days-web.wasm.stripped
 mv date-business-days-web.wasm.stripped date-business-days-web.wasm
 $WASM_TOOLS validate date-business-days-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget date-business-days date-business-days-web.wasm

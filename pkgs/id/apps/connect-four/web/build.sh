@@ -16,3 +16,5 @@ mv connect-four-web.wasm.opt connect-four-web.wasm
 $WASM_TOOLS strip connect-four-web.wasm -o connect-four-web.wasm.stripped
 mv connect-four-web.wasm.stripped connect-four-web.wasm
 $WASM_TOOLS validate connect-four-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget connect-four connect-four-web.wasm

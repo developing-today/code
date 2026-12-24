@@ -25,4 +25,14 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 - `replay_trace`: `id.replay-overlay/v1` multi-attempt timeline containing prior driver attempts plus current `p1`, `amber`, and `blue` racer trajectories with `(tick=turn, x=lane, y=row, state)` frames and failure markers (`cause: "hull_cracked" | "outpaced" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
+## Platforms & Capabilities
 
+`app.toml` declares the runtime contract for `comet-rally` (web adapter route `/comet-rally`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/comet-rally-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`).
+
+Build each target from `pkgs/id` using `bash apps/comet-rally/program/build.sh`, `bash apps/comet-rally/web/build.sh`, and `bash apps/comet-rally/stdio/build.sh`.

@@ -16,3 +16,5 @@ mv power-cost-web.wasm.opt power-cost-web.wasm
 $WASM_TOOLS strip power-cost-web.wasm -o power-cost-web.wasm.stripped
 mv power-cost-web.wasm.stripped power-cost-web.wasm
 $WASM_TOOLS validate power-cost-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget power-cost power-cost-web.wasm

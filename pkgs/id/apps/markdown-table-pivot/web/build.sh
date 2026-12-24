@@ -16,3 +16,5 @@ mv markdown-table-pivot-web.wasm.opt markdown-table-pivot-web.wasm
 $WASM_TOOLS strip markdown-table-pivot-web.wasm -o markdown-table-pivot-web.wasm.stripped
 mv markdown-table-pivot-web.wasm.stripped markdown-table-pivot-web.wasm
 $WASM_TOOLS validate markdown-table-pivot-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget markdown-table-pivot markdown-table-pivot-web.wasm
