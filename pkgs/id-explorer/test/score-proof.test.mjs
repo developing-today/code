@@ -66,7 +66,8 @@ test("only signed receipts bound to this player, game and replay reach default s
     {format:"id.leaderboard/v1",scope:id,viewer,rows});
   const result=await createAppServices({hosted:true,id,canonicalRunJson,request}).verifiedStandings();
   assert.deepEqual(result.rows,[valid]);
-  // `self_reported` rows are excluded from `claimedVerified` and therefore not counted in invalid `hidden`.
+  // A self-reported row is left out but makes no claim to be verified, so it
+  // is not counted among the rejected claims.
   assert.equal(result.hidden,rows.length-2);
 });
 
@@ -174,7 +175,7 @@ test("history pins signed receipt values and accepts only release, time and mode
   assert.equal(allTrust.rows.length,1);
   assert.equal(query.get("trust"),"all");
   assert.equal(query.get("includeOffline"),"1");
-  for (const bad of [{trust:"invalid"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
+  for (const bad of [{trust:"everyone"},{trust:"invalid"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
     await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
   }
 });
