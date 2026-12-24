@@ -413,6 +413,10 @@ function twoLowest(candidates: { id: string; bytes: Uint8Array }[]): {
   return { first: sorted[0], second: sorted[1] };
 }
 
+/** Named authors up to this many are read one key each by `heads`;
+ * locally, 1,024 keyed reads took a fifth of one 20,000-chain scan. */
+export const HEADS_BY_KEY_MAX = 4096;
+
 export class BridgeStore {
   private offsetsBackfilled = false;
   private authorTopsReady = false;
@@ -596,6 +600,20 @@ export class BridgeStore {
     if (list.length === 1) {
       const chain = this.chainOf(list[0]);
       return [{ author: list[0], next_seq: chain.next_seq, head: chain.head }];
+    }
+    // Named authors are read by key (#30246): a batch push's or a
+    // resume's few authors were answered by reading every chain. Only
+    // a list about as large as the store reads them all at once.
+    if (authors !== undefined && authors.length <= HEADS_BY_KEY_MAX) {
+      const seen = new Map<string, ChainState>();
+      return authors.map((author) => {
+        let chain = seen.get(author);
+        if (chain === undefined) {
+          chain = this.chainOf(author);
+          seen.set(author, chain);
+        }
+        return { author, next_seq: chain.next_seq, head: chain.head };
+      });
     }
     const byAuthor = this.allChains();
     return list.map((author) => {
