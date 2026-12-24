@@ -10,6 +10,7 @@ import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
+import { SyncCoord } from "../src/sync-coord.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
@@ -629,10 +630,9 @@ test("a WebSocket session rewrites its watermark only when the heads change (#30
     await sync();
     assert.equal(writes.filter((w) => w === "watermark").length, 1, writes.join(","));
     assert.ok(writes.filter((w) => w === "touch").length >= 2, writes.join(","));
-    const row = host.sql.exec("SELECT watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0] as {
-      watermark: string;
-    };
-    assert.deepEqual(JSON.parse(row.watermark), [{ author: author.publicHex, next_seq: 3, head: events[2]!.id }]);
+    assert.deepEqual(new SyncCoord(host.sql as never, BINDING).get(key.publicHex)!.watermark, [
+      { author: author.publicHex, next_seq: 3, head: events[2]!.id },
+    ]);
   });
 });
 
@@ -709,7 +709,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
     .toArray()[0];
   assert.equal(activeCoord.tenant_id, BINDING);
   assert.equal(activeCoord.state, "active");
-  assert.deepEqual(JSON.parse(String(activeCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -720,7 +720,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
   assert.equal(wsSessionRows(sql), 0);
   const idleCoord = sql.exec("SELECT state, watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0];
   assert.equal(idleCoord.state, "idle");
-  assert.deepEqual(JSON.parse(String(idleCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
