@@ -485,11 +485,23 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 }
             }
             "image" => {
-                let alt = attrs.get("alt").map(String::as_str).unwrap_or("image");
+                // WCAG 2.2 AA (#22028): a decorative image is hidden from
+                // assistive tech with empty alt; a missing alt is also
+                // empty rather than the useless literal "image", which
+                // screen readers would announce for every such image.
+                let decorative = attrs
+                    .get("decorative")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+                let alt = if decorative {
+                    ""
+                } else {
+                    attrs.get("alt").map(String::as_str).unwrap_or("")
+                };
                 if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
+                    let hidden = if decorative { " aria-hidden=\"true\"" } else { "" };
                     let _ = write!(
                         out,
-                        "<img src=\"{}\" alt=\"{}\">",
+                        "<img src=\"{}\" alt=\"{}\"{hidden}>",
                         escape_html(&src),
                         escape_html(alt)
                     );
@@ -1609,6 +1621,51 @@ mod tests {
         let fallback = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(fallback.contains("<html lang=\"en\">"));
         assert!(!fallback.contains("en_US") && !fallback.contains("right-to-left"));
+    }
+
+    #[test]
+    fn native_html_image_alt_decorative_and_missing() {
+        // #22028: decorative images get empty alt + aria-hidden even when
+        // an alt attr is present; missing alt is empty, never "image";
+        // a real alt passes through.
+        let image = |attrs: BTreeMap<String, String>| SemanticDocNode::Element {
+            kind: "image".into(),
+            attrs,
+            text: None,
+            children: vec![],
+        };
+        let doc = SemanticDoc {
+            title: "Gallery".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/a.png".into()),
+                        ("alt".into(), "A cat".into()),
+                    ])),
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/b.png".into()),
+                        ("alt".into(), "Divider".into()),
+                        ("decorative".into(), "true".into()),
+                    ])),
+                    image(BTreeMap::from([(
+                        "src".into(),
+                        "https://example.com/c.png".into(),
+                    )])),
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("<img src=\"https://example.com/a.png\" alt=\"A cat\">"), "{html}");
+        assert!(
+            html.contains("<img src=\"https://example.com/b.png\" alt=\"\" aria-hidden=\"true\">"),
+            "{html}"
+        );
+        assert!(html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"), "{html}");
+        assert!(!html.contains("alt=\"image\""), "{html}");
     }
 
     #[test]
