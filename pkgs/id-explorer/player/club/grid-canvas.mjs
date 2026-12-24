@@ -1812,21 +1812,20 @@ function drawTabletop(root,id,r,send,state){
     const handler=typeof callback==="string"?()=>move(callback):callback;
     const el=button(actions,label,label,handler);
     el.disabled=disabled;
-    // Completing a board swipe can suppress the next synthesized click.
-    // Handle an in-bounds touch release once and retain native activation
-    // for a mouse, keyboard or assistive technology.
-    let touched=false;
-    el.onpointerdown=()=>{touched=false};
-    el.onpointerup=e=>{
-      if(e.pointerType!=="touch"||!e.isPrimary||el.disabled)return;
-      const rect=el.getBoundingClientRect();
-      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
-      touched=true;el.click();
-    };
-    el.onclick=e=>{
-      if(touched&&e.detail){touched=false;return}
-      handler();
-    };
+    // A drag can suppress the next synthesized click. Only the two
+    // draggable boards need direct touch release. Stop synthesis at the
+    // touch source, before the guest replaces the entire button row.
+    if((pegs||hashi)&&window.PointerEvent){
+      el.addEventListener("touchstart",e=>{
+        if(e.cancelable)e.preventDefault();
+      },{passive:false});
+      el.onpointerup=e=>{
+        if(e.pointerType!=="touch"||!e.isPrimary||el.disabled)return;
+        const rect=el.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        el.click();
+      };
+    }
   }
   function cell(i,label,parent=board){
     const el=button(parent,"",label,()=>choose(i));
