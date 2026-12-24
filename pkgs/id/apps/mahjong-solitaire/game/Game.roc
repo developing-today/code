@@ -614,7 +614,7 @@ restore = |text| match RocJson.decode(text) {
             init(0)
         } else {
             base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
@@ -628,8 +628,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

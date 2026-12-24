@@ -462,12 +462,12 @@ restore = |text| match RocJson.decode(text) {
             init(0)
         } else {
             base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "grid") == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "grid", []) == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -488,8 +488,6 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
     Ok(t) => t
     Err(_) => ""
 }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 

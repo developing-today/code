@@ -370,7 +370,7 @@ restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "guesses", "hints", "won"], |key| has_field(doc, key))
         numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "hints")
-        history = strings_field(doc, "history")
+        history = RocJson.get_strings_or(doc, "history", [])
         replay = List.fold(history, { model: deal(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
@@ -416,9 +416,7 @@ upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and
 max_u64 = |a, b| if a > b { a } else { b }
 
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 # --- deterministic test oracle ---------------------------------------------------
 
