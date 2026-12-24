@@ -241,4 +241,15 @@ mod tests {
         oversized_frame.resize(MAX_PEER_ANNOUNCEMENT_FRAME_BYTES + 1, 0);
         assert!(SignedPeerAnnouncement::decode_frame(&oversized_frame).is_none());
     }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_signed_peer_announcement() {
+        let key = signing_key(7);
+        let signed = SignedPeerAnnouncement::sign(announcement(&key), &key).unwrap();
+        let mut value = serde_json::to_value(&signed).unwrap();
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("spoofed_role".to_owned(), serde_json::json!("admin"));
+        }
+        assert!(serde_json::from_value::<SignedPeerAnnouncement>(value).is_err());
+    }
 }
