@@ -620,3 +620,16 @@ expect {
     ]
     Graph.pages_frame_count(pages) == 3 and Graph.pages_frame_count([]) == 0
 }
+
+expect {
+    text = Graph.workspace_proposal({ app_id: "demo", snapshot: "demo 1", persistence_hint: "auto_saved", rev: 3, pinned: Bool.False, presets: [{ name: "a", command: "run a" }] })
+    Str.contains(text, "id.workspace/v1:demo:active")
+        and Str.contains(text, "id.workspace/v1:demo:preset:a")
+        and Str.contains(text, "has_preset")
+        and Str.contains(text, "auto_saved")
+}
+
+expect {
+    many = List.map(List.repeat("p", 40), |name| { name, command: "x" })
+    Graph.workspace_proposal({ app_id: "demo", snapshot: "", persistence_hint: "ephemeral", rev: 0, pinned: Bool.False, presets: many }) == "{\"operations\":[]}"
+}

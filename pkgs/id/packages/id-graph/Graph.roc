@@ -352,6 +352,31 @@ Graph := {}.{
             "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${flag}}"
         }
     }
+
+    ## The `id.workspace/v1` proposal that a tool app offers for its saved
+    ## workspace: the active snapshot as a document with its schema, app id,
+    ## persistence hint, revision and pinned flag, then one document and
+    ## `has_preset` link per saved preset. At most 64 operations and 64 KiB;
+    ## a larger proposal becomes `{"operations":[]}`.
+    workspace_proposal : { app_id : Str, snapshot : Str, persistence_hint : Str, rev : U64, pinned : Bool, presets : List({ name : Str, command : Str }) } -> Str
+    workspace_proposal = |ws| {
+        base_ops = [
+            Document("id.workspace/v1:${ws.app_id}:active", ws.snapshot),
+            TextProperty("$0", "schema", "id.workspace/v1"),
+            TextProperty("$0", "app_id", ws.app_id),
+            TextProperty("$0", "persistence_hint", ws.persistence_hint),
+            IntProperty("$0", "rev", ws.rev.to_i64_wrap()),
+            BoolProperty("$0", "pinned", ws.pinned),
+        ]
+        preset_ops = List.fold(ws.presets, [], |acc, p| {
+            label = "id.workspace/v1:${ws.app_id}:preset:${p.name}"
+            List.concat(acc, [Document(label, p.command), Link("$0", "has_preset", label, p.name, Bool.False)])
+        })
+        match plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
+            Ok(text) => text
+            Err(_) => "{\"operations\":[]}"
+        }
+    }
 }
 
 expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }, { prior: 1, through: 2, frames: [Reset, Reset] }], 2) == Err(FrameBudgetExceeded)
