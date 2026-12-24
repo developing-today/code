@@ -206,6 +206,26 @@ grep -q 'refusing to certify a partial scan' "$out" || {
 }
 echo "pass: failed find refused, not a partial-scan pass"
 
+# A Fleet checkout path must not hide production sources. Nested build
+# outputs, even those under src, still do not count as production files.
+reset_tree
+write_small target/pkgs/id/src
+write_small target/pkgs/id/src/target
+PROD_LINES_ROOT="$tmp/target/pkgs/id" bash "$script" >"$out" 2>&1
+grep -q '1 production files scanned' "$out" || {
+  cat "$out" >&2
+  exit 1
+}
+if PROD_LINES_ROOT="$tmp/target/pkgs/id" PROD_LINES_LIMIT=2 bash "$script" >"$out" 2>&1; then
+  echo 'unexpected success under a target ancestor' >&2
+  exit 1
+fi
+grep -Fq 'src/lib.rs has 3 production lines' "$out" || {
+  cat "$out" >&2
+  exit 1
+}
+echo 'pass: checkout ancestors do not hide production files'
+
 # Symlink anchor (#23949): invoking a symlinked copy with no seam env
 # must scan the script's own package tree (one small file), not the
 # decoy tree (empty scan).
