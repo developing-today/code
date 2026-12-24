@@ -9,6 +9,7 @@ use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Scope
 use id_store::documents::DocumentRef;
 use id_store::grant_authority::{identity_key, may_read_with_grants, requester_for};
 use id_store::note_checkpoints::{GroupRoles, NoteAccess, NoteCheckpoints, NoteRole};
+use id_store::read_authority::ReadDefaults;
 use p2panda_core::Hash;
 use proptest::prelude::*;
 

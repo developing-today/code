@@ -106,15 +106,15 @@ proptest! {
         prop_assert_eq!(barrier.tombstone_grace_ms(), grace_ms);
 
         barrier.add_explicit_pin(blob, "pin-p10").unwrap();
-        let pins = barrier.evaluate_pins_for_blob(&blob, tomb_ms.saturating_add(grace_ms));
+        let pins = barrier.evaluate_pins_for_blob(blob, &[], tomb_ms.saturating_add(grace_ms));
         prop_assert!(!pins.is_empty());
 
         prop_assert!(barrier.remove_explicit_pin(blob, "pin-p10"));
-        barrier.tombstone_blob(blob, tomb_ms).unwrap();
+        barrier.tombstone_blob(blob, tomb_ms, 1).unwrap();
         prop_assert!(barrier.tombstone_of(&blob).is_some());
 
         // Inside grace window, tombstone grace pin still holds.
-        let in_grace = barrier.evaluate_pins_for_blob(&blob, tomb_ms);
+        let in_grace = barrier.evaluate_pins_for_blob(blob, &[], tomb_ms);
         prop_assert!(!in_grace.is_empty());
     }
 }

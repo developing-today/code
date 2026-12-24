@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_core::waiting::AuthorKey;
 use id_grants::GrantSet;
 use id_store::admission::{HookId, LifecycleRejection};

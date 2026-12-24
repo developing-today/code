@@ -47,12 +47,12 @@ proptest! {
         prop_assert!(tv_str.is_utf8());
         prop_assert_eq!(tv_str.as_str(), Some(text.as_str()));
         prop_assert_eq!(tv_str.as_bytes(), text.as_bytes());
-        prop_assert_eq!(tv_str.display_lossy(), text);
+        prop_assert_eq!(tv_str.display_lossy(), text.clone());
         prop_assert!(tv_str == text.as_str());
 
         let trunc_str = tv_str.display_truncated(max_len);
         if text.len() <= max_len {
-            prop_assert_eq!(trunc_str, text);
+            prop_assert_eq!(trunc_str, text.clone());
         } else {
             prop_assert!(trunc_str.ends_with("..."));
         }
@@ -87,8 +87,10 @@ proptest! {
         let ordered = NumericRegistry::new(NumericNamespacePolicy::ordered());
         let int_val = NumericValue::integer(BigInt::from_i64(n));
         let dec_val = NumericValue::decimal(&BigInt::from_i64(n), &BigInt::from_i64(exp));
-        prop_assert_eq!(ordered.admit(int_val.clone()).unwrap().value(), &int_val);
-        prop_assert_eq!(ordered.admit(dec_val.clone()).unwrap().value(), &dec_val);
+        let admitted_int = ordered.admit(int_val.clone()).unwrap();
+        prop_assert_eq!(admitted_int.value(), &int_val);
+        let admitted_dec = ordered.admit(dec_val.clone()).unwrap();
+        prop_assert_eq!(admitted_dec.value(), &dec_val);
 
         // Kind mask enforcement matches bitmask exactly.
         let custom = NumericRegistry::new(NumericNamespacePolicy::with_limits(
@@ -100,7 +102,7 @@ proptest! {
             Ok(_) => prop_assert!(int_allowed),
             Err(err) => {
                 prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -109,7 +111,7 @@ proptest! {
             Ok(_) => prop_assert!(dec_allowed),
             Err(err) => {
                 prop_assert!(!dec_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -152,7 +154,7 @@ proptest! {
         // Local redb profile: WholeDatabase atomic, definitive outcomes, enforces write policies.
         let redb = redb_profile().with_enforced_write_policies([policy_tok.clone(), policy_tok.clone()]);
         prop_assert!(redb.is_local());
-        prop_assert_eq!(redb.descriptor().resource_id, "redb");
+        prop_assert_eq!(&redb.descriptor().resource_id, "redb");
         prop_assert_eq!(redb.atomic_scope(), AtomicScope::WholeDatabase);
         prop_assert_eq!(redb.commit_ambiguity(), CommitAmbiguity::Definitive);
         prop_assert_eq!(redb.retry_rule(), RetryRule::RetryAsNewOperation);
@@ -171,7 +173,7 @@ proptest! {
         // Hosted Turso profile: SingleNamespace default, WholeDatabase conditional, readback resolution.
         let turso = turso_profile();
         prop_assert!(!turso.is_local());
-        prop_assert_eq!(turso.descriptor().resource_id, "turso-libsql-http");
+        prop_assert_eq!(&turso.descriptor().resource_id, "turso-libsql-http");
         prop_assert_eq!(turso.atomic_scope(), AtomicScope::SingleNamespace);
         prop_assert_eq!(turso.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
         prop_assert_eq!(turso.retry_rule(), RetryRule::ReadbackBeforeRetry);

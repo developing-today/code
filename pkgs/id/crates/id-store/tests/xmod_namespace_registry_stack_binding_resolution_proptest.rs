@@ -7,7 +7,7 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
-use id_core::namespace_registry::RegistryId;
+use id_core::namespace_definition::RegistryId;
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::{
@@ -17,7 +17,7 @@ use id_store::namespace_registry::{
     LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind, RegistryState,
 };
 use id_store::namespace_stack::{
-    NamespaceStack, NamespaceStackError, PinPolicy, PinnedBuildManifest, StackSource,
+    NamespaceStack, NamespaceStackError, PinPolicy, PinnedBuildManifest, StackSource, StackTier,
 };
 use id_store::resolution_chain::QuorumPolicy;
 use proptest::prelude::*;
@@ -42,7 +42,7 @@ fn sign_binding(
         components.to_vec(),
         comparison,
         target,
-        BindingMode::Channel,
+        BindingMode::FollowCurrent,
         None,
         expires_at,
         None,
@@ -314,14 +314,14 @@ proptest! {
         let Ok(Some(local_res)) = stack.resolve(&ns, &query, now, Some(&manifest), PinPolicy::LocalOverrideWins) else {
             return Err(TestCaseError::fail("LocalOverrideWins resolve failed"));
         };
-        prop_assert_eq!(local_res.source, StackSource::LocalOverride);
+        prop_assert_eq!(local_res.source, StackSource::Tier(StackTier::LocalOverride));
         prop_assert_eq!(local_res.target, LogicalObjectId::new(t_loc));
 
         // IgnorePins: mutable 3-tier stack selects local override.
         let Ok(Some(ign_res)) = stack.resolve(&ns, &query, now, Some(&manifest), PinPolicy::IgnorePins) else {
             return Err(TestCaseError::fail("IgnorePins resolve failed"));
         };
-        prop_assert_eq!(ign_res.source, StackSource::LocalOverride);
+        prop_assert_eq!(ign_res.source, StackSource::Tier(StackTier::LocalOverride));
         prop_assert_eq!(ign_res.target, LogicalObjectId::new(t_loc));
 
         // Mismatched manifest namespace must fail closed with NamespaceMismatch.
@@ -374,7 +374,7 @@ proptest! {
         let Ok(Some(stacked)) = stack.resolve(&ns, &query, now, None, PinPolicy::IgnorePins) else {
             return Err(TestCaseError::fail("official_only stack.resolve failed"));
         };
-        prop_assert_eq!(stacked.source, StackSource::OfficialChannel);
+        prop_assert_eq!(stacked.source, StackSource::Tier(StackTier::OfficialChannel));
         prop_assert_eq!(stacked.candidates.len(), prio.candidates.len());
         prop_assert_eq!(stacked.target, LogicalObjectId::new(target_bytes));
     }

@@ -3,10 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use p2panda_core::{Hash, PrivateKey};
+use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 
-use id_store::chain::{ChainError, ChainExt, DOMAIN_TAG, Event, MAX_AFTER, MAX_KIND_BYTES};
+use id_store::chain::{ChainError, ChainExt, DOMAIN_TAG, MAX_AFTER, MAX_KIND_BYTES, decode, sign};
 use id_store::event_types::{Block, BlockKind, Chain, be_u64, hash_of, seq_num};
 use id_store::range::{Id, KEY_LEN, Key};
 
@@ -67,9 +67,9 @@ proptest! {
 
         // Block encode/decode round-trip and exclusive expiry semantics.
         let kind = match kind_idx {
-            0 => BlockKind::Endpoint,
+            0 => BlockKind::PeerKey,
             1 => BlockKind::Ip,
-            _ => BlockKind::Topic,
+            _ => BlockKind::TopicTag,
         };
         let expiry = added_at + ttl;
         let block = Block {
@@ -106,11 +106,10 @@ proptest! {
     ) {
         prop_assert_eq!(DOMAIN_TAG, "id.events.v1");
 
-        let priv_key = PrivateKey::from_bytes(&key_seed);
+        let priv_key = SigningKey::from_bytes(&key_seed);
         let after: Vec<Hash> = (0..after_count).map(|i| make_hash(7, i as u64)).collect();
 
         let ext = ChainExt {
-            domain: DOMAIN_TAG.to_owned(),
             kind: kind.clone(),
             after,
             group: None,
@@ -128,31 +127,31 @@ proptest! {
         prop_assert!(ext.validate().is_ok());
 
         // Sign seq 0 (no backlink) -> decode round-trip preserves event ID and header.
-        let ev0 = Event::sign(&priv_key, 0, None, None, ext.clone()).unwrap();
-        let decoded0 = Event::decode(&ev0.bytes).unwrap();
+        let ev0 = sign(&priv_key, 0, None, None, ext.clone()).unwrap();
+        let decoded0 = decode(&ev0.bytes).unwrap();
         prop_assert_eq!(decoded0.id, ev0.id);
         prop_assert_eq!(decoded0.bytes, ev0.bytes);
 
         // Seq 0 with unexpected backlink or seq 1 without backlink must fail.
         prop_assert!(matches!(
-            Event::sign(&priv_key, 0, Some(ev0.id), None, ext.clone()),
+            sign(&priv_key, 0, Some(ev0.id), None, ext.clone()),
             Err(ChainError::UnexpectedBacklink)
         ));
         prop_assert!(matches!(
-            Event::sign(&priv_key, 1, None, None, ext.clone()),
+            sign(&priv_key, 1, None, None, ext.clone()),
             Err(ChainError::MissingBacklink(1))
         ));
 
         // Seq 1 with backlink to ev0 round-trips cleanly.
-        let ev1 = Event::sign(&priv_key, 1, Some(ev0.id), None, ext.clone()).unwrap();
-        let decoded1 = Event::decode(&ev1.bytes).unwrap();
+        let ev1 = sign(&priv_key, 1, Some(ev0.id), None, ext.clone()).unwrap();
+        let decoded1 = decode(&ev1.bytes).unwrap();
         prop_assert_eq!(decoded1.id, ev1.id);
 
         // Tampering with encoded event bytes causes decode failure.
         let mut tampered = ev1.bytes.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
-        prop_assert!(Event::decode(&tampered).is_err());
+        prop_assert!(decode(&tampered).is_err());
 
         // Oversized kind or too many `after` hashes fail ChainExt::validate.
         let mut bad_kind = ext.clone();

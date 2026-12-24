@@ -6,13 +6,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_store::chain::{ChainError, ChainExt, MAX_AFTER, MAX_KIND_BYTES};
-use id_store::graph_index::codec::{
-    author_seq_key, decode_author_seq, decode_retraction, decode_row, decode_type_time,
-    decode_willow_3d, retraction_key, row_key, type_time_key, willow_3d_key, willow_3d_value,
-};
-use id_store::graph_index::types::{
+use id_store::graph_index::{
     AssertionKey, AuthorSeqEntry, IndexedTriple, Order, RetractionEntry, TypeTimeEntry,
-    WillowEntry,
+    WillowEntry, author_seq_key, decode_author_seq, decode_retraction, decode_row,
+    decode_type_time, decode_willow_3d, retraction_key, row_key, type_time_key, willow_3d_key,
+    willow_3d_value,
 };
 use id_store::replay_graph::{ReplayGraph, Trust, check_id};
 use p2panda_core::Hash;
@@ -169,20 +167,20 @@ proptest! {
         }
 
         let dir = tempdir()?;
-        let store = ReplayGraph::open(dir.path(), &[])?;
+        let store = ReplayGraph::open(dir.path(), &[]).unwrap();
         let raw = format!(
             r#"{{"schema":"id.replay/v1","namespace":"public","kind":"demo","previous":null,"issuer":null,"payload":"{payload_text}","signature":null}}"#
         );
-        let ev = store.put(raw.as_bytes(), None)?;
+        let ev = store.put(raw.as_bytes(), None).unwrap();
         prop_assert_eq!(ev.trust, Trust::Unsigned);
-        prop_assert!(store.contains(&ev.id)?);
+        prop_assert!(store.contains(&ev.id).unwrap());
         prop_assert!(store.get(&ev.id, false).is_err());
-        let (fetched, bytes) = store.get(&ev.id, true)?;
+        let (fetched, bytes) = store.get(&ev.id, true).unwrap();
         prop_assert_eq!(fetched.id, ev.id);
         prop_assert_eq!(bytes, raw.as_bytes());
-        let page_pinned = store.page(None, false)?;
+        let page_pinned = store.page(None, false).unwrap();
         prop_assert!(page_pinned.is_empty());
-        let page_all = store.page(None, true)?;
+        let page_all = store.page(None, true).unwrap();
         prop_assert_eq!(page_all, vec![ev.id]);
     }
 }

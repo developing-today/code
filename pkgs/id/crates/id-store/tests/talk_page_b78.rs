@@ -56,5 +56,5 @@ fn talk_post_and_changelog_chain_verify() {
     let e1 = SignedEntry::sign(EntryDraft::after(&e0, ChangeKind::Approval, 12).unwrap(), &key)
         .unwrap()
         .receive(13);
-    verify_chain(&[e0, e1]).unwrap();
+    verify_chain(b"doc-b78", None, &[e0, e1]).unwrap();
 }

@@ -66,7 +66,14 @@ fn stream_chunks_to_media_ref(
     chunks: &[Vec<u8>],
     credit_window: usize,
 ) -> MediaRef {
-    let mut stream = MediaStream::new(sort, mime, Some(640), Some(480), None, 1_700_000_000, credit_window);
+    // Production rule (media.rs check): audio carries no dimensions,
+    // images carry no duration.
+    let (width, height, duration_ms) = match sort {
+        MediaSort::Audio => (None, None, Some(60_000)),
+        MediaSort::Image => (Some(640), Some(480), None),
+        MediaSort::Video => (Some(640), Some(480), Some(60_000)),
+    };
+    let mut stream = MediaStream::new(sort, mime, width, height, duration_ms, 1_700_000_000, credit_window);
     for chunk in chunks {
         if stream.credit() == 0 {
             stream.grant_credit(1);

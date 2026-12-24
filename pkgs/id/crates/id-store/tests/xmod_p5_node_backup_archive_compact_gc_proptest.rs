@@ -8,6 +8,7 @@
 use std::fs;
 
 use id_store::gc::{Budget, MANIFEST_SCHEMA, MemoryObjectStore, ObjectStore, StoreFault};
+use id_store::reference_generation::PhysicalKey;
 use id_store::node_backup::{
     NodeBackupOptions, NodeRestoreOptions, create_node_backup, restore_node_backup,
     verify_node_backup,
@@ -61,6 +62,8 @@ proptest! {
         fail_count in 0usize..3,
     ) {
         prop_assume!(key_a != key_b);
+        let key_a = PhysicalKey { content_id: key_a, generation: 0 };
+        let key_b = PhysicalKey { content_id: key_b, generation: 0 };
         let mut store = MemoryObjectStore::new();
         store.put(key_a, size_a);
         store.put(key_b, size_b);
@@ -75,7 +78,7 @@ proptest! {
             prop_assert!(store.contains(&key_a));
         }
 
-        store.delete(&key_a)?;
+        prop_assert!(store.delete(&key_a).is_ok());
         prop_assert!(!store.contains(&key_a));
         prop_assert_eq!(store.stored_bytes(), size_b);
         prop_assert_eq!(store.deletes_issued(), &[key_a]);

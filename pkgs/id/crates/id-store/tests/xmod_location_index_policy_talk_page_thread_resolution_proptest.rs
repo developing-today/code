@@ -448,7 +448,7 @@ proptest! {
             .checkpoint()
             .map_err(|err| TestCaseError::fail(format!("checkpoint failed: {err}")))?;
         prop_assert_eq!(head, Some(expected_head));
-        verify_chain_to_head(&object_id, None, &entries, expected_head)
+        verify_chain_to_head(&object_id, None, &entries, Some(expected_head))
             .map_err(|err| TestCaseError::fail(format!("verify_chain_to_head failed: {err}")))?;
 
         let mut foreign_obj = object_id;
@@ -462,14 +462,14 @@ proptest! {
             Err(ChainError::Gap { expected: 0, found: 1 })
         ), "assertion failed");
 
-        let tombstone = post
+        let redacted_post = post
             .redacted(&e1)
             .map_err(|err| TestCaseError::fail(format!("post.redacted failed: {err}")))?;
-        prop_assert_eq!(tombstone.removed_hash, post.body_commitment());
+        prop_assert!(redacted_post.body().is_none());
         let received = post.receive(authored_at + 5);
         prop_assert!(matches!(
-            render_post(&received, Some(&e1)),
-            Ok(Rendered::Redacted(_))
+            render_post(received.post(), &entries),
+            Ok(Rendered::Removed(_))
         ));
     }
 
@@ -498,7 +498,7 @@ proptest! {
             res_bytes[0] = res_bytes[0].wrapping_add(1);
         }
         let res_id = Hash::from_bytes(res_bytes);
-        let author = AuthorKey::from_bytes(author_bytes);
+        let author: AuthorKey = author_bytes;
         let object = ObjectRef::new(obj_hash, author);
 
         let blob_link = ChatLink {
@@ -635,7 +635,7 @@ proptest! {
             ExternalAck::VerifiedPresent
         );
 
-        let author = AuthorKey::from_bytes(signing_key.verifying_key().to_bytes());
+        let author: AuthorKey = signing_key.verifying_key().to_bytes();
         let obj_ref = ObjectRef::new(Hash::from_bytes(obj_hash_bytes), author);
         let thread_hash = Hash::from_bytes(*blake3::hash(b"bridge-thread").as_bytes());
         let edit_hash = Hash::from_bytes(*blake3::hash(b"bridge-edit").as_bytes());

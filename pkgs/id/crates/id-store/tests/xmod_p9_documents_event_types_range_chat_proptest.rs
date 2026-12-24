@@ -20,7 +20,7 @@ use id_store::chat::{
     MAX_TEXT_BYTES, SendRate,
 };
 use id_store::documents::{DocumentError, DocumentRef, MAX_MEDIA_TYPE_BYTES};
-use id_store::event_types::{Block, BlockKind, Chain, StoreError, be_u64, hash_of};
+use id_store::event_types::{Block, BlockKind, Chain, StoreError, be_u64, hash_of, seq_num};
 use id_store::range::{Id, KEY_LEN, Key};
 use p2panda_core::Hash;
 use proptest::prelude::*;
@@ -49,7 +49,8 @@ proptest! {
         prop_assert_eq!(doc.size, u64::try_from(body.len()).unwrap());
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&body).is_ok());
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
 
         // Single-bit flip must fail with DocumentError::Hash.
         let mut tampered = body.clone();
@@ -94,7 +95,7 @@ proptest! {
             Some(Hash::digest(&head_seed))
         };
         let chain = Chain {
-            next_seq,
+            next_seq: seq_num(next_seq).unwrap(),
             head,
             frozen,
         };
@@ -139,7 +140,7 @@ proptest! {
         let key = block.key();
         let encoded = block.encode();
         let decoded = Block::decode(&key, &encoded).unwrap();
-        prop_assert_eq!(decoded, block);
+        prop_assert_eq!(decoded, block.clone());
 
         match block.expires_at_ms {
             Some(exp) => {
@@ -186,12 +187,12 @@ proptest! {
         prop_assert!(link.check().is_ok());
         prop_assert!(link.verify_blob(&payload).is_ok());
 
-        let msg = ChatMessage::new(text.clone(), vec![link]).unwrap();
+        let msg = ChatMessage::new(&text, vec![link]).unwrap();
         prop_assert_eq!(msg.text, text);
         prop_assert!(msg.check().is_ok());
 
         let oversized_text = "x".repeat(MAX_TEXT_BYTES + 1);
-        prop_assert!(ChatMessage::new(oversized_text, Vec::new()).is_err());
+        prop_assert!(ChatMessage::new(&oversized_text, Vec::new()).is_err());
 
         let oversized_hint = ChatLink {
             kind: ChatLinkKind::Blob,

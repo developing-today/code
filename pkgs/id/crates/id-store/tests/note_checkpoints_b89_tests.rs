@@ -18,10 +18,10 @@ fn create_checkpoint_and_read_heads() {
     let mut store = NoteCheckpoints::new();
 
     let rec = store.create(note_id, owner, doc(b"v0")).unwrap();
-    assert_eq!(rec.note, note_id);
+    assert_eq!(rec.id, note_id);
     assert_eq!(store.heads(note_id).unwrap(), vec![note_id]);
 
-    store.checkpoint(rev1, owner, note_id, doc(b"v1")).unwrap();
+    store.checkpoint(note_id, rev1, owner, doc(b"v1"), vec![note_id]).unwrap();
     assert_eq!(store.heads(note_id).unwrap(), vec![rev1]);
     assert_eq!(store.notes().unwrap().len(), 1);
 }
@@ -54,11 +54,11 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     assert!(store.may_append(note_id, writer, &groups));
 
     assert!(matches!(
-        store.checkpoint_checked(Hash::digest(b"r-fail"), reader, note_id, doc(b"no"), &groups),
+        store.checkpoint_checked(note_id, Hash::digest(b"r-fail"), reader, doc(b"no"), vec![note_id], &groups),
         Err(CheckpointError::NotAuthorized { .. })
     ));
     store
-        .checkpoint_checked(Hash::digest(b"w-ok"), writer, note_id, doc(b"yes"), &groups)
+        .checkpoint_checked(note_id, Hash::digest(b"w-ok"), writer, doc(b"yes"), vec![note_id], &groups)
         .unwrap();
 }
 
@@ -73,18 +73,18 @@ fn concurrent_heads_require_explicit_merge() {
     let mut store = NoteCheckpoints::new();
     store.create(note_id, owner, doc(b"base")).unwrap();
     store
-        .checkpoint_on_heads(branch_a, owner, note_id, vec![note_id], doc(b"a"))
+        .checkpoint_on_heads(note_id, branch_a, owner, doc(b"a"))
         .unwrap();
     store
-        .checkpoint_on_heads(branch_b, owner, note_id, vec![note_id], doc(b"b"))
+        .checkpoint_on_heads(note_id, branch_b, owner, doc(b"b"))
         .unwrap();
 
     assert_eq!(store.heads(note_id).unwrap().len(), 2);
     assert!(matches!(
-        store.checkpoint(Hash::digest(b"ambig"), owner, note_id, doc(b"c")),
+        store.checkpoint_on_heads(note_id, Hash::digest(b"ambig"), owner, doc(b"c")),
         Err(CheckpointError::ExplicitMergeRequired { .. })
     ));
 
-    store.merge(merged, owner, note_id, doc(b"a+b")).unwrap();
+    store.merge(note_id, merged, owner, doc(b"a+b")).unwrap();
     assert_eq!(store.heads(note_id).unwrap(), vec![merged]);
 }

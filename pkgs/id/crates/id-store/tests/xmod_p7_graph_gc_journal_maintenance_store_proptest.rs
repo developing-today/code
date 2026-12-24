@@ -3,6 +3,7 @@
 //! `graph_journal_maintenance`, and `graph_journal_store` (`Refs #4405`).
 
 use id_core::graph::journal::JournalId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::graph_gc::{
     GcError, PHYSICAL_DELETION_ENABLED, ReferenceIndex, RetentionPolicy,
 };
@@ -31,7 +32,7 @@ proptest! {
         prop_assert_eq!(idx.object_count(), 0);
         prop_assert_eq!(idx.tombstone(&obj, tombstone_tick), Err(GcError::UnknownObject(obj)));
 
-        idx.add_reference(obj, ref_id);
+        idx.add_reference(obj, ref_id, 0, 0);
         prop_assert!(idx.contains(&obj));
         prop_assert!(idx.is_referenced(&obj));
         // Live referenced object cannot be tombstoned.
@@ -77,7 +78,7 @@ proptest! {
         }
         prop_assert!(JournalPinReason::parse(&bad_reason).is_err());
 
-        let journal_id = JournalId::new([0x42u8; 32]);
+        let journal_id = JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x42u8; 32]));
         let pin = JournalRetentionPin {
             journal_id,
             pin_id: pin_id.clone(),
@@ -114,7 +115,7 @@ fn graph_journal_store_opens_verifies_and_reopens_cleanly() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("graph_journal.redb");
     let store = GraphJournalStore::open(&db_path).unwrap();
-    let jid = JournalId::new([0x11u8; 32]);
+    let jid = JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x11u8; 32]));
     assert!(store.get_genesis(&jid).unwrap().is_none());
     assert!(store.get_high_water(&jid).unwrap().is_none());
     drop(store);

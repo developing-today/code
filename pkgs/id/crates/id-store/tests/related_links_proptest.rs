@@ -81,7 +81,7 @@ proptest! {
     ) {
         let p = PathRef::new(&valid).unwrap();
         prop_assert_eq!(p.as_str(), valid.as_str());
-        prop_assert_eq!(p.to_string(), valid);
+        prop_assert_eq!(p.to_string(), valid.clone());
         prop_assert!(p.same_target(&p, PathComparison::Exact));
         prop_assert!(p.same_target(&p, PathComparison::Nfc));
 

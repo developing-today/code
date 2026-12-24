@@ -175,7 +175,7 @@ proptest! {
         let snap0_id = env0
             .snapshot_id()
             .map_err(|e| TestCaseError::fail(format!("snap0_id: {e}")))?;
-        prop_assert!(snapshot_file_name(&snap0_id).ends_with(".metadata"));
+        prop_assert!(snapshot_file_name(&snap0_id).starts_with("hash.metadata."));
 
         let head0 = SidecarHeadV1::genesis(&env0, &key)
             .map_err(|e| TestCaseError::fail(format!("genesis: {e}")))?;

@@ -203,6 +203,7 @@ proptest! {
             _ => other_pattern.object = None,
         }
 
+        index.rebuild(std::iter::empty()).unwrap();
         let mut bridge = GraphLiveSubBridge::new(default_host_config());
         let vis_key = [7u8; 32];
         let base_query = GraphQueryIR::new(base_pattern);
@@ -280,6 +281,7 @@ proptest! {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        index.rebuild(std::iter::empty()).unwrap();
         let graph = [graph_seed; 32];
         let query = GraphQueryIR::new(Pattern {
             graph,

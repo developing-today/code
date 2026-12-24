@@ -129,7 +129,7 @@ proptest! {
                 matching.clone(),
                 100,
                 LocationState::Fresh,
-                AccessClass::Private,
+                AccessClass::Scope,
             ),
             sample_row(
                 "ns-a",
@@ -138,16 +138,16 @@ proptest! {
                 format!("{other_prefix}{suffix}"),
                 200,
                 LocationState::Fresh,
-                AccessClass::Shared,
+                AccessClass::Public,
             ),
         ];
 
         let private_only = ReadScope {
             namespace: "ns-a",
             tenant_scope: "tenant-a",
-            visible: &[AccessClass::Private],
+            visible: &[AccessClass::Scope],
         };
-        let found = private_only.by_path_prefix(&rows, &prefix);
+        let found = private_only.by_path_prefix(&rows, &prefix, usize::MAX);
         prop_assert_eq!(found.len(), 1);
         prop_assert_eq!(found[0].display_path.as_deref(), Some(matching.as_str()));
     }
@@ -177,7 +177,7 @@ proptest! {
                     format!("dir/f{idx}.dat"),
                     observed_base.saturating_add(u64::try_from(idx).unwrap()),
                     state,
-                    AccessClass::Private,
+                    AccessClass::Scope,
                 )
             })
             .collect();
@@ -230,7 +230,7 @@ proptest! {
             "a/b.txt".to_owned(),
             50,
             LocationState::Fresh,
-            AccessClass::Private,
+            AccessClass::Scope,
         )];
 
         let b1 = manifest_body_for("ns-chain", "tenant-chain", EpochKey::snapshot(g1), &rows, None);
@@ -265,7 +265,7 @@ proptest! {
         let bad_m2 = Manifest::read(&bad_b2.sign("signer-1", &key)).unwrap();
         prop_assert!(matches!(
             verify_chain(&[m1, bad_m2]),
-            Err(ManifestError::Chain(_))
+            Err(ManifestError::Chain { .. })
         ));
     }
 }

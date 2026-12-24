@@ -22,7 +22,7 @@ fn chain_encode_decode_roundtrip_preserves_fields() {
 #[test]
 fn block_codec_and_expiry_activity() {
     let block = Block {
-        kind: BlockKind::Author,
+        kind: BlockKind::PeerKey,
         value: vec![0xAB; 32],
         added_at_ms: 1_000,
         reason: "spam".to_owned(),

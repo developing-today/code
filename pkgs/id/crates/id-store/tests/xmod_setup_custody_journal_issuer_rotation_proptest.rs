@@ -51,6 +51,17 @@ fn key_from_u64(seed: u64) -> SigningKey {
     SigningKey::from_bytes(&bytes)
 }
 
+/// issuer_rotation speaks p2panda_core::SigningKey; the custody/genesis
+/// side of this file speaks ed25519_dalek::SigningKey. Same seed bytes give
+/// the same verifying key under both, so convert by seed.
+fn panda(key: &SigningKey) -> p2panda_core::SigningKey {
+    p2panda_core::SigningKey::from_bytes(&key.to_bytes())
+}
+
+fn issuer_id_ed(key: &SigningKey) -> id_store::issuer_rotation::IssuerId {
+    issuer_id(&panda(key))
+}
+
 fn make_genesis(key: &SigningKey, day_offset_days: u64, entropy_salt: u8) -> GenesisArtefacts {
     let identity = key.verifying_key().to_bytes();
     let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
@@ -100,7 +111,7 @@ proptest! {
 
         let loaded = custody.load().unwrap().expect("key must exist");
         prop_assert_eq!(loaded.to_bytes(), key_a.to_bytes());
-        prop_assert_eq!(issuer_id(&loaded), issuer_id(&key_a));
+        prop_assert_eq!(issuer_id_ed(&loaded), issuer_id_ed(&key_a));
 
         // Second create must fail and preserve key_a.
         prop_assert!(custody.create(&key_b).is_err());
@@ -161,7 +172,7 @@ proptest! {
         publisher.publish(&artefacts).unwrap();
 
         let loaded_key = custody.load().unwrap().expect("gen0 key in custody");
-        let root_id = issuer_id(&loaded_key);
+        let root_id = issuer_id_ed(&loaded_key);
         prop_assert_eq!(root_id, artefacts.setup.statement.identity);
         let published = publisher.published(&root_id).unwrap().expect("published genesis");
         prop_assert_eq!(published, artefacts);
@@ -179,15 +190,15 @@ proptest! {
                 currency_id,
                 g as u64,
                 prev_event,
-                issuer_id(&next_key),
+                issuer_id_ed(&next_key),
                 None,
             );
-            rot.prove_successor(&next_key).unwrap();
+            rot.prove_successor(&panda(&next_key)).unwrap();
             prop_assert!(rot.verify_successor_proof());
             prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok());
 
             let ev_id = hash_from_seed(base_seed + 1_000 + g as u64);
-            let author = issuer_id(&gen_keys[g]);
+            let author = issuer_id_ed(&gen_keys[g]);
             rotations.push((author, ev_id, rot));
             prev_event = Some(ev_id);
             gen_keys.push(next_key);
@@ -201,9 +212,9 @@ proptest! {
         prop_assert_eq!(&chain_a, &chain_b);
         prop_assert_eq!(chain_a.status, ChainStatus::Settled);
         prop_assert_eq!(chain_a.active_generation(), steps as u64);
-        prop_assert_eq!(*chain_a.active_key(), issuer_id(gen_keys.last().unwrap()));
+        prop_assert_eq!(*chain_a.active_key(), issuer_id_ed(gen_keys.last().unwrap()));
         for (g, k) in gen_keys.iter().enumerate() {
-            prop_assert_eq!(chain_a.key_for_generation(g as u64), Some(&issuer_id(k)));
+            prop_assert_eq!(chain_a.key_for_generation(g as u64), Some(&issuer_id_ed(k)));
         }
     }
 }
@@ -223,7 +234,7 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let mut publisher = DirGenesisPublisher::new(dir.path().join("records"));
         let key = key_from_u64(seed);
-        let id = issuer_id(&key);
+        let id = issuer_id_ed(&key);
 
         let g1 = make_genesis(&key, day_offset, (seed & 0xff) as u8);
         let g2 = make_genesis(&key, day_offset + 1, (seed & 0xff) as u8);
@@ -267,8 +278,8 @@ proptest! {
         let fork_b_key = key_from_u64(base_seed + 3);
         let rec_succ_key = key_from_u64(base_seed + 4);
 
-        let root_id = issuer_id(&gen0_key);
-        let rec_id = issuer_id(&rec_key);
+        let root_id = issuer_id_ed(&gen0_key);
+        let rec_id = issuer_id_ed(&rec_key);
         let rec_commit = recovery_commitment(&rec_id);
         let currency_id = hash_from_seed(base_seed + 50_000);
 
@@ -278,10 +289,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&fork_a_key),
+            issuer_id_ed(&fork_a_key),
             None,
         );
-        rot_a.prove_successor(&fork_a_key).unwrap();
+        rot_a.prove_successor(&panda(&fork_a_key)).unwrap();
         let ev_a = hash_from_seed(base_seed + 201);
 
         let mut rot_b = IssuerRotation::unsigned(
@@ -290,10 +301,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&fork_b_key),
+            issuer_id_ed(&fork_b_key),
             None,
         );
-        rot_b.prove_successor(&fork_b_key).unwrap();
+        rot_b.prove_successor(&panda(&fork_b_key)).unwrap();
         let ev_b = hash_from_seed(base_seed + 202);
 
         let forked = vec![(root_id, ev_a, rot_a.clone()), (root_id, ev_b, rot_b.clone())];
@@ -318,10 +329,10 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&rec_succ_key),
+            issuer_id_ed(&rec_succ_key),
             Some(ev_a),
         );
-        rot_rec.prove_successor(&rec_succ_key).unwrap();
+        rot_rec.prove_successor(&panda(&rec_succ_key)).unwrap();
         let ev_rec = hash_from_seed(base_seed + 203);
 
         let mut all = forked;
@@ -331,7 +342,7 @@ proptest! {
         let resolved = fold_rotation_chain(&root_id, &currency_id, Some(&rec_commit), &shuffled);
         prop_assert_eq!(resolved.status, ChainStatus::Settled);
         prop_assert_eq!(resolved.active_generation(), 1);
-        prop_assert_eq!(*resolved.active_key(), issuer_id(&rec_succ_key));
+        prop_assert_eq!(*resolved.active_key(), issuer_id_ed(&rec_succ_key));
         prop_assert_eq!(resolved.recoveries.len(), 1);
         prop_assert_eq!(resolved.recoveries[0].event_id, ev_rec);
         prop_assert!(resolved.voided_transitions.contains(&ev_a));
@@ -348,7 +359,7 @@ proptest! {
     ) {
         let gen0_key = key_from_u64(base_seed);
         let succ_key = key_from_u64(base_seed + 1);
-        let root_id = issuer_id(&gen0_key);
+        let root_id = issuer_id_ed(&gen0_key);
         let currency_id = hash_from_seed(base_seed + 70_000);
 
         let mut self_rot = IssuerRotation::unsigned(
@@ -360,9 +371,9 @@ proptest! {
             root_id,
             None,
         );
-        self_rot.prove_successor(&gen0_key).unwrap();
+        self_rot.prove_successor(&panda(&gen0_key)).unwrap();
         prop_assert!(matches!(
-            sign_rotation(&gen0_key, 0, None, &self_rot, Vec::new()),
+            sign_rotation(&panda(&gen0_key), 0, None, &self_rot, Vec::new()),
             Err(SignError::Rotation(RotationError::RoutineSuccessorIsAuthor))
         ));
 
@@ -372,14 +383,14 @@ proptest! {
             currency_id,
             0,
             None,
-            issuer_id(&succ_key),
+            issuer_id_ed(&succ_key),
             None,
         );
-        good_rot.prove_successor(&succ_key).unwrap();
+        good_rot.prove_successor(&panda(&succ_key)).unwrap();
         prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &good_rot).is_ok());
         prop_assert!(check_rotation(&bad_kind, &good_rot).is_err());
 
-        let event = sign_rotation(&gen0_key, 0, None, &good_rot, Vec::new()).unwrap();
+        let event = sign_rotation(&panda(&gen0_key), 0, None, &good_rot, Vec::new()).unwrap();
         prop_assert_eq!(author_id(&event), root_id);
     }
 }

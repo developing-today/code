@@ -12,7 +12,7 @@ use id_store::gc::{
 };
 use id_store::instance_persistence::GamePersistenceStore;
 use id_store::reference_generation::{
-    CanonicalId, GenerationAuthority, PhysicalKey, RetentionPolicy,
+    CanonicalId, GenerationAuthority, PhysicalKey,
 };
 use id_store::turso::{HttpTransport, STORE_TABLES, SqlValue, Statement, TENANT_STORE_FORMAT};
 
@@ -35,7 +35,7 @@ proptest! {
                 inst_id.clone(),
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::Ephemeral { session_lease_ttl_ms: 10_000, grace_after_close_ms: 5_000 },
                 0,
                 now_ms,
             )
@@ -47,7 +47,7 @@ proptest! {
                 "",
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::Ephemeral { session_lease_ttl_ms: 10_000, grace_after_close_ms: 5_000 },
                 epoch,
                 now_ms,
             )
@@ -59,7 +59,7 @@ proptest! {
                 inst_id.clone(),
                 app_id.clone(),
                 world_id.clone(),
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::Ephemeral { session_lease_ttl_ms: 10_000, grace_after_close_ms: 5_000 },
                 epoch,
                 now_ms,
             )
@@ -78,7 +78,7 @@ proptest! {
                 inst_id.clone(),
                 app_id,
                 world_id,
-                InstancePersistencePolicy::Ephemeral,
+                InstancePersistencePolicy::Ephemeral { session_lease_ttl_ms: 10_000, grace_after_close_ms: 5_000 },
                 epoch,
                 now_ms + 1,
             )
@@ -99,8 +99,8 @@ proptest! {
     ) {
         prop_assert_eq!(MANIFEST_SCHEMA, "id/gc-manifest/v1");
 
-        let cid = CanonicalId::new(key_bytes);
-        let pkey = PhysicalKey::new(cid, 1);
+        let cid = CanonicalId { content_id: key_bytes, payload_id: key_bytes };
+        let pkey = PhysicalKey { content_id: cid.content_id, generation: 1 };
 
         // MemoryObjectStore fault injection is retryable and preserves stored bytes until delete succeeds.
         let mut mem_store = MemoryObjectStore::new();
@@ -119,7 +119,7 @@ proptest! {
         prop_assert_eq!(mem_store.deletes_issued(), &[pkey]);
 
         // Planning against an empty GenerationAuthority marks unknown candidates as Kept(Unknown).
-        let mut authority = GenerationAuthority::new(RetentionPolicy::default());
+        let mut authority = GenerationAuthority::new();
         let candidates = [Candidate {
             content: cid,
             bytes: obj_size,
@@ -130,9 +130,9 @@ proptest! {
         prop_assert_eq!(manifest.entries[0].state, CandidateState::Kept(KeepReason::Unknown));
         prop_assert!(manifest.is_complete());
 
-        let report = manifest.step(&mut authority, &mut mem_store, 100, Budget::default());
+        let report = manifest.step(&mut authority, &mut mem_store, 100, Budget { objects: 100, bytes: 1_000_000 });
         if manifest.mode == CollectorMode::NoDelete {
-            prop_assert_eq!(report.reclaimed_bytes, 0);
+            prop_assert_eq!(report.reclaimed_bytes.values().copied().sum::<u64>(), 0);
         }
     }
 

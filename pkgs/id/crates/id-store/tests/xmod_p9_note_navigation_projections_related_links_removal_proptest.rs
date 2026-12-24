@@ -69,18 +69,18 @@ proptest! {
     /// month, and day combination.
     #[test]
     fn prop_calendar_date_check_matches_gregorian_oracle(
-        year in -4000i32..=4000i32,
+        year in 0i32..=4000i32,
         month in 0u8..=15u8,
         day in 0u8..=35u8,
     ) {
-        let date = CalendarDate { year, month, day };
+        let date = CalendarDate { year: u16::try_from(year).unwrap(), month, day };
         let res = date.check();
         if !(1..=12).contains(&month) {
             prop_assert_eq!(res, Err(DateError::Month(month)));
         } else {
             let max_day = days_in_month(year, month);
             if day == 0 || day > max_day {
-                prop_assert_eq!(res, Err(DateError::Day(day, year, month)));
+                prop_assert_eq!(res, Err(DateError::Day(day, u16::try_from(year).unwrap(), month)));
             } else {
                 prop_assert_eq!(res, Ok(()));
             }
@@ -180,10 +180,10 @@ proptest! {
         prop_assert!(is_valid_relation("references"));
         prop_assert!(!is_valid_relation(""));
 
-        let link_a = RelatedLink::new("references", LinkTarget::Path(parsed.clone()));
+        let link_a = RelatedLink::new("references", LinkTarget::PathRef(parsed.clone()));
         let link_b = RelatedLink::new(
             "see-also",
-            LinkTarget::Path(PathRef::new(&seg_a).unwrap()),
+            LinkTarget::PathRef(PathRef::new(&seg_a).unwrap()),
         );
         let forward = canonical_links(&[link_a.clone(), link_b.clone()]).unwrap();
         let reversed = canonical_links(&[link_b, link_a.clone()]).unwrap();
@@ -231,6 +231,6 @@ proptest! {
 
         let links = LinkProjection::default();
         let nav = project_navigation_subgraph(&[], &links, &[], &|_| Some(1), &|_| true).unwrap();
-        prop_assert!(nav.nodes().is_empty());
+        prop_assert_eq!(nav.node_count(), 0);
     }
 }

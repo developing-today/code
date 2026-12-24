@@ -8,6 +8,15 @@ use id_store::cold_compactor::{
     MIN_BLOOM_WORDS, SubjectBloom, plan,
 };
 use id_store::graph_journal_maintenance::MAX_RETENTION_PIN_ID_BYTES;
+use std::collections::BTreeSet;
+
+use ed25519_dalek::SigningKey;
+use id_core::graph::journal::{
+    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalGenesis, JournalMode, JournalScope,
+    WriterSetSpec,
+};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_journal_store::{GraphJournalStore, JOURNAL_STORE_SCHEMA_VERSION};
 use proptest::prelude::*;
 
@@ -39,7 +48,33 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join(format!("{stem}.journal.redb"));
         let store = GraphJournalStore::open(&db_path).unwrap();
-        prop_assert!(store.verify_integrity().is_ok());
+        // verify_integrity now audits one journal from its genesis id
+        // (graph_journal_store.rs:218): sign and store a genesis first.
+        let writer = SigningKey::from_bytes(&[0x51u8; 32]);
+        let witness = SigningKey::from_bytes(&[0x52u8; 32]);
+        let genesis = JournalGenesis {
+            scope: JournalScope::WorldRun {
+                world_id: "world-cold".to_owned(),
+                run_id: "run-cold".to_owned(),
+            },
+            mode: JournalMode::StrictChain,
+            app_module_hash: ContentId::new(HashProfile::RawBlake3_256, [0x19; 32]),
+            initial_writer_set: WriterSetSpec {
+                epoch: 0,
+                writers: BTreeSet::from([writer.verifying_key().to_bytes()]),
+            },
+            checkpoint_policy: JournalCheckpointPolicy {
+                max_entries: 64,
+                quorum_m: 1,
+                witness_keys: BTreeSet::from([witness.verifying_key().to_bytes()]),
+            },
+        }
+        .sign(LogicalGraphId::new([1u8; 32]), "test/genesis", "owner", &writer)
+        .unwrap();
+        store.put_genesis(&genesis).unwrap();
+        prop_assert!(store
+            .verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly)
+            .is_ok());
         let _maint = store.maintenance();
     }
 

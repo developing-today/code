@@ -30,7 +30,7 @@ fn signing_key(seed: u8) -> SigningKey {
 fn arb_retention_class() -> impl Strategy<Value = RetentionClass> {
     prop_oneof![
         Just(RetentionClass::HotIntermediate),
-        Just(RetentionClass::DurableSnapshot),
+        Just(RetentionClass::Comparison),
     ]
 }
 
@@ -149,13 +149,13 @@ proptest! {
         apply_hold in any::<bool>(),
     ) {
         let policy = RetentionPolicy {
-            hot_ttl: ttl,
-            durable_ttl: ttl,
+            hot_intermediate_ttl: ttl,
+            comparison_ttl: ttl,
             history_ttl: ttl,
         };
-        let mut store = RecommendationStore::new(MemoryBackend::new(), policy);
-        let tenant = Principal::new("tenant-hold");
-        let other_tenant = Principal::new("tenant-other");
+        let mut store = RecommendationStore::open(MemoryBackend::new(), policy);
+        let tenant = Principal { tenant: "tenant-hold".to_owned(), id: "user-1".to_owned(), admin: false };
+        let other_tenant = Principal { tenant: "tenant-other".to_owned(), id: "user-1".to_owned(), admin: false };
 
         let spec = ParentSpec {
             tenant: "tenant-hold".to_owned(),
@@ -176,12 +176,12 @@ proptest! {
         };
         let key = signing_key(19);
         let snap = RecommendationSnapshot::sign(spec, "signer-1", &key).unwrap();
-        let snap_id = snap.id().clone();
+        let snap_id = snap.id.clone();
 
         store
             .admit_parent(
                 &tenant,
-                &IdempotencyKey::new("idem-hold-1").unwrap(),
+                &IdempotencyKey("idem-hold-1".to_owned()),
                 &snap,
                 &key.verifying_key(),
             )

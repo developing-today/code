@@ -5,7 +5,7 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
-use p2panda_core::{Hash, PrivateKey};
+use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 use serde::Serialize;
 use tempfile::tempdir;
@@ -116,8 +116,8 @@ proptest! {
         seg_specs in prop::collection::vec((0u64..500, 0u64..200, 0u64..200, any::<bool>()), 1..6),
         shared_scope in any::<bool>(),
     ) {
-        let owner = PrivateKey::new().public_key();
-        let peer = PrivateKey::new().public_key();
+        let owner = SigningKey::from_bytes(&[0xA1u8; 32]).verifying_key();
+        let peer = SigningKey::from_bytes(&[0xA2u8; 32]).verifying_key();
         let header = SessionHeader {
             session_id: make_hash(1, started_ms),
             purpose,
@@ -192,7 +192,7 @@ proptest! {
         reason in "[a-z ]{3,20}",
         new_key_suffix in "[a-z0-9]{4,12}",
     ) {
-        let owner = PrivateKey::new().public_key();
+        let owner = SigningKey::from_bytes(&[0xA1u8; 32]).verifying_key();
         let header = SessionHeader {
             session_id: make_hash(10, started_ms),
             purpose: "fork-audit".into(),

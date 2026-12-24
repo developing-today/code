@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::Value;
 use id_core::id_shape::{ContentId, HashProfile};
+use id_core::hash_profile::ProfileDispatch;
 use id_core::location_ref::TypedLocator;
 use id_store::location_index::{
     LocationIndex, LocationState, LocationTombstoneV1, TOMBSTONE_DOMAIN, TombstoneBodyV1,
@@ -167,10 +168,10 @@ proptest! {
         let snap1_id = snap1.snapshot_id().unwrap();
 
         let mut base_index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
-        base_index.apply_snapshot(&snap1).unwrap();
+        base_index.apply_snapshot(&snap1, &ProfileDispatch::default()).unwrap();
 
         let mut extended_index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
-        extended_index.apply_snapshot(&snap1).unwrap();
+        extended_index.apply_snapshot(&snap1, &ProfileDispatch::default()).unwrap();
         let priv_assertions: Vec<(ContentId, String, &'static str)> = private_items
             .iter()
             .map(|&(c, l, unverified)| {
@@ -179,7 +180,7 @@ proptest! {
             })
             .collect();
         let snap2 = build_snapshot(2, Some(snap1_id), &priv_assertions, &key);
-        extended_index.apply_snapshot(&snap2).unwrap();
+        extended_index.apply_snapshot(&snap2, &ProfileDispatch::default()).unwrap();
 
         let external_callers = [
             ScopeAuthorization::anonymous(),
@@ -223,7 +224,7 @@ proptest! {
             .collect();
         let snap = build_snapshot(1, None, &assertions, &key);
         let mut index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
-        index.apply_snapshot(&snap).unwrap();
+        index.apply_snapshot(&snap, &ProfileDispatch::default()).unwrap();
 
         if let Some((c, loc, _)) = assertions.first() {
             let kind = if tombstone_delete {
@@ -277,7 +278,7 @@ proptest! {
         let mut index = LocationIndex::new(NAMESPACE, TENANT).unwrap();
         if pre_existing {
             let snap = build_snapshot(1, None, &[(cid, loc_s.clone(), "public")], &key);
-            index.apply_snapshot(&snap).unwrap();
+            index.apply_snapshot(&snap, &ProfileDispatch::default()).unwrap();
         }
 
         let del = build_tombstone(u64::from(pre_existing), 1, TombstoneKind::Delete, &cid, &loc_s, &key);

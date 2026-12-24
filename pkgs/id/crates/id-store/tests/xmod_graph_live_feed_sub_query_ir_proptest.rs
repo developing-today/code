@@ -130,7 +130,7 @@ fn drain_snapshot(
                 }
                 break;
             }
-            SubEvent::GapReset { .. } | SubEvent::End { .. } => break,
+            SubEvent::GapReset { .. } | SubEvent::Terminated { .. } => break,
         }
     }
     Ok(rows_out)
@@ -199,7 +199,7 @@ proptest! {
         let live_rows = drain_snapshot(&mut bridge, sub_id).unwrap();
         prop_assert_eq!(&live_rows, &expected_g1);
 
-        bridge.end(sub_id, EndReason::ClientClosed).unwrap();
+        bridge.end(sub_id, EndReason::Cancelled).unwrap();
         drop(index);
         let _ = std::fs::remove_file(path);
     }

@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_core::live_sub::{HostConfig, SubId, VisKey};
+use id_core::graph::live_sub::{HostConfig, SubId, VisKey};
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, MAX_LINE_BYTES, ParsedTriple,
     ReplicaSnapshot, app_graph_id, parse_app_graph_records, reconcile_app_snapshots,

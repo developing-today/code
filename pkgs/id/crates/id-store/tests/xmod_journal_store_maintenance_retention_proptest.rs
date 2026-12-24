@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
-    JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalHighWater, JournalMode,
+    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalHighWater, JournalMode,
     JournalPayload, JournalScope, OpenedJournalEntry, OpenedJournalGenesis, WriterSetSpec,
-    expected_skip_target,
+    advance_chain_acc, expected_skip_target, genesis_chain_acc,
 };
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -126,22 +126,27 @@ proptest! {
                 ids.push(entry.id);
             }
 
+            let mut acc = genesis_chain_acc(&genesis.id);
+            for id in &ids {
+                acc = advance_chain_acc(&acc, id);
+            }
             let hw = JournalHighWater {
-                max_seq: u64::try_from(len).unwrap(),
+                seq: u64::try_from(len).unwrap(),
                 entry_id: *ids.last().unwrap(),
+                chain_acc_hash: acc,
             };
             store.pin_high_water(&genesis.id, hw).unwrap();
-            store.verify_integrity().unwrap();
+            store.verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly).unwrap();
         }
 
         let reopened = GraphJournalStore::open(&db_path).unwrap();
-        reopened.verify_integrity().unwrap();
+        reopened.verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly).unwrap();
         prop_assert!(reopened.get_genesis(&genesis.id).unwrap().is_some());
         let stored_hw = reopened.get_high_water(&genesis.id).unwrap().unwrap();
-        prop_assert_eq!(stored_hw.max_seq, u64::try_from(len).unwrap());
+        prop_assert_eq!(stored_hw.seq, u64::try_from(len).unwrap());
         prop_assert_eq!(stored_hw.entry_id, *ids.last().unwrap());
         for id in &ids {
-            prop_assert!(reopened.get_entry(&genesis.id, id).unwrap().is_some());
+            prop_assert!(reopened.get_entry(id).unwrap().is_some());
         }
     }
 

@@ -31,8 +31,8 @@ fn statement_builders_and_http_transport_construction() {
     assert_eq!(s2.args.len(), 3);
     assert_eq!(s2.args[0], SqlValue::Integer(7));
 
-    let transport = HttpTransport::new("https://tenant.turso.example", String::from("tok")).unwrap();
+    let transport = HttpTransport::new("https://tenant.turso.example", String::from("s3cr3t-value-xyz")).unwrap();
     // Debug output must not leak the bearer token.
     let dbg = format!("{transport:?}");
-    assert!(!dbg.contains("tok"));
+    assert!(!dbg.contains("s3cr3t-value-xyz"));
 }

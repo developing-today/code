@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&bytes).is_ok());
         prop_assert_eq!(doc.size, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-        prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::digest(&bytes));
+        prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::new(&bytes));
 
         // JSON serde round-trip preserves every field identically.
         let encoded = serde_json::to_string(&doc);
@@ -603,7 +603,8 @@ proptest! {
             prop_assert!(pair[0].subject.as_bytes() < pair[1].subject.as_bytes());
         }
         for hit in &hits {
-            prop_assert_eq!(kind_of(&hit.subject).as_deref(), Some(DOCUMENT_KIND));
+            let hit_kind = kind_of(&hit.subject);
+            prop_assert_eq!(hit_kind.as_deref(), Some(DOCUMENT_KIND));
             for pair in hit.claims.windows(2) {
                 prop_assert!(pair[0].id.as_bytes() < pair[1].id.as_bytes());
             }

@@ -65,7 +65,7 @@ fn project_anchors_tracks_bind_unbind_and_tombstone() {
             author: [3u8; 32],
             conversation: conv,
             after: vec![],
-            anchor: bind.op,
+            anchor: bind.op.clone(),
         },
         AnchorRecord {
             id: unbind_id,
@@ -78,6 +78,19 @@ fn project_anchors_tracks_bind_unbind_and_tombstone() {
     assert_eq!(proj.links.len(), 1);
     assert_eq!(proj.links[0].state, LinkState::Unbound);
 
+    // Production guard (chat_anchor.rs AnchorProjection::tombstone): an
+    // already-Unbound link is NOT tombstoned.
     proj.tombstone(&target);
-    assert_eq!(proj.links[0].state, LinkState::Tombstoned);
+    assert_eq!(proj.links[0].state, LinkState::Unbound);
+
+    // A still-bound link IS tombstoned.
+    let mut bound_proj = project_anchors(vec![AnchorRecord {
+        id: bind_id,
+        author: [3u8; 32],
+        conversation: conv,
+        after: vec![],
+        anchor: bind.op,
+    }]);
+    bound_proj.tombstone(&target);
+    assert_eq!(bound_proj.links[0].state, LinkState::Tombstoned);
 }

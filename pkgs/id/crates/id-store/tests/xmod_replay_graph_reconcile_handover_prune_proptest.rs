@@ -10,6 +10,8 @@ use proptest::prelude::*;
 use serde::Serialize;
 use tempfile::tempdir;
 
+use id_core::graph::journal::JournalId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::graph_journal_maintenance::{
     GraphJournalMaintenanceStore, JournalPinReason, JournalRetentionPin, MAX_RETENTION_PIN_ID_BYTES,
 };
@@ -87,16 +89,16 @@ proptest! {
         prop_assert!(check_id(&bad_id).is_err());
         prop_assert!(check_id("").is_err());
 
-        // Open with issuer pinned -> Trust::Trusted.
+        // Open with issuer pinned -> Trust::Pinned.
         let dir_trusted = tempdir().unwrap();
         let graph_trusted = ReplayGraph::open(dir_trusted.path(), std::slice::from_ref(&issuer_hex)).unwrap();
         let ev = graph_trusted.put(&env_bytes, Some(&expected_id)).unwrap();
         prop_assert_eq!(ev.id, expected_id.clone());
-        prop_assert_eq!(ev.trust, Trust::Trusted);
+        prop_assert_eq!(ev.trust, Trust::Pinned);
         prop_assert!(graph_trusted.contains(&expected_id).unwrap());
 
         let (got_ev, got_bytes) = graph_trusted.get(&expected_id, false).unwrap();
-        prop_assert_eq!(got_ev.trust, Trust::Trusted);
+        prop_assert_eq!(got_ev.trust, Trust::Pinned);
         prop_assert_eq!(got_bytes, env_bytes.clone());
         prop_assert_eq!(graph_trusted.page(None, false).unwrap(), vec![expected_id.clone()]);
 
@@ -105,7 +107,7 @@ proptest! {
         let graph_untrusted = ReplayGraph::open(dir_untrusted.path(), &[]).unwrap();
         let ev_u = graph_untrusted.put(&env_bytes, None).unwrap();
         prop_assert_eq!(ev_u.id, expected_id.clone());
-        prop_assert_ne!(ev_u.trust, Trust::Trusted);
+        prop_assert_ne!(ev_u.trust, Trust::Pinned);
         prop_assert!(graph_untrusted.get(&expected_id, false).is_err());
         prop_assert!(graph_untrusted.get(&expected_id, true).is_ok());
         prop_assert!(graph_untrusted.page(None, false).unwrap().is_empty());
@@ -125,13 +127,18 @@ proptest! {
         let maint = GraphJournalMaintenanceStore::new(&store);
 
         let pin = JournalRetentionPin {
+            journal_id: JournalId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [0x42u8; 32],
+            )),
             pin_id: pin_id.clone(),
-            min_retained_seq: min_seq,
+            retain_from_seq: min_seq,
             reason: JournalPinReason::AuditHold,
-            created_at_ms: created_at,
+            created_mono_ms: created_at,
+            expires_at_mono_ms: None,
         };
         prop_assert_eq!(pin.pin_id, pin_id);
-        prop_assert_eq!(pin.min_retained_seq, min_seq);
+        prop_assert_eq!(pin.retain_from_seq, min_seq);
         let _ = format!("{maint:?}");
     }
 }
