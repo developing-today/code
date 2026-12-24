@@ -81,3 +81,12 @@ bun test          # bun:test, hand-rolled fakes (house style)
 bun run typecheck
 bun run dev       # wrangler dev; needs a D1GW binding target
 ```
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #16850, #16886, #17804, #15793):
+
+- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted wake cycle in `src/index.ts` (`scheduled`) -> `src/wake.ts` / `src/jobs.ts`.
+- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `PM_DISPATCH_HOSTED` service binding (`pm-stack/console/edge/wrangler.jsonc`).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/pm-stack-tests.yml` runs `bun test` over `pm-stack/dispatch-hosted/test/` (#17804).
+- **Automatic deploy (not scheduled):** `.github/workflows/pm-dispatch-hosted-deploy.yml` triggers on pushes to `main` touching `pm-stack/dispatch-hosted/**` and delegates to `.github/workflows/cf-worker-versions-release.yml`.

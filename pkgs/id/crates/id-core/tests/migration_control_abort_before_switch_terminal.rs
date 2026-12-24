@@ -32,7 +32,10 @@ fn abort_succeeds_before_switch_and_fails_after_switch() {
     assert_eq!(rec.phase(), MigrationPhase::Aborted);
     assert!(rec.phase().is_terminal());
     assert_eq!(rec.serving_side(), Some(WriteSide::Source));
-    assert_eq!(rec.admit_write(WriteSide::Source, 1), WriteDecision::Allowed);
+    assert_eq!(
+        rec.admit_write(WriteSide::Source, 1),
+        WriteDecision::Allowed
+    );
     assert_eq!(
         rec.admit_write(WriteSide::Target, 1),
         WriteDecision::Denied(WriteDeny::NotServing)
@@ -61,7 +64,13 @@ fn abort_succeeds_before_switch_and_fails_after_switch() {
     let v = switched.version();
     let tok = switched.lease().unwrap().fencing_token;
     assert_eq!(
-        switched.apply(Transition::Abort, &TransitionId(String::from("a2")), v, tok, 2_100),
+        switched.apply(
+            Transition::Abort,
+            &TransitionId(String::from("a2")),
+            v,
+            tok,
+            2_100
+        ),
         Err(MigrationError::IllegalTransition {
             phase: MigrationPhase::Switched,
             transition: Transition::Abort,

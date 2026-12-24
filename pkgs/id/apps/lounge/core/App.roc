@@ -1,15 +1,23 @@
 import lib.RocJson
 import lib.RocCap
 import lib.Line
+import util.Workspace
 
 ## Platform-agnostic Lounge app: presence, chat.say greetings with full UTF-8
-## preservation, time.tick -> time.now polling, and total JSON snapshot/restore.
+## preservation, time.tick -> time.now polling, workspace history/presets/
+## comparison/exports/undo/redo, and total JSON snapshot/restore.
+
+ViewMode : [Status, Lines(List(Str))]
 
 Model : {
     joins : U64,
     denied : U64,
     cap : RocCap,
     last_now : Str,
+    workspace : Workspace.State,
+    workspace_view : ViewMode,
+    message : Str,
+    ok : Bool,
 }
 
 App := {}.{
@@ -35,15 +43,55 @@ App := {}.{
     stdio_program = {
         init,
         update: |model, line| update(model, 1, line),
-        view: |model| Line.sanitize(view(model)),
+        view: |model| to_ascii_view(view(model), max_ascii_cols),
     }
 }
 
+app_id = "lounge"
+history_cap = 32
+max_ascii_cols = 78
+ws_help = "Lounge workspace: status, example, reset, preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph."
+
 init : U64 -> Model
-init = |_seed| { joins: 0, denied: 0, cap: RocCap.empty, last_now: "" }
+init = |_seed| {
+    joins: 0,
+    denied: 0,
+    cap: RocCap.empty,
+    last_now: "",
+    workspace: Workspace.initial(history_cap),
+    workspace_view: Status,
+    message: "",
+    ok: Bool.True,
+}
+
+status_input : U64, U64, Str -> Str
+status_input = |joins, denied, last_now| "state ${joins.to_str()} ${denied.to_str()} ${last_now}"
+
+status_summary : U64, U64, Str -> Str
+status_summary = |joins, denied, last_now| "joins=${joins.to_str()} denied=${denied.to_str()} last=${last_now}"
+
+record_state : Model, Str -> Model
+record_state = |m, label| {
+    input = status_input(m.joins, m.denied, m.last_now)
+    summary = status_summary(m.joins, m.denied, m.last_now)
+    next_ws = Workspace.finish_calculation(m.workspace, label, { input, summary })
+    { ..m, workspace: next_ws }
+}
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "{") {
+        handle_json_event(model, ev)
+    } else if trimmed == "" {
+        model
+    } else {
+        handle_text_command(model, trimmed)
+    }
+}
+
+handle_json_event : Model, Str -> Model
+handle_json_event = |model, ev| {
     match RocJson.decode(ev) {
         Err(_) => model
         Ok(event) => {
@@ -53,20 +101,22 @@ update = |model, _pid, ev| {
                 name = Line.sanitize(string_field(field(event, "participant"), "name"))
                 issued = RocCap.issue(model.cap, "chat.say")
                 request = RocCap.chat_request(issued.id, Str.concat("Welcome, ", Str.concat(name, "!")))
-                {
+                next = {
+                    ..model,
                     joins: model.joins + 1,
-                    denied: model.denied,
                     cap: RocCap.attach(issued.session, issued.id, request),
-                    last_now: model.last_now,
+                    workspace_view: Status,
+                    ok: Bool.True,
+                    message: "",
                 }
+                record_state(next, "join")
             } else if cap == "time.tick" {
                 issued = RocCap.issue(model.cap, "time.now")
                 request = RocCap.now_request(issued.id)
                 {
-                    joins: model.joins,
-                    denied: model.denied,
+                    ..model,
                     cap: RocCap.attach(issued.session, issued.id, request),
-                    last_now: model.last_now,
+                    workspace_view: Status,
                 }
             } else if cap == "result" {
                 id = string_field(event, "id")
@@ -74,20 +124,22 @@ update = |model, _pid, ev| {
                 ok = bool_field(event, "ok")
                 if answered == "chat.say" {
                     denied = if ok { model.denied } else { model.denied + 1 }
-                    {
-                        joins: model.joins,
-                        denied: denied,
+                    next = {
+                        ..model,
+                        denied,
                         cap: RocCap.done(model.cap, id),
-                        last_now: model.last_now,
+                        workspace_view: Status,
                     }
+                    if ok { next } else { record_state(next, "denied") }
                 } else if answered == "time.now" {
                     last_now = if ok { number_field(field(event, "value"), "now") } else { model.last_now }
-                    {
-                        joins: model.joins,
-                        denied: model.denied,
+                    next = {
+                        ..model,
                         cap: RocCap.done(model.cap, id),
-                        last_now: last_now,
+                        last_now,
+                        workspace_view: Status,
                     }
+                    if ok { record_state(next, "tick") } else { next }
                 } else {
                     model
                 }
@@ -98,9 +150,291 @@ update = |model, _pid, ev| {
     }
 }
 
+handle_text_command : Model, Str -> Model
+handle_text_command = |model, trimmed| {
+    if Str.count_utf8_bytes(trimmed) > 512 {
+        { ..model, ok: Bool.False, message: "Command too long (max 512 UTF-8 bytes)." }
+    } else if Str.contains(trimmed, "\n") or Str.contains(trimmed, "\r") {
+        { ..model, ok: Bool.False, message: "Enter one command per line." }
+    } else {
+        words = List.drop_if(Str.split_on(trimmed, " "), |w| w == "")
+        match words {
+            ["help"] => { ..model, workspace_view: Lines([ws_help]), ok: Bool.True, message: "JSON events: players/joined, time.tick, result." }
+            ["status"] => { ..model, workspace_view: Status, ok: Bool.True, message: "" }
+            ["reset"] => init(0)
+            ["example"] => apply_example(model)
+            ["preset", "save", ..] => save_preset(model, join_from(words, 2))
+            ["preset", "load", ..] => load_preset(model, join_from(words, 2))
+            ["preset", "del", ..] => delete_preset(model, join_from(words, 2))
+            ["preset", "defaults"] => load_default_presets(model)
+            ["preset", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: preset save|load|del <name> | preset defaults" }
+            ["presets"] => show_presets(model)
+            ["history"] => show_history(model)
+            ["history", "clear"] => { ..model, workspace: Workspace.clear_history(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared history." }
+            ["history", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: history | history clear" }
+            ["pin", "a"] => pin_current(model, SlotA)
+            ["pin", "b"] => pin_current(model, SlotB)
+            ["pin", "a", seq_str] => pin_by_seq(model, SlotA, seq_str)
+            ["pin", "b", seq_str] => pin_by_seq(model, SlotB, seq_str)
+            ["pin", "clear"] => { ..model, workspace: Workspace.clear_slots(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared comparison slots." }
+            ["pin", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: pin a|b [seq] | pin clear" }
+            ["compare"] => show_compare(model)
+            ["undo"] => do_undo(model)
+            ["redo"] => do_redo(model)
+            ["export", "csv"] => export_workspace(model, Csv)
+            ["export", "md"] => export_workspace(model, Md)
+            ["export", "json"] => export_workspace(model, Json)
+            ["export", "graph"] => export_workspace(model, Graph)
+            ["export", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: export csv | export md | export json | export graph" }
+            _ => model
+        }
+    }
+}
+
+join_from : List(Str), U64 -> Str
+join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
+
+arg : List(Str), U64 -> Str
+arg = |parts, index| List.get(parts, index) ?? ""
+
+apply_example : Model -> Model
+apply_example = |model| {
+    m1 = handle_json_event(model, "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":1,\"name\":\"Alice\"}}")
+    m2 = handle_json_event(m1, "{\"cap\":\"result\",\"id\":\"r0\",\"ok\":true}")
+    m3 = handle_json_event(m2, "{\"cap\":\"time.tick\",\"now\":5000,\"interval\":5000}")
+    handle_json_event(m3, "{\"cap\":\"result\",\"id\":\"r1\",\"ok\":true,\"value\":{\"now\":5000}}")
+}
+
+featured_presets : List({ name : Str, joins : U64, denied : U64, last_now : Str })
+featured_presets = [
+    { name: "quiet-room", joins: 2, denied: 0, last_now: "5000" },
+    { name: "busy-hour", joins: 25, denied: 1, last_now: "60000" },
+    { name: "evening-shift", joins: 12, denied: 0, last_now: "180000" },
+]
+
+load_default_presets : Model -> Model
+load_default_presets = |model| {
+    next_ws = List.fold(featured_presets, model.workspace, |ws, item| {
+        input = status_input(item.joins, item.denied, item.last_now)
+        summary = status_summary(item.joins, item.denied, item.last_now)
+        match Workspace.save_preset(ws, item.name, input, summary) {
+            Ok(updated) => updated
+            Err(_) => ws
+        }
+    })
+    rows = List.map(Workspace.list_presets(next_ws), |p| "${p.name}: ${p.summary}")
+    { ..model, workspace: next_ws, workspace_view: Lines(rows), ok: Bool.True, message: "Loaded ${List.len(featured_presets).to_str()} featured presets." }
+}
+
+parse_status_input : Str -> { joins : U64, denied : U64, last_now : Str }
+parse_status_input = |text| {
+    parts = Str.split_on(text, " ")
+    if arg(parts, 0) == "state" {
+        {
+            joins: num_of(arg(parts, 1)),
+            denied: num_of(arg(parts, 2)),
+            last_now: Line.sanitize(arg(parts, 3)),
+        }
+    } else {
+        { joins: 0, denied: 0, last_now: "" }
+    }
+}
+
+apply_snapshot : Model, Workspace.State, Str, Str -> Model
+apply_snapshot = |model, next_ws, input, msg| {
+    parsed = parse_status_input(input)
+    {
+        ..model,
+        joins: parsed.joins,
+        denied: parsed.denied,
+        last_now: parsed.last_now,
+        workspace: next_ws,
+        workspace_view: Status,
+        ok: Bool.True,
+        message: msg,
+    }
+}
+
+save_preset : Model, Str -> Model
+save_preset = |model, raw_name| {
+    name = Str.trim(raw_name)
+    input = status_input(model.joins, model.denied, model.last_now)
+    summary = status_summary(model.joins, model.denied, model.last_now)
+    match Workspace.save_preset(model.workspace, raw_name, input, summary) {
+        Err(EmptyPresetName) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset save <name>" }
+        Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Saved preset \"${name}\"." }
+    }
+}
+
+load_preset : Model, Str -> Model
+load_preset = |model, raw_name| {
+    name = Str.trim(raw_name)
+    if name == "" {
+        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset load <name>" }
+    } else {
+        match Workspace.load_preset(model.workspace, raw_name) {
+            Err(PresetNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Preset not found: ${name}." }
+            Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Loaded preset \"${name}\".")
+        }
+    }
+}
+
+delete_preset : Model, Str -> Model
+delete_preset = |model, raw_name| {
+    name = Str.trim(raw_name)
+    if name == "" {
+        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset del <name>" }
+    } else {
+        match Workspace.delete_preset(model.workspace, raw_name) {
+            Err(PresetNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Preset not found: ${name}." }
+            Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Deleted preset \"${name}\"." }
+        }
+    }
+}
+
+show_presets : Model -> Model
+show_presets = |model| {
+    saved = Workspace.list_presets(model.workspace)
+    if List.len(saved) == 0 {
+        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No saved presets. Use: preset save <name> | preset defaults" }
+    } else {
+        rows = List.map(saved, |p| "${p.name}: ${p.summary}")
+        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${List.len(saved).to_str()} preset(s)." }
+    }
+}
+
+show_history : Model -> Model
+show_history = |model| {
+    entries = Workspace.recent_entries(model.workspace)
+    count = List.len(entries)
+    if count == 0 {
+        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "History is empty." }
+    } else {
+        rows = List.map(entries, |e| "#${e.seq.to_str()} [${e.label}] ${e.summary}")
+        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${count.to_str()} history entry/entries (newest first)." }
+    }
+}
+
+pin_current : Model, [SlotA, SlotB] -> Model
+pin_current = |model, slot| {
+    slot_label = match slot {
+        SlotA => "A"
+        SlotB => "B"
+    }
+    input = status_input(model.joins, model.denied, model.last_now)
+    summary = status_summary(model.joins, model.denied, model.last_now)
+    entry = match List.first(Workspace.recent_entries(model.workspace)) {
+        Ok(latest) if latest.input == input => latest
+        _ => { seq: 0, label: "pin", input, summary }
+    }
+    next_ws = match slot {
+        SlotA => Workspace.pin_slot_a(model.workspace, entry)
+        SlotB => Workspace.pin_slot_b(model.workspace, entry)
+    }
+    { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Pinned slot ${slot_label}: ${summary}." }
+}
+
+pin_by_seq : Model, [SlotA, SlotB], Str -> Model
+pin_by_seq = |model, slot, seq_str| {
+    slot_label = match slot {
+        SlotA => "A"
+        SlotB => "B"
+    }
+    match U64.from_str(seq_str) {
+        Err(_) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a numeric history sequence, like pin a 1." }
+        Ok(seq) => match Workspace.pin_recent(model.workspace, slot, seq) {
+            Err(HistoryEntryNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "History entry #${seq.to_str()} not found." }
+            Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Pinned history #${seq.to_str()} to slot ${slot_label}." }
+        }
+    }
+}
+
+signed_delta : U64, U64 -> Str
+signed_delta = |a, b| {
+    if b >= a {
+        "+${(b - a).to_str()}"
+    } else {
+        "-${(a - b).to_str()}"
+    }
+}
+
+show_compare : Model -> Model
+show_compare = |model| match (model.workspace.slot_a, model.workspace.slot_b) {
+    (Empty, Empty) => { ..model, workspace_view: Lines([]), ok: Bool.True, message: "Both comparison slots are empty. Use: pin a and pin b" }
+    (Pinned(a), Empty) => {
+        out = ["Slot A: ${a.summary}", "Slot B: (empty)"]
+        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot B with: pin b" }
+    }
+    (Empty, Pinned(b)) => {
+        out = ["Slot A: (empty)", "Slot B: ${b.summary}"]
+        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot A with: pin a" }
+    }
+    (Pinned(a), Pinned(b)) => {
+        pa = parse_status_input(a.input)
+        pb = parse_status_input(b.input)
+        out = [
+            "Slot A: ${a.summary}",
+            "Slot B: ${b.summary}",
+            "Delta (B-A): joins ${signed_delta(pa.joins, pb.joins)} denied ${signed_delta(pa.denied, pb.denied)}",
+        ]
+        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Comparing slot A and slot B." }
+    }
+}
+
+do_undo : Model -> Model
+do_undo = |model| match Workspace.undo(model.workspace) {
+    Err(NothingToUndo) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Nothing to undo." }
+    Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Undid lounge state.")
+}
+
+do_redo : Model -> Model
+do_redo = |model| match Workspace.redo(model.workspace) {
+    Err(NothingToRedo) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Nothing to redo." }
+    Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Redid lounge state.")
+}
+
+export_workspace : Model, [Csv, Md, Json, Graph] -> Model
+export_workspace = |model, format| match format {
+    Csv => {
+        text = Workspace.to_csv(model.workspace)
+        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as CSV." }
+    }
+    Md => {
+        text = Workspace.to_markdown(model.workspace)
+        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as Markdown." }
+    }
+    Json => {
+        text = Workspace.to_json(model.workspace)
+        { ..model, workspace_view: Lines([text]), ok: Bool.True, message: "Exported workspace as JSON." }
+    }
+    Graph => {
+        text = Workspace.to_graph_records(model.workspace, app_id)
+        if text == "" {
+            { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No graph records yet." }
+        } else {
+            { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as ID-graph records." }
+        }
+    }
+}
+
 view : Model -> Str
-view = |model|
-    "lounge joins=${model.joins.to_str()} denied=${model.denied.to_str()} last=${model.last_now}"
+view = |model| {
+    header = "lounge joins=${model.joins.to_str()} denied=${model.denied.to_str()} last=${model.last_now}"
+    match model.workspace_view {
+        Status => header
+        Lines(extra) => {
+            footer = if model.message == "" {
+                []
+            } else if model.ok {
+                [model.message]
+            } else {
+                ["Error: ${model.message}"]
+            }
+            all = List.concat(List.prepend(extra, header), footer)
+            to_ascii_view(Str.join_with(all, "\n"), max_ascii_cols)
+        }
+    }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
@@ -129,36 +463,184 @@ wants = |model| encode_or_crash(
     ]),
 )
 
+encode_entry_json : Workspace.Entry -> RocJson
+encode_entry_json = |e|
+    RocJson.Object([
+        { key: "seq", value: RocJson.Number(e.seq.to_str()) },
+        { key: "label", value: RocJson.String(e.label) },
+        { key: "input", value: RocJson.String(e.input) },
+        { key: "summary", value: RocJson.String(e.summary) },
+    ])
+
+encode_slot_json : Workspace.Slot -> RocJson
+encode_slot_json = |slot| match slot {
+    Empty => RocJson.Null
+    Pinned(e) => encode_entry_json(e)
+}
+
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
+        { key: "schema", value: RocJson.String("id.lounge-snapshot/v1") },
         { key: "joins", value: RocJson.Number(model.joins.to_str()) },
         { key: "denied", value: RocJson.Number(model.denied.to_str()) },
         { key: "counter", value: RocJson.Number(RocCap.counter(model.cap).to_str()) },
         { key: "last_now", value: RocJson.String(model.last_now) },
         { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
+        {
+            key: "presets",
+            value: RocJson.Array(
+                List.map(Workspace.list_presets(model.workspace), |p|
+                    RocJson.Object([
+                        { key: "name", value: RocJson.String(p.name) },
+                        { key: "input", value: RocJson.String(p.input) },
+                        { key: "summary", value: RocJson.String(p.summary) },
+                    ])),
+            ),
+        },
+        { key: "slot_a", value: encode_slot_json(model.workspace.slot_a) },
+        { key: "slot_b", value: encode_slot_json(model.workspace.slot_b) },
     ]),
 )
+
+decode_entry_json : RocJson -> Try(Workspace.Entry, [Invalid])
+decode_entry_json = |val| match val {
+    RocJson.Object(_) => Ok({
+        seq: num_of(number_field(val, "seq")),
+        label: Line.sanitize(string_field(val, "label")),
+        input: Line.sanitize(string_field(val, "input")),
+        summary: Line.sanitize(string_field(val, "summary")),
+    })
+    _ => Err(Invalid)
+}
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
-    Ok(doc) => {
-        joins = num_of(number_field(doc, "joins"))
-        denied = num_of(number_field(doc, "denied"))
-        counter = num_of(number_field(doc, "counter"))
-        last_now = Line.sanitize(string_field(doc, "last_now"))
-        reqs = match RocJson.as_array(field(doc, "requests")) {
-            Ok(items) => items
-            Err(_) => []
+    Ok(doc) => match doc {
+        RocJson.Object(_) => {
+            joins = num_of(number_field(doc, "joins"))
+            denied = num_of(number_field(doc, "denied"))
+            counter = num_of(number_field(doc, "counter"))
+            last_now = Line.sanitize(string_field(doc, "last_now"))
+            reqs = match RocJson.as_array(field(doc, "requests")) {
+                Ok(items) => items
+                Err(_) => []
+            }
+            ws0 = Workspace.with_caps(
+                { input: status_input(joins, denied, last_now), summary: status_summary(joins, denied, last_now) },
+                history_cap,
+                64,
+            )
+            ws1 = match RocJson.as_array(field(doc, "presets")) {
+                Err(_) => ws0
+                Ok(items) => List.fold(items, ws0, |ws, p| {
+                    name = string_field(p, "name")
+                    input = string_field(p, "input")
+                    summary = string_field(p, "summary")
+                    match Workspace.save_preset(ws, name, input, summary) {
+                        Ok(updated) => updated
+                        Err(_) => ws
+                    }
+                })
+            }
+            ws2 = match decode_entry_json(field(doc, "slot_a")) {
+                Ok(e) => Workspace.pin_slot_a(ws1, e)
+                Err(_) => ws1
+            }
+            ws3 = match decode_entry_json(field(doc, "slot_b")) {
+                Ok(e) => Workspace.pin_slot_b(ws2, e)
+                Err(_) => ws2
+            }
+            {
+                joins,
+                denied,
+                cap: RocCap.from_pending(counter, reqs),
+                last_now,
+                workspace: ws3,
+                workspace_view: Status,
+                message: "",
+                ok: Bool.True,
+            }
         }
-        {
-            joins,
-            denied,
-            cap: RocCap.from_pending(counter, reqs),
-            last_now,
-        }
+        _ => init(0)
     }
+}
+
+## Strip ANSI escape sequences, convert non-ASCII bytes to '?', and wrap
+## every line to at most max_cols printable ASCII characters.
+to_ascii_view : Str, U64 -> Str
+to_ascii_view = |text, max_cols| {
+    wrapped = List.fold(Str.split_on(text, "\n"), [], |acc, line| {
+        List.concat(acc, wrap_ascii_line(line, max_cols))
+    })
+    Str.join_with(wrapped, "\n")
+}
+
+wrap_ascii_line : Str, U64 -> List(Str)
+wrap_ascii_line = |line, max_cols| {
+    sanitized = strip_esc_and_ascii(line)
+    len = List.len(sanitized)
+    if len == 0 {
+        [""]
+    } else {
+        chunk_bytes(sanitized, 0, len, max_cols, [])
+    }
+}
+
+strip_esc_and_ascii : Str -> List(U8)
+strip_esc_and_ascii = |text| {
+    res = List.fold(Str.to_utf8(text), { out: [], mode: Normal }, |acc, b| match acc.mode {
+        Normal =>
+            if b == 27 {
+                { out: acc.out, mode: Esc }
+            } else if b == 9 {
+                { out: List.append(acc.out, 32), mode: Normal }
+            } else if b == 13 {
+                acc
+            } else if b >= 32 and b <= 126 {
+                { out: List.append(acc.out, b), mode: Normal }
+            } else if b >= 192 {
+                { out: List.append(acc.out, 63), mode: Normal }
+            } else if b >= 128 {
+                acc
+            } else {
+                { out: List.append(acc.out, 63), mode: Normal }
+            }
+        Esc =>
+            if b == 91 {
+                { out: acc.out, mode: Csi }
+            } else {
+                { out: acc.out, mode: Normal }
+            }
+        Csi =>
+            if b >= 64 and b <= 126 {
+                { out: acc.out, mode: Normal }
+            } else {
+                acc
+            }
+    })
+    res.out
+}
+
+chunk_bytes : List(U8), U64, U64, U64, List(Str) -> List(Str)
+chunk_bytes = |bytes, start, len, width, acc| {
+    if start >= len {
+        acc
+    } else {
+        rem = len - start
+        take = if rem > width { width } else { rem }
+        piece = Str.from_utf8_lossy(List.sublist(bytes, { start, len: take }))
+        chunk_bytes(bytes, start + take, len, width, List.append(acc, piece))
+    }
+}
+
+is_escape_free_ascii_78 : Str -> Bool
+is_escape_free_ascii_78 = |text| {
+    List.all(Str.split_on(text, "\n"), |line| {
+        bytes = Str.to_utf8(line)
+        List.len(bytes) <= max_ascii_cols and List.all(bytes, |b| b >= 32 and b <= 126)
+    })
 }
 
 encode_or_crash = |value| match RocJson.encode(value) {
@@ -191,6 +673,7 @@ num_of = |text| match U64.from_str(text) {
     Err(_) => 0
 }
 
+## Original oracles: status view, UTF-8 chat.say greeting, tick/time.now, malformed restore.
 expect view(init(0)) == "lounge joins=0 denied=0 last="
 expect {
     m1 = update(init(0), 0, "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":1,\"name\":\"Alice-Café-東京-🚀\"}}")
@@ -204,3 +687,126 @@ expect {
     view(m4) == "lounge joins=1 denied=0 last=5000" and view(restore(snapshot(m4))) == view(m4)
 }
 expect view(restore("{{bad")) == "lounge joins=0 denied=0 last="
+
+## Malformed JSON event and non-object snapshot fallback.
+expect view(update(init(0), 0, "{{bad")) == "lounge joins=0 denied=0 last="
+expect view(restore("[1,2,3]")) == "lounge joins=0 denied=0 last="
+expect view(restore("42")) == "lounge joins=0 denied=0 last="
+
+## Legacy 5-field snapshot still restores cleanly.
+expect {
+    legacy = restore("{\"joins\":3,\"denied\":1,\"counter\":4,\"last_now\":\"9000\",\"requests\":[]}")
+    view(legacy) == "lounge joins=3 denied=1 last=9000"
+}
+
+## Denied chat.say increments denied counter and records history.
+expect {
+    m1 = update(init(0), 0, "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":1,\"name\":\"Bob\"}}")
+    m2 = update(m1, 0, "{\"cap\":\"result\",\"id\":\"r0\",\"ok\":false}")
+    m2.joins == 1 and m2.denied == 1 and List.len(Workspace.recent_entries(m2.workspace)) == 2
+}
+
+## Example and reset commands.
+expect {
+    ex = update(init(0), 1, "example")
+    rs = update(ex, 1, "reset")
+    view(ex) == "lounge joins=1 denied=0 last=5000" and view(rs) == "lounge joins=0 denied=0 last="
+}
+
+## Workspace: presets save, list, load, delete, defaults, and missing error.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "preset save opening")
+    m3 = update(m2, 1, "preset defaults")
+    m4 = update(m3, 1, "preset load quiet-room")
+    m5 = update(m4, 1, "preset del opening")
+    missing = update(m5, 1, "preset load opening")
+    listed = update(m5, 1, "presets")
+    m2.ok
+    and m3.ok
+    and view(m4) == "lounge joins=2 denied=0 last=5000"
+    and m5.ok
+    and !missing.ok
+    and Str.contains(view(listed), "quiet-room")
+}
+
+## Workspace: history ring buffer ordering and clear.
+expect {
+    m1 = update(init(0), 1, "example")
+    hist = update(m1, 1, "history")
+    cleared = update(hist, 1, "history clear")
+    List.len(Workspace.recent_entries(m1.workspace)) == 2
+    and Str.contains(view(hist), "#2 [tick]")
+    and cleared.ok
+    and List.len(Workspace.recent_entries(cleared.workspace)) == 0
+}
+
+## Workspace: pin A/B current and by seq, compare deltas, clear.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "preset defaults")
+    m4 = update(m3, 1, "preset load busy-hour")
+    m5 = update(m4, 1, "pin b")
+    cmp = update(m5, 1, "compare")
+    bad_seq = update(m5, 1, "pin a 999")
+    cleared = update(m5, 1, "pin clear")
+    Workspace.has_comparison(m5.workspace)
+    and Str.contains(view(cmp), "joins +24 denied +1")
+    and !bad_seq.ok
+    and !Workspace.has_comparison(cleared.workspace)
+}
+
+## Workspace: undo and redo across state changes and empty boundary.
+expect {
+    m1 = update(init(0), 1, "example")
+    u1 = update(m1, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    u3 = update(u2, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    r3 = update(r2, 1, "redo")
+    u1.joins == 1 and u1.last_now == ""
+    and u2.joins == 0 and u2.last_now == ""
+    and !u3.ok
+    and r1.joins == 1
+    and r2.joins == 1 and r2.last_now == "5000"
+    and !r3.ok
+}
+
+## Workspace: canonical snapshot/restore preserves presets and pinned comparison slots.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "preset save rush")
+    m3 = update(m2, 1, "pin a")
+    m4 = update(m3, 1, "pin b")
+    restored = restore(snapshot(m4))
+    view(restored) == view(update(m4, 1, "status"))
+    and List.len(Workspace.list_presets(restored.workspace)) == 1
+    and Workspace.has_comparison(restored.workspace)
+}
+
+## Workspace: CSV, Markdown, JSON, and ID-graph exports.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "preset save base")
+    csv = update(m2, 1, "export csv")
+    md = update(m2, 1, "export md")
+    json = update(m2, 1, "export json")
+    graph = update(m2, 1, "export graph")
+    Str.contains(view(csv), "kind,seq,name_or_label,input,summary")
+    and Str.contains(view(md), "## Presets")
+    and Str.contains(view(json), "id.utility-workspace/v1")
+    and Str.contains(view(graph), "id.utility/v1:lounge:preset:base")
+}
+
+## Escape-free ASCII view stays <= 78 columns even for JSON export and ANSI preset names.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "preset save \u(001b)[31mred\u(001b)[0m-café")
+    json = update(m2, 1, "export json")
+    is_escape_free_ascii_78(view(m1))
+    and is_escape_free_ascii_78(view(json))
+    and is_escape_free_ascii_78(view(update(m2, 1, "help")))
+    and !Str.contains(view(json), "\u(001b)")
+}

@@ -361,6 +361,12 @@ impl WorldHandle {
             .map(|(id, _)| id.clone())
             .collect();
         let metrics = WorldMetrics::default();
+        metrics.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: core.memory_budget.limit_bytes(),
+            charged_bytes: core.memory_budget.charged_bytes(),
+            high_water_bytes: core.memory_budget.high_water_bytes(),
+            refusals: core.memory_budget.refusal_count(),
+        });
         let audit = WorldAuditLog::new();
         let provider_broker = ProviderBroker::new(core.world_id.clone(), audit.clone());
         // A restored program's current `wants` predates the restart: its

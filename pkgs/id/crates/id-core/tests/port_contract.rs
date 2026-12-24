@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::port::{
     CapabilityId, OperationRequest, PORT_CONTRACT_VERSION, PortDescriptor, PortError, PortKind,

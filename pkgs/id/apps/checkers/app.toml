@@ -3,6 +3,8 @@ id = "checkers"
 name = "Checkers"
 version = "0.1.0"
 description = "A Roc world checkers game against a deliberately weak AI."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

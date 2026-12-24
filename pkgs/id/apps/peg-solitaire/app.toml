@@ -3,6 +3,8 @@ id = "peg-solitaire"
 name = "Peg Solitaire"
 version = "0.1.0"
 description = "Peg Solitaire on the 33-hole English cross board: jump pegs orthogonally to remove them, with legal-move highlighting, undo, and finish tiers down to one peg in the centre. The seed picks the starting hole."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/peg-solitaire"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/peg-solitaire-web.wasm"

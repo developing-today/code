@@ -53,8 +53,10 @@ id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space
 
 The `id roc game` workflow (`.github/workflows/id-roc-game.yml`,
 #14939) builds the game with the pinned toolchain, runs the Roc
-module tests and this program's expects — including the scripted
-playthrough at the bottom of `program/main.roc` — and drives the
+module tests and inline expects (`roc test game/main.roc` for the 35
+expects in `game/Game.roc` and `roc test stdio/main.roc` for the 9
+expects in `stdio/main.roc`, 44 total — `program/main.roc` is a thin
+entrypoint delegating to `game/Game.roc`), and drives the
 built module through the plaza ABI with the same script
 (`smoke/drive.mjs`; run it after a build with `smoke/smoke.sh`).
 Each green run publishes this directory — including
@@ -65,12 +67,20 @@ rebuilding.
 ## Standalone browser WASM (`roc-web-wasm`)
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+`web/main.roc` (`roc-web-wasm`, web adapter route `/space-invaders`,
+`web/space-invaders-web.wasm`), and
+`stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). `app.toml` also declares
+gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` (`default_surface = "screen"`, `line_mode = false`,
+`purity = "impure"`, `permissions = ["time.tick"]`; `wants` emits
+`{"v":1,"subscribe":["time.tick:1000"],"requests":[]}`):
 
 ```sh
+roc test game/main.roc
+roc test stdio/main.roc
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or build and stage space-invaders via the multi-app browser builder (omit the app ID to build all apps):
+bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```

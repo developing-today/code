@@ -15,7 +15,7 @@ This is a reversible compatibility policy, not a binary ABI implementation. Expl
 
 ## Verified when
 
-Inline WAT tests in `crates/id-worlds/src/sandbox.rs` demonstrate legacy and explicit-v1 acceptance and rejection of unsupported versions, malformed getters, traps, and loops before init. The oracle is the compatibility policy above and the maintained [ABI contract](../../examples/roc-world/ABI.md). Run `cargo test -p id-worlds --features sandbox-exec abi_negotiation` from `pkgs/id`; test-only and implementation commits preserve the before/after boundary. Runtime results must be reported separately from source review.
+Inline WAT tests in `crates/id-worlds/src/sandbox.rs` demonstrate legacy and explicit-v1 acceptance and rejection of unsupported versions, malformed getters, traps, and loops before init. The oracle is the compatibility policy above and the maintained [ABI contract](../../pkgs/id/examples/roc-world/ABI.md). Run `cargo test -p id-worlds --features sandbox-exec abi_negotiation` from `pkgs/id`; test-only and implementation commits preserve the before/after boundary. Runtime results must be reported separately from source review.
 
 ## Remaining issue criteria
 
