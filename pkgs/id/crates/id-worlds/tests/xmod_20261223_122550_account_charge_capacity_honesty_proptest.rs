@@ -40,8 +40,7 @@ fn storage_op_strategy() -> impl Strategy<Value = StorageOp> {
     prop_oneof![
         (0_u8..4, prop_oneof![0_u64..4_000, Just(u64::MAX)])
             .prop_map(|(account, bytes)| StorageOp::Charge { account, bytes }),
-        (0_u8..4, 0_u64..4_000)
-            .prop_map(|(account, bytes)| StorageOp::Release { account, bytes }),
+        (0_u8..4, 0_u64..4_000).prop_map(|(account, bytes)| StorageOp::Release { account, bytes }),
     ]
 }
 

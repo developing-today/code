@@ -13,13 +13,7 @@ use id_caps::constitution_workflow::{PreApprovalQueue, QueueState};
 use id_caps::governance::GovernanceScopes;
 use proptest::prelude::*;
 
-fn valid_charter(
-    ord_q: u8,
-    ord_a: u8,
-    amd_q: u8,
-    amd_a: u8,
-    reviewers: u8,
-) -> Charter {
+fn valid_charter(ord_q: u8, ord_a: u8, amd_q: u8, amd_a: u8, reviewers: u8) -> Charter {
     Charter {
         ordinary: Threshold {
             quorum_percent: ord_q,

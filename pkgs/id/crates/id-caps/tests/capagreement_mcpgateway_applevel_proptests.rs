@@ -19,8 +19,12 @@ use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome,
     ParamVal, evaluate_requirements,
 };
-use id_caps::mcp_attach::{McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy};
-use id_caps::mcp_gateway::{McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS, alias_for};
+use id_caps::mcp_attach::{
+    McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
+};
+use id_caps::mcp_gateway::{
+    McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS, alias_for,
+};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 use serde_json::Value;
@@ -44,7 +48,9 @@ impl McpEndpointClient for StaticClient {
         _tool: &str,
         _arguments: Value,
     ) -> Result<Value, McpUpstreamError> {
-        Err(McpUpstreamError::Transport("unused in unit gateway".to_owned()))
+        Err(McpUpstreamError::Transport(
+            "unused in unit gateway".to_owned(),
+        ))
     }
 }
 

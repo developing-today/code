@@ -8,9 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_caps::fuel_budget::{
-    BudgetGrant, ExecutionOutcome, FuelLedger, FuelQuote, Measurement,
-};
+use id_caps::fuel_budget::{BudgetGrant, ExecutionOutcome, FuelLedger, FuelQuote, Measurement};
 use id_caps::population_budget::{
     Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PopulationPolicy, StandingPopulation,
 };

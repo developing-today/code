@@ -12,8 +12,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_delegation::{
-    AgentId, Delegation, DelegationRefusal, EdgeScopes, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS,
-    Role, RoleBinding, authorize_edge, verify_join,
+    AgentId, Delegation, DelegationRefusal, EdgeScopes, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role,
+    RoleBinding, authorize_edge, verify_join,
 };
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::factory_discreetness::{

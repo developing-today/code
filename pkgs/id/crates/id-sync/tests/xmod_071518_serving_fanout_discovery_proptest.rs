@@ -8,9 +8,7 @@ use id_sync::discovery_client::{
     ClientDiscoveryConfig, RELAY_REQUIRED_DISCLOSURE, direct_connections_allowed,
     pkarr_publishable, registry_listable,
 };
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use id_sync::serving_limits::{
     FetchCap, LimitsError, OwnerAggregateLimits, ServingGate, ServingRefusal, ShareServingLimits,
     plan_fetch,
@@ -342,7 +340,10 @@ proptest! {
 fn zero_limits_fail_validation_by_field_name() {
     let mut s = ShareServingLimits::v1_defaults();
     s.max_objects_per_fetch = 0;
-    assert_eq!(s.validate(), Err(LimitsError::Zero("max_objects_per_fetch")));
+    assert_eq!(
+        s.validate(),
+        Err(LimitsError::Zero("max_objects_per_fetch"))
+    );
     assert_eq!(FetchCap::Objects.name(), "objects");
     assert_eq!(FetchCap::Bytes.name(), "bytes");
 

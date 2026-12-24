@@ -153,7 +153,10 @@ fn issue_split_narrowing_and_conservation_contract() {
     // Split with wider expiry, wider effect class, wrong payer, or excess amount fails atomically.
     let mut late = child_grant("c1", "root");
     late.expires_at_ms = 20_000;
-    assert_eq!(ledger.split(late, 100, NOW_MS), Err(BudgetRefusal::Widening));
+    assert_eq!(
+        ledger.split(late, 100, NOW_MS),
+        Err(BudgetRefusal::Widening)
+    );
 
     let mut wider_effect = child_grant("c1", "root");
     wider_effect.effect_classes = effect_set(&["store", "billing"]);

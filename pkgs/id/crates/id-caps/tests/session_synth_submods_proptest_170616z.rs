@@ -4,9 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::session_synth::manifest::{
-    StorageAccessMode, StorageScopeKind, StorageScopePolicy,
-};
+use id_caps::session_synth::manifest::{StorageAccessMode, StorageScopeKind, StorageScopePolicy};
 use id_caps::session_synth::platforms::{
     BuiltinSurface, all_builtin_surface_declarations, default_surface_identity,
     platform_aliases_match, verify_all_builtin_surfaces_conformance,

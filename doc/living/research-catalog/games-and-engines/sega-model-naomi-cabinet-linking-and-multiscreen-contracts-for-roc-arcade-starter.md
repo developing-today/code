@@ -12,5 +12,6 @@
 ## Scope & Hypothesis
 
 Translate classic 1990s Sega arcade hardware capabilities—preserved in Supermodel `v0.4` and Flycast `v2.7`—into optional typed host effects for ROC Arcade:
+
 - **Match-Code Cabinet Linking**: Map Flycast's Battle Cable / GGPO rollback model onto `id`/Iroh match-code rooms.
 - **Peripheral & Multiscreen Effects**: Model rumble/force-feedback cues, cabinet indicator LEDs, and multi-viewport split/cockpit rendering as declarative host commands that degrade gracefully on phones and browsers.

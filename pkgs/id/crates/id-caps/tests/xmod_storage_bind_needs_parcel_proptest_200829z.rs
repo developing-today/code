@@ -9,15 +9,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::parcel::{
-    ActorGrant, ParcelMap, ParcelPolicy, ParcelRecord, WORLD_DOMAIN, WorldLayer, control_purpose,
-    domain_ref, effective_at, parcel_id_valid, room_id_valid,
+    ActorGrant, ParcelMap, ParcelPolicy, ParcelRecord, WorldLayer, control_purpose, domain_ref,
+    effective_at, parcel_id_valid, room_id_valid,
 };
 use id_caps::storage_binding::{
     StoragePlane, StorageStore, StoreBackend, StoreDurability, bind_storage_needs,
 };
-use id_caps::storage_needs::{
-    JournalOrdering, NeedKind, storage_needs_from_app_toml,
-};
+use id_caps::storage_needs::{JournalOrdering, NeedKind, storage_needs_from_app_toml};
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 
@@ -117,7 +115,7 @@ proptest! {
     fn prop_parcel_map_hierarchy_and_effective_ban_enforcement(
         parcel_id in "[a-z][a-z0-9._-]{1,12}",
         room_id in "[a-z][a-z0-9._-]{1,12}",
-        actor_key in "[a-z][a-z0-9]{2,12}",
+        actor_key in "[0-9a-f]{64}",
         banned_in_parcel in any::<bool>(),
     ) {
         prop_assert!(parcel_id_valid(&parcel_id));
@@ -162,7 +160,7 @@ proptest! {
         let eff = effective_at(&map, &room_id, &world, &actor);
         if banned_in_parcel {
             prop_assert!(!eff.allows(WorldScopes::JOIN, 1_000));
-            prop_assert_ne!(eff.banned_by.as_deref(), Some(WORLD_DOMAIN));
+            prop_assert_eq!(eff.banned_by, Some(domain_ref(&parcel_id)));
         } else {
             prop_assert!(eff.allows(WorldScopes::JOIN, 1_000));
             prop_assert!(eff.banned_by.is_none());

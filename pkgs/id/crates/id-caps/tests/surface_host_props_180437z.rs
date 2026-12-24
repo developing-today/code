@@ -37,7 +37,7 @@ fn registry() -> RoleRegistry {
     reg
 }
 
-fn doc_host() -> SurfaceHost {
+fn doc_host() -> Result<SurfaceHost, TestCaseError> {
     let mut surfaces = WorkSurfaces::new(WORLD);
     let def = DocumentDefinition {
         name: "plan".to_owned(),
@@ -51,10 +51,12 @@ fn doc_host() -> SurfaceHost {
             },
         )]),
     };
-    surfaces
-        .define_document(&owner(), def, T0)
-        .expect("document definition succeeds");
-    SurfaceHost::new(surfaces)
+    surfaces.define_document(&owner(), def, T0).map_err(|err| {
+        TestCaseError::fail(format!(
+            "expected: document definition succeeds, got {err:?}"
+        ))
+    })?;
+    Ok(SurfaceHost::new(surfaces))
 }
 
 fn plan_id() -> SurfaceId {
@@ -69,7 +71,7 @@ proptest! {
         edits in prop::collection::vec("[a-z0-9 _-]{1,24}", 1..=8),
     ) {
         let reg = registry();
-        let host = doc_host();
+        let host = doc_host()?;
         prop_assert!(host.serializes());
 
         for (idx, text) in edits.iter().enumerate() {
@@ -90,7 +92,7 @@ proptest! {
 
         let view = host
             .read(|s| s.document(&reg, &editor(1), "plan", T0 + 100))
-            .expect("document read succeeds");
+            .map_err(|err| TestCaseError::fail(format!("expected: document read succeeds, got {err:?}")))?;
         prop_assert_eq!(view.revision, edits.len() as u64);
         prop_assert_eq!(view.content, edits[edits.len() - 1].clone());
     }
@@ -102,7 +104,7 @@ proptest! {
     ) {
         let stale_rev = (stale_offset % steps) as u64;
         let reg = registry();
-        let host = doc_host();
+        let host = doc_host()?;
 
         for idx in 0..steps {
             let rev = idx as u64;
@@ -153,7 +155,7 @@ proptest! {
         max_attempts in 1_u32..=5_u32,
     ) {
         let reg = registry();
-        let host = doc_host();
+        let host = doc_host()?;
 
         let outcome = host.edit_with_retry(
             &reg,
@@ -175,7 +177,7 @@ proptest! {
             prop_assert_eq!(outcome, Ok(RetryOutcome::Abandoned { rejections: 0 }));
             let view = host
                 .read(|s| s.document(&reg, &editor(1), "plan", T0 + 2))
-                .expect("read succeeds");
+                .map_err(|err| TestCaseError::fail(format!("expected: read succeeds, got {err:?}")))?;
             prop_assert_eq!(view.revision, 0);
         } else {
             prop_assert_eq!(
@@ -187,7 +189,7 @@ proptest! {
             );
             let view = host
                 .read(|s| s.document(&reg, &editor(1), "plan", T0 + 2))
-                .expect("read succeeds");
+                .map_err(|err| TestCaseError::fail(format!("expected: read succeeds, got {err:?}")))?;
             prop_assert_eq!(view.revision, 1);
             prop_assert_eq!(view.content, text.clone());
         }
@@ -198,7 +200,7 @@ proptest! {
         max_attempts in 1_u32..=5_u32,
     ) {
         let reg = registry();
-        let host = doc_host();
+        let host = doc_host()?;
         let mut seen_calls = 0_u32;
 
         let result = host.edit_with_retry(
@@ -239,12 +241,13 @@ proptest! {
     }
 
     #[test]
+    #[expect(clippy::panic, reason = "simulate a panic while the writer holds the lock")]
     fn poisoned_host_refuses_writes_audits_and_recovers_via_into_surfaces(
         refused_writes in 1_usize..=4_usize,
         recovery_text in "[a-z0-9]{1,16}",
     ) {
         let reg = registry();
-        let host = doc_host();
+        let host = doc_host()?;
 
         let poisoned = catch_unwind(AssertUnwindSafe(|| {
             let _ = host.write(&editor(1), &plan_id(), T0 + 1, |_s| -> Result<(), SurfaceError> {

@@ -9,8 +9,8 @@ use id_caps::platform_performance::{
     PerformanceEvidenceRefusal, PerformanceEvidenceStatus, classify_performance_evidence,
 };
 use id_caps::platform_performance_fixture::{
-    ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture,
-    GuestRuntimeProfile, HostProfile, PerformanceFixtureError,
+    ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture, GuestRuntimeProfile,
+    HostProfile, PerformanceFixtureError,
 };
 use proptest::prelude::*;
 
@@ -91,9 +91,9 @@ proptest! {
         e2 in 1_u64..=128_u64,
         u2 in 1_u64..=128_u64,
     ) {
-        let f1 = EcsWorkloadFixture::new(e1, u1).expect("bounded counts are valid");
-        let f1_dup = EcsWorkloadFixture::new(e1, u1).expect("bounded counts are valid");
-        let f2 = EcsWorkloadFixture::new(e2, u2).expect("bounded counts are valid");
+        let f1 = EcsWorkloadFixture::new(e1, u1).map_err(|err| TestCaseError::fail(format!("expected: bounded counts are valid, got {err:?}")))?;
+        let f1_dup = EcsWorkloadFixture::new(e1, u1).map_err(|err| TestCaseError::fail(format!("expected: bounded counts are valid, got {err:?}")))?;
+        let f2 = EcsWorkloadFixture::new(e2, u2).map_err(|err| TestCaseError::fail(format!("expected: bounded counts are valid, got {err:?}")))?;
 
         let d1 = f1.digest();
         prop_assert_eq!(d1.len(), 64);
@@ -112,14 +112,14 @@ proptest! {
         updates_per_batch in 1_u64..=32_u64,
     ) {
         let fixture = EcsWorkloadFixture::new(entity_count, updates_per_batch)
-            .expect("small positive counts are valid");
+            .map_err(|err| TestCaseError::fail(format!("expected: small positive counts are valid, got {err:?}")))?;
         prop_assert_eq!(fixture.entity_count(), entity_count);
         prop_assert_eq!(fixture.updates_per_batch(), updates_per_batch);
         prop_assert_eq!(
             fixture.update_operations_per_batch(),
             entity_count * updates_per_batch
         );
-        let checksum = fixture.run_batch().expect("small fixture runs cleanly");
+        let checksum = fixture.run_batch().map_err(|err| TestCaseError::fail(format!("expected: small fixture runs cleanly, got {err:?}")))?;
         prop_assert_eq!(checksum, expected_checksum(entity_count, updates_per_batch));
     }
 
@@ -131,7 +131,7 @@ proptest! {
     ) {
         let key = test_key(17);
         let decl = valid_declaration(&key);
-        let fixture = EcsWorkloadFixture::new(4, 2).expect("valid fixture");
+        let fixture = EcsWorkloadFixture::new(4, 2).map_err(|err| TestCaseError::fail(format!("expected: valid fixture, got {err:?}")))?;
         let guest = valid_guest();
         let host = valid_host();
 
@@ -195,7 +195,7 @@ proptest! {
         let key = test_key(key_seed);
         let decl = valid_declaration(&key);
         let fixture = EcsWorkloadFixture::new(entity_count, updates_per_batch)
-            .expect("small fixture is valid");
+            .map_err(|err| TestCaseError::fail(format!("expected: small fixture is valid, got {err:?}")))?;
         let signed = fixture
             .measure_signed_evidence(
                 &decl,
@@ -205,7 +205,7 @@ proptest! {
                 1,
                 Duration::from_millis(1),
             )
-            .expect("valid measurement produces verified signed evidence");
+            .map_err(|err| TestCaseError::fail(format!("expected: valid measurement produces verified signed evidence, got {err:?}")))?;
 
         prop_assert_eq!(signed.evidence.fixture.as_str(), ECS_WORKLOAD_FIXTURE_ID);
         prop_assert_eq!(

@@ -12,8 +12,8 @@
 //! - `shared_review::SharedEditQueue` fail-closed deny/expire invariants, `SpendCharger` initial
 //!   cursor invariants, and `requesting_agents` extraction.
 
-use id_caps::owner_review::{DEFAULT_REVIEW_TTL_SECS, ReviewQueue, short_key};
 use id_caps::agent_delegation::AgentId;
+use id_caps::owner_review::{DEFAULT_REVIEW_TTL_SECS, ReviewQueue, short_key};
 use id_caps::role_config::{RoleRegistry, starter_roles};
 use id_caps::shared_review::{
     NOT_PERMITTED, SURFACE_ACT_CHARGE, SharedEditQueue, SpendCharger, requesting_agents,
@@ -109,11 +109,10 @@ proptest! {
 fn review_constants_and_spend_charger_defaults_are_well_formed() {
     assert!(DEFAULT_REVIEW_TTL_SECS > 0);
     assert!(!NOT_PERMITTED.is_empty());
-    assert!(
-        SURFACE_ACT_CHARGE.frames > 0
-            || SURFACE_ACT_CHARGE.tool_calls > 0
-            || SURFACE_ACT_CHARGE.program_invocations > 0
-    );
+    // A default surface act costs exactly one tool call.
+    assert_eq!(SURFACE_ACT_CHARGE.frames, 0);
+    assert_eq!(SURFACE_ACT_CHARGE.tool_calls, 1);
+    assert_eq!(SURFACE_ACT_CHARGE.program_invocations, 0);
     let charger = SpendCharger::new();
     assert_eq!(charger.cursor(), 0);
 }

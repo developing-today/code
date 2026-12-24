@@ -22,7 +22,10 @@ use id_worlds::world_session::encode_hex;
 use proptest::prelude::*;
 
 fn posture_strategy() -> impl Strategy<Value = AdmissionPosture> {
-    prop_oneof![Just(AdmissionPosture::Open), Just(AdmissionPosture::Reviewed)]
+    prop_oneof![
+        Just(AdmissionPosture::Open),
+        Just(AdmissionPosture::Reviewed)
+    ]
 }
 
 fn reason_class_strategy() -> impl Strategy<Value = ReasonClass> {

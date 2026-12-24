@@ -18,12 +18,12 @@
 
 ## 2. Architecture & Design Comparison
 
-| Dimension | GDevelop | Construct 3 (Scirra) |
-| --- | --- | --- |
+| Dimension                        | GDevelop                                                                                             | Construct 3 (Scirra)                                                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | **License & Pricing (Dec 2026)** | Open-source core + freemium cloud builds (\$0 free tier with 1 daily cloud build / \$7.99/mo Silver) | Proprietary annual seat subscription (\$0 free tier capped at 50 events, 2 layers, web-only; \$129.99/yr Personal, zero royalties) |
-| **Authoring Model** | Condition → Action visual event sheets + reusable Behaviors + JavaScript extensions | Condition → Action visual event sheets + built-in sprite/tilemap/timeline editors + native JS/TS blocks |
-| **Execution Environment** | Browser, desktop, and mobile editor; exports HTML5/Web, Android, iOS, desktop | Browser-native & offline **PWA** (zero SDK install friction on Chromebooks/tablets) |
-| **Rendering Pipeline** | WebGL/PixiJS-based 2D + lightweight 3D extensions | WebGL / **WebGPU**-accelerated 2D renderer |
+| **Authoring Model**              | Condition → Action visual event sheets + reusable Behaviors + JavaScript extensions                  | Condition → Action visual event sheets + built-in sprite/tilemap/timeline editors + native JS/TS blocks                            |
+| **Execution Environment**        | Browser, desktop, and mobile editor; exports HTML5/Web, Android, iOS, desktop                        | Browser-native & offline **PWA** (zero SDK install friction on Chromebooks/tablets)                                                |
+| **Rendering Pipeline**           | WebGL/PixiJS-based 2D + lightweight 3D extensions                                                    | WebGL / **WebGPU**-accelerated 2D renderer                                                                                         |
 
 ## 3. Trade-Offs, Failure Modes & Limitations
 

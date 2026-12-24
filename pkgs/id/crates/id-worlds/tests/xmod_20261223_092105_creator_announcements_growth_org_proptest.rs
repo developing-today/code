@@ -20,8 +20,8 @@ use id_worlds::creator_org_views::{
 };
 use id_worlds::program_bundle::ProgramIdentity;
 use id_worlds::program_publish_state::ProgramPublishState;
-use id_worlds::world_session::encode_hex;
 use id_worlds::world::MAX_JOURNAL_VERSION;
+use id_worlds::world_session::encode_hex;
 use proptest::prelude::*;
 
 #[derive(Debug)]
