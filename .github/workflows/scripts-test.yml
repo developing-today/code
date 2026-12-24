@@ -28,6 +28,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run Rust refactor audit tests (#27038 #27064 #27091)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
+          python3 scripts/rust_refactor_audit.py . | grep '^count '
+      - name: Run sensitivity/person-name/private-RNG audit tests (#13506 #13507 #26099)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_sensitivity_ladder_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_person_name_identifier_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_rng_audit.py' -v
+          python3 scripts/sensitivity_ladder_audit.py . | grep '^count '
+          python3 scripts/person_name_identifier_audit.py . | grep '^count '
+          python3 scripts/private_rng_audit.py pkgs/id/apps | grep '^count '
       - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
