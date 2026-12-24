@@ -625,6 +625,11 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
 
+      - name: Run KeyKOS discreet-factory tests (#21477 lane-DG)
+        run: |
+          test -f scripts/keykos_discreet_factory.py
+          python3 -m unittest discover -s scripts/tests -p 'test_keykos_discreet_factory.py' -v
+
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
     runs-on: ubuntu-latest
