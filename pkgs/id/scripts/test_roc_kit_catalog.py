@@ -346,6 +346,16 @@ package [Consumer] {
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
+            self.assertEqual(
+                row["has_consumer_example"],
+                (ROOT / "packages" / row["package"] / "tests"
+                 / "Consumer.roc").is_file(), row["package"])
+            self.assertEqual(
+                row["test_gap"],
+                not row["consumer_manifests"]
+                and not row["has_consumer_example"], row["package"])
+        self.assertTrue(by_name["id-qr"]["has_consumer_example"])
+        self.assertFalse(by_name["id-qr"]["test_gap"])
 
     def test_scoped_inventory_keeps_row_shape_and_refuses_an_unknown_package(self):
         command = [sys.executable, str(TOOL), "packages", "--json"]
