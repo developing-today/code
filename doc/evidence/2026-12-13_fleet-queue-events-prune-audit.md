@@ -13,10 +13,10 @@ The captured result is [`2026-12-13_fleet-queue-events-prune-audit.json`](2026-1
 
 ## Result
 
-| Store | Marker rows | Sum of logged deleted counts | First marker | Last marker | Markers since D1 route | Recorded `keep_days` range |
-| --- | ---: | ---: | --- | --- | ---: | --- |
-| D1 | 29 | 189,810 | 2026-11-13 11:26:35Z | 2026-12-13 11:24:24Z | 15 | 30–30 |
-| Turso | 23 | 1 | 2026-11-07 05:33:22Z | 2026-11-26 11:18:35Z | 0 | 30–3650 |
+| Store | Marker rows | Sum of logged deleted counts | First marker         | Last marker          | Markers since D1 route | Recorded `keep_days` range |
+| ----- | ----------: | ---------------------------: | -------------------- | -------------------- | ---------------------: | -------------------------- |
+| D1    |          29 |                      189,810 | 2026-11-13 11:26:35Z | 2026-12-13 11:24:24Z |                     15 | 30–30                      |
+| Turso |          23 |                            1 | 2026-11-07 05:33:22Z | 2026-11-26 11:18:35Z |                      0 | 30–3650                    |
 
 The D1 marker stream contains recurring records through the snapshot date, all reporting a 30-day policy. The retained Turso markers show no prune record after the D1 route began; their historical `keep_days` values vary. This supports that the current D1 path leaves usable prune receipts and that the old Turso copy has no post-route prune receipt in its retained marker history.
 

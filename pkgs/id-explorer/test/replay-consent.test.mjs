@@ -46,3 +46,42 @@ test("Oracle: automatic starts and manual uploads never send public or replicati
     assert.equal(posts.length, 0);
   }
 });
+
+test("Oracle: new games can inherit private backups, explicit declines and corrupt settings stay off", () => {
+  const storage = {getItem:()=>null};
+  assert.equal(readRunConsent({storage}).privateArchive,false);
+  assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:true,publicGraph:false});
+  for (const raw of ['{"privateArchive":false}',"null","oops",'{"publicGraph":true}']){
+    storage.getItem=()=>raw;
+    assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:false,publicGraph:false});
+  }
+});
+
+test("Oracle: authenticated device must exactly match the active player profile", async t => {
+  const {signedInDevice}=await import("../player/progress.mjs");
+  const owner="u-"+"c".repeat(64);
+  let id=owner;
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    assert.equal(url,"/try/player/profile");
+    assert.equal(init.cache,"no-store");
+    if (id===undefined) throw Error("Unavailable");
+    return Response.json({id});
+  });
+  assert.equal(await signedInDevice(owner),true);
+  for (id of [null,undefined,"u-"+"d".repeat(64),"malformed"]) assert.equal(await signedInDevice(owner),false);
+});
+
+test("Oracle: losing a verified player cannot enqueue an ownerless replay write", async () => {
+  const calls=[];
+  let session="u-"+"f".repeat(64);
+  const client=createRunSyncClient({requireOwner:true,ownerId:()=>session,fetchFn:async(_,init)=>{
+    calls.push(init.headers["x-id-viewer"]);
+    return Response.json({});
+  }});
+  await client.startRun({runId:"run-owner-test"});
+  assert.deepEqual(calls,[session]);
+  session=null;
+  await client.flushFrames("run-owner-test",[{seq:1}]);
+  await client.deleteRun("run-owner-test");
+  assert.equal(calls.length,1);
+});

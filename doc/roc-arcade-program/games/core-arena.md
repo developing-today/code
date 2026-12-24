@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `core-arena` |
-| **Title** | Core Arena |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Programmable bot-wars / hacking sim; tick-VM, multi-bot-replay, deterministic; programming-sim |
-| **Catalog Issue(s)** | #28437, #28452 (Set 7 programming/bot wars/fantasy consoles) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/core-arena/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `core-arena`                                                                                               |
+| **Title**              | Core Arena                                                                                                 |
+| **Status**             | `branch-ci-gated`                                                                                          |
+| **Type**               | `game`                                                                                                     |
+| **Genre / Tags / Era** | Programmable bot-wars / hacking sim; tick-VM, multi-bot-replay, deterministic; programming-sim             |
+| **Catalog Issue(s)**   | #28437, #28452 (Set 7 programming/bot wars/fantasy consoles)                                               |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)                            |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/core-arena/` (CI-gated awaiting Roc CI)`                               |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                               |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Programmable Bot-Wars & Network Intrusion Arena featuring a deterministic tick V
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/core-arena` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/core-arena`                            |
 
 ## UX & Accessibility Rules
 

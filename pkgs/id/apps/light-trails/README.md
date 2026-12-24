@@ -38,3 +38,21 @@ roc test main.roc
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "light-trails"`, `version = "0.1.0"`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Web route**: `/light-trails` (WASM bundle `web/light-trails-web.wasm`)
+- **Surface**: `text` (`line_mode = false`)
+- **Capabilities**: `purity = "impure"`, `permissions = ["time.tick"]`
+
+Build and test commands:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+roc check stdio/main.roc
+```
