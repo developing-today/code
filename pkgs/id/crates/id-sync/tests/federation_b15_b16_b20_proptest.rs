@@ -241,6 +241,10 @@ proptest! {
         let mut grant_vec = Vector::new();
         grant_vec.insert(Dimension::Hops, parent_hops);
         grant_vec.insert(Dimension::Work, parent_work);
+        // Production ChildAllocator::allocate charges PeerSlots (the forward
+        // itself costs a slot, b16:479) and check() refuses dimensions the
+        // grant does not carry (OutsideGrant) — the grant must carry PeerSlots.
+        grant_vec.insert(Dimension::PeerSlots, 4);
 
         let grant = Grant {
             request_id: RequestId(req_id_bytes),

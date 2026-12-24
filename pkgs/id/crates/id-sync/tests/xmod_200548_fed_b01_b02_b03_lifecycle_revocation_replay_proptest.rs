@@ -224,13 +224,11 @@ proptest! {
         max_future_skew in 5u64..50u64,
     ) {
         prop_assume!(event_id != [0u8; 32]);
-        let mut guard = ReplayGuard::new(
-            FreshnessWindow {
-                max_age,
-                max_future_skew,
-            },
-            8,
-        );
+        let window = FreshnessWindow {
+            max_age,
+            max_future_skew,
+        };
+        let mut guard = ReplayGuard::new(window, 8);
 
         // Zero EventId is malformed.
         let zero_ev = PresentedEvent {
@@ -254,17 +252,21 @@ proptest! {
             Err(ReplayError::NotYetValid { .. })
         ), "expected NotYetValid");
 
-        // Stale event is Expired.
+        // Stale event is Expired. Probe on a separate guard: production
+        // admit() advances highest_now on every non-malformed presentation
+        // (b03_replay_guard.rs:336), so a stale probe at a far-future `now`
+        // would make the later valid admit a ClockRegressed on this guard.
         let stale_ev = PresentedEvent {
             event_id,
             payload_digest,
             issued_at,
         };
+        let mut stale_guard = ReplayGuard::new(window, 8);
         prop_assert!(matches!(
-            guard.admit(stale_ev, issued_at + max_age + 1),
+            stale_guard.admit(stale_ev, issued_at + max_age + 1),
             Err(ReplayError::Expired { .. })
         ), "expected Expired");
-        prop_assert_eq!(guard.ledger_len(), 0);
+        prop_assert_eq!(stale_guard.ledger_len(), 0);
 
         // Valid admit advances highest_now; a regressed `now` fails closed.
         let valid_ev = PresentedEvent {

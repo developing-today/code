@@ -136,7 +136,16 @@ proptest! {
         prop_assert!(fresh.refused.is_empty());
         prop_assert_eq!(fresh.rows.len(), 1);
 
-        let far_future = list1_v2.list.published_at.saturating_add(bound).saturating_add(10);
+        // list2 holds only a tombstone (no entries), so its staleness bound
+        // is the MAX_LIFETIME_SECONDS fallback (registry_query.rs
+        // staleness_bound unwrap_or) — far_future must pass BOTH bounds.
+        let bound2 = staleness_bound(&list2.list);
+        let far_future = list1_v2
+            .list
+            .published_at
+            .saturating_add(bound)
+            .max(list2.list.published_at.saturating_add(bound2))
+            .saturating_add(10);
         let stale = fresh_search(&lists, &name, None, far_future);
         prop_assert_eq!(stale.refused.len(), 2);
         prop_assert!(stale.rows.is_empty());

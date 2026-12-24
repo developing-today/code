@@ -225,7 +225,15 @@ proptest! {
         let remote_tomb = vec![ScopedRecord::tombstone("k1", "scope-a", "domain-a", admitted)];
         let plan_retire = plan_exchange(&cfg, &local_same, &remote_tomb, Some(&policy), &gate, now);
         prop_assert_eq!(plan_retire.retire_local, vec!["k1".to_owned()]);
-        prop_assert_eq!(plan_retire.pull_tombstones, vec!["k1".to_owned()]);
+        // Production plan_exchange (b08, both-present tombstone case):
+        // the tombstone is absorbed by retiring local content and recorded
+        // as a DeletedByPolicy divergence; pull_tombstones is only for
+        // tombstones with no local record.
+        prop_assert!(plan_retire.pull_tombstones.is_empty());
+        prop_assert!(plan_retire
+            .divergence
+            .iter()
+            .any(|d| d.record_id == "k1" && d.kind == DivergenceKind::DeletedByPolicy));
         prop_assert!(plan_retire.push_content.is_empty());
     }
 
@@ -336,11 +344,15 @@ proptest! {
                 prop_assert_eq!(notice.evidence.len(), 2);
                 prop_assert!(verify_notice(&query, &notice).is_ok());
 
-                // Stripping evidence from a loop notice must fail verification.
+                // Stripping evidence from a loop notice must fail
+                // verification. Production verify_notice (b22:401) checks
+                // the signature over the notice preimage BEFORE the
+                // evidence-shape check, and the preimage covers the
+                // evidence, so a stripped notice fails as BadSignature.
                 notice.evidence.clear();
                 prop_assert_eq!(
                     verify_notice(&query, &notice),
-                    Err(NoticeError::EvidenceShape)
+                    Err(NoticeError::BadSignature)
                 );
             }
             other => prop_assert!(false, "expected Arrival::Loop, got {other:?}"),

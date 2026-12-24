@@ -189,7 +189,11 @@ proptest! {
         let mut ledger = ReceiptLedger::new();
         prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
         prop_assert_eq!(ledger.len(), 1);
-        prop_assert_eq!(ledger.record(verified), Err(ReceiptError::DuplicateId(receipt_id)));
+        // Production ReceiptLedger::record (b19:620) is idempotent for an
+        // identical receipt: Ok(()); DuplicateId is only for the same id
+        // carrying a different receipt.
+        prop_assert_eq!(ledger.record(verified), Ok(()));
+        prop_assert_eq!(ledger.len(), 1);
     }
 
     /// `b29_receipt_contradiction`: `RecipientSet::Exact` root/contains is

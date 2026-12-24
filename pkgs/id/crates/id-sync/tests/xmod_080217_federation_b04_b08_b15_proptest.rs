@@ -32,17 +32,30 @@ fn signing_key(seed: [u8; 32]) -> SigningKey {
 }
 
 fn build_b04_envelope(sk: &SigningKey, suite_id: u64, body_bytes: Vec<u8>) -> Vec<u8> {
-    let preimage = signing_preimage(&body_bytes);
-    let sig = sk.sign(&preimage).to_bytes().to_vec();
-    let map = Value::Map(vec![
-        (Value::Text("body".to_owned()), Value::Bytes(body_bytes)),
-        (Value::Text("signature".to_owned()), Value::Bytes(sig)),
+    // Current production envelope shape (b04 verify): the signed body is a
+    // canonical CBOR map with typed fields event_id, issued_at, key_id,
+    // object_id, payload_digest, payload_len, scope, suite; the signature
+    // field is appended after signing the body preimage.
+    let payload_len = u64::try_from(body_bytes.len()).unwrap_or(0);
+    let body_entries = vec![
+        (Value::Text("event_id".to_owned()), Value::Bytes(vec![0xE1; 32])),
+        (Value::Text("issued_at".to_owned()), Value::UInt(1)),
+        (Value::Text("key_id".to_owned()), Value::Text("key-v1".to_owned())),
+        (Value::Text("object_id".to_owned()), Value::Bytes(vec![0xE2; 32])),
         (
-            Value::Text("suite".to_owned()),
-            Value::UInt(suite_id.into()),
+            Value::Text("payload_digest".to_owned()),
+            Value::Bytes(vec![0xE3; 32]),
         ),
-    ]);
-    encode_canonical(&map).unwrap()
+        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
+        (Value::Text("scope".to_owned()), Value::Text("scope-1".to_owned())),
+        (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
+    ];
+    let body_cbor = encode_canonical(&Value::Map(body_entries.clone())).unwrap();
+    let preimage = signing_preimage(&body_cbor);
+    let sig = sk.sign(&preimage).to_bytes().to_vec();
+    let mut full_entries = body_entries;
+    full_entries.push((Value::Text("signature".to_owned()), Value::Bytes(sig)));
+    encode_canonical(&Value::Map(full_entries)).unwrap()
 }
 
 proptest! {

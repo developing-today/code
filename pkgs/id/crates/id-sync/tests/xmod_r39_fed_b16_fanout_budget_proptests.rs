@@ -106,8 +106,9 @@ proptest! {
         );
 
         // Closing releases all held capacity while preserving spent totals.
+        // Production close() returns the REFUND (reserved - used), not spent.
         let closed_spent = ledger.close(&res_id).expect("close succeeds");
-        prop_assert_eq!(closed_spent.get(&Dimension::PeerSlots).copied().unwrap_or(0), clamped_use);
+        prop_assert_eq!(closed_spent.get(&Dimension::PeerSlots).copied().unwrap_or(0), req_slots - clamped_use);
         prop_assert!(!ledger.is_open(&res_id));
         prop_assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 0);
         prop_assert_eq!(ledger.spent(&Scope::Node, Dimension::PeerSlots), clamped_use);
@@ -169,8 +170,10 @@ proptest! {
         let _g2 = alloc.allocate("child-2", child_vec_2, now).expect("alloc child-2");
 
         let rem = alloc.remaining();
+        // Each forward itself costs 1 PeerSlot (b16 committed() counts one
+        // per child), so conservation is rem + c1 + c2 + 2 == grant_slots.
         prop_assert_eq!(
-            rem.get(&Dimension::PeerSlots).copied().unwrap_or(0) + c1_slots + c2_slots,
+            rem.get(&Dimension::PeerSlots).copied().unwrap_or(0) + c1_slots + c2_slots + 2,
             grant_slots
         );
         prop_assert_eq!(

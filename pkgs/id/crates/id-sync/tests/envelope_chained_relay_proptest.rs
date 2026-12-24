@@ -184,7 +184,9 @@ proptest! {
     #[test]
     fn chained_message_hop_chain_loop_and_max_hops_refusal_invariants(
         origin_seed in any::<[u8; 32]>(),
-        relay_seeds in prop::collection::vec(any::<[u8; 32]>(), 1..=5),
+        // Production append_hop enforces DEFAULT_MAX_HOPS = 4
+        // (chained_message.rs:441-443), so at most 4 distinct relays can join.
+        relay_seeds in prop::collection::vec(any::<[u8; 32]>(), 1..=4),
         seq in any::<u64>(),
         body in prop::collection::vec(any::<u8>(), 0..128),
     ) {

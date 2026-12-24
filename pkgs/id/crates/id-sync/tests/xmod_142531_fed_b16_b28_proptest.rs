@@ -100,7 +100,9 @@ proptest! {
             prop_assert!(!ledger.is_open(&res_id));
             prop_assert_eq!(ledger.held(&Scope::Node, Dimension::Work), 0);
             prop_assert_eq!(ledger.spent(&Scope::Node, Dimension::Work), actual_used);
-            prop_assert_eq!(closed.get(&Dimension::Work).copied().unwrap_or(0), actual_used);
+            // Production ScopedLedger::close returns the REFUND (reserved -
+            // used) and releases it from held (b16_fanout_budget.rs:284).
+            prop_assert_eq!(closed.get(&Dimension::Work).copied().unwrap_or(0), reserve_work - actual_used);
         }
     }
 

@@ -125,6 +125,9 @@ proptest! {
         let mut grant_vec = Vector::new();
         grant_vec.insert(Dimension::Hops, parent_hops);
         grant_vec.insert(Dimension::Work, parent_work);
+        // ChildAllocator charges 1 PeerSlot per forward and refuses
+        // dimensions the grant does not carry; carry ample PeerSlots.
+        grant_vec.insert(Dimension::PeerSlots, 8);
         let grant = Grant {
             request_id: RequestId([req_seed; 32]),
             vector: grant_vec,
@@ -274,7 +277,10 @@ proptest! {
         nonce_byte in any::<u8>(),
         digest_byte in any::<u8>(),
         outcome_byte in any::<u8>(),
-        max_hops in 2u32..6,
+        // The loop probe below builds a 2-grant chain; production
+        // verify_chain refuses hop_index >= initial_max_hops, so the loop
+        // chain needs initial_max_hops >= 3 to reach loop detection.
+        max_hops in 3u32..6,
     ) {
         let origin_key = signing_key(1);
         let origin = origin_key.verifying_key().to_bytes();

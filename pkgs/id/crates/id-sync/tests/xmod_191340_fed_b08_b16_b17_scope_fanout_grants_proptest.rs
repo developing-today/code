@@ -99,7 +99,8 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("verify_chain failed: {e:?}")))?;
         prop_assert_eq!(path.relays, vec![r1_pk, r2_pk]);
         prop_assert_eq!(path.holder, Some(resp_pk));
-        prop_assert_eq!(path.remaining_hops, max_hops - 2);
+        // Production verify_chain: remaining = max_hops - (depth + 1); depth 2.
+        prop_assert_eq!(path.remaining_hops, max_hops.saturating_sub(3));
 
         // Bind the same RequestId into b16 ScopedLedger and ChildAllocator.
         let q_scope = Scope::Query(query.request_id);

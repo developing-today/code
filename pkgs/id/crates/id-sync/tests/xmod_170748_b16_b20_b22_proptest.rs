@@ -156,7 +156,9 @@ proptest! {
         } else if child_hops >= hops {
             prop_assert_eq!(res, Err(AllocError::TooDeep));
             prop_assert!(alloc.children().is_empty());
-        } else if child_peers > peers {
+        // The forward itself costs 1 PeerSlot (b16 committed()), so
+        // child_peers == peers already exhausts the grant.
+        } else if child_peers >= peers {
             prop_assert_eq!(res, Err(AllocError::Exhausted(Dimension::PeerSlots)));
             prop_assert!(alloc.children().is_empty());
         } else {
@@ -164,7 +166,7 @@ proptest! {
             prop_assert_eq!(child_grant.deadline, 1_000);
             prop_assert_eq!(child_grant.vector.get(&Dimension::Hops).copied(), Some(child_hops));
             let rem = alloc.remaining();
-            prop_assert_eq!(rem.get(&Dimension::PeerSlots).copied().unwrap_or(0), peers - child_peers);
+            prop_assert_eq!(rem.get(&Dimension::PeerSlots).copied().unwrap_or(0), peers - child_peers - 1);
         }
     }
 

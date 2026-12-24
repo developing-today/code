@@ -66,10 +66,13 @@ proptest! {
             prop_assert_eq!(unwrapped, encoded.clone());
         }
 
-        // Unsupported major fails closed
+        // Unsupported major fails closed at decode: production encode() no
+        // longer validates the major (wire_frame.rs encode checks only
+        // reserved extensions and size); decode rejects major != SCHEMA_MAJOR.
         let mut bad_major = frame.clone();
         bad_major.major = SCHEMA_MAJOR + 1;
-        prop_assert_eq!(bad_major.encode(), Err(FrameError::UnsupportedMajor(SCHEMA_MAJOR + 1)));
+        let bad_bytes = bad_major.encode().unwrap();
+        prop_assert_eq!(FrameV1::decode(&bad_bytes), Err(FrameError::UnsupportedMajor(SCHEMA_MAJOR + 1)));
 
         // Reserved extension type 0x0000 fails closed
         let mut bad_ext = frame;

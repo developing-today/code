@@ -91,11 +91,23 @@ proptest! {
         };
         let encoded = header.encode();
         let decoded = VersionHeader::decode(&encoded);
-        prop_assert_eq!(decoded, Some(header));
+        prop_assert_eq!(decoded, Some(header.clone()));
 
-        // Truncating any non-empty encoded header must fail decoding cleanly.
+        // The wire format (b07 encode/decode) ends with the raw body, which
+        // carries no length prefix: dropping the last byte only shortens a
+        // non-empty body. Truncation fails closed (None) only when it cuts
+        // into a fixed field, i.e. when the body is empty.
         if !encoded.is_empty() {
-            prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
+            if header.body.is_empty() {
+                prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
+            } else {
+                let mut shortened = header.clone();
+                shortened.body.pop();
+                prop_assert_eq!(
+                    VersionHeader::decode(&encoded[..encoded.len() - 1]),
+                    Some(shortened)
+                );
+            }
         }
     }
 

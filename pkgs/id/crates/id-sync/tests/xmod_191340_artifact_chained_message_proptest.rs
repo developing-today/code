@@ -29,7 +29,15 @@ proptest! {
         let key = SigningKey::from_bytes(&author_seed);
         let log = ArtifactLog::default();
         let kind = Kind::Tag(Tag {
-            subject: format!("doc:{group_name}"),
+            // Production requires a tag's subject to be a 64-char lowercase
+            // hex hash (artifact.rs is_hash, "a tag names its subject by
+            // hash"); use the author key's hex as the subject hash.
+            subject: key
+                .verifying_key()
+                .to_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
             name: tag_name,
             value: Some(tag_val),
         });

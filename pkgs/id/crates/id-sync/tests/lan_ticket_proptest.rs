@@ -351,7 +351,12 @@ proptest! {
         }
 
         // Path upgrade preserves signed ticket bytes verbatim.
-        if let Some(first) = dir.list().first().cloned().cloned() {
+        // Production record_path_upgrade (lan_ticket/mod.rs:562) refuses and
+        // evicts when the ticket is expired at the observation instant, so
+        // only attempt the upgrade while the ticket is still live then.
+        if let Some(first) = dir.list().first().cloned().cloned()
+            && !first.ticket.is_expired(first.last_seen_ms.saturating_add(5))
+        {
             let upgraded = dir.record_path_upgrade(
                 &first.ticket.world_id,
                 &first.ticket.instance_id,

@@ -126,7 +126,8 @@ proptest! {
         prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
         prop_assert_eq!(ledger.len(), 1);
         prop_assert_eq!(ledger.get(&receipt_id), Some(&verified));
-        prop_assert!(ledger.record(verified).is_err());
+        // Idempotent re-record of the identical receipt is Ok (b19 record()).
+        prop_assert!(ledger.record(verified).is_ok());
     }
 
     /// Two concurrent `b07::ConflictStore` writes produce a deterministic

@@ -161,9 +161,9 @@ proptest! {
         gap2 in 1u64..500,
         payload in prop::collection::vec(any::<u8>(), 1..=64),
     ) {
-        let (_, vk_subj) = keypair(seed_subj);
+        let (sk_subj, vk_subj) = keypair(seed_subj);
         let (_, vk_other) = keypair(seed_other);
-        let (sk_attest, vk_attest) = keypair(seed_attest);
+        let (_sk_attest, vk_attest) = keypair(seed_attest);
         prop_assume!(vk_subj != vk_other && vk_subj != vk_attest);
 
         let t_mid = t_early + gap1;
@@ -247,7 +247,10 @@ proptest! {
         );
 
         // Re-attestation under revoked key fails with AttestingKeyRevoked.
-        let sig_attest = sk_attest.sign(&payload).to_bytes();
+        // Production revalidate (b02:582) verifies the signature under the
+        // attesting key BEFORE the revocation check, so the signature must
+        // be made by the revoked subject key itself to reach that check.
+        let sig_attest = sk_subj.sign(&payload).to_bytes();
         prop_assert_eq!(
             reg.revalidate(
                 "r-late",

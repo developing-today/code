@@ -145,23 +145,29 @@ proptest! {
             Err(ReplayError::MalformedEnvelope { .. })
         ), "expected MalformedEnvelope");
 
-        // Too-old event is Expired.
+        // Freshness probes run on separate guards: production admit()
+        // advances highest_now on every non-malformed presentation
+        // (b03_replay_guard.rs:336), so probing at a far-future or early
+        // `now` on the main guard would poison its clock for the fresh
+        // admission below.
         let ev = PresentedEvent {
             event_id,
             payload_digest: digest_a,
             issued_at,
         };
         let expired_now = window.fresh_until(issued_at).saturating_add(1);
+        let mut expired_guard = ReplayGuard::new(window, 32);
         prop_assert!(matches!(
-            guard.admit(ev, expired_now),
+            expired_guard.admit(ev, expired_now),
             Err(ReplayError::Expired { .. })
         ), "expected Expired");
 
         // Too-far-in-future event is NotYetValid.
         if issued_at > max_future_skew + 1 {
             let early_now = issued_at - max_future_skew - 1;
+            let mut early_guard = ReplayGuard::new(window, 32);
             prop_assert!(matches!(
-                guard.admit(ev, early_now),
+                early_guard.admit(ev, early_now),
                 Err(ReplayError::NotYetValid { .. })
             ), "expected NotYetValid");
         }

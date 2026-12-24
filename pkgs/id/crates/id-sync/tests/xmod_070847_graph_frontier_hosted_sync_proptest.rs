@@ -100,11 +100,17 @@ proptest! {
         prop_assert_eq!(retained.wire_state(), "retained-until");
         prop_assert_eq!(retained.retained_until_ms, Some(retained_until));
 
-        // Idempotent replay of commit/queue never downgrades RetainedUntil.
+        // Idempotent replay of commit never downgrades RetainedUntil.
         let replayed = coord.record_local_commit(item_id.clone(), event_bytes, t0 + 4);
         prop_assert_eq!(replayed.state, CustodyState::RetainedUntil);
-        let requeued = coord.queue_for_sync(&item_id, t0 + 5).unwrap();
-        prop_assert_eq!(requeued.state, CustodyState::RetainedUntil);
+        // Production record_retention_commitment removes the item from the
+        // outbox (hosted_graph_sync/mod.rs:420), so queue_for_sync afterwards
+        // is a no-op None and the custody state stays RetainedUntil.
+        prop_assert!(coord.queue_for_sync(&item_id, t0 + 5).is_none());
+        prop_assert_eq!(
+            coord.custody_of(&item_id).map(|r| r.state),
+            Some(CustodyState::RetainedUntil)
+        );
 
         // JSON serde round-trip preserves full coordinator state.
         let json = serde_json::to_string(&coord).unwrap();

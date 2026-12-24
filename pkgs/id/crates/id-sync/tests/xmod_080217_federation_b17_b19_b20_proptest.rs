@@ -125,7 +125,9 @@ proptest! {
             location: "local-disk".to_owned(),
         });
         prop_assert!(!unverified.admits_content());
-        prop_assert!(Holding::Receipt(Box::new(verified)).admits_content());
+        // Production admits_content (b19:600) is true only for an Accepted
+        // claim; this receipt is VerifiedPresent, so it does NOT admit.
+        prop_assert!(!Holding::Receipt(Box::new(verified)).admits_content());
 
         // Unbounded retention fails closed.
         let bad_ctx = ReceiptContext {

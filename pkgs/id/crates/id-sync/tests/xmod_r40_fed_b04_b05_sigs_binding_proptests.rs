@@ -81,10 +81,13 @@ proptest! {
         prop_assert_eq!(verify_signature_presence(&vk_a, &preimage, &sig_a), Ok(()));
 
         // Unbound key fails closed under verify_bound_signature.
+        // Production verify_bound_signature (b05:231) resolves the KEY's
+        // binding first, so an unbound key yields UnboundKey (the
+        // UnknownIdentity check only runs for a bound key).
         let mut reg = BindingRegistry::new();
         prop_assert_eq!(
             verify_bound_signature(&reg, "peer-a", &vk_a, &preimage, &sig_a),
-            Err(BindingError::UnknownIdentity("peer-a".to_owned()))
+            Err(BindingError::UnboundKey { key_fingerprint: fp_a.clone() })
         );
 
         // Bind peer-a -> vk_a (idempotent on repeat; refuses cross-binding to peer-b).

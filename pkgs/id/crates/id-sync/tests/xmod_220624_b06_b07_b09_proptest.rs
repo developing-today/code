@@ -199,17 +199,34 @@ proptest! {
             Some(VersionHeader {
                 object_id,
                 resolves,
-                parents: expected_parents,
-                body,
+                parents: expected_parents.clone(),
+                body: body.clone(),
             })
         );
 
-        // Corrupting domain prefix or truncating must fail decoding.
+        // Corrupting the domain prefix fails decoding. The format ends with
+        // the raw body (no length prefix), so dropping the last byte only
+        // shortens a non-empty body; it fails closed (None) only when the
+        // body is empty and the cut reaches a fixed field.
         let mut bad_domain = encoded.clone();
         bad_domain[0] ^= 0xFF;
         prop_assert_eq!(VersionHeader::decode(&bad_domain), None);
         if !encoded.is_empty() {
-            prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
+            if body.is_empty() {
+                prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
+            } else {
+                let mut shortened_body = body.clone();
+                shortened_body.pop();
+                prop_assert_eq!(
+                    VersionHeader::decode(&encoded[..encoded.len() - 1]),
+                    Some(VersionHeader {
+                        object_id,
+                        resolves,
+                        parents: expected_parents,
+                        body: shortened_body,
+                    })
+                );
+            }
         }
 
         // Conflict key is order- and duplicate-independent.

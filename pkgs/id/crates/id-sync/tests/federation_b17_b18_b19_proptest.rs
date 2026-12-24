@@ -95,7 +95,9 @@ proptest! {
         let grant_path = verify_chain(&query, &[g1.clone(), g2.clone()], issued_at).unwrap();
         prop_assert_eq!(grant_path.relays, vec![relay1_vk, relay2_vk]);
         prop_assert_eq!(grant_path.holder, Some(resp_vk));
-        prop_assert_eq!(grant_path.remaining_hops, max_hops - 2);
+        // Production verify_chain: remaining = max_hops - (depth + 1)
+        // (b17_query_grants.rs:462); depth is 2 here.
+        prop_assert_eq!(grant_path.remaining_hops, max_hops.saturating_sub(3));
 
         // Widening expiry on child grant is rejected
         let widened = RelayGrant::issue(&relay2_sk, &query, Some(&g1), resp_vk, g1_exp + 1);

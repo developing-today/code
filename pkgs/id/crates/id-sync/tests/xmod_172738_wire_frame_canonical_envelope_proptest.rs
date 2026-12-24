@@ -64,6 +64,26 @@ fn build_signed_envelope(
     journal_link: Option<JournalLinkV1>,
     payload: Vec<u8>,
 ) -> CanonicalEnvelopeV1 {
+    build_signed_envelope_kind(
+        key, envelope_id, audience, route, scope, not_before_ms, expires_at_ms,
+        replay_nonce, journal_link, BodyKindV1::WorldAction, payload,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_signed_envelope_kind(
+    key: &SigningKey,
+    envelope_id: [u8; 16],
+    audience: AudienceV1,
+    route: Option<&ReplyRouteV1>,
+    scope: Vec<String>,
+    not_before_ms: u64,
+    expires_at_ms: u64,
+    replay_nonce: u64,
+    journal_link: Option<JournalLinkV1>,
+    body_kind: BodyKindV1,
+    payload: Vec<u8>,
+) -> CanonicalEnvelopeV1 {
     let issuer = key.verifying_key().to_bytes();
     let reply_route_hash = route.map(|r| r.hash().expect("route hash"));
     let fields = EnvelopeFieldsV1 {
@@ -78,7 +98,7 @@ fn build_signed_envelope(
             root_expires_at_ms: expires_at_ms,
             links: Vec::new(),
         },
-        body_kind: BodyKindV1::WorldAction,
+        body_kind,
         journal_link,
         not_before_ms,
         expires_at_ms,
@@ -465,7 +485,10 @@ proptest! {
         );
 
         // Journal out-of-order delivery via CanonicalIngress buffers seq=1 then releases [0, 1].
-        let j0 = build_signed_envelope(
+        // Production JournalBuffer::push only accepts envelopes whose
+        // body_kind is JournalAppend (canonical_envelope.rs:962 filter);
+        // a WorldAction envelope with a journal link is MissingJournalLink.
+        let j0 = build_signed_envelope_kind(
             &key,
             [10u8; 16],
             AudienceV1::World(world_id),
@@ -479,10 +502,11 @@ proptest! {
                 prev_hash: [0u8; 32],
                 seq: 0,
             }),
+            BodyKindV1::JournalAppend,
             p0,
         );
         let j0_hash = j0.content_hash().expect("j0 hash");
-        let j1 = build_signed_envelope(
+        let j1 = build_signed_envelope_kind(
             &key,
             [11u8; 16],
             AudienceV1::World(world_id),
@@ -496,6 +520,7 @@ proptest! {
                 prev_hash: j0_hash,
                 seq: 1,
             }),
+            BodyKindV1::JournalAppend,
             p1,
         );
         let f0 = j0.to_frame(base_frame(issuer, None, 7, 0), None).expect("f0");

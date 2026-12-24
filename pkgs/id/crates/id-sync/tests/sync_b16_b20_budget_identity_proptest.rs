@@ -148,7 +148,9 @@ proptest! {
         let mut child_vec = vec_for(child1_peers, child1_bytes);
         child_vec.insert(Dimension::Hops, parent_hops - 1);
         let res = alloc.allocate("child-1", child_vec, deadline - 1);
-        if child1_peers > parent_peers {
+        // Production charges child1_peers + 1 (the forward itself costs a
+        // PeerSlot, b16 committed()), so equality already exhausts.
+        if child1_peers >= parent_peers {
             prop_assert_eq!(res, Err(AllocError::Exhausted(Dimension::PeerSlots)));
         } else if child1_bytes > parent_bytes {
             prop_assert_eq!(res, Err(AllocError::Exhausted(Dimension::Bytes)));
@@ -161,7 +163,7 @@ proptest! {
             );
             let rem = alloc.remaining();
             prop_assert_eq!(
-                rem.get(&Dimension::PeerSlots).copied().unwrap_or(0) + child1_peers,
+                rem.get(&Dimension::PeerSlots).copied().unwrap_or(0) + child1_peers + 1,
                 parent_peers
             );
             prop_assert_eq!(

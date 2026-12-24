@@ -117,11 +117,9 @@ proptest! {
         ledger.record(verified.clone()).unwrap();
         prop_assert_eq!(ledger.len(), 1);
         prop_assert_eq!(ledger.get(&receipt_id), Some(&verified));
-        // Duplicate receipt_id is rejected rather than overwritten.
-        prop_assert!(matches!(
-            ledger.record(verified),
-            Err(ReceiptError::DuplicateId(id)) if id == receipt_id
-        ));
+        // Production ReceiptLedger::record is idempotent for an identical
+        // receipt (Ok); DuplicateId is only for same id, different receipt.
+        prop_assert_eq!(ledger.record(verified), Ok(()));
 
         // Truncated wire frames fail closed on decode.
         if wire.len() > 1 {

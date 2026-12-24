@@ -56,7 +56,9 @@ proptest! {
     /// and satisfy `Holding::admits_content()` (true only for `Accepted`).
     #[test]
     fn receipts_roundtrip_verify_and_holding_admits_only_accepted(
-        content in prop::collection::vec(any::<u8>(), 0..64),
+        // Production IngestGate rejects empty payloads as SemanticInvalid
+        // (b32_ingest_gate.rs:371), so generate non-empty content.
+        content in prop::collection::vec(any::<u8>(), 1..64),
         challenge in any::<[u8; 32]>(),
         issued_at in 100u64..2_000u64,
         span in 10u64..500u64,

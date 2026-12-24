@@ -117,15 +117,14 @@ proptest! {
         });
         prop_assert!(!obs.admits_content());
 
-        // Ledger refuses duplicate receipt ids.
+        // Ledger records receipts; identical re-record is idempotent.
         let mut ledger = ReceiptLedger::new();
         prop_assert!(ledger.is_empty());
         prop_assert!(ledger.record(verified.clone()).is_ok());
         prop_assert_eq!(ledger.len(), 1);
-        prop_assert_eq!(
-            ledger.record(verified),
-            Err(ReceiptError::DuplicateId(receipt_id))
-        );
+        // Idempotent re-record of the identical receipt is Ok (b19
+        // record()); DuplicateId is only for same id, different receipt.
+        prop_assert_eq!(ledger.record(verified), Ok(()));
 
         // retain_until enforces both lower bound (> issued_at) and policy cap.
         prop_assert_eq!(

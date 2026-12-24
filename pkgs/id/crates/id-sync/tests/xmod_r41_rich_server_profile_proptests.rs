@@ -269,10 +269,16 @@ proptest! {
                     prop_assert_eq!(fc.is_paused(), pause);
                 }
             } else {
+                // Judge against the PRE-consume state: production
+                // try_consume (server_profile.rs:658) checks paused, then
+                // bytes > available_credit; reading available_credit after
+                // a successful consume would misclassify Ok as exhausted.
+                let paused_before = fc.is_paused();
+                let available_before = fc.available_credit();
                 let res = fc.try_consume(amount);
-                if fc.is_paused() {
+                if paused_before {
                     prop_assert_eq!(res, Err(ServerProfileError::Paused { stream_id }));
-                } else if amount > fc.available_credit() {
+                } else if amount > available_before {
                     prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected WindowExhausted");
                 } else {
                     prop_assert!(res.is_ok());
