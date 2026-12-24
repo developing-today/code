@@ -129,6 +129,19 @@ export const RANGE_INDEX_SCHEMA: string[] = [
      ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
 ];
 
+/** The range index for the D1 store (#29782 slice 3): its proof
+ * header table has author and seq, so headers move the index by
+ * trigger too. */
+export const D1_RANGE_INDEX_SCHEMA: string[] = [
+  ...RANGE_INDEX_SCHEMA,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_headers_ins AFTER INSERT ON bridge_proof_headers
+     WHEN ${notStored("NEW.id")} AND ${notWaiting("NEW.id")} BEGIN
+     ${rangeBucketUpsert("NEW.author", "NEW.seq", "NEW.id", "1")}; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_headers_del AFTER DELETE ON bridge_proof_headers
+     WHEN ${notStored("OLD.id")} AND ${notWaiting("OLD.id")} BEGIN
+     ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
+];
+
 /** The range buckets of a sync set, computed directly. */
 export function computeRangeBuckets(entries: { author: string; seq: number; id: string }[]): RangeBucket[] {
   const byKey = new Map<string, RangeBucket>();
@@ -648,7 +661,22 @@ export class BridgeStore {
   /** The range index as `IndexedRangeParty` reads it, built first if
    * the store has none yet. */
   rangeIndex(): this {
-    if (!this.rangeIndexReady()) this.rebuildRangeIndex();
+    if (!this.rangeIndexReady()) {
+      // An empty sync set needs no rebuild: the triggers kept it.
+      const empty =
+        this.sql
+          .exec(
+            "SELECT 1 AS x FROM bridge_events UNION ALL SELECT 1 FROM bridge_proof_headers UNION ALL SELECT 1 FROM bridge_waiting LIMIT 1",
+          )
+          .toArray().length === 0;
+      if (empty) {
+        // Clear anything the triggers kept before the index was whole.
+        this.sql.exec("DELETE FROM bridge_range_buckets");
+        this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
+      } else {
+        this.rebuildRangeIndex();
+      }
+    }
     return this;
   }
 
