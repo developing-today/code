@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run id-research/atlas-surface/secret-chunk/reporting guard tests (#18437 #17146 #12406 #9568 lane-LA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_research_fanout_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_surface_credential_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secret_chunk_remediation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reporting_architecture_guard.py' -v
+          python3 scripts/id_research_fanout_guard.py
+          python3 scripts/atlas_surface_credential_guard.py
+          python3 scripts/secret_chunk_remediation_guard.py
+          python3 scripts/reporting_architecture_guard.py
       - name: lane-KW priority/high tranche 16 checks (#14166 #15008 #8583 #8625)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_open_pr_clearance_guard.py' -v
