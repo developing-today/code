@@ -15,7 +15,8 @@
         android:icon="@drawable/launchpad"
         android:theme="@style/Launchpad"
         android:allowBackup="false"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="false"
+        android:enableOnBackInvokedCallback="true">
         <activity android:name=".HostedActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".GraphActivity" android:exported="false" />

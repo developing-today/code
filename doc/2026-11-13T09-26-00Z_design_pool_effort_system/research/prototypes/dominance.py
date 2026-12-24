@@ -16,6 +16,7 @@ Run: python3 -I dominance.py selftest
      python3 -I dominance.py run --aa ~/.local/state/pm-aggregator/aa-last-good.json \
          --measured research/prototypes/d4-measured-14d.json
 """
+
 import argparse
 import collections
 import datetime
@@ -27,8 +28,8 @@ import statistics
 import sys
 
 WINDOW_DAYS = 14
-LIVE_MIN = 0.5    # a door below this conditional success is dead for proposals
-MIN_N = 50        # measured rows with fewer attempts are not used
+LIVE_MIN = 0.5  # a door below this conditional success is dead for proposals
+MIN_N = 50  # measured rows with fewer attempts are not used
 # Attempts a door could not serve for reasons outside the model: quota walls,
 # dead credentials, unknown provider ids. Removed from the denominator of the
 # conditional success rate; reported separately (brief §8: never burn walled doors).
@@ -38,18 +39,38 @@ SPEED_TIERS = ("small", "speed", "scout")
 # Config pool members (.opencode/opencode.jsonc, as of 2026-11-13) with the effort
 # each seat pins. Used by `run` to propose replacements for seated models only.
 POOL_SEATS = {
-    "workhorse-weighted": [("gpt-6-luna", "medium"), ("gpt-6-luna", "high"),
-                           ("muse-spark-1.3-contributor", "high"),
-                           ("gemini-4-hydrogen", "low"), ("claude-sonnet-5-5", "medium")],
-    "workhorse-last-resort": [("claude-haiku-5-5", "high"), ("claude-fable-5-2", "low")],
-    "speed": [("muse-spark-1.3-contributor", "xhigh"), ("deepseek-v4.1-flash", "high"),
-              ("gemini-4-hydrogen", "high"), ("claude-haiku-5-5", "high")],
-    "summit": [("claude-fable-5-2", "medium"), ("claude-opus-5-5", "high"),
-               ("gemini-4-argon", "high"), ("gemini-4-hydrogen", "high"),
-               ("muse-wonder-1.0-contributor", "xhigh"), ("gpt-6-1-sol", "xhigh")],
-    "specialist": [("claude-fable-5-2", "low"), ("claude-sonnet-5-5", "high"),
-                   ("gemini-4-argon", "high"), ("muse-spark-1.3-contributor", "xhigh"),
-                   ("gpt-6-1-sol", "medium")],
+    "workhorse-weighted": [
+        ("gpt-6-luna", "medium"),
+        ("gpt-6-luna", "high"),
+        ("muse-spark-1.3-contributor", "high"),
+        ("gemini-4-hydrogen", "low"),
+        ("claude-sonnet-5-5", "medium"),
+    ],
+    "workhorse-last-resort": [
+        ("claude-haiku-5-5", "high"),
+        ("claude-fable-5-2", "low"),
+    ],
+    "speed": [
+        ("muse-spark-1.3-contributor", "xhigh"),
+        ("deepseek-v4.1-flash", "high"),
+        ("gemini-4-hydrogen", "high"),
+        ("claude-haiku-5-5", "high"),
+    ],
+    "summit": [
+        ("claude-fable-5-2", "medium"),
+        ("claude-opus-5-5", "high"),
+        ("gemini-4-argon", "high"),
+        ("gemini-4-hydrogen", "high"),
+        ("muse-wonder-1.0-contributor", "xhigh"),
+        ("gpt-6-1-sol", "xhigh"),
+    ],
+    "specialist": [
+        ("claude-fable-5-2", "low"),
+        ("claude-sonnet-5-5", "high"),
+        ("gemini-4-argon", "high"),
+        ("muse-spark-1.3-contributor", "xhigh"),
+        ("gpt-6-1-sol", "medium"),
+    ],
 }
 
 # Config model id -> AA model key. Each entry is a mapping hypothesis; the
@@ -107,8 +128,11 @@ def dominates(a, b, use_speed):
 
 def frontier_brute(points, use_speed):
     """Oracle: keep every point that no other point dominates (O(n^2))."""
-    return [p for p in points
-            if not any(dominates(o, p, use_speed) for o in points if o is not p)]
+    return [
+        p
+        for p in points
+        if not any(dominates(o, p, use_speed) for o in points if o is not p)
+    ]
 
 
 def frontier_fast(points, use_speed):
@@ -152,11 +176,19 @@ def build_candidates(aa_rows, measured_rows):
         speed = door["tps_med"] if door and door.get("tps_med") else aa.get("speed")
         if speed is None:
             speed = 0.0
-        cands.append({"model": model, "effort": effort, "q": aa["quality"],
-                      "c": cost, "s": speed, "tier": tier_of(cost),
-                      "door": door["door"] if door else None,
-                      "cond_rate": door["cond_rate"] if door else None,
-                      "source": "measured" if door else "aa-only"})
+        cands.append(
+            {
+                "model": model,
+                "effort": effort,
+                "q": aa["quality"],
+                "c": cost,
+                "s": speed,
+                "tier": tier_of(cost),
+                "door": door["door"] if door else None,
+                "cond_rate": door["cond_rate"] if door else None,
+                "source": "measured" if door else "aa-only",
+            }
+        )
     return cands
 
 
@@ -179,9 +211,16 @@ def load_aa(path):
         if key in seen:
             continue
         seen.add(key)
-        rows.append({"model_key": model_key, "creator": creator, "effort": effort,
-                     "quality": r.get("rawScore"), "cost": r.get("costTask"),
-                     "speed": r.get("speedTps")})
+        rows.append(
+            {
+                "model_key": model_key,
+                "creator": creator,
+                "effort": effort,
+                "quality": r.get("rawScore"),
+                "cost": r.get("costTask"),
+                "speed": r.get("speedTps"),
+            }
+        )
     return rows
 
 
@@ -190,10 +229,17 @@ def load_measured(path):
     for m in json.load(open(path)):
         if m["model"] not in {k for k in AA_MAP}:
             continue
-        rows.append({"door": m["provider"], "model": m["model"],
-                     "variant": m["variant"], "model_key": None,
-                     "n": m["n"], "cond_rate": m["cond_rate"],
-                     "tps_med": m["tps_med"]})
+        rows.append(
+            {
+                "door": m["provider"],
+                "model": m["model"],
+                "variant": m["variant"],
+                "model_key": None,
+                "n": m["n"],
+                "cond_rate": m["cond_rate"],
+                "tps_med": m["tps_med"],
+            }
+        )
         rows[-1]["model_key"] = norm(AA_MAP[m["model"]][1])
     return rows
 
@@ -207,25 +253,47 @@ def propose(cands, seats, dead):
         use_speed = pool in SPEED_TIERS
         for model, effort in members:
             seat_key = norm(AA_MAP.get(model, (None, model, False))[1])
-            seat = next((c for c in cands if c["model"] == seat_key and c["effort"] == effort), None)
+            seat = next(
+                (c for c in cands if c["model"] == seat_key and c["effort"] == effort),
+                None,
+            )
             if seat is None and (seat_key, effort) in dead:
                 tier = [c for c in cands if c["tier"] == "standard"]
                 by = sorted(tier, key=lambda c: -c["q"])[:3]
-                out.append({"pool": pool, "seat": f"{model}#{effort}", "verdict": "dead-seat",
-                            "by": [f"{c['model']}#{c['effort']}" for c in by]})
+                out.append(
+                    {
+                        "pool": pool,
+                        "seat": f"{model}#{effort}",
+                        "verdict": "dead-seat",
+                        "by": [f"{c['model']}#{c['effort']}" for c in by],
+                    }
+                )
                 continue
             if seat is None:
-                out.append({"pool": pool, "seat": f"{model}#{effort}", "verdict": "no-aa-row"})
+                out.append(
+                    {"pool": pool, "seat": f"{model}#{effort}", "verdict": "no-aa-row"}
+                )
                 continue
             tier = [c for c in cands if c["tier"] == seat["tier"]]
             doms = [c for c in tier if dominates(c, seat, use_speed)]
             if not doms:
-                out.append({"pool": pool, "seat": f"{model}#{effort}", "verdict": "on-frontier"})
+                out.append(
+                    {
+                        "pool": pool,
+                        "seat": f"{model}#{effort}",
+                        "verdict": "on-frontier",
+                    }
+                )
                 continue
             live = [c for c in doms if c["source"] == "measured"]
-            out.append({"pool": pool, "seat": f"{model}#{effort}",
-                        "verdict": "replace" if live else "trial-first",
-                        "by": [f"{c['model']}#{c['effort']}" for c in (live or doms)]})
+            out.append(
+                {
+                    "pool": pool,
+                    "seat": f"{model}#{effort}",
+                    "verdict": "replace" if live else "trial-first",
+                    "by": [f"{c['model']}#{c['effort']}" for c in (live or doms)],
+                }
+            )
     return out
 
 
@@ -236,7 +304,9 @@ def run(args):
     for tier in ("cheap", "standard", "frontier"):
         group = [c for c in cands if c["tier"] == tier]
         front = frontier_fast(group, use_speed=False)
-        print(f"{tier}: {len(group)} candidates, {len(front)} on frontier (quality/cost)")
+        print(
+            f"{tier}: {len(group)} candidates, {len(front)} on frontier (quality/cost)"
+        )
     tested = collections.defaultdict(list)
     for m in measured:
         if m["n"] >= MIN_N and m["cond_rate"] is not None:
@@ -252,7 +322,9 @@ def extract(args):
     rows = con.execute(
         """select provider_id, model_id, coalesce(variant,'-'), outcome, error_tag,
                   first_token_ms, tokens_per_second
-           from route_attempt where time_started > ?""", (cut,)).fetchall()
+           from route_attempt where time_started > ?""",
+        (cut,),
+    ).fetchall()
     g = collections.defaultdict(list)
     for r in rows:
         g[(r[0], r[1], r[2])].append(r)
@@ -266,12 +338,24 @@ def extract(args):
         live = n - walled
         tps = [r[6] for r in rs if r[3] == "success" and r[6]]
         ft = [r[5] for r in rs if r[3] == "success" and r[5]]
-        out.append({"provider": prov, "model": model, "variant": var, "n": n, "ok": ok,
-                    "walled": walled,
-                    "cond_rate": round(ok / live, 4) if live > 0 else None,
-                    "ft_med": round(statistics.median(ft), 1) if ft else None,
-                    "tps_med": round(statistics.median(tps), 1) if tps else None,
-                    "tags": dict(collections.Counter(r[4] for r in rs if r[3] != "success").most_common(5))})
+        out.append(
+            {
+                "provider": prov,
+                "model": model,
+                "variant": var,
+                "n": n,
+                "ok": ok,
+                "walled": walled,
+                "cond_rate": round(ok / live, 4) if live > 0 else None,
+                "ft_med": round(statistics.median(ft), 1) if ft else None,
+                "tps_med": round(statistics.median(tps), 1) if tps else None,
+                "tags": dict(
+                    collections.Counter(
+                        r[4] for r in rs if r[3] != "success"
+                    ).most_common(5)
+                ),
+            }
+        )
     out.sort(key=lambda d: -d["n"])
     json.dump(out, open(args.out, "w"), indent=1)
     print(f"{len(out)} rows written to {args.out}")
@@ -284,8 +368,15 @@ def selftest(trials=3000, seed=20261113):
         n = rng.randint(0, 25)
         use_speed = rng.random() < 0.5
         # Small integer grids force ties, the case where dominance bugs hide.
-        pts = [{"q": rng.randint(0, 6), "c": rng.randint(0, 6), "s": rng.randint(0, 6), "id": i}
-               for i in range(n)]
+        pts = [
+            {
+                "q": rng.randint(0, 6),
+                "c": rng.randint(0, 6),
+                "s": rng.randint(0, 6),
+                "id": i,
+            }
+            for i in range(n)
+        ]
         brute = {p["id"] for p in frontier_brute(pts, use_speed)}
         fast = {p["id"] for p in frontier_fast(pts, use_speed)}
         assert brute == fast, (t, use_speed, pts)
@@ -299,12 +390,16 @@ def selftest(trials=3000, seed=20261113):
             for b in pts:
                 assert not (dominates(a, b, use_speed) and dominates(b, a, use_speed))
         checked += 1
-    print(f"selftest ok: {checked} random point sets, brute == skyline, order-free, "
-          f"every dominated point has a frontier dominator, dominance antisymmetric")
+    print(
+        f"selftest ok: {checked} random point sets, brute == skyline, order-free, "
+        f"every dominated point has a frontier dominator, dominance antisymmetric"
+    )
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("extract")
     e.add_argument("--db", required=True)

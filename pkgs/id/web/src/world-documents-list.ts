@@ -46,9 +46,11 @@ export function renderWorldDocuments(
 
   const rows = new Map<number, HTMLButtonElement>();
   const viewportHeight = () => root.clientHeight || VIEWPORT_HEIGHT;
+  const safeScrollTop = () => (Number.isFinite(root.scrollTop) ? Math.max(0, root.scrollTop) : 0);
   const render = (destination?: number) => {
-    const start = Math.max(0, Math.floor(root.scrollTop / ROW_HEIGHT) - OVERSCAN);
-    const end = Math.min(names.length, Math.ceil((root.scrollTop + viewportHeight()) / ROW_HEIGHT) + OVERSCAN);
+    const scrollTop = safeScrollTop();
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const end = Math.min(names.length, Math.ceil((scrollTop + viewportHeight()) / ROW_HEIGHT) + OVERSCAN);
     const visible = new Set<number>();
     for (let index = start; index < end; index++) visible.add(index);
     if (destination !== undefined) visible.add(destination);
@@ -67,9 +69,15 @@ export function renderWorldDocuments(
         row = makeButton(names[index]);
         row.dataset.documentIndex = String(index);
         Object.assign(row.style, {
-          position: "absolute", top: `${index * ROW_HEIGHT}px`, left: "0",
-          width: "100%", height: `${ROW_HEIGHT}px`, overflow: "hidden",
-          textAlign: "start", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          position: "absolute",
+          top: `${index * ROW_HEIGHT}px`,
+          left: "0",
+          width: "100%",
+          height: `${ROW_HEIGHT}px`,
+          overflow: "hidden",
+          textAlign: "start",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
         });
         rows.set(index, row);
         canvas.insertBefore(row, next);
@@ -87,19 +95,42 @@ export function renderWorldDocuments(
     rows.get(index)?.focus({ preventScroll: true });
     render();
   };
-  root.onkeydown = event => {
+  root.onkeydown = (event) => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const current = event.target === root
-      ? Math.floor(root.scrollTop / ROW_HEIGHT)
-      : Number((event.target as HTMLElement).closest("button")?.dataset.documentIndex);
-    if (!Number.isSafeInteger(current)) return;
+    let current: number;
+    if (event.target === root) {
+      current = Math.floor(safeScrollTop() / ROW_HEIGHT);
+    } else if (event.target instanceof Element) {
+      const rawIndex = event.target.closest("button")?.dataset.documentIndex;
+      if (rawIndex === undefined || rawIndex === "") return;
+      current = Number(rawIndex);
+    } else {
+      return;
+    }
+    if (!Number.isSafeInteger(current) || current < 0 || current >= names.length) return;
+    const pageStep = Math.max(1, Math.floor(viewportHeight() / ROW_HEIGHT));
     let next: number;
     switch (event.key) {
-      case "ArrowUp": next = current - 1; break;
-      case "ArrowDown": next = current + (event.target === root ? 0 : 1); break;
-      case "Home": next = 0; break;
-      case "End": next = names.length - 1; break;
-      default: return;
+      case "ArrowUp":
+        next = current - 1;
+        break;
+      case "ArrowDown":
+        next = current + (event.target === root ? 0 : 1);
+        break;
+      case "PageUp":
+        next = current - pageStep;
+        break;
+      case "PageDown":
+        next = current + pageStep;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = names.length - 1;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     scrollToRow(Math.max(0, Math.min(names.length - 1, next)));

@@ -23,25 +23,32 @@ This is the heart of the session. A fresh agent with no context should be able t
 # Autoresearch: <goal>
 
 ## Objective
+
 <Specific description of what we're optimizing and the workload.>
 
 ## Metrics
+
 - **Primary**: <name> (<unit>, lower/higher is better)
 - **Secondary**: <name>, <name>, ...
 
 ## How to Run
+
 `./autoresearch.sh` — outputs `METRIC name=number` lines.
 
 ## Files in Scope
+
 <Every file the agent may modify, with a brief note on what it does.>
 
 ## Off Limits
+
 <What must NOT be touched.>
 
 ## Constraints
+
 <Hard rules: tests must pass, no new deps, etc.>
 
 ## What's Been Tried
+
 <Update this section as experiments accumulate. Note key wins, dead ends,
 and architectural insights so the agent doesn't repeat failed approaches.>
 ```
@@ -63,10 +70,11 @@ All experiment state lives in `autoresearch.jsonl`. This is the source of truth 
 The first line (and any re-initialization line) is a config header:
 
 ```json
-{"type":"config","name":"<session name>","metricName":"<primary metric name>","metricUnit":"<unit>","bestDirection":"lower|higher"}
+{ "type": "config", "name": "<session name>", "metricName": "<primary metric name>", "metricUnit": "<unit>", "bestDirection": "lower|higher" }
 ```
 
 Rules:
+
 - First line of the file is always a config header.
 - Each subsequent config header (re-init) starts a new **segment**. Segment index increments with each config header.
 - The baseline for a segment is the first result line after the config header.
@@ -76,10 +84,11 @@ Rules:
 Each experiment result is appended as a JSON line:
 
 ```json
-{"run":1,"commit":"abc1234","metric":42.3,"metrics":{"secondary_metric":123},"status":"keep","description":"baseline","timestamp":1234567890,"segment":0}
+{ "run": 1, "commit": "abc1234", "metric": 42.3, "metrics": { "secondary_metric": 123 }, "status": "keep", "description": "baseline", "timestamp": 1234567890, "segment": 0 }
 ```
 
 Fields:
+
 - `run`: sequential run number (1-indexed, across all segments)
 - `commit`: 7-char git short hash (the commit hash AFTER the auto-commit for keeps, or current HEAD for discard/crash)
 - `metric`: primary metric value (0 for crashes)
@@ -245,13 +254,14 @@ If the number of runs in `autoresearch.jsonl` doesn't match the number of entrie
 Add this warning banner to the dashboard when inconsistency is detected:
 
 ```markdown
- **DATA INCONSISTENCY DETECTED**
+**DATA INCONSISTENCY DETECTED**
 
 - **Worklog documents**: <WORKLOG_RUN_COUNT> experiments
 - **JSONL contains**: <JSONL_RUN_COUNT> runs
 - **Missing**: <DIFF> runs **LOST!**
 
 **Recovery steps:**
+
 1. Check backups: `scripts/backup-state.sh list autoresearch.jsonl`
 2. Restore if available: `scripts/backup-state.sh restore-auto`
 3. Otherwise, manually recreate missing runs from worklog
@@ -273,6 +283,7 @@ echo "Duration: ${DURATION}s, Exit code: ${EXIT_CODE}"
 ```
 
 After running:
+
 - Parse `METRIC name=number` lines from the output to extract metric values
 - If exit code != 0 → this is a crash
 - Read the output to understand what happened
@@ -294,6 +305,7 @@ Secondary metrics are for monitoring only — they almost never affect keep/disc
 ### 2. Git operations
 
 **If keep:**
+
 ```bash
 git add -A
 git diff --cached --quiet && echo "nothing to commit" || git commit -m "<description>
@@ -302,11 +314,13 @@ Result: {\"status\":\"keep\",\"<metricName>\":<value>,<secondary metrics>}"
 ```
 
 Then get the new commit hash:
+
 ```bash
 git rev-parse --short=7 HEAD
 ```
 
 **If discard or crash:**
+
 ```bash
 git checkout -- .
 git clean -fd
@@ -330,6 +344,7 @@ After every experiment, append a concise entry to `experiments/worklog.md`. This
 
 ```markdown
 ### Run N: <short description> — <primary_metric>=<value> (<STATUS>)
+
 - Timestamp: YYYY-MM-DD HH:MM
 - What changed: <1-2 sentences describing the code/config change>
 - Result: <metric values>, <delta vs best>
@@ -360,12 +375,12 @@ After each experiment, regenerate `autoresearch-dashboard.md`:
 **Baseline:** <metric_name>: <value><unit> (#1)
 **Best:** <metric_name>: <value><unit> (#8, -26.2%)
 
-| # | commit | <metric_name> | status | description |
-|---|--------|---------------|--------|-------------|
-| 1 | abc1234 | 42.3s | keep | baseline |
-| 2 | def5678 | 40.1s (-5.2%) | keep | optimize hot loop |
-| 3 | abc1234 | 43.0s (+1.7%) | discard | try vectorization |
-...
+| #   | commit  | <metric_name> | status  | description       |
+| --- | ------- | ------------- | ------- | ----------------- |
+| 1   | abc1234 | 42.3s         | keep    | baseline          |
+| 2   | def5678 | 40.1s (-5.2%) | keep    | optimize hot loop |
+| 3   | abc1234 | 43.0s (+1.7%) | discard | try vectorization |
+| ... |
 ```
 
 Include delta percentages vs baseline for each metric value. Show ALL runs in the current segment (not just recent ones).
@@ -386,11 +401,13 @@ fi
 ```
 
 **Best practices**:
+
 - Always backup before major changes or user confirmations
 - Keep the last 5 backups (delete older ones)
 - Restore from backup if experiment crashes or state becomes corrupted
 
 **Automated cleanup**:
+
 ```bash
 # Keep only last 5 backups
 ls -t autoresearch.jsonl.bak.* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
@@ -405,6 +422,7 @@ ls -t autoresearch.jsonl.bak.* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/nul
 **If you detect data loss** (e.g., dashboard shows inconsistency, JSONL count doesn't match worklog):
 
 1. **Immediate actions**:
+
    ```bash
    # Check for data loss
    JSONL_COUNT=$(grep -c '"run":' autoresearch.jsonl 2>/dev/null || echo 0)
@@ -416,6 +434,7 @@ ls -t autoresearch.jsonl.bak.* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/nul
    ```
 
 2. **Check backups**:
+
    ```bash
    ./scripts/backup-state.sh list autoresearch.jsonl
    ```
@@ -453,7 +472,7 @@ If `autoresearch.jsonl` is missing when resuming:
    - A) Create new state (fresh start)
    - B) Continue with autoresearch.md context only
    - C) Restore from backup (if available)
-"
+     "
 3. **If fresh start**: initialize new JSONL with config header
 4. **If continuing with context only**: proceed with autoresearch.md data but note the limitation
 
@@ -462,6 +481,7 @@ If `autoresearch.jsonl` is missing when resuming:
 When you discover complex but promising optimizations that you decide not to pursue right now, **append them as bullet points to `autoresearch.ideas.md`**. Don't let good ideas get lost.
 
 If the loop stops (context limit, crash, etc.) and `autoresearch.ideas.md` exists, you'll be asked to:
+
 1. Read the ideas file and use it as inspiration for new experiment paths
 2. Prune ideas that are duplicated, already tried, or clearly bad
 3. Create experiments based on the remaining ideas

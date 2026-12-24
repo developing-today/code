@@ -7,6 +7,13 @@
 ## All byte operations avoid reusing a `Str` after `Str.to_utf8` and avoid
 ## positional `List.get` on `Str.split_on` results (pinned nightly wasm32 rules).
 
+##
+## ABI contract (`ABI.md`): `Line` is a pure Roc platform module (not a
+## runtime capability provider) formatting UTF-8 text returned across
+## `plaza_view` / `plaza_layout` and parsing UTF-8 command input.
+## Exposed by `platform.roc`, `platform-pure.roc`, and `package.roc`;
+## omitted from `platform-no-caps.roc` (reduced negative-test fixture).
+
 Param : { key : Str, value : Str }
 
 Command : {
@@ -304,6 +311,31 @@ Line := {}.{
     arg : Command, U64 -> Try(Str, [OutOfBounds])
     arg = |cmd, index| List.get(cmd.args, index)
 
+    ## True when the parsed line had no command token (empty or whitespace-only).
+    is_empty_command : Command -> Bool
+    is_empty_command = |cmd| cmd.command == ""
+
+    ## True when `cmd` carries a `key=value` parameter matching `wanted` (case-insensitive).
+    has_param : Command, Str -> Bool
+    has_param = |cmd, wanted| match param(cmd, wanted) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Look up a `key=value` parameter or return `fallback` when absent.
+    param_or : Command, Str, Str -> Str
+    param_or = |cmd, wanted, fallback| match param(cmd, wanted) {
+        Ok(value) => value
+        Err(_) => fallback
+    }
+
+    ## Read a 0-based positional argument or return `fallback` when out of bounds.
+    arg_or : Command, U64, Str -> Str
+    arg_or = |cmd, index, fallback| match arg(cmd, index) {
+        Ok(value) => value
+        Err(_) => fallback
+    }
+
     ## Tokenize sanitized bytes by ASCII spaces, preserving double-quoted spans
     ## (including `key="value with spaces"`).
     tokenize_bytes : List(U8), U64, U64, List(List(U8)) -> List(List(U8))
@@ -392,6 +424,20 @@ Line := {}.{
     ## Format a list of lines into a single newline-joined escape-free string.
     format_lines : List(Str) -> Str
     format_lines = |lines| Str.join_with(List.map(lines, format_line), "\n")
+
+    ## Sanitize and truncate a single line to at most `width` Unicode scalar columns,
+    ## trimming trailing ASCII spaces. Returns `""` when `width == 0`.
+    truncate_line : Str, U64 -> Str
+    truncate_line = |text, width| {
+        if width == 0 {
+            ""
+        } else {
+            bytes = Str.to_utf8(text)
+            clean = trim_end_spaces_bytes(sanitize_loop(bytes, 0, List.len(bytes), []))
+            cut = byte_offset_for_chars(clean, 0, List.len(clean), 0, width)
+            bytes_to_str(trim_end_spaces_bytes(List.sublist(clean, { start: 0, len: cut })))
+        }
+    }
 
     ## Word-wrap sanitized text to at most `width` Unicode scalar columns per line.
     ## Always returns at least one line (clamping `width == 0` to `default_width`).
@@ -781,3 +827,20 @@ expect Line.render_text_json(0, ["hello\u(1b)[31m", "a\nb"]) == "{\"kind\":\"tex
 expect Line.render_text_json(200, ["ok"]) == "{\"kind\":\"text\",\"version\":1,\"width\":120,\"lines\":[\"ok\"]}"
 expect !Line.has_escape(Line.render_text_json(40, ["\u(1b)[1mbold\u(1b)[0m"]))
 expect !Line.has_control(Line.render_text_json(40, ["\u(1b)[1mbold\u(1b)[0m\u(07)\u(9b)"]))
+
+# Command inspection helpers and single-line truncation
+expect {
+    cmd = Line.parse_line("  /move e2 e4 mode=fast\r\n")
+    !Line.is_empty_command(cmd)
+    and Line.has_param(cmd, "MODE")
+    and !Line.has_param(cmd, "missing")
+    and Line.param_or(cmd, "mode", "slow") == "fast"
+    and Line.param_or(cmd, "missing", "slow") == "slow"
+    and Line.arg_or(cmd, 0, "none") == "e2"
+    and Line.arg_or(cmd, 5, "none") == "none"
+}
+expect Line.is_empty_command(Line.parse_line("   \r\n"))
+expect Line.truncate_line("hello world", 5) == "hello"
+expect Line.truncate_line("\u(1b)[31mred\u(1b)[0m text", 5) == "red t"
+expect Line.truncate_line("▀▄█ ok", 3) == "▀▄█"
+expect Line.truncate_line("hello", 0) == ""

@@ -30,11 +30,7 @@
 import type { SqlDb } from "../tenant-store/migrate.ts";
 import { deriveGenealogy } from "./genealogy.ts";
 import { eventsProjectionJson } from "./events-projection.ts";
-import {
-  conflictsProjectionJson,
-  discussProjectionJson,
-  sessionsProjectionJson,
-} from "./heavy-projections.ts";
+import { conflictsProjectionJson, discussProjectionJson, sessionsProjectionJson } from "./heavy-projections.ts";
 import { loadBoardSummaries, loadPool, loadQuotaProjection, loadReleaseSnapshots, loadRoadmapRows } from "./store.ts";
 import { freshnessFromSummaries, overviewFromPool, programFromPool, queueFromPool } from "./waves.ts";
 

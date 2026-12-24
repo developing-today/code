@@ -1,3 +1,9 @@
+//! Build script for `zig-sdk` (Zig guest SDK for Plaza worlds).
+//!
+//! ABI contract (`../roc-world/ABI.md`, `plaza_*` ABI v1): builds the
+//! `zig-sdk` static library targeting `wasm32-freestanding` and runs unit
+//! tests across `root.zig`, `json.zig`, `grid.zig`, `screen.zig`, and `cap.zig`.
+
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {

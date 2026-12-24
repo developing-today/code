@@ -3,6 +3,8 @@ id = "glass-orchard"
 name = "Glass Orchard"
 version = "0.1.0"
 description = "Draft neighboring panes and shape a stained glass canopy. Take turns on one device or reserve two seats."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"
