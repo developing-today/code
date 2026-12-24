@@ -30,8 +30,10 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  outline: 0;
   touch-action: none;
+}
+#world:focus:not(:focus-visible) {
+  outline: 0;
 }
 button,
 input,
@@ -1206,6 +1208,7 @@ html[data-id-theme] body[data-shell-mode="super"] a.active,
 html[data-id-theme][data-id-theme] body a.active {
   color: #18132c;
 }
+#world:focus-visible,
 html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
 html[data-id-theme][data-id-theme] body :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
   outline: 3px solid var(--hot);

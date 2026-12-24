@@ -1630,6 +1630,7 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
     spec('html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible'),
     spec('html[data-id-theme] :focus-visible'),
   ))
+  assert.ok(beats(spec('#world:focus-visible'), spec('html[data-id-theme] :focus-visible')))
 
   // Verify dark-surface base rules, low-specificity textarea inheritance, active links, and focus outlines.
   assert.match(hotelCss, /html\[data-id-theme\]\[data-id-theme\]\s*\{[^}]*color-scheme:\s*dark;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
@@ -1640,6 +1641,22 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
   assert.match(hotelCss, /body a\.active\s*\{[^}]*color:\s*#18132c;/s)
   assert.match(hotelCss, /:is\(button, input, select, textarea, a, summary, canvas, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*3px solid var\(--hot\);/s)
+  assert.match(hotelCss, /(?:^|[,\s])#world:focus-visible\s*(?:,[^{}]*)?\{[^}]*outline:\s*3px solid var\(--hot\);/s)
+  assert.match(hotelCss, /#world:focus:not\(:focus-visible\)\s*\{[^}]*outline:\s*0;/s)
+  const hotelCssNoComments = hotelCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const [, selList, body] of hotelCssNoComments.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selectors = selList.split(',').map((s) => s.trim())
+    const targetsUnconditionalWorld = selectors.some(
+      (s) => /(?:^|\s)#world(?::focus)?$/.test(s) && !s.includes(':focus-visible'),
+    )
+    if (targetsUnconditionalWorld) {
+      assert.doesNotMatch(
+        body,
+        /(?:^|;)\s*outline(?:-width|-style)?\s*:\s*(?:0(?:px)?|none)\b/i,
+        `hotel.css must not unconditionally disable #world outline overriding :focus-visible: ${selList.trim()}`,
+      )
+    }
+  }
 
   // Guard against blanket html[data-id-theme] color rules that out-specify super/fixtures.css light-background buttons.
   const themeColorBlocks = [...hotelCss.matchAll(/([^{}]*html\[data-id-theme\][^{}]*)\{([^}]*)\}/g)]
