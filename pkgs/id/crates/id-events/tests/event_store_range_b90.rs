@@ -54,9 +54,14 @@ fn simulate_reconciles_disjoint_and_overlapping_parties() {
     let sim = simulate(&p_a, params, &p_b, params, 16).unwrap();
     assert!(sim.flights >= 1);
     // Current semantics (range.rs property tests): both sides learn the
-    // exact symmetric difference of the two parties' entries.
-    assert_eq!(sim.learned_a, vec![[1u8; 32], [3u8; 32]]);
-    assert_eq!(sim.learned_b, vec![[1u8; 32], [3u8; 32]]);
+    // exact symmetric difference of the two parties' entries. The
+    // learned vecs are in discovery order, so compare as sets.
+    let mut learned_a = sim.learned_a.clone();
+    let mut learned_b = sim.learned_b.clone();
+    learned_a.sort_unstable();
+    learned_b.sort_unstable();
+    assert_eq!(learned_a, vec![[1u8; 32], [3u8; 32]]);
+    assert_eq!(learned_b, vec![[1u8; 32], [3u8; 32]]);
 }
 
 #[test]

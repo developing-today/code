@@ -17,10 +17,15 @@ fn cli_parses_no_subcommand_and_rejects_unknown_flags() {
 fn cli_parses_list_and_key_subcommands() {
     // `id key` no longer has a `show` subcommand: its subcommands are
     // export / import / export-seed / import-seed (cli/mod.rs KeyCommand).
-    // (Parsing the removed `show` also overflows the test thread's stack
-    // inside clap's error reporting on this CLI's size — a production
-    // wart recorded in the set's FIXES.md, not asserted here.)
-    let parsed = Cli::try_parse_from(["id", "key", "export-seed"]).unwrap();
+    // Parsing this CLI needs a big stack — production's own parse tests
+    // spawn a 32 MiB-stack thread (cli/tests.rs TEST_PARSE_STACK_BYTES);
+    // do the same here.
+    let parsed = std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| Cli::try_parse_from(["id", "key", "export-seed"]).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
     assert!(matches!(parsed.command, Some(Command::Key { .. })));
 }
 

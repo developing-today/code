@@ -28,8 +28,11 @@ fn fold_create_event_initializes_active_group_and_members() {
         body: Body::Create(Create {
             template: Template::Channel,
             policy: Policy::default(),
-            members: vec![(admin, Role::Admin), (writer, Role::Write)],
-            admins_on_create: true,
+            // Current new_group rules (fold.rs): the author is added as
+            // manager automatically and must not be listed in members,
+            // and admins_on_create is friendship-only.
+            members: vec![(writer, Role::Write)],
+            admins_on_create: false,
         }),
     };
 
