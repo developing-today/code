@@ -594,7 +594,7 @@ proptest! {
             let decoded = parse_specializations_toml(&toml_str);
             prop_assert_eq!(decoded, Ok(manifest));
 
-            let with_unknown = format!("{toml_str}\nextra_top_level = true\n");
+            let with_unknown = format!("extra_top_level = true\n{toml_str}");
             prop_assert!(matches!(
                 parse_specializations_toml(&with_unknown),
                 Err(SpecializationError::TomlParse(_))

@@ -52,7 +52,7 @@ proptest! {
     ) {
         let a = ContractVersion { major: major_a, minor: minor_a };
         let b = ContractVersion { major: major_b, minor: minor_b };
-        prop_assert_eq!(a.compatible_with(&b), major_a == major_b && minor_a >= minor_b);
+        prop_assert_eq!(a.compatible_with(&b), major_a == major_b);
     }
 
     #[test]

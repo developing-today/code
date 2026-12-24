@@ -99,7 +99,7 @@ proptest! {
                 Ok(s) => s,
                 Err(err) => return Err(TestCaseError::fail(format!("approve 2 failed: {err:?}"))),
             };
-            prop_assert_eq!(after_two, QueueState::PublishedDirectly);
+            prop_assert_eq!(after_two, QueueState::Published);
             prop_assert!(queue.is_published(submission_id));
         }
     }

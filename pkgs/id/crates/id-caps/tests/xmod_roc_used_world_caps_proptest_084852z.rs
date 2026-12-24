@@ -16,7 +16,7 @@ use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc};
 use id_caps::roc_cap_req::compose_capability_declarations;
 use id_caps::world_caps::{
     CapError, CapLedger, Decision, LocationSource, PROVIDER_REGISTRY, PurityLevel, Subscription,
-    is_known, validate_kv_key,
+    is_known, is_sensor_cap, validate_kv_key,
 };
 use proptest::prelude::*;
 
@@ -60,13 +60,18 @@ proptest! {
 
         if !in_allowed {
             prop_assert_eq!(decision, Decision::Deny(CapError::outside_ceiling()));
-        } else if !in_granted && !grant_on_use {
-            prop_assert_eq!(decision, Decision::Deny(CapError::denied()));
         } else if !actor_permits {
             prop_assert_eq!(decision, Decision::Deny(CapError::actor_denied()));
-        } else {
-            prop_assert!(matches!(decision, Decision::Allow | Decision::AllowAndGrant));
+        } else if in_granted {
+            prop_assert_eq!(decision, Decision::Allow);
             prop_assert!(ledger.is_granted(cap));
+        } else if is_sensor_cap(cap) {
+            prop_assert_eq!(decision, Decision::Deny(CapError::consent_required()));
+        } else if grant_on_use {
+            prop_assert_eq!(decision, Decision::AllowAndGrant);
+            prop_assert!(ledger.is_granted(cap));
+        } else {
+            prop_assert_eq!(decision, Decision::Deny(CapError::denied()));
         }
     }
 

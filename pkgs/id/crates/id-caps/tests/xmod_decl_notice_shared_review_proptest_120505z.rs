@@ -204,9 +204,9 @@ proptest! {
         let mut queue = SharedEditQueue::new(ttl_secs);
         prop_assert!(queue.pending().is_empty());
         prop_assert!(queue.resolutions().is_empty());
-        let surfaces = WorkSurfaces::new();
-        let roles = RoleRegistry::new();
-        let owner = SurfaceActor::Owner("owner-1".to_owned());
+        let surfaces = WorkSurfaces::new("world");
+        let roles = RoleRegistry::new("world");
+        let owner = SurfaceActor::Owner { label: "owner-1".to_owned() };
         prop_assert_eq!(
             queue.offer(&surfaces, &roles, "owner-1", &owner, op, 100),
             Err(OfferRefusal::NotAnAgent)

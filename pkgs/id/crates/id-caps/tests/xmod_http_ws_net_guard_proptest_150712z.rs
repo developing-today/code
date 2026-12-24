@@ -186,7 +186,7 @@ proptest! {
         let ws_res = validate_ws_connect(&ws_args);
         prop_assert!(ws_res.is_ok());
         if let Ok(ws) = ws_res {
-            prop_assert_eq!(ws.host, host);
+            prop_assert_eq!(ws.host, host.clone());
             prop_assert_eq!(ws.max_message_bytes, msg_cap);
             prop_assert_eq!(ws.idle_timeout_ms, idle_ms);
             prop_assert_eq!(

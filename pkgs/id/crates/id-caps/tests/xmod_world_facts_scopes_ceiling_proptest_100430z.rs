@@ -88,7 +88,8 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(&decoded.facts, &facts);
-        prop_assert!(decoded.verify_and_validate(&platform, None).is_ok());
+        let validated = decoded.verify_and_validate(&platform, None);
+        prop_assert!(validated.is_ok(), "validate failed: {validated:?}");
         prop_assert!(decoded.verify_and_validate(&platform, Some(epoch - 1)).is_ok());
         prop_assert!(decoded.verify_and_validate(&platform, Some(epoch)).is_err());
 
@@ -104,11 +105,15 @@ proptest! {
         requested in arb_recognized_scopes(),
     ) {
         let attenuated = parent.attenuate(requested);
-        if parent.contains(requested) {
-            prop_assert_eq!(attenuated, Some(requested));
+        let expected_attenuated = if parent.contains(WorldScopes::DELEGATE)
+            && requested.contains(WorldScopes::JOIN)
+            && parent.implied().contains(requested)
+        {
+            Some(requested)
         } else {
-            prop_assert_eq!(attenuated, None);
-        }
+            None
+        };
+        prop_assert_eq!(attenuated, expected_attenuated);
 
         let imp = parent.implied();
         prop_assert!(imp.contains(parent));
@@ -157,10 +162,8 @@ proptest! {
         let expected_violations = decls
             .iter()
             .filter(|(name, declared)| {
-                entries
-                    .iter()
-                    .find(|entry| entry.name == *name)
-                    .is_some_and(|entry| *declared < entry.min_purity_level())
+                let derived = PROVIDER_REGISTRY.min_purity_level_for_name(name);
+                derived > *declared || !derived.is_certified()
             })
             .count();
         prop_assert_eq!(findings.len(), expected_violations);
