@@ -25,15 +25,15 @@ Hanabi inverts the usual projection. Every view is for one viewer, picked with `
 
 ## Commands
 
-| Command                                                      | Effect                                          |
-| ------------------------------------------------------------ | ----------------------------------------------- |
-| `as p1..p5\|spectator`                                       | Choose the viewer                               |
-| `seats <2-5>`                                                | Set the number of seats before play starts      |
-| `hint\|clue <seat> <red\|yellow\|green\|blue\|white\|1-5>`   | Give a hint (a colour's first letter works too) |
-| `play <slot>`                                                | Play the card in a slot, counted from 1         |
-| `discard <slot>`                                             | Discard the card in a slot                      |
-| `reset`                                                      | Start a new game with the same seats            |
-| `help`, `quit`                                               | Show the commands, or end the session           |
+| Command                                                    | Effect                                          |
+| ---------------------------------------------------------- | ----------------------------------------------- |
+| `as p1..p5\|spectator`                                     | Choose the viewer                               |
+| `seats <2-5>`                                              | Set the number of seats before play starts      |
+| `hint\|clue <seat> <red\|yellow\|green\|blue\|white\|1-5>` | Give a hint (a colour's first letter works too) |
+| `play <slot>`                                              | Play the card in a slot, counted from 1         |
+| `discard <slot>`                                           | Discard the card in a slot                      |
+| `reset`                                                    | Start a new game with the same seats            |
+| `help`, `quit`                                             | Show the commands, or end the session           |
 
 ## Manifest, wants, records, and snapshots
 
