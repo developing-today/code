@@ -14,9 +14,11 @@ async function device(signed){
   page.on("pageerror",e=>errors.push(e.message));
   page.setDefaultTimeout(12000);tabs.push(page);
   if(signed){
-    await page.goto(home+"?account=1");
-    await page.locator("#device-id:enabled").tap();
-    await page.locator("#active-profile .id-person").waitFor();
+    // Public Launchpad now starts a device session on its ordinary route.
+    await page.goto(home);
+    await page.locator("#active-profile .id-person").waitFor({state:"attached"});
+  }else{
+    await page.addInitScript(()=>localStorage.setItem("id.launchpad.signed-out/v1","yes"));
   }
   return page;
 }
@@ -25,8 +27,8 @@ const close=p=>sheet(p).getByText("Done",{exact:true}).tap();
 const shot=async (p,file)=>{if(process.env.FLEET_OUTPUT_DIR)await p.screenshot({path:process.env.FLEET_OUTPUT_DIR+"/"+file+".png"});};
 async function save(p,name){
   const view=sheet(p);
-  await view.locator("input[type=text]").fill(name);
-  await view.locator(".id-confirm").tap();
+  await view.getByLabel(/^(Public alias|Private nickname)$/).fill(name);
+  await view.getByRole("button",{name:/^Save (public profile|nickname)$/}).tap();
   await view.locator(".id-feedback").filter({hasText:/saved|Following/}).waitFor();
 }
 try{
@@ -36,6 +38,29 @@ try{
   const a=await device(true);
   const id=await a.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   assert.ok(!await a.locator("#active-profile").evaluate((node,id)=>node.innerText.includes(id.slice(-8))||node.querySelector(".id-person").title.includes(id.slice(-8)),id));
+  // Oracle: an opt-in ID in the parent must disappear before the profile closes.
+  await a.goto(home+"?account=1&manage=1");
+  const account=a.locator("#modal[open] .account-details");
+  await account.locator("summary").tap();
+  const ownerCode=account.locator(":scope > code");
+  assert.equal(await ownerCode.textContent(),"");
+  await account.locator(".id-person i :is(svg,canvas)").first().waitFor();
+  const name=await account.locator(".id-person bdi").innerText();
+  assert.ok(name && !name.includes(id.slice(-8)));
+  await account.getByLabel("Show account IDs").check();
+  assert.equal(await ownerCode.textContent(),id);
+  await a.locator("#edit-profile").tap();
+  await sheet(a).getByLabel(/Streamer mode/).check();
+  assert.equal(await ownerCode.textContent(),"");
+  await close(a);
+  assert.equal(await account.getByLabel(/Streamer mode/).isChecked(),true);
+  assert.equal(await account.getByLabel("Show account IDs").isDisabled(),true);
+  assert.ok(!(await account.innerText()).includes(id.slice(-8)));
+  assert.equal(await account.locator(".id-person bdi").innerText(),name);
+  await account.getByLabel(/Streamer mode/).uncheck();
+  assert.equal(await ownerCode.textContent(),id);
+  await account.getByLabel("Show account IDs").uncheck();
+  assert.equal(await ownerCode.textContent(),"");
   const number=parseInt(id.slice(-6),16);
   const hue=(number+120)%360;
   // Oracle: leave immediately, without awaiting the POST or the status.

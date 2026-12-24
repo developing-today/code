@@ -298,7 +298,9 @@ export async function signOut() {
   location.reload();
 }
 
+let accountListeners;
 function panel(title) {
+  accountListeners?.abort();
   const modal = document.querySelector("#modal"), box = document.querySelector("#form");
   box.replaceChildren();
   const add = (tag,text)=>{
@@ -360,6 +362,8 @@ export async function manageIDs(owner,connected=false) {
   add("p",connected ? "Use Close to return to your app. Your active ID is" : android ? "Signed in to this app" : "Active ID");
   const ownerCode=add("code",shownId(owner));
   const maskedCodes=[[ownerCode,owner]];
+  const relationshipLabels=[];
+  let deviceNoteEl=null,deviceIdRaw="";
   const streamerLabel=document.createElement("label");
   streamerLabel.className="id-check";
   const streamerToggle=document.createElement("input");
@@ -367,17 +371,31 @@ export async function manageIDs(owner,connected=false) {
   streamerToggle.id="streamer-mode-toggle";
   streamerToggle.checked=isStreamerMode();
   const ids=accountIdSetting();
-  ids.firstChild.disabled=streamerToggle.checked;
-  streamerToggle.onchange=ids.onchange=()=>{
-    setStreamerMode(streamerToggle.checked);
+  streamerToggle.onchange=()=>setStreamerMode(streamerToggle.checked);
+  // A profile can change either preference while this dialog stays open.
+  // Read both together so a stale checkbox cannot disable streamer mode.
+  function syncPrivacy(){
+    streamerToggle.checked=isStreamerMode();
     ids.firstChild.disabled=streamerToggle.checked;
     ids.firstChild.checked=showAccountIds();
     for (const [el,raw] of maskedCodes) el.textContent=shownId(raw);
+    for (const [node,label,list] of relationshipLabels)
+      node.textContent=label+list.map(x=>shownId(x)||"linked ID").join(", ");
     if (deviceNoteEl && deviceIdRaw) {
       deviceNoteEl.textContent="Device ID"+accountSuffix(deviceIdRaw)+" keeps its own saves. "+
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method.");
     }
-  };
+  }
+  const listeners=accountListeners=new AbortController();
+  const {signal}=listeners;
+  document.querySelector("#modal").addEventListener("close",()=>listeners.abort(),{once:true,signal});
+  window.addEventListener("id-streamer-mode",syncPrivacy,{signal});
+  window.addEventListener("id-account-ids",syncPrivacy,{signal});
+  window.addEventListener("pageshow",syncPrivacy,{signal});
+  window.addEventListener("storage",event=>{
+    if(!event.key || event.key===STREAMER_MODE_KEY || event.key==="id.showAccountIds")syncPrivacy();
+  },{signal});
+  syncPrivacy();
   streamerLabel.append(streamerToggle," Streamer mode (hide true names and IDs)");
   const identity=add("details","");
   identity.className="account-details";
@@ -405,7 +423,6 @@ export async function manageIDs(owner,connected=false) {
   methods.append(other);
   const help=add("p","Signing in switches accounts. Choose Link to keep access to both IDs.");
   methods.after(help);
-  let deviceNoteEl=null,deviceIdRaw="";
   try {
     const {root,peers,links:linkMeta,readOnly} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
@@ -455,8 +472,8 @@ export async function manageIDs(owner,connected=false) {
       }
       add("div","").append(personBadge(peer,owner));
       if (meta?.note) add("p",meta.note);
-      if (meta?.supersedes?.length) add("p","Supersedes → "+meta.supersedes.map(x=>shownId(x)||"linked ID").join(", "));
-      if (meta?.supersededBy?.length) add("p","Superseded by ← "+meta.supersededBy.map(x=>shownId(x)||"linked ID").join(", "));
+      if (meta?.supersedes?.length) relationshipLabels.push([add("p",""),"Supersedes → ",meta.supersedes]);
+      if (meta?.supersededBy?.length) relationshipLabels.push([add("p",""),"Superseded by ← ",meta.supersededBy]);
       maskedCodes.push([add("code",shownId(peer)),peer]);
       button("switch-"+i,"Switch to this ID",async()=>{
         await auth({op:"switch",peer,owner});
@@ -468,6 +485,7 @@ export async function manageIDs(owner,connected=false) {
         await manageIDs(owner);
       });
     }
+    syncPrivacy();
   } catch(e) { error.textContent=e.message; }
 }
 
