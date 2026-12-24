@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OM priority/normal tranche 35 guards (#25924 #25889 #25909 #25908)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_fanout_partial_result_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_autoscaler_histogram_recommender_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_feature_flag_service_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_binary_self_release_guard.py' -v
+          python3 scripts/fanout_partial_result_guard.py
+          python3 scripts/autoscaler_histogram_recommender_guard.py
+          python3 scripts/feature_flag_service_guard.py
+          python3 scripts/fleet_binary_self_release_guard.py
+          echo LANE-OM-VERIFY-PASS
       - name: lane-OO priority/normal tranche 36 guards (#10393 #10070 #9521 #18847)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_mcp_fleet_namespace_guard.py' -v
