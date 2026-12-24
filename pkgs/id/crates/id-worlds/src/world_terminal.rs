@@ -262,7 +262,9 @@ impl ProbeDemux {
                 break;
             };
             match scan_step(remaining, &mut self.evidence) {
-                ScanStep::Reply(len) => consumed = consumed.saturating_add(len).min(self.pending.len()),
+                ScanStep::Reply(len) => {
+                    consumed = consumed.saturating_add(len).min(self.pending.len())
+                }
                 ScanStep::Unmatched(len) => {
                     let next = consumed.saturating_add(len).min(self.pending.len());
                     if let Some(chunk) = self.pending.get(consumed..next) {
@@ -1125,12 +1127,16 @@ fn scan_step(input: &[u8], evidence: &mut Evidence) -> ScanStep {
                 };
             }
             Some(&b'[') => {
-                let Some(final_offset) = (2..input.len())
-                    .find(|&index| input.get(index).is_some_and(|byte| (0x40..=0x7e).contains(byte)))
-                else {
+                let Some(final_offset) = (2..input.len()).find(|&index| {
+                    input
+                        .get(index)
+                        .is_some_and(|byte| (0x40..=0x7e).contains(byte))
+                }) else {
                     return ScanStep::Incomplete;
                 };
-                let (Some(body), Some(&final_byte)) = (input.get(2..final_offset), input.get(final_offset)) else {
+                let (Some(body), Some(&final_byte)) =
+                    (input.get(2..final_offset), input.get(final_offset))
+                else {
                     return ScanStep::Incomplete;
                 };
                 let matched = parse_csi(body, final_byte, evidence);
@@ -1161,7 +1167,9 @@ fn parse_transcript(transcript: &[u8]) -> ProbeOutcome {
             break;
         };
         match scan_step(remaining, &mut evidence) {
-            ScanStep::Reply(consumed) => offset = offset.saturating_add(consumed).min(transcript.len()),
+            ScanStep::Reply(consumed) => {
+                offset = offset.saturating_add(consumed).min(transcript.len())
+            }
             ScanStep::Unmatched(consumed) => {
                 let next = offset.saturating_add(consumed).min(transcript.len());
                 if let Some(chunk) = transcript.get(offset..next) {
