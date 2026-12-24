@@ -87,6 +87,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run card-shoe-composition/hidden-view-reveal-window/rng-seed-entropy/roc-catalogue-deprecation tests (#26157 #26103 #26099 #26105 lane-LX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_card_shoe_composition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_view_reveal_window_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rng_seed_entropy_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_catalogue_deprecation_guard.py' -v
+          python3 scripts/card_shoe_composition_guard.py
+          python3 scripts/hidden_view_reveal_window_guard.py
+          python3 scripts/rng_seed_entropy_guard.py
+          python3 scripts/roc_catalogue_deprecation_guard.py
       - name: Run zanzibar-zookie/pg-cumulative-stats/mimir-ingest/k8s-ingress tests (#25379 #25377 #25375 #25353 lane-MA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_zanzibar_zookie_guard.py' -v
