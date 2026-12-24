@@ -48,6 +48,9 @@
 # Env: GH_REPO (default $GITHUB_REPOSITORY), GH_TOKEN, GITHUB_EVENT_NAME,
 #      MAIN_BRANCH (default main). Requires the `gh` and `jq` CLIs.
 set -euo pipefail
+# Token and SHA validation uses ASCII ranges. In en_US.UTF-8, [!-~]
+# can exclude letters or digits according to locale collation.
+export LC_ALL=C
 # A leaked caller environment could point the ancestor proof and the
 # self-test's git fixtures at another repository (`-C` does not override
 # GIT_DIR), so the verdict would judge a decoy's objects (#24248, the
@@ -340,7 +343,7 @@ FAKE_GH
     local fixture="$1" expected="$2" sha="${3:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" got=0
     (
       cd "$tmp/gate-repo" &&
-        GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
+        GH_FIXTURE="$fixture" GH_TOKEN=ghp_0123456789AbCd GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
           PATH="$tmp/bin:$PATH" bash "$self_script" "$sha"
     ) >"$tmp/output" 2>&1 || got=$?
     if [ "$got" = "$expected" ]; then

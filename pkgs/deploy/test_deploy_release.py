@@ -377,9 +377,11 @@ class TestIdPhase12(ReleaseFixture):
         for request in ("0.1.0", "0.12.1", "1.0.0"):
             self.assertEqual(self.release("id", requested_version=request)[0], 1)
         self.assertEqual(self.release("id", commit_arg=self.parent)[0], 1)
+        git(self.work, "tag", "id/v0.12.0", self.parent)
         self.gh.runs[3][0]["head_sha"] = self.parent
         code, lines = self.release("id")
         self.assertEqual(code, 1)
+        self.assertEqual(git(self.work, "rev-parse", "id/v0.12.0"), self.parent)
         self.assertIn("mcpx: no push run", "\n".join(lines))
         self.assertEqual(self.remote_tag_names(), [])
 

@@ -2891,19 +2891,6 @@ def execute_release(
         repo_tag = next_repo_tag(list(tags), today, feature)
         if repo_tag in tags:
             raise ReleaseError(f"{repo_tag} already exists on the remote")
-        # Unpublished local leftovers from a failed earlier run are
-        # deleted on this pass (design §2); a tag the remote also has
-        # was already refused above.
-        for name in () if dry_run else (app_tag, repo_tag):
-            rc, local_commit, _e = _git(
-                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
-            )
-            if rc == 0 and name not in tags:
-                _git(repo, "tag", "-d", name)
-                lines.append(
-                    f"removed unpublished local tag {name} "
-                    f"(leftover at {local_commit.strip()})"
-                )
         slug = gh_repo_slug(repo)
         if slug is None:
             raise ReleaseError(
@@ -2951,6 +2938,19 @@ def execute_release(
             lines.append(f"  would cut {repo_tag} at {commit}")
             lines.append(f"  gate: {verdicts}")
             return 0, lines
+        # Unpublished local leftovers from a failed earlier run are
+        # deleted on this pass (design §2); a tag the remote also has
+        # was already refused above.
+        for name in () if dry_run else (app_tag, repo_tag):
+            rc, local_commit, _e = _git(
+                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
+            )
+            if rc == 0 and name not in tags:
+                _git(repo, "tag", "-d", name)
+                lines.append(
+                    f"removed unpublished local tag {name} "
+                    f"(leftover at {local_commit.strip()})"
+                )
         _git_checked(
             repo,
             "tag",
