@@ -26,40 +26,42 @@
 # cf-container-hello (test), message-bridge-cf11-drill-20261125-a1
 # (drill leftover), private-laptop-bridge-smoke (smoke test).
 
-locals {
-  worker_custom_domains = {
-    agent-inbox              = "agent-inbox"
-    atlas-search             = "atlas-search"
-    bedside-and-away-backend = "bedside-and-away-backend"
-    cold-store-rehydrator    = "cold-store-rehydrator"
-    d1-gateway               = "d1-gateway"
-    decision-events          = "decision-events"
-    developing-today-backup  = "developing-today-backup"
-    drive-door               = "drive-door"
-    fleet-conductor-hosted   = "fleet-conductor-hosted"
-    fleet-hosted             = "fleet-hosted"
-    github-ci                = "github-ci"
-    id-explorer              = "id-explorer"
-    id-hosted-worker         = "id-hosted-worker"
-    id-launchpad             = "id-launchpad"
-    lab-ops-hub              = "lab-ops-hub"
-    muse-agent-handoff       = "muse-agent-handoff"
-    nix-cache                = "nix-cache"
-    pkarr                    = "pkarr"
-    pm-dispatch-hosted       = "pm-dispatch-hosted"
-    pm-notify                = "pm-notify"
-    pm-service               = "pm-service"
-    voice-line               = "voice-line"
-    webhook-gateway          = "webhook-gateway"
-  }
-}
-
+# The hostname label and the Worker service name are the same string
+# for every entry, so the set carries both. The list is a literal
+# toset() — the same shape as the placeholder records in
+# developing_today_com.tf — because infra/cloudflare's
+# import_inventory.py (run by the tofu-cloudflare workflow's contract
+# tests) does not resolve a for_each that references a local.
 resource "cloudflare_workers_custom_domain" "developing_today" {
-  for_each = local.worker_custom_domains
+  for_each = toset([
+    "agent-inbox",
+    "atlas-search",
+    "bedside-and-away-backend",
+    "cold-store-rehydrator",
+    "d1-gateway",
+    "decision-events",
+    "developing-today-backup",
+    "drive-door",
+    "fleet-conductor-hosted",
+    "fleet-hosted",
+    "github-ci",
+    "id-explorer",
+    "id-hosted-worker",
+    "id-launchpad",
+    "lab-ops-hub",
+    "muse-agent-handoff",
+    "nix-cache",
+    "pkarr",
+    "pm-dispatch-hosted",
+    "pm-notify",
+    "pm-service",
+    "voice-line",
+    "webhook-gateway",
+  ])
 
   account_id = var.cloudflare_account_id
   zone_id    = cloudflare_zone.developing_today.id
   hostname   = "${each.key}.developing.today"
-  service    = each.value
+  service    = each.key
   enabled    = true
 }
