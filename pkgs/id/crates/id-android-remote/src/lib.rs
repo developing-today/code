@@ -7,6 +7,12 @@
 //! - [`android_input`]: native Android input conversion and bounded
 //!   session queue.
 //! - [`resume`]: bounded resume after a relay drop (`#26044`).
+//! - [`text_input`]: typed text, keys, and the cell grid from the
+//!   Android shell (`#29615`).
+//! - [`styled`]: screen surface colors and bold for the Android shell
+//!   (`#29663`).
+//! - [`form`]: answering presented forms from the Android shell
+//!   (`#29878`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
