@@ -3,6 +3,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 import lib.RocText
+import kit.Commands
 
 ## Notion Workspace & Structured Database Pages.
 ##
@@ -88,22 +89,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -471,10 +457,7 @@ restore = |text| match RocJson.decode(text) {
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first

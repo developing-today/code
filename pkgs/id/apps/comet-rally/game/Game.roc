@@ -3,6 +3,8 @@ import replay.Overlay
 import graph.Graph
 import lib.RocText
 import json.JsonText
+import midway.Record
+import midway.Tape
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
@@ -41,7 +43,7 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -207,7 +209,7 @@ records = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.

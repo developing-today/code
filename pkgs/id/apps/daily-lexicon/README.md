@@ -28,23 +28,23 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `<word>` / `guess <word>` | Submit a 5-letter ASCII guess (case-insensitive; use `guess <word>` for reserved verbs) |
-| `clue` / `hint` | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus) |
-| `hard [on\|off]` | Toggle hard mode (`+150` win bonus; enforces revealed `G`/`Y` constraints) |
-| `day <n>` | Switch to UTC daily puzzle `#n` (`Daily.solution(n)`) |
-| `seed <n>` | Deterministically re-initialize session from nonnegative integer seed |
-| `sprint [n]` / `next` | Start a round from the 96-word curated pool |
-| `replay` / `overlay` / `ghosts` | Toggle the `id-replay-overlay` multi-attempt ghost view |
-| `replay play\|pause\|toggle\|next\|prev` | Control replay playback state and playhead |
-| `replay seek <t>` / `replay step <d>` | Jump or step playhead tick (`0..duration`) |
-| `replay speed <25..1600>` / `replay loop on\|off` | Set playback speed (`x100`) and loop mode |
-| `replay filter all\|wins\|fails\|last<n>` | Filter overlaid attempts |
-| `stats` / `dist` | Toggle streak & guess distribution histogram |
-| `legend` / `help` / `?` | Toggle scoring legend or command help |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `reset` | Reset session for the current seed |
+| Command                                           | Effect                                                                                  |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `<word>` / `guess <word>`                         | Submit a 5-letter ASCII guess (case-insensitive; use `guess <word>` for reserved verbs) |
+| `clue` / `hint`                                   | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus)                      |
+| `hard [on\|off]`                                  | Toggle hard mode (`+150` win bonus; enforces revealed `G`/`Y` constraints)              |
+| `day <n>`                                         | Switch to UTC daily puzzle `#n` (`Daily.solution(n)`)                                   |
+| `seed <n>`                                        | Deterministically re-initialize session from nonnegative integer seed                   |
+| `sprint [n]` / `next`                             | Start a round from the 96-word curated pool                                             |
+| `replay` / `overlay` / `ghosts`                   | Toggle the `id-replay-overlay` multi-attempt ghost view                                 |
+| `replay play\|pause\|toggle\|next\|prev`          | Control replay playback state and playhead                                              |
+| `replay seek <t>` / `replay step <d>`             | Jump or step playhead tick (`0..duration`)                                              |
+| `replay speed <25..1600>` / `replay loop on\|off` | Set playback speed (`x100`) and loop mode                                               |
+| `replay filter all\|wins\|fails\|last<n>`         | Filter overlaid attempts                                                                |
+| `stats` / `dist`                                  | Toggle streak & guess distribution histogram                                            |
+| `legend` / `help` / `?`                           | Toggle scoring legend or command help                                                   |
+| `records`                                         | Toggle raw JSON export (`stdio_program` and `view`)                                     |
+| `reset`                                           | Reset session for the current seed                                                      |
 
 ## Scoring
 

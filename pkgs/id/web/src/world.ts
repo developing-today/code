@@ -5,10 +5,13 @@ import { renderCapabilityGrants } from "./capability-grants";
 import { renderBrowserTicketJoinDisclosure } from "./world-ticket-preflight";
 import {
   advanceHostViewCursor,
+  fetchWorldGet,
+  fetchWorldRequest,
   parseGrantPageResponse,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
   resolveCurrentWorldRelease,
+  WorldRequestTimeoutError,
   type VerifiedWorldRelease,
 } from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
@@ -592,7 +595,7 @@ function initWorld(): void {
           baselineStore = { baselines: {} };
         }
       }
-      const response = await fetch("/api/world/grant-page", {
+      const response = await fetchWorldRequest(fetch, "/api/world/grant-page", {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ baseline_store: baselineStore }),
@@ -602,8 +605,13 @@ function initWorld(): void {
       if (!root.isConnected) return;
       renderCapabilityGrants(grantPageList, listing.worlds);
       grantPageStatus.textContent = `${listing.worlds.length} world${listing.worlds.length === 1 ? "" : "s"} with remembered decisions.`;
-    } catch {
-      if (root.isConnected) grantPageStatus.textContent = "Remembered permissions are unavailable.";
+    } catch (error) {
+      if (root.isConnected) {
+        grantPageStatus.textContent =
+          error instanceof WorldRequestTimeoutError
+            ? "Remembered permissions timed out. Refresh to try again."
+            : "Remembered permissions are unavailable.";
+      }
     } finally {
       if (grantPageRefresh) grantPageRefresh.disabled = false;
     }
@@ -1524,7 +1532,7 @@ function initWorld(): void {
         const params = new URLSearchParams();
         if (world) params.set("world", world);
         if (after) params.set("after", after);
-        const response = await fetch(`/api/world/host-view?${params}`, {
+        const response = await fetchWorldGet(fetch, `/api/world/host-view?${params}`, {
           headers: { "x-world-admin-token": secret },
           cache: "no-store",
         });
@@ -1575,7 +1583,13 @@ function initWorld(): void {
       setStatus("Read-only host view", "good");
     } catch (error) {
       if (generation === hostViewGeneration && hostMode) {
-        setStatus(error instanceof Error ? error.message : "Host view unavailable", "error");
+        const message =
+          error instanceof WorldRequestTimeoutError
+            ? `Host view timed out after ${Math.round(error.timeoutMs / 1000)}s. Refresh to try again.`
+            : error instanceof Error
+              ? error.message
+              : "Host view unavailable";
+        setStatus(message, "error");
       }
     } finally {
       hostViewButton.disabled = false;
@@ -1796,7 +1810,7 @@ function initWorld(): void {
     }
     inviteButton.disabled = true;
     try {
-      const response = await fetch("/api/world/invite", {
+      const response = await fetchWorldRequest(fetch, "/api/world/invite", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -1816,7 +1830,13 @@ function initWorld(): void {
       setStatus("Invite created. Copy it or join this browser.", "good");
       appendLine(log, `Invite created for ${result.display_name ?? (name.value || "guest")}`);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Invite failed", "error");
+      const message =
+        error instanceof WorldRequestTimeoutError
+          ? `Invite request timed out after ${Math.round(error.timeoutMs / 1000)}s. Check before retrying.`
+          : error instanceof Error
+            ? error.message
+            : "Invite failed";
+      setStatus(message, "error");
     } finally {
       inviteButton.disabled = false;
     }

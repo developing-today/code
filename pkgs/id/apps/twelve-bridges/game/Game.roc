@@ -13,6 +13,7 @@
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Tape
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
@@ -51,10 +52,7 @@ Draw : { rng : U64, index : U64 }
 
 ## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 Deck : { cards : List(U64), rng : U64 }
 
@@ -287,7 +285,7 @@ restore = |text| {
 ## ---- tests --------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, |state, b| update(state, 1, b))
 
 ## Seed 0: A follows the cards straight ahead and is trapped first.
 route_b : Str

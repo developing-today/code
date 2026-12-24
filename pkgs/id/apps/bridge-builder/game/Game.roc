@@ -78,10 +78,7 @@ deck = 4
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- the gap -------------------------------------------------------------------
 
@@ -311,7 +308,7 @@ points = |m| if m.phase == "won" { 1000 + 10 * (budget(m.difficulty) - m.used) }
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## A member over three quarters of what it holds shows !.
 strained : Model, U64 -> Bool

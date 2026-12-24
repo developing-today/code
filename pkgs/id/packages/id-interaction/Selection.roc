@@ -245,11 +245,18 @@ expect {
     Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 1) == Bool.True
 }
 expect Selection.step(0, Empty, Down, Bool.False) == Empty
-expect Selection.step(5, Empty, Down, Bool.False) == Selected({ anchor: 0, cursor: 0 })
-expect Selection.step(5, Empty, Up, Bool.False) == Selected({ anchor: 4, cursor: 4 })
-expect Selection.step(5, Selected({ anchor: 1, cursor: 2 }), Down, Bool.True) == Selected({ anchor: 1, cursor: 3 })
-expect Selection.step(5, Selected({ anchor: 1, cursor: 0 }), Up, Bool.False) == Selected({ anchor: 0, cursor: 0 })
+expect spans(Selection.step(5, Empty, Down, Bool.False), 0, 0)
+expect spans(Selection.step(5, Empty, Up, Bool.False), 4, 4)
+expect spans(Selection.step(5, Selected({ anchor: 1, cursor: 2 }), Down, Bool.True), 1, 3)
+expect spans(Selection.step(5, Selected({ anchor: 1, cursor: 0 }), Up, Bool.False), 0, 0)
 expect Selection.is_single(5, Selected({ anchor: 2, cursor: 2 })) == Bool.True
 expect Selection.is_single(5, Selected({ anchor: 2, cursor: 3 })) == Bool.False
 expect Selection.is_all(5, Selection.select_all(5)) == Bool.True
 expect Selection.is_all(0, Empty) == Bool.False
+
+## Test helper: whether a selection is exactly the span from `anchor` to
+## `cursor`, since a nominal `Range` has no `==`.
+spans = |state, anchor, cursor| match state {
+    Selected(span) => span.anchor == anchor and span.cursor == cursor
+    Empty => Bool.False
+}

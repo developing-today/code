@@ -89,6 +89,7 @@ async function auth(command) {
   if (!res.ok) {
     const failure=new Error(value.error || "Could not sign in.");
     failure.code=value.code;
+    failure.status=res.status;
     failure.retryAfterSeconds=value.retryAfterSeconds;
     throw failure;
   }
@@ -448,27 +449,56 @@ function pair({ticket,verifier,code},linking,switchFrom) {
     add("p","Link only to your own Google, passkey or browser account. You’ll review both IDs before linking.");
     add("code","u-"+linking.device);
   }
-  add("p","Enter this six-digit code in the Launchpad tab after choosing an account. It expires in three minutes.");
+  add("p","Choose your account in the browser, then enter this code. It expires in three minutes.");
   const pin=add("h2",code);
   pin.id="android-code";
   const link=add("a","Continue with Google or a passkey");
   link.href="/try/store/?android="+ticket;
   link.className="primary";
   link.id="android-open";
-  add("p","After approving, close the tab to return here. If the code expires, go back and request another.");
+  const progress=add("p","Return here after approving. Launchpad will check automatically.");
+  progress.setAttribute("role","status");
   const modal=document.querySelector("#modal");
-  let busy=false,connected;
+  // Custom tabs normally resume the WebView on return. Split screen,
+  // ChromeOS and some OEM browsers never deliver that focus change.
+  // Start a bounded check only after a real tap, without moving credentials
+  // across the browser boundary. The server still requires explicit approval.
+  let busy=false,connected,started=false,stopped=false,timer;
+  let delay=1200;
+  const deadline=Date.now()+180000;
+  const active=()=>pin.isConnected && modal.open;
+  function schedule() {
+    clearTimeout(timer);
+    if (!started || stopped || document.hidden || !active()) return;
+    const remaining=deadline-Date.now();
+    if (remaining<=0) {
+      progress.textContent="The code has expired. Go back to request another.";
+      return;
+    }
+    timer=setTimeout(()=>check(false),Math.min(delay,remaining));
+    delay=Math.min(10000,delay*2);
+  }
+  link.addEventListener("click",event=>{
+    if (!event.isTrusted || started || stopped) return;
+    started=true;
+    progress.textContent="Waiting for browser approval…";
+    schedule();
+  });
   async function check(manual) {
-    if (busy || !pin.isConnected || !modal.open) return;
+    if (busy || !active() || (!manual && (stopped || document.hidden))) return;
+    clearTimeout(timer);
     busy=back.disabled=true;
     try {
       if (connected) return await signedIn(connected);
       const result=await auth({op:linking ? "android-link-poll" : "android-finish",
         owner:linking?.owner,response:{verifier}});
-      if (!pin.isConnected || !modal.open) return;
+      if (!active()) return;
+      error.textContent="";
       if (result.id) {
         stop();
         connected=result.id;
+        link.hidden=true;
+        progress.textContent="Approved. Checking your account…";
         done.textContent="Check signed-in account";
         await signedIn(connected);
       }
@@ -476,16 +506,28 @@ function pair({ticket,verifier,code},linking,switchFrom) {
         stop();
         reviewDeviceLink(linking,verifier,result);
       } else if (manual) error.textContent="Waiting for approval in your browser.";
-    } catch (e) { error.textContent=e.message; }
-    finally { busy=back.disabled=false; }
+    } catch (e) {
+      if (!active()) return;
+      if (e.status>=400 && e.status<500) stop();
+      if (connected) progress.textContent="Approved. Check your account again to finish.";
+      if (manual || stopped) error.textContent=e.message;
+    } finally {
+      busy=back.disabled=false;
+      schedule();
+    }
   }
-  const resume=()=>{ if (!document.hidden) check(false); };
+  const resume=()=>{
+    if (document.hidden) clearTimeout(timer);
+    else if (started) check(false);
+  };
   function stop() {
+    stopped=true;
+    clearTimeout(timer);
     document.removeEventListener("visibilitychange",resume);
     window.removeEventListener("focus",resume);
     modal.removeEventListener("close",stop);
   }
-  const done=button("android-finish",linking ? "Review link" : "I approved this app",()=>check(true));
+  const done=button("android-finish",linking ? "Review link" : "Check approval",()=>check(true));
   const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",async()=>{
     if (busy) return;
     stop();
@@ -558,7 +600,9 @@ export async function approveAndroid(ticket,owner) {
   field.inputMode="numeric";
   field.maxLength=6;
   field.autocomplete="off";
-  button("android-approve",link ? "Review IDs" : "Approve sign-in",async()=>{
+  field.placeholder="000000";
+  field.enterKeyHint="done";
+  const approve=button("android-approve",link ? "Review IDs" : "Approve sign-in",async()=>{
     if (!/^[0-9]{6}$/.test(field.value)) { error.textContent="Enter all six digits.";return; }
     const result=await auth({op:link ? "android-link-review" : "android-approve",ticket,owner,response:{code:field.value}});
     if (link) {
@@ -581,6 +625,12 @@ export async function approveAndroid(ticket,owner) {
     }
     error.textContent=failure.message || "Could not approve this request.";
     return false;
+  });
+  approve.className="primary";
+  field.addEventListener("keydown",event=>{
+    if (event.key!=="Enter" || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    approve.click();
   });
   button("android-decline","Cancel",()=>location.replace(location.pathname));
 }

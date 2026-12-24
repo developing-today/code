@@ -198,5 +198,11 @@ expect Backoff.with_equal_jitter(101, 51) == 101
 expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
 expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 2) == 15
 expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 99) == 53
-expect Backoff.cap_policy({ initial: 20, ceiling: 100, retries: 4 }, 15) == { initial: 15, ceiling: 15, retries: 4 }
-expect Backoff.cap_policy({ initial: 5, ceiling: 100, retries: 4 }, 30) == { initial: 5, ceiling: 30, retries: 4 }
+expect {
+    policy = Backoff.cap_policy({ initial: 20, ceiling: 100, retries: 4 }, 15)
+    policy.initial == 15 and policy.ceiling == 15 and policy.retries == 4
+}
+expect {
+    policy = Backoff.cap_policy({ initial: 5, ceiling: 100, retries: 4 }, 30)
+    policy.initial == 5 and policy.ceiling == 30 and policy.retries == 4
+}

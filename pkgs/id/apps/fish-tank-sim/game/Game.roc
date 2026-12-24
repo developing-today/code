@@ -61,10 +61,7 @@ day_length = 30
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 cap : U64 -> U64
 cap = |v| if v > 100 { 100 } else { v }
@@ -273,7 +270,7 @@ points = |m| 100 * List.len(m.fish) + 50 * m.born + 10 * List.fold(m.plants, 0, 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## A fish shows the way it swims (> or <), or } when it is hungry; a pellet is
 ## *. Dirty water shows dots. Plants show their height in the sand.

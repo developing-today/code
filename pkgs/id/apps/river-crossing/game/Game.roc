@@ -122,10 +122,7 @@ bay_at = |col| if col == 1 { 0 } else if col == 5 { 1 } else if col == 9 { 2 } e
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 start : U64, U64 -> Model
 start = |seed, difficulty| {
@@ -150,7 +147,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 respawn : Model -> Model
 respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }
