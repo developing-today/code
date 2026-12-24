@@ -26,17 +26,17 @@ pub enum BlockKind {
 impl BlockKind {
     pub fn tag(self) -> u8 {
         match self {
-            BlockKind::PeerKey => 0,
-            BlockKind::Ip => 1,
-            BlockKind::TopicTag => 2,
+            Self::PeerKey => 0,
+            Self::Ip => 1,
+            Self::TopicTag => 2,
         }
     }
 
     pub fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            0 => Some(BlockKind::PeerKey),
-            1 => Some(BlockKind::Ip),
-            2 => Some(BlockKind::TopicTag),
+            0 => Some(Self::PeerKey),
+            1 => Some(Self::Ip),
+            2 => Some(Self::TopicTag),
             _ => None,
         }
     }
@@ -69,7 +69,7 @@ impl BlockLookup {
     /// lookup fails open, exactly as the bool seam always has.
     #[must_use]
     pub fn is_blocked(&self) -> bool {
-        matches!(self, BlockLookup::Blocked)
+        matches!(self, Self::Blocked)
     }
 }
 
@@ -89,9 +89,9 @@ impl BlockLookupFailure {
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
-            BlockLookupFailure::Corrupt => "corrupt block row",
-            BlockLookupFailure::Storage => "block storage read failed",
-            BlockLookupFailure::Unavailable => "block list unavailable",
+            Self::Corrupt => "corrupt block row",
+            Self::Storage => "block storage read failed",
+            Self::Unavailable => "block list unavailable",
         }
     }
 }

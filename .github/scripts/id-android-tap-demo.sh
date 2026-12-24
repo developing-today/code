@@ -379,7 +379,19 @@ drive() {
     exit 2
   }
   adb wait-for-device
-  adb shell getprop ro.build.version.release
+  local release sdk page_size
+  release=$(adb shell getprop ro.build.version.release | tr -d '\r')
+  sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+  page_size=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+  [[ $sdk =~ ^[0-9]+$ ]] || sdk=unknown
+  [[ $page_size =~ ^[0-9]+$ ]] || page_size=unknown
+  echo "device: Android $release (API $sdk), $page_size-byte memory pages"
+  # A 16 KB-page run (#29451) proves the native libraries load on such a
+  # kernel only if the emulator really runs one.
+  if [[ -n ${ID_TAP_DEMO_PAGE_SIZE:-} && $page_size != "$ID_TAP_DEMO_PAGE_SIZE" ]]; then
+    echo "id-android-tap-demo: expected $ID_TAP_DEMO_PAGE_SIZE-byte pages, the device reports $page_size" >&2
+    exit 1
+  fi
   # Ask Android not to show crash and "isn't responding" dialogs over the
   # app; dismiss_system_dialogs handles any that still appear.
   adb shell settings put global hide_error_dialogs 1 || true
@@ -464,9 +476,10 @@ for node in ET.parse(sys.argv[1]).getroot().iter("node"):
   adb logcat -d >"$out/logcat.txt"
   grep -a 'IdRemote' "$out/logcat.txt" >"$out/app-log.txt" || true
 
-  python3 -I - "$out" "$before" "$after" <<'PY'
+  python3 -I - "$out" "$before" "$after" "$sdk" "$page_size" <<'PY'
 import pathlib, re, sys
 out, before, after = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+sdk, page_size = sys.argv[4], sys.argv[5]
 lines = (out / "app-log.txt").read_text(errors="replace").splitlines()
 tap = next((l for l in lines if "tap relayed" in l), None)
 tap_ms = int(re.search(r"uptimeMs=(\d+)", tap).group(1)) if tap else None
@@ -482,7 +495,8 @@ changed = bool(after) and after != before
 md = [
     "# Android tap relay on an emulator (#1831 S3c)",
     "",
-    "The id Android shell on an API 34 x86_64 emulator joined the runner's live",
+    f"The id Android shell on an API {sdk} x86_64 emulator with {page_size}-byte memory",
+    "pages joined the runner's live",
     "`/id-world/1` host (tic-tac-toe, `live_host` example) over Iroh at",
     "`node-id@10.0.2.2:port`, and a tap on the first board cell was relayed back.",
     "",

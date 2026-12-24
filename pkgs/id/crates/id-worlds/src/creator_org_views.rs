@@ -201,16 +201,18 @@ pub struct Totals {
 
 impl Totals {
     const fn count(&mut self, program: &ProgramEntry) {
-        self.programs += 1;
+        self.programs = self.programs.saturating_add(1);
         match program.state {
-            ProgramPublishState::Draft => self.drafts += 1,
-            ProgramPublishState::Published => self.published += 1,
+            ProgramPublishState::Draft => self.drafts = self.drafts.saturating_add(1),
+            ProgramPublishState::Published => {
+                self.published = self.published.saturating_add(1);
+            }
         }
         if program.installed {
-            self.installed += 1;
+            self.installed = self.installed.saturating_add(1);
         }
         if program.active {
-            self.active += 1;
+            self.active = self.active.saturating_add(1);
         }
     }
 }
@@ -507,11 +509,13 @@ impl OrganizationView {
             .filter(|e| matches!(e.state, AnnouncementState::Scheduled))
         {
             let subject = &entry.announcement.subject;
-            *pending_by_world.entry(subject.world_id()).or_default() += 1;
+            let world_pending = pending_by_world.entry(subject.world_id()).or_default();
+            *world_pending = world_pending.saturating_add(1);
             if let AnnouncementSubject::Program { world_id, program } = subject {
-                *pending_by_program
+                let program_pending = pending_by_program
                     .entry(program_key(world_id, program))
-                    .or_default() += 1;
+                    .or_default();
+                *program_pending = program_pending.saturating_add(1);
             }
         }
 
@@ -783,7 +787,7 @@ fn schedule_section(entries: &[&AnnouncementEntry], request: &ViewRequest) -> Sc
     for entry in entries {
         let row = AnnouncementRow::from_entry(entry);
         if row.late {
-            section.fired_late += 1;
+            section.fired_late = section.fired_late.saturating_add(1);
         }
         match (&entry.state, row.delivered_at_ms) {
             (AnnouncementState::Scheduled, _) if row.due_at_ms >= request.now_ms => {
@@ -1359,5 +1363,143 @@ mod tests {
         assert!(text.contains("0 worlds, 0 program versions"));
         assert!(text.contains("Worlds\n  none\n"));
         assert!(text.contains("Announcements\n  none\n"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use crate::creator_index::{AUTHOR_INDEX_SCHEMA_VERSION, ProgramEntry, WorldEntry};
+
+    use super::*;
+
+    const PROP_AUTHOR: &str = "aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44";
+
+    proptest! {
+        #[test]
+        fn prop_check_schema_version_total_partition(version in any::<u64>()) {
+            let doc = serde_json::json!({ "schema_version": version });
+            let res = check_schema_version(&doc);
+            if version == u64::from(ORG_VIEW_SCHEMA_VERSION) {
+                prop_assert_eq!(res, Ok(ORG_VIEW_SCHEMA_VERSION));
+            } else {
+                prop_assert_eq!(res, Err(Some(version)));
+            }
+        }
+
+        #[test]
+        fn prop_section_json_shape_invariants(known in any::<bool>(), payload in any::<u64>()) {
+            let section: Section<u64> = if known {
+                Section::Known(payload)
+            } else {
+                Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            };
+            let value = serde_json::to_value(&section).unwrap();
+            if known {
+                prop_assert_eq!(section.value(), Some(&payload));
+                prop_assert_eq!(value["value"].clone(), serde_json::json!(payload));
+                prop_assert!(value.get("reason").is_none());
+            } else {
+                prop_assert_eq!(section.value(), None);
+                prop_assert!(value["value"].is_null());
+                prop_assert_eq!(value["reason"].clone(), serde_json::json!("schedule_not_loaded"));
+            }
+        }
+
+        #[test]
+        fn prop_organization_view_totals_and_grouping_invariants(
+            specs in proptest::collection::vec(
+                (0_u8..3, any::<bool>(), any::<bool>(), any::<bool>(), 0_u8..3),
+                0..12
+            ),
+            grouping_idx in 0_u8..3,
+            now_ms in 1_000_u64..=10_000_000,
+        ) {
+            let world_names = ["alpha", "beta", "gamma"];
+            let worlds: Vec<WorldEntry> = world_names
+                .iter()
+                .map(|w| WorldEntry {
+                    world_id: (*w).to_owned(),
+                    journal_bytes: 128,
+                    journal_entries: 4,
+                    journal_version: 12,
+                    torn_tail: false,
+                    installs: 1,
+                    active_module: None,
+                    last_activity_ms: Some(now_ms),
+                })
+                .collect();
+
+            let programs: Vec<ProgramEntry> = specs
+                .iter()
+                .enumerate()
+                .map(|(i, &(w_idx, is_pub, installed, active, tag_mode))| {
+                    let tags = match tag_mode {
+                        0 => Vec::new(),
+                        1 => vec!["arcade".to_owned()],
+                        _ => vec!["arcade".to_owned(), "puzzle".to_owned()],
+                    };
+                    ProgramEntry {
+                        world_id: world_names[w_idx as usize].to_owned(),
+                        program: ProgramIdentity {
+                            author: PROP_AUTHOR.to_owned(),
+                            name: format!("prog-{i}"),
+                            version: (i as u64) + 1,
+                            content_hash: format!("{:064x}", (i as u64) + 1),
+                        },
+                        state: if is_pub {
+                            ProgramPublishState::Published
+                        } else {
+                            ProgramPublishState::Draft
+                        },
+                        description: None,
+                        tags,
+                        installed,
+                        active,
+                    }
+                })
+                .collect();
+
+            let index = AuthorIndex {
+                schema_version: AUTHOR_INDEX_SCHEMA_VERSION,
+                author: PROP_AUTHOR.to_owned(),
+                built_at_ms: now_ms,
+                worlds,
+                programs,
+            };
+
+            let grouping = match grouping_idx {
+                0 => Grouping::World,
+                1 => Grouping::State,
+                _ => Grouping::Tag,
+            };
+            let mut request = ViewRequest::new(now_ms);
+            request.grouping = grouping;
+
+            let view = OrganizationView::build(&index, &IndexStatus::Fresh, None, &request);
+            prop_assert_eq!(view.totals.worlds, 3);
+            prop_assert_eq!(view.totals.programs, specs.len() as u64);
+            prop_assert_eq!(view.totals.drafts + view.totals.published, view.totals.programs);
+            prop_assert!(view.totals.installed <= view.totals.programs);
+            prop_assert!(view.totals.active <= view.totals.programs);
+            prop_assert_eq!(view.announcements.value(), None);
+
+            if grouping == Grouping::Tag {
+                if let Some(pos) = view.groups.iter().position(|g| g.key == UNTAGGED_GROUP) {
+                    prop_assert_eq!(pos + 1, view.groups.len());
+                }
+            } else {
+                let grouped_total: usize = view.groups.iter().map(|g| g.programs.len()).sum();
+                prop_assert_eq!(grouped_total, specs.len());
+            }
+
+            let json_str = view.to_json().unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+            prop_assert_eq!(check_schema_version(&parsed), Ok(ORG_VIEW_SCHEMA_VERSION));
+            let text = view.to_text();
+            prop_assert!(text.contains("Organization view for author"));
+        }
     }
 }

@@ -268,3 +268,127 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct MockIo {
+        inbound: VecDeque<Inbound>,
+        sent: Vec<String>,
+        revoked_flag: Option<Arc<AtomicBool>>,
+    }
+
+    impl SessionIo for MockIo {
+        fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
+            let next = self.inbound.pop_front().unwrap_or(Inbound::Closed);
+            std::future::ready(next)
+        }
+
+        fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
+            self.sent.push(frame);
+            std::future::ready(true)
+        }
+
+        fn set_revocation_flag(&mut self, revoked: Option<Arc<AtomicBool>>) {
+            self.revoked_flag = revoked;
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn prop_refused_frame_types_are_sorted_and_unique(_unit in Just(())) {
+            prop_assert!(!READ_ONLY_REFUSED_FRAME_TYPES.is_empty());
+            prop_assert!(
+                READ_ONLY_REFUSED_FRAME_TYPES
+                    .windows(2)
+                    .all(|w| w[0] < w[1])
+            );
+        }
+
+        #[test]
+        fn prop_read_only_io_refuses_mutating_frames_and_passes_next_view_frame(
+            refused_idx in 0..READ_ONLY_REFUSED_FRAME_TYPES.len(),
+            payload in "[a-zA-Z0-9_ ]{0,32}",
+            cols in 1u16..=400,
+            rows in 1u16..=200,
+        ) {
+            let frame_type = READ_ONLY_REFUSED_FRAME_TYPES[refused_idx];
+            let mutating = serde_json::json!({
+                "type": frame_type,
+                "payload": payload,
+            })
+            .to_string();
+            let view_only = serde_json::json!({
+                "type": "resize",
+                "cols": cols,
+                "rows": rows,
+            })
+            .to_string();
+
+            let mut mock = MockIo::default();
+            mock.inbound.push_back(Inbound::Text(mutating));
+            mock.inbound.push_back(Inbound::Text(view_only.clone()));
+
+            let received = {
+                let mut ro = ReadOnlyIo { inner: &mut mock };
+                let flag = Arc::new(AtomicBool::new(true));
+                ro.set_revocation_flag(Some(Arc::clone(&flag)));
+                futures_lite::future::block_on(ro.recv())
+            };
+
+            match received {
+                Inbound::Text(text) => prop_assert_eq!(text, view_only),
+                other => prop_assert!(false, "expected view-only frame, got {other:?}"),
+            }
+            prop_assert_eq!(mock.sent.len(), 1);
+            let err_frame: serde_json::Value = serde_json::from_str(&mock.sent[0]).unwrap();
+            prop_assert_eq!(err_frame["type"].as_str(), Some("error"));
+            let msg = err_frame["message"].as_str().unwrap_or("");
+            prop_assert!(msg.contains(frame_type));
+            prop_assert!(msg.contains("#18621"));
+            prop_assert!(
+                mock.revoked_flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(Ordering::Relaxed))
+            );
+        }
+
+        #[test]
+        fn prop_read_only_io_passes_through_non_refused_and_non_json_frames(
+            frame_type in "[a-z_]{1,24}",
+            raw_garbage in r#"[^{}\[\]\"a-z]{1,24}"#,
+        ) {
+            prop_assume!(!READ_ONLY_REFUSED_FRAME_TYPES.contains(&frame_type.as_str()));
+            let allowed = serde_json::json!({ "type": frame_type }).to_string();
+
+            let mut mock = MockIo::default();
+            mock.inbound.push_back(Inbound::Text(allowed.clone()));
+            mock.inbound.push_back(Inbound::Text(raw_garbage.clone()));
+
+            let (first, second) = {
+                let mut ro = ReadOnlyIo { inner: &mut mock };
+                let first = futures_lite::future::block_on(ro.recv());
+                let second = futures_lite::future::block_on(ro.recv());
+                (first, second)
+            };
+
+            match first {
+                Inbound::Text(text) => prop_assert_eq!(text, allowed),
+                other => prop_assert!(false, "expected allowed frame, got {other:?}"),
+            }
+            match second {
+                Inbound::Text(text) => prop_assert_eq!(text, raw_garbage),
+                other => prop_assert!(false, "expected raw frame, got {other:?}"),
+            }
+            prop_assert!(mock.sent.is_empty());
+        }
+    }
+}

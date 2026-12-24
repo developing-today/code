@@ -860,3 +860,316 @@ pub(crate) fn load_archived_entries_from_table(
     }
     Ok(out)
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
+        prop::array::uniform32(any::<u8>())
+    }
+
+    fn arb_env_id() -> impl Strategy<Value = EnvelopeId> {
+        arb_bytes32().prop_map(env_id)
+    }
+
+    fn arb_pin_reason() -> impl Strategy<Value = JournalPinReason> {
+        prop_oneof![
+            Just(JournalPinReason::ReplicaCursor),
+            Just(JournalPinReason::RollbackWindow),
+            Just(JournalPinReason::AuditHold),
+            Just(JournalPinReason::GcBarrier),
+            Just(JournalPinReason::OperatorHold),
+        ]
+    }
+
+    fn arb_branch_selector() -> impl Strategy<Value = ForkBranchSelector> {
+        prop_oneof![
+            Just(ForkBranchSelector::BranchA),
+            Just(ForkBranchSelector::BranchB),
+        ]
+    }
+
+    fn arb_valid_pin_id() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9._:/-]{1,64}"
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn handover_record_roundtrip_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            from_epoch in any::<u64>(),
+            to_epoch in any::<u64>(),
+            anchor_seq in any::<u64>(),
+            anchor_entry_id in arb_env_id(),
+            anchor_chain_acc_hash in arb_bytes32(),
+            handover_cbor in prop::collection::vec(any::<u8>(), 0..=128),
+        ) {
+            let rec = PersistedHandoverRecord {
+                journal_id: journal,
+                from_epoch,
+                to_epoch,
+                anchor_seq,
+                anchor_entry_id,
+                anchor_chain_acc_hash,
+                handover_cbor,
+            };
+            let encoded = encode_handover_record(&rec).unwrap();
+            let encoded_again = encode_handover_record(&rec).unwrap();
+            prop_assert_eq!(&encoded, &encoded_again);
+
+            let decoded = decode_handover_record(&encoded, &journal, to_epoch).unwrap();
+            prop_assert_eq!(decoded, rec);
+
+            if other_journal != journal {
+                let err = decode_handover_record(&encoded, &other_journal, to_epoch).unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+            let wrong_epoch = to_epoch.wrapping_add(1);
+            let err = decode_handover_record(&encoded, &journal, wrong_epoch).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+        }
+
+        #[test]
+        fn prune_tombstone_roundtrip_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            pruned_through_seq in any::<u64>(),
+            anchor_checkpoint_id in prop::option::of(arb_env_id()),
+            anchor_entry_id in arb_env_id(),
+            anchor_chain_acc_hash in arb_bytes32(),
+            witness_epoch in any::<u64>(),
+            tombstone_cbor in prop::collection::vec(any::<u8>(), 0..=128),
+            entries_deleted in any::<u64>(),
+            index_rows_deleted in any::<u64>(),
+            pruned_blob_refs in prop::collection::vec(arb_env_id(), 0..=8),
+        ) {
+            let rec = PersistedPruneTombstone {
+                journal_id: journal,
+                pruned_through_seq,
+                anchor_checkpoint_id,
+                anchor_entry_id,
+                anchor_chain_acc_hash,
+                witness_epoch,
+                tombstone_cbor,
+                entries_deleted,
+                index_rows_deleted,
+                pruned_blob_refs,
+            };
+            let encoded = encode_prune_tombstone(&rec).unwrap();
+            let decoded = decode_prune_tombstone(&encoded, &journal).unwrap();
+            prop_assert_eq!(decoded, rec);
+
+            if other_journal != journal {
+                let err = decode_prune_tombstone(&encoded, &other_journal).unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+        }
+
+        #[test]
+        fn retention_pin_roundtrip_validation_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            pin_id in arb_valid_pin_id(),
+            retain_from_seq in 1_u64..=u64::MAX,
+            reason in arb_pin_reason(),
+            created_mono_ms in any::<u64>(),
+            delta in prop::option::of(any::<u64>()),
+        ) {
+            let expires_at_mono_ms = delta.map(|d| created_mono_ms.saturating_add(d));
+            let pin = JournalRetentionPin {
+                journal_id: journal,
+                pin_id: pin_id.clone(),
+                retain_from_seq,
+                reason,
+                created_mono_ms,
+                expires_at_mono_ms,
+            };
+            let encoded = encode_retention_pin(&pin).unwrap();
+            let decoded = decode_retention_pin(&encoded, &journal, &pin_id).unwrap();
+            prop_assert_eq!(decoded, pin);
+
+            if other_journal != journal {
+                let err = decode_retention_pin(&encoded, &other_journal, &pin_id).unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+            let wrong_pin = format!("{pin_id}-other");
+            let err = decode_retention_pin(&encoded, &journal, &wrong_pin).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+
+            let mut invalid_seq = JournalRetentionPin {
+                journal_id: journal,
+                pin_id,
+                retain_from_seq: 0,
+                reason,
+                created_mono_ms,
+                expires_at_mono_ms,
+            };
+            let err = encode_retention_pin(&invalid_seq).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::InvalidPin(_)));
+
+            invalid_seq.retain_from_seq = 1;
+            invalid_seq.pin_id = "   ".to_owned();
+            let err = encode_retention_pin(&invalid_seq).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::InvalidPin(_)));
+        }
+
+        #[test]
+        fn writer_fence_roundtrip_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            fenced_signer in arb_bytes32(),
+            res_bytes in arb_bytes32(),
+            common_ancestor_seq in any::<u64>(),
+            fenced_after_seq in any::<u64>(),
+            fork_proof_digest in arb_bytes32(),
+            committed_surviving_ids in prop::collection::vec(arb_env_id(), 0..=8),
+            fence_cbor in prop::collection::vec(any::<u8>(), 0..=128),
+        ) {
+            let rec = PersistedWriterKeyFence {
+                journal_id: journal,
+                fenced_signer,
+                resolution_id: ForkResolutionId::new(res_bytes),
+                common_ancestor_seq,
+                fenced_after_seq,
+                fork_proof_digest,
+                committed_surviving_ids,
+                fence_cbor,
+            };
+            let encoded = encode_writer_fence(&rec).unwrap();
+            let decoded = decode_writer_fence(&encoded, &journal, &fenced_signer).unwrap();
+            prop_assert_eq!(decoded, rec);
+
+            if other_journal != journal {
+                let err = decode_writer_fence(&encoded, &other_journal, &fenced_signer).unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+            let mut wrong_signer = fenced_signer;
+            wrong_signer[0] ^= 0xff;
+            let err = decode_writer_fence(&encoded, &journal, &wrong_signer).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+        }
+
+        #[test]
+        fn fork_resolution_roundtrip_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            resolution_seq in any::<u64>(),
+            res_bytes in arb_bytes32(),
+            fork_proof_digest in arb_bytes32(),
+            fork_seq in any::<u64>(),
+            surviving_branch in arb_branch_selector(),
+            winning_entry_id in arb_env_id(),
+            winning_head_id in arb_env_id(),
+            winning_head_seq in any::<u64>(),
+            winning_chain_acc_hash in arb_bytes32(),
+            losing_entry_id in arb_env_id(),
+            fenced_signer in arb_bytes32(),
+            successor_epoch in any::<u64>(),
+            resolution_cbor in prop::collection::vec(any::<u8>(), 0..=96),
+            archived_entry_ids in prop::collection::vec(arb_env_id(), 0..=4),
+            reintegration_entry_ids in prop::collection::vec(arb_env_id(), 0..=4),
+        ) {
+            let rec = PersistedForkResolution {
+                journal_id: journal,
+                resolution_seq,
+                resolution_id: ForkResolutionId::new(res_bytes),
+                fork_proof_digest,
+                fork_seq,
+                surviving_branch,
+                winning_entry_id,
+                winning_head_id,
+                winning_head_seq,
+                winning_chain_acc_hash,
+                losing_entry_id,
+                fenced_signer,
+                successor_epoch,
+                resolution_cbor,
+                archived_entry_ids,
+                reintegration_entry_ids,
+            };
+            let encoded = encode_fork_resolution(&rec).unwrap();
+            let decoded = decode_fork_resolution(&encoded, &journal, resolution_seq).unwrap();
+            prop_assert_eq!(decoded, rec);
+
+            if other_journal != journal {
+                let err = decode_fork_resolution(&encoded, &other_journal, resolution_seq).unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+            let wrong_seq = resolution_seq.wrapping_add(1);
+            let err = decode_fork_resolution(&encoded, &journal, wrong_seq).unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+        }
+
+        #[test]
+        fn fork_archive_entry_roundtrip_and_tamper_rejection(
+            journal in arb_env_id(),
+            other_journal in arb_env_id(),
+            res_bytes in arb_bytes32(),
+            fork_proof_digest in arb_bytes32(),
+            seq in any::<u64>(),
+            entry_id in arb_env_id(),
+            signer_key in arb_bytes32(),
+            envelope_bytes in prop::collection::vec(any::<u8>(), 0..=128),
+        ) {
+            let resolution_id = ForkResolutionId::new(res_bytes);
+            let entry = ArchivedForkEntry {
+                journal_id: journal,
+                resolution_id,
+                fork_proof_digest,
+                seq,
+                entry_id,
+                signer_key,
+                envelope_bytes,
+            };
+            let encoded = encode_fork_archive_entry(&entry).unwrap();
+            let decoded =
+                decode_fork_archive_entry(&encoded, &journal, &resolution_id, seq, &entry_id)
+                    .unwrap();
+            prop_assert_eq!(decoded, entry);
+
+            if other_journal != journal {
+                let err = decode_fork_archive_entry(
+                    &encoded,
+                    &other_journal,
+                    &resolution_id,
+                    seq,
+                    &entry_id,
+                )
+                .unwrap_err();
+                prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+            }
+            let wrong_seq = seq.wrapping_add(1);
+            let err = decode_fork_archive_entry(
+                &encoded,
+                &journal,
+                &resolution_id,
+                wrong_seq,
+                &entry_id,
+            )
+            .unwrap_err();
+            prop_assert!(matches!(err, JournalMaintenanceError::CorruptRecord(_)));
+        }
+
+        #[test]
+        fn arbitrary_bytes_never_panic_on_any_decoder(
+            bytes in prop::collection::vec(any::<u8>(), 0..=256),
+            journal in arb_env_id(),
+            res_bytes in arb_bytes32(),
+            signer in arb_bytes32(),
+            entry_id in arb_env_id(),
+        ) {
+            let res_id = ForkResolutionId::new(res_bytes);
+            let _ = decode_handover_record(&bytes, &journal, 1);
+            let _ = decode_prune_tombstone(&bytes, &journal);
+            let _ = decode_retention_pin(&bytes, &journal, "pin-1");
+            let _ = decode_writer_fence(&bytes, &journal, &signer);
+            let _ = decode_fork_resolution(&bytes, &journal, 1);
+            let _ = decode_fork_archive_entry(&bytes, &journal, &res_id, 1, &entry_id);
+        }
+    }
+}
