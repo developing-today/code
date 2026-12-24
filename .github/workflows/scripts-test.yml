@@ -31,6 +31,20 @@ jobs:
       - name: Run lane DV helper tests (#1047 #1091 #1672 #1891)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_dv_helpers.py' -v
+      - name: Run 408-retry/Maglev/414/501-505 tests (#25960 #25956 #25951 #25893 lane-DS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_http_408_retry.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_maglev_table.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_414.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_501_505.py' -v
+      - name: Run EDNS0-padding/SET-delivery/trust-bundle/PVC-retention tests (#27288 #27285 #27162 #27093 lane-DT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_edns0_padding_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8935_set_delivery.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_cluster_trust_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_statefulset_pvc_retention.py' -v
+          python3 scripts/edns0_padding_policy.py
+          python3 scripts/rfc8935_set_delivery.py
       - name: Run farm/cargo-public-dep/expect-lint/privacy-pass tests (#26580 #26575 #26566 #26537 lane-DF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_farm_versioned_read.py' -v
@@ -671,6 +685,14 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
+
+
+      - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9264_linkset.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9156_qname_minimisation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9711_eat.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9567_dns_error_reporting.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

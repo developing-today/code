@@ -514,7 +514,11 @@ mod tests {
     fn element_and_role_tables_have_unique_keys_and_match_v1_vocabulary() {
         let mut seen_kinds = std::collections::BTreeSet::new();
         for row in ELEMENT_ROWS {
-            assert!(seen_kinds.insert(row.kind), "duplicate element kind {}", row.kind);
+            assert!(
+                seen_kinds.insert(row.kind),
+                "duplicate element kind {}",
+                row.kind
+            );
             assert_eq!(element_row(row.kind), Some(row));
         }
 
@@ -545,7 +549,9 @@ mod tests {
             assert_eq!(spacing_class("gap", token), Some(format!("gap-{token}")));
             assert_eq!(spacing_class("tone", token), None);
         }
-        for bad in ["space-9", "space-01", "space-+1", "space--1", "space-", "pad-1"] {
+        for bad in [
+            "space-9", "space-01", "space-+1", "space--1", "space-", "pad-1",
+        ] {
             assert_eq!(spacing_class("pad", bad), None, "should reject {bad}");
             assert_eq!(spacing_class("gap", bad), None, "should reject {bad}");
         }

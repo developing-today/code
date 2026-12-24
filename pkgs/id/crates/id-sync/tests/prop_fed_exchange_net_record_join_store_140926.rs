@@ -4,9 +4,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::federation::exchange_net::EXCHANGE_ALPN;
 use id_sync::federation::record_join::{JoinRefusal, check_join, is_joined_record};
-use id_sync::federation::record_store::{
-    VersionRecord, decode_envelope, encode_envelope,
-};
+use id_sync::federation::record_store::{VersionRecord, decode_envelope, encode_envelope};
 use id_sync::federation::slices::b32_ingest_gate::{IngressPath, sign_envelope};
 use proptest::prelude::*;
 

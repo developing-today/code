@@ -1592,7 +1592,9 @@ mod tests {
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
         assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
-        assert!(full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>"));
+        assert!(
+            full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>")
+        );
         assert!(full.contains("<main id=\"id-main\" tabindex=\"-1\""));
         assert!(full.contains(".id-skip-link:focus-visible"));
         assert!(full.contains("New Topic"));
