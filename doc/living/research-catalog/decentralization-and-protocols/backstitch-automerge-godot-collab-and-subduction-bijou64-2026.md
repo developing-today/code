@@ -19,12 +19,14 @@ In mid-2026, Ink & Switch shipped two complementary local-first building blocks 
 ## 2. Architecture & Design
 
 ### 2.1 Backstitch: Spatial Scene CRDTs Alongside Git
+
 - **Problem**: Godot `.tscn` / `.tres` scene files flatten hierarchical node trees and spatial transforms (`position`, `rotation`, `scale`) into line-oriented text. Concurrent edits to adjacent lines trigger Git text merge conflicts and conflict markers that prevent Godot from loading the scene at all ([Backstitch Notebook](https://www.inkandswitch.com/project/backstitch/notebook/)).
 - **Model**: Backstitch embeds an **Automerge** CRDT document layer inside a Godot plugin (`res://backstitch.cfg/` stores project ID, `checked_out_branch_doc_id`, and optional `server_url`) ([inkandswitch/backstitch](https://github.com/inkandswitch/backstitch)). Saving a scene pushes structured changes immediately; branching, merging, reverting, and visual node-property diffing run natively in the editor.
 - **Sync & Webviewer**: Projects remain local-first (usable fully offline), optionally syncing over WebSockets with a self-hostable Rust Automerge sync server ([automerge-rust-sync-server](https://github.com/paulsonnentag/automerge-rust-sync-server/)). Pairing the server with `backstitch-webviewer` (behind Caddy HTTPS) lets collaborators open a branch URL and play WebGL-compatible Godot builds directly in a browser without manual exports.
 - **Git Coexistence**: Teams use Backstitch for high-frequency daily scene/resource collaboration and commit milestones to Git for long-term release history.
 
 ### 2.2 Subduction, Keyhive, BeeKEM & Bijou64
+
 - **Subduction + Keyhive + BeeKEM**: Ink & Switch's local-first sync (`Subduction`) and capability/E2EE access control (`Keyhive`, with its group encryption layer `BeeKEM` undergoing formal verification in 2026) require deterministic, canonical wire encodings so cryptographic hashes and signatures cannot be malleated by alternate integer representations ([Dispatch 018](https://www.inkandswitch.com/newsletter/dispatch-018/)).
 - **Bijou64 Wire Format**:
   - **Direct values (`0`–`247`)**: First byte encodes the integer directly with zero extra metadata.

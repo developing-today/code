@@ -18,15 +18,16 @@ On **April 13, 2026**, the DuckDB team released **DuckLake 1.0** alongside DuckD
 
 ## 2. Architecture & Design Comparison
 
-| Dimension | DuckLake (`1.0`–`1.1`) | Apache Iceberg (`v2` / `v3`) |
-| --- | --- | --- |
-| **Metadata Store** | ACID SQL database (PostgreSQL, MySQL, SQLite, DuckDB/Quack); zero metadata files on object storage | Immutable `metadata.json` + Avro manifest lists & manifests on object storage + catalog pointer |
-| **Data Files** | Open Parquet files (Iceberg-compatible) on local disk or S3/R2 | Open Parquet/ORC/Avro files on object storage |
+| Dimension                | DuckLake (`1.0`–`1.1`)                                                                                           | Apache Iceberg (`v2` / `v3`)                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Metadata Store**       | ACID SQL database (PostgreSQL, MySQL, SQLite, DuckDB/Quack); zero metadata files on object storage               | Immutable `metadata.json` + Avro manifest lists & manifests on object storage + catalog pointer      |
+| **Data Files**           | Open Parquet files (Iceberg-compatible) on local disk or S3/R2                                                   | Open Parquet/ORC/Avro files on object storage                                                        |
 | **Small-Write Handling** | **Data Inlining** (default ON, 10-row threshold): inserts/updates/deletes live in SQL catalog until `CHECKPOINT` | Writes new data + delete files (`v2`) or **deletion vectors** (`v3`) per commit; requires compaction |
-| **Multi-Table ACID** | Native (single SQL catalog transaction) | Not native across independent tables without catalog-level extensions |
-| **Ecosystem Breadth** | DuckDB-first (`ducklake` core extension, autoloaded on `ATTACH`) | Universal (Spark, Flink, Trino, Snowflake, BigQuery, DuckDB, Cloudflare R2 Data Catalog) |
+| **Multi-Table ACID**     | Native (single SQL catalog transaction)                                                                          | Not native across independent tables without catalog-level extensions                                |
+| **Ecosystem Breadth**    | DuckDB-first (`ducklake` core extension, autoloaded on `ATTACH`)                                                 | Universal (Spark, Flink, Trino, Snowflake, BigQuery, DuckDB, Cloudflare R2 Data Catalog)             |
 
 ### Key DuckLake `1.0`–`1.1` Features
+
 - **Data Inlining**: Small `INSERT`/`UPDATE`/`DELETE` operations (default threshold: 10 rows) never create tiny Parquet files on object storage until `CHECKPOINT` flushes them ([DuckLake 1.0](https://ducklake.select/2026/04/13/ducklake-10/)).
 - **Sorted Tables & Spatial Pushdown**: `ALTER TABLE ... SET SORTED BY` improves row-group/file pruning on high-cardinality keys (`id`, timestamps); nested `GEOMETRY` types support `&&` bounding-box filter pushdown.
 - **CDC & Compaction Primitives**: Built-in table functions `ducklake_table_insertions`, `ducklake_table_deletions`, `ducklake_table_changes`, `ducklake_snapshots`, and `ducklake_merge_adjacent_files` ([DuckDB 1.5 DuckLake Docs](https://duckdb.org/docs/1.5/core_extensions/ducklake)).
