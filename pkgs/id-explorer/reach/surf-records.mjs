@@ -173,7 +173,7 @@ export function installWakeRecords() {
           if (replay) row.append(button("Replay",replay.watch));
           else row.append(node("small","No local replay"));
           if (online && r.finished && !r.practice) {
-            if (replay) {
+            if (replay?.review) {
               const review=button("Review & share replay",()=>render(r,replay));
               review.className="publish";
               row.append(review);

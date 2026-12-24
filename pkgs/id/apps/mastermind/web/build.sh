@@ -14,3 +14,5 @@ mv mastermind-web.wasm.opt mastermind-web.wasm
 $WASM_TOOLS strip mastermind-web.wasm -o mastermind-web.wasm.stripped
 mv mastermind-web.wasm.stripped mastermind-web.wasm
 $WASM_TOOLS validate mastermind-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mastermind mastermind-web.wasm

@@ -50,14 +50,16 @@ const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
   Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
   (q.y<220 ? q.x>=-WAREHOUSE_HALF_W&&q.x<=WAREHOUSE_W*2**31&&q.y>=-WAREHOUSE_H*2**31 :
     q.x>=-1460&&q.x<=3072&&q.y<=5336)
+// Keep a bounded journal independent of the size of one WebSocket message.
+const journalLimit=1024, replayBatch=128
 function restorePoints(anchor,points) {
-  if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null
+  if(!validPoint(anchor)||!Array.isArray(points)||points.length>journalLimit)return null
   const clean=[]
   let prev=anchor
   for(const q of points){
     if(!validPoint(q)||q.n!==prev.n+1||!Number.isFinite(q.ms)||q.ms<0||
        Math.hypot(q.x-prev.x,q.y-prev.y)>.4*Math.min(q.ms,1000)+4)return null
-    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms})
+    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms,...(Number.isFinite(q.jump)&&q.jump>0&&q.jump<=58?{jump:q.jump}:{})})
     prev=q
   }
   return clean
@@ -82,7 +84,13 @@ export function connect(api,route=null) {
     return send({type:'freight',actor:attached,point,target,request:++request})
   }
   api.save('visitor.v1',key)
-  const watchers=new Map(),optimistic=new Map()
+  const watchers=new Map(),optimistic=new Map(),lastConfirmed=new Map()
+  function syncConfirmedFrom(src) {
+    lastConfirmed.clear()
+    for(const [k,entry] of Object.entries(src??{})) {
+      if(entry&&entry.syncState!=='offline-authored*') lastConfirmed.set(k,entry.value)
+    }
+  }
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
@@ -111,7 +119,7 @@ export function connect(api,route=null) {
   // Legacy snapshots contain no pending movement. New snapshots are bound
   // to the same digest as the first hello, including the random guest key.
   if(!restoring)restore()
-  identity.then(id=>{
+  const positionReady=identity.then(id=>{
     if(closed)return
     actor=id
     if(restoring){
@@ -145,7 +153,7 @@ export function connect(api,route=null) {
     })
   }
   function freeze() {
-    if(!frozen)frozen={state:{...state},members:new Map(stills().map(q=>[q.id,q]))}
+    if(!frozen)frozen={state:{...state},confirmed:new Map(lastConfirmed),members:new Map(stills().map(q=>[q.id,q]))}
   }
   function thaw() {
     const old=frozen?.state??{}
@@ -169,15 +177,23 @@ export function connect(api,route=null) {
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
   function readConfirmed(k,fallback) {
-    const entry=(frozen?.state??state)[k]
-    return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+    if(frozen){
+      if(frozen.confirmed.has(k))return frozen.confirmed.get(k)
+      const entry=frozen.state[k]
+      return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+    }
+    const entry=state[k]
+    if(entry?.syncState==='offline-authored*')return lastConfirmed.has(k)?lastConfirmed.get(k):fallback
+    return entry?.value??fallback
   }
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
     const entry=(frozen?.state??state)[k]
-    if(!entry)return online()?'live':'stale'
-    return normSync(entry.syncState,online()?'live':'stale')
+    // A saved authority frame describes the previous connection. Local
+    // authorship survives disconnection, but liveness must be re-established.
+    const status=normSync(entry?.syncState,'live')
+    return status==='live'&&!online()?'stale':status
   }
   function fixtureStates(){
     const src=frozen?.state??state,out={}
@@ -199,15 +215,21 @@ export function connect(api,route=null) {
   const validating=()=>restoring||checking!==null
   const online=()=>ready&&socket?.readyState===1&&!recovering&&!validating()
   const writable=k=>online()&&!optimistic.has(k)
-  function parkEdits() {
+  function parkEdits(skipKey) {
     // An unacknowledged change is a local draft until the next authoritative
     // snapshot. It must never shadow later disconnected edits to the same key.
+    if(!optimistic.size) return
     const local=frozen?.state??state
+    const parked=[]
     for(const [k,value] of optimistic) {
       local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
+      parked.push(k)
       dirty=true
     }
     optimistic.clear()
+    for(const k of parked) {
+      if(k!==skipKey) update(k)
+    }
   }
   function send(packet) {
     if(socket?.readyState!==1) return false
@@ -226,6 +248,7 @@ export function connect(api,route=null) {
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
   const link=roomLink(route,scope,online,send)
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
+  const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
@@ -281,6 +304,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     api.contacts?.lock?.()
     socket?.close()
     api.concealPrivate?.()
@@ -307,10 +331,16 @@ export function connect(api,route=null) {
     if(online()) {
       if(optimistic.has(k)) {api.say('Waiting for the last change');update(k);return false}
       const rev=state[k]?.rev??0
-      if(!send({type:'edit',key:k,rev,value})) return false
+      if(!send({type:'edit',key:k,rev,value})) {
+        // Failed send (e.g. bufferedAmount overflow closing the socket): preserve any
+        // earlier in-flight optimistic edits as offline-authored drafts immediately
+        // instead of waiting for onclose, while returning false for the failed edit.
+        parkEdits()
+        return false
+      }
       optimistic.set(k,value)
     } else {
-      parkEdits()
+      parkEdits(k)
       const local=frozen?.state??state
       local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
     }
@@ -345,8 +375,8 @@ export function connect(api,route=null) {
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
       dirty=true
-      if(pending.length>=256) overflow=true
-      else pending.push({x:p.x,y:p.y,ms,n:++n})
+      if(pending.length>=journalLimit) overflow=true
+      else pending.push({x:p.x,y:p.y,ms,n:++n,...(p.jump>0?{jump:Math.round(p.jump)}:{})})
     }
     if(!online()) return
     if(overflow) return reset(anchor)
@@ -374,9 +404,11 @@ export function connect(api,route=null) {
     dirty=true
   }
   function verifyPending() {
-    const packet={type:'pose',...profile(),points:pending,catchUp:true}
+    const points=pending.slice(0,replayBatch)
+    const packet={type:'pose',...profile(),points,catchUp:true,more:pending.length>points.length}
+    if(packet.more){delete packet.seat;delete packet.seatRequest;packet.emote=''}
     if(overflow||new TextEncoder().encode(JSON.stringify(packet)).length>24576)return reset(anchor)
-    checking=pending.at(-1)
+    checking=points.at(-1)
     submitted=performance.now()
     send(packet)
   }
@@ -441,6 +473,10 @@ export function connect(api,route=null) {
       if(m.actor!==undefined&&m.actor!==attached)return
       return shop.receive(m)
     }
+    if(m.type==='freight-page'){
+      if(m.actor===attached&&m.actor===p.id&&privateStops)stationPages.receive(m)
+      return
+    }
     if(m.type==='friends'){
       if(m.actor!==undefined&&m.actor!==attached)return
       return friendsClient.receive(m)
@@ -485,6 +521,7 @@ export function connect(api,route=null) {
       checking=null
       freeze()
       state=m.state
+      syncConfirmedFrom(m.state)
       optimistic.clear()
       members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
       p.id=m.player.id
@@ -533,6 +570,8 @@ export function connect(api,route=null) {
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
+      if(VALID_SYNC.has(m.syncState)&&m.syncState==='offline-authored*') lastConfirmed.delete(m.key)
+      else lastConfirmed.set(m.key,m.value)
       if(recovering||checking) return
       if(m.error) api.say(m.error)
       update(m.key)
@@ -543,6 +582,7 @@ export function connect(api,route=null) {
     safety.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
@@ -622,7 +662,7 @@ export function connect(api,route=null) {
         // Renew before the 15-minute server cutoff at an idle boundary.
         if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
           !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&
-          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&
+          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&!stationPages.pending()&&
           !globalThis.document?.querySelector?.('dialog[open]')){
           ready=false
           ws.close(4003,'Renew session')
@@ -639,6 +679,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -674,8 +715,9 @@ export function connect(api,route=null) {
   const achievements=()=>online()&&send({type:'achievements-list'})
   const displayAchievement=id=>online()&&send({type:'achievement-display',achievementId:id})
   return {
+    stationPage:guarded(cursor=>stationPages.request({actor:attached,cursor})),
     rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
-    withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
+    positionReady,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,

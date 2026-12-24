@@ -339,14 +339,8 @@ records = |m| {
     "{\"app_id\":\"sprite-studio\",\"base\":${name},\"hash\":\"${s.base.hash}\",\"frame\":${s.frame.to_str()},\"count\":${List.len(s.cels).to_str()},\"ms\":${current(s).ms.to_str()},\"ink\":${s.ink.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"pixel\":${color_at(s).to_str()},\"playing\":${flag(m.playing)},\"phase\":${m.phase.to_str()},\"previewTheme\":${m.theme.to_str()}}"
 }
 
-field : RocJson, Str -> RocJson
-field = |doc, name| match RocJson.get(doc, name) {
-    Ok(value) => value
-    Err(_) => RocJson.Null
-}
-
 text_field : RocJson, Str -> Str
-text_field = |doc, name| match RocJson.as_string(field(doc, name)) {
+text_field = |doc, name| match RocJson.as_string(RocJson.get_or_null(doc, name)) {
     Ok(value) => value
     Err(_) => ""
 }
@@ -387,11 +381,11 @@ apply_edit = |acc, item| match RocJson.as_array(item) {
 
 decode_cel : Sprites.Asset, RocJson -> Try(Cel, {})
 decode_cel = |asset, data| {
-    source = integer(field(data, "source"))
-    ms = integer(field(data, "ms"))
+    source = integer(RocJson.get_or_null(data, "source"))
+    ms = integer(RocJson.get_or_null(data, "ms"))
     match List.get(asset.frames, source) {
         Err(_) => Err({})
-        Ok(original) => match RocJson.as_array(field(data, "edits")) {
+        Ok(original) => match RocJson.as_array(RocJson.get_or_null(data, "edits")) {
             Err(_) => Err({})
             Ok(edits) => {
                 size = List.len(original.pixels)
@@ -415,7 +409,7 @@ decode_sheet = |asset, doc, frames| {
     y = optional(doc, "y", 0)
     theme = optional(doc, "previewTheme", 0)
     phase = optional(doc, "phase", 0)
-    playing = match RocJson.as_bool(field(doc, "playing")) {
+    playing = match RocJson.as_bool(RocJson.get_or_null(doc, "playing")) {
         Ok(b) => b
         Err(_) => Bool.False
     }
@@ -443,7 +437,7 @@ decode_patch = |raw| match RocJson.decode(raw) {
     Err(_) => Err({})
     Ok(doc) => match Sprites.lookup(text_field(doc, "base")) {
         Err(_) => Err({})
-        Ok(asset) => match RocJson.as_array(field(doc, "frames")) {
+        Ok(asset) => match RocJson.as_array(RocJson.get_or_null(doc, "frames")) {
             Err(_) => Err({})
             Ok(frames) => decode_sheet(asset, doc, frames)
         }
