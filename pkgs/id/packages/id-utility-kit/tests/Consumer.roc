@@ -728,3 +728,13 @@ expect {
         and saved.message == "Saved preset 'flat'." and saved.mode == Presets
         and loaded.message == "Loaded preset 'flat'." and pinned.message == "Pinned slot B: 1200"
 }
+
+## WorkspaceModes.preset_with answers an unknown subcommand with the app's usage line.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    odd = WorkspaceModes.preset_with(base, ["preset", "rename"], "Run a plan", modes_restore, "Usage: preset save|load|del <name> | preset defaults")
+    plain = WorkspaceModes.preset(base, ["preset", "rename"], "Run a plan", modes_restore)
+    odd.message == "Usage: preset save|load|del <name> | preset defaults"
+        and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
+        and !odd.ok
+}
