@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -353,7 +354,7 @@ export_workspace = |model, format| match format {
 }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 stamp : U64 -> Str
 stamp = |n| {

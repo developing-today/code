@@ -471,10 +471,7 @@ restore = |text| match RocJson.decode(text) {
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first

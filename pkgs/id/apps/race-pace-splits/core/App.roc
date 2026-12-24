@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import util.Workspace
 import util.WorkspaceModes
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -336,7 +337,7 @@ fmt = |secs| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 ## Even splits: each kilometre takes secs/km seconds, with the first
 ## (secs % km) splits one second longer, so the cumulative split times

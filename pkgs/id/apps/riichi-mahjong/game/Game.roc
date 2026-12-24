@@ -1772,7 +1772,7 @@ view_verify = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 format_shanghai_row : List(ShanghaiTile), U64, U64 -> Str
 format_shanghai_row = |tiles, z, y| {
