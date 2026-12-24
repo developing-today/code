@@ -104,3 +104,20 @@ expect {
         and Cards.parse_in("", ranks, suits) == Err(NotACard)
         and Cards.name_in(52, ranks, suits) == "2?"
 }
+
+## is_standard_deck, cut, and draw_top (#26157): permutation validation,
+## order-preserving rotation, and short-safe top draws that partition.
+expect Cards.is_standard_deck(Cards.fresh_deck)
+    and Cards.is_standard_deck(Cards.shuffle(Rng.initialize(7)).deck)
+    and !Cards.is_standard_deck(List.drop_first(Cards.fresh_deck, 1))
+    and !Cards.is_standard_deck(List.append(List.drop_first(Cards.fresh_deck, 1), 51))
+    and !Cards.is_standard_deck([])
+expect Cards.cut([1, 2, 3, 4], 2) == [3, 4, 1, 2]
+    and Cards.cut([1, 2, 3], 0) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 3) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 99) == [1, 2, 3]
+    and Cards.cut([], 2) == []
+    and is_full_deck(Cards.cut(Cards.shuffle(Rng.initialize(4)).deck, 17))
+expect Cards.draw_top([5, 6, 7], 2) == { drawn: [5, 6], rest: [7] }
+    and Cards.draw_top([5, 6], 9) == { drawn: [5, 6], rest: [] }
+    and Cards.draw_top([5, 6], 0) == { drawn: [], rest: [5, 6] }
