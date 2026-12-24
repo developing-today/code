@@ -20,6 +20,7 @@ bash verify.sh   # roc test, three builds, specialization check, run on
 Commands: `add <text>`, `clear`, `export`. Build outputs (`*.wasm`, `*-stdio`)
 are gitignored. The app is kept out of `apps/` so it does not change the app
 set `id serve` loads by default or the counts host tests assert.
+
 ## Manifest contract (`app.toml`)
 
 - **Identity:** `id = "notes-wall"`, `name = "Notes wall"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`
