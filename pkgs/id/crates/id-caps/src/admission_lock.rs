@@ -231,7 +231,8 @@ pub enum LockError {
     TooDeep,
     /// More nodes than [`MAX_LOCK_NODES`].
     TooManyNodes,
-    /// A role, tag or domain name is empty or longer than [`MAX_NAME_BYTES`].
+    /// A role, tag or domain name is empty, longer than [`MAX_NAME_BYTES`],
+    /// has leading/trailing whitespace, or contains a control character.
     BadName,
     /// A key or set id is not 64 hex characters.
     BadKey(String),
@@ -273,7 +274,10 @@ impl fmt::Display for LockError {
             Self::UnknownVerb(v) => write!(f, "unknown verb {v:?}"),
             Self::TooDeep => write!(f, "lock is deeper than {MAX_LOCK_DEPTH}"),
             Self::TooManyNodes => write!(f, "lock has more than {MAX_LOCK_NODES} nodes"),
-            Self::BadName => write!(f, "a name is empty or longer than {MAX_NAME_BYTES} bytes"),
+            Self::BadName => write!(
+                f,
+                "a name is empty, longer than {MAX_NAME_BYTES} bytes, has leading or trailing whitespace, or contains a control character"
+            ),
             Self::BadKey(k) => write!(f, "{k:?} is not 64 hex characters"),
             Self::UnknownScope(s) => write!(f, "unknown scope {s:?}"),
             Self::NegatedPresentedFact => {
@@ -336,8 +340,12 @@ const fn hex_val(c: u8) -> Option<u8> {
     }
 }
 
-const fn check_name(name: &str) -> Result<(), LockError> {
-    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+fn check_name(name: &str) -> Result<(), LockError> {
+    if name.is_empty()
+        || name.len() > MAX_NAME_BYTES
+        || name.trim() != name
+        || name.chars().any(char::is_control)
+    {
         return Err(LockError::BadName);
     }
     Ok(())
@@ -369,6 +377,8 @@ fn validate_node(node: &LockExpr) -> Result<(), LockError> {
             }
             validate_node(kid)
         }
+        // Intentionally case-insensitive (`0-9a-fA-F`) for backward
+        // compatibility: evaluation compares the decoded `[u8; 32]` bytes.
         LockExpr::Key(k) | LockExpr::Member(k) => decode_key_hex(k)
             .map(|_| ())
             .ok_or_else(|| LockError::BadKey(k.clone())),
@@ -479,9 +489,11 @@ pub struct AdmissionFacts {
 pub struct Decision {
     /// Whether the lock passed.
     pub admitted: bool,
-    /// The atom that decided the outcome, for refusal traces: for a
-    /// refusal, the first failing atom on the deciding path. `None` only
-    /// for an empty `all-of` or `any-of`.
+    /// The atom that decided the outcome, for refusal traces: for an
+    /// `all-of` refusal, the first failing atom (short-circuit left to
+    /// right); for an `any-of` refusal, the last failing alternative; and
+    /// `None` when the deciding branch is an empty `all-of` or `any-of`
+    /// (including `not(all-of([]))` and `not(any-of([]))`).
     pub deciding: Option<LockExpr>,
 }
 
@@ -1028,5 +1040,87 @@ lock = {{ domain = "world", verb = "build" }}
         let codes: BTreeSet<&str> = all.iter().map(LockError::code).collect();
         assert_eq!(codes.len(), all.len());
         assert!(codes.iter().all(|c| c.starts_with("lock.")));
+    }
+
+    #[test]
+    fn check_name_rejects_whitespace_and_controls_and_accepts_valid_names() {
+        // Oracle: role, tag, and domain names must reject empty, overlong,
+        // whitespace-only, leading/trailing whitespace, and ASCII/Unicode
+        // control characters with LockError::BadName while allowing normal names.
+        for bad in [
+            "   ", " mod", "mod ", "a\nb", "a\rb", "a\0b", "a\tb", "\u{0085}",
+        ] {
+            assert_eq!(
+                validate_lock(&role(bad)),
+                Err(LockError::BadName),
+                "{bad:?}"
+            );
+            assert_eq!(validate_lock(&tag(bad)), Err(LockError::BadName), "{bad:?}");
+            assert_eq!(
+                validate_lock(&LockExpr::Lock(lref(bad, Verb::Enter))),
+                Err(LockError::BadName),
+                "{bad:?}"
+            );
+        }
+        for ok in ["moderator", "room:stage", "mod-1"] {
+            assert!(validate_lock(&role(ok)).is_ok(), "{ok:?}");
+            assert!(validate_lock(&tag(ok)).is_ok(), "{ok:?}");
+            assert!(
+                validate_lock(&LockExpr::Lock(lref(ok, Verb::Enter))).is_ok(),
+                "{ok:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deciding_trace_matches_any_of_and_empty_combinator_contract() {
+        // Oracle: Decision::deciding returns the last failing alternative for
+        // AnyOf refusal, and None when the deciding branch is an empty AllOf or
+        // AnyOf (including Not(AllOf([])) and Not(AnyOf([]))).
+        let f = facts(A);
+        let any = LockExpr::AnyOf(vec![role("a"), role("b")]);
+        assert_eq!(
+            evaluate(&any, &f, &NoLocks),
+            Decision {
+                admitted: false,
+                deciding: Some(role("b")),
+            }
+        );
+        assert_eq!(
+            evaluate(
+                &LockExpr::Not(Box::new(LockExpr::AllOf(vec![]))),
+                &f,
+                &NoLocks
+            ),
+            Decision {
+                admitted: false,
+                deciding: None,
+            }
+        );
+        assert_eq!(
+            evaluate(
+                &LockExpr::Not(Box::new(LockExpr::AnyOf(vec![]))),
+                &f,
+                &NoLocks
+            ),
+            Decision {
+                admitted: true,
+                deciding: None,
+            }
+        );
+        assert_eq!(
+            evaluate(&LockExpr::AnyOf(vec![]), &f, &NoLocks),
+            Decision {
+                admitted: false,
+                deciding: None,
+            }
+        );
+        assert_eq!(
+            evaluate(&LockExpr::AllOf(vec![]), &f, &NoLocks),
+            Decision {
+                admitted: true,
+                deciding: None,
+            }
+        );
     }
 }
