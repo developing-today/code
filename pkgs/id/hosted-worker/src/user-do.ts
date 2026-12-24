@@ -2371,6 +2371,7 @@ export class UserDO {
                 const event = await store.storedEvent(author, seq);
                 return event === null ? null : { id: event.id, bytes: event.bytes };
               },
+              eventsInOffsetRange: (from, to) => store.eventsInOffsetRange(from, to),
             },
             d1ConsumerSql(this.env.TENANT_DB as never),
           );

@@ -28,6 +28,10 @@ const MAX_BODY = 4096;
 export interface LogRouteStore extends CommitOrderReader {
   /** The signed bytes of the stored event at (author, seq), if any. */
   eventAt(author: string, seq: number): Promise<{ id: string; bytes: Uint8Array } | null>;
+  /** The stored events numbered `from`..`to`, by offset. A store with a
+   * round trip per read (D1) provides it so a poll reads its leased
+   * range in one query; without it, each entry is read by `eventAt`. */
+  eventsInOffsetRange?(from: number, to: number): Promise<Map<number, { id: string; bytes: Uint8Array }>>;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -117,9 +121,10 @@ export async function handleLogRoute(
           return json({ status: "caught_up", committed: result.committed, head: result.head });
         case "leased": {
           const entries = [];
+          const ranged = store.eventsInOffsetRange ? await store.eventsInOffsetRange(result.from, result.to) : null;
           for (const e of result.entries) {
             if (e.kind === "event") {
-              const event = await store.eventAt(e.author, e.seq);
+              const event = ranged ? (ranged.get(e.offset) ?? null) : await store.eventAt(e.author, e.seq);
               entries.push({
                 offset: e.offset,
                 kind: e.kind,

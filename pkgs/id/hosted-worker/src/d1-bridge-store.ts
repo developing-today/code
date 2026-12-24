@@ -599,6 +599,24 @@ export class D1BridgeStore {
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
   }
 
+  /** The stored events numbered `from`..`to` in the log, by offset,
+   * in one query (#29679): a consumer poll leases a dense offset range,
+   * so its bytes come back in one D1 round trip, not one per entry. */
+  async eventsInOffsetRange(from: number, to: number): Promise<Map<number, { id: string; bytes: Uint8Array }>> {
+    await this.ensureSchemaOnce();
+    const { results } = await this.db
+      .prepare(
+        `SELECT o.log_offset, e.id, e.bytes FROM bridge_log_offsets o
+           JOIN bridge_events e ON e.author = o.author AND e.seq = o.seq
+          WHERE o.kind = 'event' AND o.log_offset BETWEEN ? AND ?`,
+      )
+      .bind(from, to)
+      .all<{ log_offset: unknown; id: unknown; bytes: unknown }>();
+    const out = new Map<number, { id: string; bytes: Uint8Array }>();
+    for (const r of results) out.set(Number(r.log_offset), { id: String(r.id), bytes: blobToBytes(r.bytes) });
+    return out;
+  }
+
   /** Every stored chain event with its exact signed bytes, in
    * (author, seq) order — `BridgeStore.appliedEvents`, the event
    * source of a two-source export once the log is D1-resident. */
