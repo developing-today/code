@@ -8,7 +8,7 @@ Sources: [Phase 11](../../.opencode/plans/phase-11-foundations.md), [Phase 12](.
 
 ## Now — the path to Phase 12
 
-**Update 2026-12-24:** all 18 Phase 12 items are closed, and the #9106 slice runs between two nodes and from the CLI (#12232). What is left of the phase is its exit audit and its tag. #12231 was closed on 2026-12-02 by a closing keyword in a PR that said it did not close it; the audit then stood at 8 of 9 criteria met, and `id/v0.12.0` has never been tagged. It is open again. The full nightly has to be green first.
+**Update 2026-12-24:** all 18 Phase 12 items are closed, and the #9106 slice runs between two nodes and from the CLI (#12232). What is left of the phase is its exit audit and its tag. #12231 was closed on 2026-12-02 by a closing keyword in a PR that said it did not close it; the audit then stood at 8 of 9 criteria met, and `id/v0.12.0` has never been tagged. It needs reopening. The full nightly has to be green first.
 
 | Title                                               | Status      | Intent                                                                                                                               | Links                                                            |
 | --------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
