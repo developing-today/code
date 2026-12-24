@@ -163,7 +163,7 @@ proptest! {
     ) {
         let (sk_subj, vk_subj) = keypair(seed_subj);
         let (_, vk_other) = keypair(seed_other);
-        let (_sk_attest, vk_attest) = keypair(seed_attest);
+        let (sk_attest, vk_attest) = keypair(seed_attest);
         prop_assume!(vk_subj != vk_other && vk_subj != vk_attest);
 
         let t_mid = t_early + gap1;
@@ -264,12 +264,13 @@ proptest! {
         );
 
         // Re-attestation under unrevoked key with valid signature clears r-late, preserving signed_bytes.
+        let sig_attest_good = sk_attest.sign(&payload).to_bytes();
         prop_assert_eq!(
             reg.revalidate(
                 "r-late",
                 &RevalidationEvidence::Reattested {
                     key: vk_attest,
-                    signature: sig_attest,
+                    signature: sig_attest_good,
                 },
                 t_late + 40,
             ),

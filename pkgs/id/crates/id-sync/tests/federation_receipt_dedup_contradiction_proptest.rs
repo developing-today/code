@@ -95,10 +95,9 @@ proptest! {
         let mut ledger = ReceiptLedger::new();
         prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
         prop_assert_eq!(ledger.len(), 1);
-        prop_assert_eq!(
-            ledger.record(verified),
-            Err(ReceiptError::DuplicateId([receipt_seed; 32]))
-        );
+        // Idempotent re-record of the identical receipt is Ok (b19
+        // record()); DuplicateId is only for same id, different receipt.
+        prop_assert_eq!(ledger.record(verified), Ok(()));
     }
 
     /// `ResultSet` deduplicates identical body digests while retaining every
@@ -278,11 +277,14 @@ proptest! {
             &[verified_outsider],
         );
         let f = finding.unwrap();
+        // Production Finding::is_live is inclusive: now <= retention_expires
+        // (b29:485), and this finding's retention_expires is 800.
         prop_assert!(f.is_live(799));
-        prop_assert!(!f.is_live(800));
+        prop_assert!(f.is_live(800));
+        prop_assert!(!f.is_live(801));
         counter.record(&f);
         prop_assert_eq!(counter.count_attributable("committer", 250), 1);
         prop_assert!(counter.meets_threshold("committer", 1, 250));
-        prop_assert_eq!(counter.count_attributable("committer", 800), 0);
+        prop_assert_eq!(counter.count_attributable("committer", 801), 0);
     }
 }

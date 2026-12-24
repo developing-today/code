@@ -116,15 +116,17 @@ proptest! {
             issued_at,
         };
 
-        // Too old -> Expired.
+        // Too old -> Expired. (Separate probe guards: production admit
+        // tracks a monotonic highest_now, so an Expired probe at a later
+        // `now` would poison the freshness probe on the same guard.)
         prop_assert!(matches!(
-            guard.admit(evt.clone(), issued_at + max_age + 1),
+            ReplayGuard::new(window, 64).admit(evt.clone(), issued_at + max_age + 1),
             Err(ReplayError::Expired { .. })
         ), "expected Expired");
 
         // Too far in future -> NotYetValid.
         prop_assert!(matches!(
-            guard.admit(evt.clone(), issued_at.saturating_sub(max_future_skew + 1)),
+            ReplayGuard::new(window, 64).admit(evt.clone(), issued_at.saturating_sub(max_future_skew + 1)),
             Err(ReplayError::NotYetValid { .. })
         ), "expected NotYetValid");
         prop_assert_eq!(guard.ledger_len(), 0);

@@ -62,7 +62,9 @@ proptest! {
         scope_suffix in "[a-z0-9]{1,12}",
         issued_at in 100u64..10_000u64,
         ttl in 10u64..5_000u64,
-        max_hops in 2u32..=HOP_CEILING,
+        // A 2-grant chain needs initial_max_hops >= 3: verify_chain
+        // refuses hop_index >= max_hops (b17:443).
+        max_hops in 3u32..=HOP_CEILING,
         work_total in 20u64..1_000u64,
         bytes_total in 200u64..10_000u64,
     ) {

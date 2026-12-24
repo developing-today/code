@@ -225,13 +225,13 @@ proptest! {
             at_ms + 1,
         ).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
-        let id_a = Payload::Envelope(env_a.clone()).key("target-node");
+        let id_a = Payload::Envelope(env_a.clone()).key(&to);
         prop_assert_eq!(&id_a, &env_a.id);
 
         {
             let mut outbox = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
-            outbox.enqueue("target-node", env_a.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
-            outbox.enqueue("target-node", env_b.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            outbox.enqueue(&to, env_a.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            outbox.enqueue(&to, env_b.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert!(outbox.due(at_ms).contains(&env_a.id));
             prop_assert!(outbox.due(at_ms).contains(&env_b.id));
 
@@ -284,7 +284,7 @@ proptest! {
         ).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let mut outbox = Outbox::open(&path).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        outbox.enqueue("target-node", env.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        outbox.enqueue(&to, env.clone()).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mut now = start_ms;
         for attempt in 1..=MAX_ATTEMPTS {
             outbox.record(&env.id, now, Outcome::Retry(format!("err-{attempt}"))).map_err(|e| TestCaseError::fail(e.to_string()))?;

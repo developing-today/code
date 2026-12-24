@@ -86,7 +86,14 @@ proptest! {
         let header = VersionHeader {
             object_id: [object_seed; 32],
             resolves: resolves_seed.map(|b| [b; 32]),
-            parents: parent_seeds.into_iter().map(|b| [b; 32]).collect(),
+            // Production encode canonicalizes parents (BTreeSet: sorted,
+            // deduped), so the expected header must be built the same way.
+            parents: {
+                let mut v: Vec<[u8; 32]> = parent_seeds.into_iter().map(|b| [b; 32]).collect();
+                v.sort();
+                v.dedup();
+                v
+            },
             body,
         };
         let encoded = header.encode();

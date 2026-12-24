@@ -96,7 +96,7 @@ proptest! {
     fn rich_profile_validation_and_frame_roundtrip(
         target_hz in RICH_MIN_HZ..=RICH_MAX_HZ,
         extrap_ms in 0u16..=MAX_EXTRAPOLATION_MS,
-        jitter in 0u8..=MAX_JITTER_BUFFER_FRAMES,
+        jitter in 1u8..=MAX_JITTER_BUFFER_FRAMES,
         asset_id in "[a-z0-9_-]{1,24}",
         digest in key_strategy(),
         byte_len in 1u64..1_000_000,

@@ -47,7 +47,7 @@ use b05_signer_binding::{
     BindingError, BindingRegistry, LegacyBodyV1, legacy_preimage_v1, verify_bound_signature,
 };
 use b06_rejection_events::{ObservedGate, REASON_CLASSES, policy_digest, verify_chain};
-use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy};
+use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy, VersionHeader};
 use b08_sync_scope::{Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
 use b09_anti_entropy::{Replica, reconcile};
 use b31_peer_classes::GateEvidence;
@@ -275,17 +275,24 @@ proptest! {
         let shared_obj: ObjectId = [1u8; 32];
         let private_obj: ObjectId = [2u8; 32];
 
+        // Production Replica::produce(envelope, now) (b09:300) derives the
+        // object from a VersionHeader encoded in the envelope payload
+        // (b09 receive:322), and sign_envelope now takes
+        // (key, signer, scope, payload, event_id, issued_at) (b32:260).
         for i in 0..shared_writes_a {
-            let env = sign_envelope(&alice, "alice", SHARED_SCOPE, now + i as u64, &[1, i as u8]);
-            rep_a.produce(shared_obj, env, BTreeSet::new(), now + i as u64).unwrap();
+            let payload = VersionHeader { object_id: shared_obj, resolves: None, parents: Vec::new(), body: vec![1, i as u8] }.encode();
+            let env = sign_envelope(&alice, "alice", SHARED_SCOPE, &payload, [i as u8; 32], now + i as u64);
+            rep_a.produce(&env, now + i as u64).unwrap();
         }
         for i in 0..shared_writes_b {
-            let env = sign_envelope(&bob, "bob", SHARED_SCOPE, now + i as u64, &[2, i as u8]);
-            rep_b.produce(shared_obj, env, BTreeSet::new(), now + i as u64).unwrap();
+            let payload = VersionHeader { object_id: shared_obj, resolves: None, parents: Vec::new(), body: vec![2, i as u8] }.encode();
+            let env = sign_envelope(&bob, "bob", SHARED_SCOPE, &payload, [64 + i as u8; 32], now + i as u64);
+            rep_b.produce(&env, now + i as u64).unwrap();
         }
         for i in 0..private_writes_a {
-            let env = sign_envelope(&alice, "alice", PRIVATE_SCOPE, now + i as u64, &[3, i as u8]);
-            rep_a.produce(private_obj, env, BTreeSet::new(), now + i as u64).unwrap();
+            let payload = VersionHeader { object_id: private_obj, resolves: None, parents: Vec::new(), body: vec![3, i as u8] }.encode();
+            let env = sign_envelope(&alice, "alice", PRIVATE_SCOPE, &payload, [128 + i as u8; 32], now + i as u64);
+            rep_a.produce(&env, now + i as u64).unwrap();
         }
 
         let ex = reconcile(

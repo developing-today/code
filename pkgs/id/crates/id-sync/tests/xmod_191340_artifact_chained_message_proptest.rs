@@ -183,7 +183,14 @@ proptest! {
                 .sign(
                     &key,
                     &Kind::Tag(Tag {
-                        subject: format!("sub-{i}"),
+                        // Tag subjects must be a 64-char lowercase hex hash
+                        // (artifact.rs is_hash); use the author key's hex.
+                        subject: key
+                            .verifying_key()
+                            .to_bytes()
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect(),
                         name: "k".to_owned(),
                         value: Some(format!("v-{i}")),
                     }),

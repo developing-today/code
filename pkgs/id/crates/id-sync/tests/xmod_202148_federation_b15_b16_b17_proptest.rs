@@ -190,7 +190,7 @@ proptest! {
         grant_vec.insert(Dimension::Hops, parent_hops);
         grant_vec.insert(Dimension::PeerSlots, cap_slots);
         let mut alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: b20_request_identity::RequestId(req_id),
             vector: grant_vec,
             deadline: now + 100,
         });
@@ -219,7 +219,7 @@ proptest! {
         relay_a_seed in 51u8..=100u8,
         relay_b_seed in 101u8..=150u8,
         child_seed in 151u8..=200u8,
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         max_hops in 1u32..=HOP_CEILING,
         issued_at in 100u64..=10_000u64,

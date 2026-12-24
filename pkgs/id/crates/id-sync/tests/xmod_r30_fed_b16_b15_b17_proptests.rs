@@ -92,6 +92,9 @@ proptest! {
         let mut vector = Vector::new();
         vector.insert(Dimension::Hops, parent_hops);
         vector.insert(Dimension::Work, parent_work);
+        // Production allocate charges 1 PeerSlot per forward, so the parent
+        // grant must carry PeerSlots (else OutsideGrant(PeerSlots)).
+        vector.insert(Dimension::PeerSlots, 4);
         let grant = Grant {
             request_id: RequestId(req_id),
             vector,
@@ -109,6 +112,7 @@ proptest! {
         let mut valid_child = Vector::new();
         valid_child.insert(Dimension::Hops, parent_hops - 1);
         valid_child.insert(Dimension::Work, child_work);
+        valid_child.insert(Dimension::PeerSlots, 1);
         prop_assert_eq!(
             alloc.allocate("child-exp", valid_child.clone(), deadline),
             Err(AllocError::Expired)

@@ -259,8 +259,8 @@ proptest! {
         let mut gate = Gate::new();
         gate.admit(&rel);
         prop_assert_eq!(gate.held(), 1);
-        prop_assert!(gate.send(allowed_key, shared_query.request_id, now).is_ok());
-        prop_assert!(gate.send(blocked_key, shared_query.request_id, now).is_err());
+        prop_assert!(gate.send(allowed_key, disc, now).is_ok());
+        prop_assert!(gate.send(blocked_key, disc, now).is_err());
         gate.prune(now + ttl);
         prop_assert_eq!(gate.held(), 0);
     }

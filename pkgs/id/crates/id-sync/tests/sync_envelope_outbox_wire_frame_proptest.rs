@@ -117,23 +117,27 @@ proptest! {
 
         let sk = SigningKey::from_bytes(&sender_seed);
         let from_hex = hex_encode(&sk.verifying_key().to_bytes());
+        // Production check_target requires a real node ID (64-hex) or an
+        // endpoint ticket; the envelope recipient is a valid node ID.
+        let to_hex = "00".repeat(32);
         let env = Envelope::signed(
             &sk,
             EnvelopeKind::FriendRequest,
             &from_hex,
-            "00".repeat(32).as_str(),
+            to_hex.as_str(),
             "world-1",
             None,
             at,
         )
         .unwrap();
-        let id = Payload::Envelope(env.clone()).key("target-1");
+        let id = Payload::Envelope(env.clone()).key(&to_hex);
 
         {
             let mut ob = Outbox::open(&path).unwrap();
-            ob.enqueue("target-1", env.clone()).unwrap();
-            // Re-enqueuing the same envelope is idempotent.
-            ob.enqueue("target-1", env).unwrap();
+            ob.enqueue(&to_hex, env.clone()).unwrap();
+            // Re-enqueuing the same envelope now fails closed
+            // ("{key} is already queued", envelope_outbox.rs:241).
+            prop_assert!(ob.enqueue(&to_hex, env).is_err());
             prop_assert_eq!(ob.entries().count(), 1);
             prop_assert_eq!(ob.due(at), vec![id.clone()]);
 

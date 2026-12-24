@@ -339,12 +339,13 @@ proptest! {
             facts_hash: None,
         };
         let signed = SignedAnnouncement::sign(&key, ann).expect("announcement signs");
+        // arbitrate returns Result<Resolution>: an expired announcement is
+        // an Err, a live one Ok (discovery_resolver::arbitrate).
         let resolution = arbitrate(
             &key.verifying_key().to_bytes(),
             vec![(Layer::Invite, Offer::Announcement(signed))],
             now_secs,
-        )
-        .expect("arbitrate does not error");
+        );
 
         if now_secs > expires_secs {
             prop_assert!(resolution.is_err());

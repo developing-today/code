@@ -266,7 +266,7 @@ proptest! {
 
         let row = &rows[0];
         prop_assert_eq!(row.listed_by(), vec![reg_sk.verifying_key().to_bytes()]);
-        let verified_listing = verify_listing(row.shown.announcement, None, ListingSource::Registry, now)
+        let verified_listing = verify_listing(&row.shown.announcement, None, ListingSource::Registry, now)
             .expect("search row verifies as registry listing");
         prop_assert_eq!(verified_listing.world_id(), world_sk.verifying_key().to_bytes());
     }

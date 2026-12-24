@@ -60,7 +60,7 @@ fn arb_write_request() -> impl Strategy<Value = MetaRequest> {
                 key,
                 value,
             }),
-        Just(MetaRequest::MigrateTags),
+        any::<()>().prop_map(|()| MetaRequest::MigrateTags),
     ]
 }
 

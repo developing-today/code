@@ -51,7 +51,7 @@ proptest! {
         let grant = RelayGrant::issue(&relay_key, &query, None, resp_id, grant_exp);
 
         let path = verify_chain(&query, std::slice::from_ref(&grant), issued_at).unwrap();
-        prop_assert_eq!(path.relays, vec![relay_id]);
+        prop_assert_eq!(path.relays.clone(), vec![relay_id]);
         prop_assert_eq!(path.holder, Some(resp_id));
         prop_assert_eq!(path.remaining_hops, max_hops - 1);
         prop_assert!(path.visits(&relay_id));

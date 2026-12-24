@@ -96,7 +96,15 @@ proptest! {
         prop_assert_eq!(archive_tag_timestamp(&format!("{base}.archive.{bad_suffix}")), None);
 
         // Reserved archive names must be rejected by validate_name.
-        prop_assert!(matches!(FileOps::validate_name(&archive_name), Err(FileOpError::ReservedArchiveName(ref n) if *n == archive_name)), "expected ReservedArchiveName");
+        // (guard patterns in matches! are experimental on this toolchain;
+        // assert via an explicit match instead)
+        prop_assert!(
+            match FileOps::validate_name(&archive_name) {
+                Err(FileOpError::ReservedArchiveName(n)) => n == archive_name,
+                _ => false,
+            },
+            "expected ReservedArchiveName"
+        );
 
         // Clean names and nested relative paths are accepted.
         prop_assert!(FileOps::validate_name(&base).is_ok());

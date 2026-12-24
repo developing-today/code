@@ -53,7 +53,8 @@ proptest! {
         boundary_refused in any::<u64>(),
         gate_refused in any::<u64>(),
     ) {
-        prop_assert_eq!(CHAINED_RELAY_ALPN, b"/id-relay/1");
+        // Current production ALPN (relay_ingest.rs:49).
+        prop_assert_eq!(CHAINED_RELAY_ALPN, b"/id-chained-relay/1");
 
         let m = RelayIngestMetrics {
             forwarded,

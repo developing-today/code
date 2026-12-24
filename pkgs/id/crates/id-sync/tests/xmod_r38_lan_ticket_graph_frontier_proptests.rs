@@ -263,7 +263,12 @@ proptest! {
         origin_bytes in prop::array::uniform32(any::<u8>()),
         group_bytes in prop::array::uniform32(any::<u8>()),
     ) {
-        let store = SharedEventStore::new(EventStore::new());
+        // EventStore::new was removed; open a tempdir-backed store
+        // (pattern from graph_frontier_proptests.rs).
+        let dir = tempfile::tempdir().unwrap();
+        let store = SharedEventStore::new(
+            EventStore::open(dir.path(), id_core::waiting::WaitingLimits::default(), 0).unwrap(),
+        );
         let frontier = GraphFrontier::new(store);
 
         prop_assert!(!frontier.is_authorized(&raw_origin, &raw_group));

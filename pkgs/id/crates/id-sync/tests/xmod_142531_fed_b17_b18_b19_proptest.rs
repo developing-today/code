@@ -76,11 +76,16 @@ proptest! {
         prop_assert_eq!(q_zero.verify(now), Err(QueryError::HopBound));
 
         // Valid 1-hop relay grant verifies and decrements remaining_hops.
-        let g1 = RelayGrant::issue(&sk_relay, &q, None, vk_child, expires_at);
-        let path = verify_chain(&q, &[g1], now).expect("valid 1-hop grant chain verifies");
-        prop_assert_eq!(path.relays, vec![sk_relay.verifying_key().to_bytes()]);
-        prop_assert_eq!(path.holder, Some(vk_child));
-        prop_assert_eq!(path.remaining_hops, hops - 1);
+        // A chain needs initial_max_hops >= 2 (verify_chain refuses
+        // hop_index >= max_hops), and production remaining_hops is
+        // max_hops - (depth + 1) (b17:462): depth 1 -> hops - 2.
+        if hops >= 2 {
+            let g1 = RelayGrant::issue(&sk_relay, &q, None, vk_child, expires_at);
+            let path = verify_chain(&q, &[g1], now).expect("valid 1-hop grant chain verifies");
+            prop_assert_eq!(path.relays, vec![sk_relay.verifying_key().to_bytes()]);
+            prop_assert_eq!(path.holder, Some(vk_child));
+            prop_assert_eq!(path.remaining_hops, hops - 2);
+        }
     }
 
     /// `PrivacyPolicy` enforces field/decision/retention invariants, `release` withholds

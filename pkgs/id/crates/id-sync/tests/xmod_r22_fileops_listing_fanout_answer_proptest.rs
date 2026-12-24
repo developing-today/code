@@ -108,6 +108,16 @@ proptest! {
                     collector.record_answer(peer, vec![item], "sig".to_owned(), None, local_at + 1),
                     Ok(())
                 );
+            } else if status == HopStatus::Empty {
+                // HopStatus::Empty is answer-class (is_answer): production
+                // record_status rejects it with StatusNeedsResponse
+                // (fanout_answer.rs:278). Record a Timeout instead so the
+                // peer has a status for the AlreadyRecorded check below.
+                prop_assert_eq!(
+                    collector.record_status(peer, status, local_at + 1),
+                    Err(FanoutError::StatusNeedsResponse(HopStatus::Empty))
+                );
+                prop_assert_eq!(collector.record_status(peer, HopStatus::Timeout, local_at + 1), Ok(()));
             } else {
                 prop_assert_eq!(collector.record_status(peer, status, local_at + 1), Ok(()));
             }

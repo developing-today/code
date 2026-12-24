@@ -47,7 +47,7 @@ proptest! {
         };
         let encoded = frame.encode().unwrap();
         let decoded = FrameV1::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, frame);
+        prop_assert_eq!(decoded, frame.clone());
 
         // Trailing byte must fail with FrameError::TrailingBytes.
         let mut extra = encoded;

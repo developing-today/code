@@ -173,7 +173,7 @@ proptest! {
             prop_assert!(!req.is_write());
             let enc = postcard::to_allocvec(req).unwrap();
             let dec: MetaRequest = decode_meta_exact(&enc).unwrap();
-            prop_assert_eq!(postcard::to_allocvec(&dec).unwrap(), enc);
+            prop_assert_eq!(postcard::to_allocvec(&dec).unwrap(), enc.clone());
 
             let mut trailing = enc.clone();
             trailing.extend_from_slice(&extra);
@@ -202,7 +202,7 @@ proptest! {
             prop_assert!(req.is_write());
             let enc = postcard::to_allocvec(req).unwrap();
             let dec: MetaRequest = decode_meta_exact(&enc).unwrap();
-            prop_assert_eq!(postcard::to_allocvec(&dec).unwrap(), enc);
+            prop_assert_eq!(postcard::to_allocvec(&dec).unwrap(), enc.clone());
         }
 
         let tag = WireTag::from_strs(&filename, &key, Some("v"));

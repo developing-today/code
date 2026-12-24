@@ -166,6 +166,20 @@ proptest! {
         sync_state in valid_sync_state(),
         msg in valid_thin_message(),
     ) {
+        // Production decode rejects a frame whose SyncState TLV disagrees
+        // with the sync_state embedded in a JournalHead/PresenceDelta
+        // message (id-wire "sync_state mismatch"); align the frame state
+        // with the message's own state byte (0=Live, 1=Stale,
+        // 2=OfflineAuthored).
+        let sync_state = match &msg {
+            ThinMessage::JournalHead { sync_state: b, .. }
+            | ThinMessage::PresenceDelta { sync_state: b, .. } => match b {
+                0 => SyncState::Live,
+                1 => SyncState::Stale,
+                _ => SyncState::OfflineAuthored,
+            },
+            _ => sync_state,
+        };
         let encoded = encode_thin_frame(
             sender,
             stream_id,

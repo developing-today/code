@@ -174,7 +174,8 @@ proptest! {
         // Opposite insertion order yields identical canonical digest.
         let mut set_ba = ResultSet::new();
         prop_assert_eq!(set_ba.register(id2, body2, peer_a, proof_a.clone()), Registration::New);
-        prop_assert_eq!(set_ba.register(id1, body1, peer_b, proof_b), Registration::Merged);
+        // First sighting of id1 in set_ba is New, not Merged.
+        prop_assert_eq!(set_ba.register(id1, body1, peer_b, proof_b), Registration::New);
         prop_assert_eq!(set_ba.register(id1, body1, peer_a, proof_a), Registration::Merged);
 
         prop_assert_eq!(set_ab.len(), 2);
@@ -217,9 +218,11 @@ proptest! {
         // Duplicate while in-flight attaches to original reservation, never res2.
         prop_assert_eq!(
             coord.observe(req, res2, expires_at, now),
+            // Production counts additional attachments: the first
+            // duplicate attach reports attachments: 1.
             ShortCircuit::Attached {
                 reservation: res1,
-                attachments: 2,
+                attachments: 1,
             }
         );
 

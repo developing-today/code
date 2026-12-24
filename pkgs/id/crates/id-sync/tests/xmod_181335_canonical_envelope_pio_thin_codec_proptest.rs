@@ -53,7 +53,9 @@ proptest! {
 
         let mut chain = CapabilityChainV1 {
             root_issuer: root_key.verifying_key().to_bytes(),
-            root_scope: vec!["world.write".to_owned(), "world.read".to_owned()],
+            // Production chain scope must be sorted and unique
+            // ("scope is not sorted and unique").
+            root_scope: vec!["world.read".to_owned(), "world.write".to_owned()],
             root_expires_at_ms: 10_000,
             links: Vec::new(),
         };

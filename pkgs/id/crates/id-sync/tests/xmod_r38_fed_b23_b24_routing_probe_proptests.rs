@@ -142,8 +142,9 @@ proptest! {
             ttl,
         };
 
-        // Zero interval must be rejected with ConfigError::ZeroDuration.
-        let bad_cfg = ProbeConfig { interval: 0, ..cfg };
+        // Zero timeout/ttl must be rejected with ConfigError::ZeroDuration
+        // (production Prober::new checks timeout/ttl, b24:342 — not interval).
+        let bad_cfg = ProbeConfig { timeout: 0, ..cfg };
         let peers_single = BTreeMap::from([("peer-b".to_owned(), responder_vk)]);
         prop_assert_eq!(
             Prober::new(

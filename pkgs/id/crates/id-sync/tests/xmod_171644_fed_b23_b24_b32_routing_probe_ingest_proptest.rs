@@ -32,6 +32,10 @@ proptest! {
         ttl in 1u64..10_000,
         entries in prop::collection::btree_map("[a-z0-9_-]{1,12}", arb_link_status(), 0..8),
     ) {
+        // Production RouteObservation::decode rejects a self-link
+        // (peer == observer, b23 decode:213); drop any self-link.
+        let mut entries = entries;
+        entries.remove(&observer);
         let obs = RouteObservation {
             observer,
             scope,

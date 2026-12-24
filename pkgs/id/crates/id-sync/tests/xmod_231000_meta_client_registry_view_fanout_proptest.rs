@@ -106,8 +106,8 @@ proptest! {
         prop_assert!(!once.contains("  "));
 
         let reg_key = SigningKey::from_bytes(&reg_seed);
-        let reg = Registry::new(reg_key, "test registry").unwrap();
-        let signed_list = reg.sign_list(1_000).unwrap();
+        let mut reg = Registry::new(reg_key, "test registry").unwrap();
+        let signed_list = reg.publish(1_000).unwrap();
         let res = detail(&[signed_list], &bad_hex, 1_000);
         prop_assert!(matches!(res, Err(DetailError::NotHex(_))));
     }
@@ -158,12 +158,12 @@ proptest! {
 
         let a1 = make_signed_announcement(w1_seed, "Alpha World", vec![tag.clone()], Occupancy::HasRoom, now);
         let a2 = make_signed_announcement(w2_seed, "Beta World", vec!["other".to_owned()], Occupancy::Full, now);
-        reg.accept(a1, now).unwrap();
-        reg.accept(a2, now).unwrap();
+        reg.include(a1, now).unwrap();
+        reg.include(a2, now).unwrap();
 
-        let list = reg.sign_list(now).unwrap();
+        let list = reg.publish(now).unwrap();
         let filter = RegistryFilter {
-            query: None,
+            q: String::new(),
             tag: Some(tag),
             occupancy: Some(Occupancy::HasRoom),
         };

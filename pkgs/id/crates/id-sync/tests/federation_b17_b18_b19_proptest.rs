@@ -65,7 +65,9 @@ proptest! {
         result_item in prop::collection::vec(any::<u8>(), 1..32),
         issued_at in 100u64..10_000,
         ttl in 100u64..1_000,
-        max_hops in 2u32..=HOP_CEILING,
+        // A 2-grant chain needs initial_max_hops >= 3: verify_chain
+        // refuses hop_index >= max_hops (b17:443).
+        max_hops in 3u32..=HOP_CEILING,
     ) {
         let origin_sk = SigningKey::from_bytes(&origin_seed);
         let relay1_sk = SigningKey::from_bytes(&relay1_seed);

@@ -118,6 +118,6 @@ proptest! {
         prop_assert!(err.to_string().contains(&msg));
 
         let ok = expect_ok(MetaResponse::Put { success: true }).unwrap();
-        prop_assert!(matches!(ok, MetaResponse::Put { success: true }));
+        prop_assert!(matches!(ok, MetaResponse::Put { success: true }), "expected Put success");
     }
 }

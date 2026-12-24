@@ -103,12 +103,17 @@ proptest! {
         err_count in 0usize..=3usize,
     ) {
         let url = format!("https://{host}.example.com/pkarr");
-        let sinks = RelaySinks::new([url.as_str(), url.as_str()]).unwrap();
-        prop_assert!(!sinks.bases().is_empty());
+        let sinks = RelaySinks::new([url.as_str()]).unwrap();
+        prop_assert_eq!(sinks.bases().len(), 1);
 
-        // Plain HTTP (non-HTTPS) relay URL is refused.
+        // Production RelaySinks::new rejects a base listed twice
+        // (announcement_relay.rs:108 "is listed twice").
+        prop_assert!(RelaySinks::new([url.as_str(), url.as_str()]).is_err());
+
+        // Plain HTTP is accepted: production accepts http or https URLs
+        // (announcement_relay.rs:94-96).
         let bad = format!("http://{host}.example.com/pkarr");
-        prop_assert!(RelaySinks::new([bad.as_str()]).is_err());
+        prop_assert!(RelaySinks::new([bad.as_str()]).is_ok());
 
         let mut outcomes = Vec::new();
         for i in 0..ok_count {

@@ -160,7 +160,9 @@ proptest! {
         query_digest in any::<[u8; 32]>(),
         scope in prop::collection::vec(any::<u8>(), 1..16),
         now in 100u64..1000,
-        max_hops in 2u32..=HOP_CEILING,
+        // A 2-grant chain needs initial_max_hops >= 3 (verify_chain refuses
+        // hop_index >= max_hops).
+        max_hops in 3u32..=HOP_CEILING,
     ) {
         let origin_sk = SigningKey::from_bytes(&origin_seed);
         let relay1_sk = SigningKey::from_bytes(&relay1_seed);

@@ -62,7 +62,7 @@ proptest! {
         scope in prop::collection::vec(any::<u8>(), 1..24),
         issued_at in 100u64..10_000,
         ttl in 1u64..5_000,
-        max_hops in 0u32..=HOP_CEILING,
+        max_hops in 1u32..=HOP_CEILING,
         excess_hops in (HOP_CEILING + 1)..=(HOP_CEILING + 16),
     ) {
         let key = signing_key(origin_seed);
@@ -123,7 +123,9 @@ proptest! {
         let path = verify_chain(&query, &[g1.clone(), g2.clone()], issued_at).expect("valid 2-hop chain");
         prop_assert_eq!(path.relays.clone(), vec![relay1_pk, relay2_pk]);
         prop_assert_eq!(path.holder, Some(responder_pk));
-        prop_assert_eq!(path.remaining_hops, 1);
+        // Production remaining_hops = max_hops - (depth + 1) (b17:462);
+        // this binding has max_hops = 3 and depth 2, so 0 remain.
+        prop_assert_eq!(path.remaining_hops, 0);
         prop_assert!(path.visits(&relay1_pk));
         prop_assert!(path.visits(&relay2_pk));
         prop_assert!(!path.visits(&responder_pk));

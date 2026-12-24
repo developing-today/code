@@ -125,7 +125,9 @@ proptest! {
     fn b16_child_allocator_hop_decrement_conservation_and_conflict_invariants(
         req_id in prop::array::uniform32(any::<u8>()),
         grant_hops in 1u64..=8,
-        grant_slots in 4u64..50,
+        // Two children take up to 2 slots each plus 1 forward slot each:
+        // the grant must cover at least 6 PeerSlots.
+        grant_slots in 6u64..50,
         grant_work in 40u64..500,
         grant_bytes in 400u64..5_000,
         c1_slots in 1u64..=2,

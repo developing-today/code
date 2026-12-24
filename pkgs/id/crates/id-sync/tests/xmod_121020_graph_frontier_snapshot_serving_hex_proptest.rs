@@ -71,7 +71,7 @@ proptest! {
         let mut cursor = 0_u64;
         let mut pages = 0_usize;
         loop {
-            let page = serving.serve_page(&ctx, &objects, cursor).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let page = serving.serve_page(&ctx, &objects, cursor).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
             collected.extend(page.objects.iter().cloned());
             pages += 1;
             prop_assert!(pages <= objects.len() + 2);
@@ -90,7 +90,7 @@ proptest! {
         prop_assert_eq!(collected, objects);
 
         // Out-of-range resume position serves an empty completed page without panicking.
-        let past_end = serving.serve_page(&ctx, &collected, (collected.len() as u64) + 50).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let past_end = serving.serve_page(&ctx, &collected, (collected.len() as u64) + 50).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert!(past_end.objects.is_empty());
         prop_assert!(past_end.fetch.resume_from.is_none());
     }

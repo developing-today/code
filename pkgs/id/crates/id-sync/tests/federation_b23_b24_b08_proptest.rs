@@ -63,6 +63,10 @@ proptest! {
         ttl in 1u64..=10_000,
         links in prop::collection::btree_map(arb_peer_id(), arb_link_status(), 0..=8),
     ) {
+        // Production RouteObservation::decode rejects a link whose peer is
+        // the observer itself (b23 decode:213); drop any self-link.
+        let mut links = links;
+        links.remove(&observer);
         let obs = RouteObservation {
             observer,
             scope,
