@@ -1553,11 +1553,11 @@ impl HistoryPort for FakeHistoryReplica {
 mod tests {
     use super::*;
     use crate::reconcile::contract::ARTIFACT_CIPHER_NAME;
-    use crate::reconcile::journal::NonceError;
+    use crate::reconcile::contract::PortError;
 
     struct FixedNonce([u8; 12]);
     impl NonceSource for FixedNonce {
-        fn next_nonce(&self) -> Result<[u8; 12], NonceError> {
+        fn next_nonce(&self) -> Result<[u8; 12], PortError> {
             Ok(self.0)
         }
     }
@@ -1566,7 +1566,7 @@ mod tests {
         EncryptedArtifactRef {
             artifact_id: "art-1".to_string(),
             ciphertext_sha256: "a".repeat(64),
-            cipher: ARTIFACT_CIPHER_NAME.to_string(),
+            cipher: ARTIFACT_CIPHER_NAME,
         }
     }
 
