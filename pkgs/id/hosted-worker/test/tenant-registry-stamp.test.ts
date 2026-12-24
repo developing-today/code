@@ -283,3 +283,62 @@ test("the front door caches a tenant script's row only once the script verifies 
   );
   assert.equal(new Set(fresh.seen.map((s) => s.stamp)).size, 1);
 });
+
+test("a stale cached route to a tenant script is refused there and retried on a fresh read", async () => {
+  const bindingId = "c8".repeat(16);
+  let iroh = "ab".repeat(32);
+  const central = tenancyDb(() => ({
+    ...centralRow(bindingId),
+    iroh_id: iroh,
+    tenant_worker_activation: JSON.stringify({
+      databaseId: DB,
+      scriptName: `tenant-d1-${DB}`,
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-24T00:00:00.000Z",
+    }),
+  }));
+  // The script's TenantOpsDO answers from the same central row.
+  const live = { stamp: null as string | null, up: true };
+  const refresh = async () => {
+    const row = await new TenancyRegistry(central.db).binding(bindingId);
+    live.stamp = row === null ? null : await registryStamp(row);
+  };
+  let script = tenantObject(bindingId, live);
+  const statuses: number[] = [];
+  const workers = {
+    get(_name: string) {
+      return {
+        async fetch(req: Request) {
+          await refresh();
+          const res = await script.userDO.fetch(req);
+          statuses.push(res.status);
+          return res;
+        },
+      };
+    },
+  };
+  const token = "tenant-stamp-stale";
+  const env = {
+    TENANCY_DB: central.db,
+    TENANT_WORKERS: workers,
+    REGISTRY_CACHE_TTL_MS: "60000",
+    FRONT_DOOR_CALLERS: JSON.stringify([{ token, bindingId, jurisdiction: "us" }]),
+  };
+  const send = () =>
+    worker.fetch(
+      new Request("https://hosted.example/v1/state", { headers: { authorization: `Bearer ${token}` } }),
+      env as never,
+    );
+  assert.equal((await send()).status, 200);
+  assert.equal((await send()).status, 200);
+  // The row changes and the script's object is evicted: its next
+  // request reads the central row through TenantOpsDO.
+  iroh = "cd".repeat(32);
+  script = tenantObject(bindingId, live);
+  const after = await send();
+  assert.equal(after.status, 200);
+  // The cached route was refused once, then routed on a fresh read.
+  assert.deepEqual(statuses.slice(-2), [409, 200]);
+});
