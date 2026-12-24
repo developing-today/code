@@ -43,8 +43,9 @@ func startDaemonServe(t *testing.T, srv *daemon.Server) {
 	go func() { done <- srv.Serve(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("daemon Serve: %v", err)
+		serveErr := <-done
+		if serveErr != nil {
+			t.Errorf("daemon Serve: %v", serveErr)
 		}
 	})
 }
