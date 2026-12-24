@@ -570,6 +570,8 @@ async function exercise(browser, width) {
     await field("kind").selectOption("platform");
     await field("name").fill(name);
     await field("version").fill("1.0");
+    await field("primaryGenre").selectOption("platform");
+    await field("genres").fill("dev-tool, sandbox");
     await field("description").fill("An art platform for drawing together.");
     await field("platforms").fill("Web, Terminal");
     await field("optional").fill("Audio");
@@ -599,6 +601,8 @@ async function exercise(browser, width) {
     const item = (await read()).listings.find(entry => entry.namespace === group && entry.name === name);
     assert.deepEqual([item.downloads, item.kind, item.shards, item.minFps, item.recommendedFps],
       [1, "platform", 5, 30, 60]);
+    assert.equal(item.primaryGenre, "platform");
+    assert.deepEqual(item.genres, ["platform", "dev-tool", "sandbox"]);
     assert.equal(item.pages[0].title, "Guide");
     assert.deepEqual(item.platforms, ["Web", "Terminal"]);
 

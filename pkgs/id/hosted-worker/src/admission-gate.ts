@@ -119,6 +119,26 @@ export class StaticSignerDirectory implements SignerDirectory {
   keyFor(signerId: string): Uint8Array | undefined {
     return this.#keys.get(signerId);
   }
+
+  /** Removes a registered signer key; returns true if the signer existed. */
+  unregister(signerId: string): boolean {
+    return this.#keys.delete(signerId);
+  }
+
+  /** Whether `signerId` is currently registered in this directory. */
+  has(signerId: string): boolean {
+    return this.#keys.has(signerId);
+  }
+
+  /** Number of registered signers in this directory. */
+  size(): number {
+    return this.#keys.size;
+  }
+
+  /** Sorted snapshot of registered signer IDs for diagnostics. */
+  signerIds(): string[] {
+    return [...this.#keys.keys()].sort();
+  }
 }
 
 /** The body fields the authorization seam judges. */
@@ -187,11 +207,18 @@ const BODY_FIELDS = new Set([
 
 type MapEntries = [CborValue, CborValue][];
 
-function mapField(entries: MapEntries, name: string): CborValue | undefined {
+function indexMapFields(entries: MapEntries, allowed: ReadonlySet<string>, what: string): Map<string, CborValue> {
+  const fields = new Map<string, CborValue>();
   for (const [key, value] of entries) {
-    if (key.kind === "text" && key.value === name) return value;
+    if (key.kind !== "text") {
+      throw malformed(`${what}: map keys must be text`);
+    }
+    if (!allowed.has(key.value)) {
+      throw malformed(`${what}: unknown field ${key.value}`);
+    }
+    fields.set(key.value, value);
   }
-  return undefined;
+  return fields;
 }
 
 function requireMap(value: CborValue, what: string): MapEntries {
@@ -224,9 +251,16 @@ const ENVELOPE_FIELDS = new Set(["body", "payload", "signature"]);
 const PAYLOAD_ID_FIELDS = new Set(["profile", "digest"]);
 
 function checkLabel(field: string, label: string): void {
-  const bytes = TEXT_ENCODER.encode(label);
-  if (bytes.length === 0) throw malformed(`field ${field}: must not be empty`);
-  if (bytes.length > MAX_LABEL_BYTES) throw malformed(`field ${field}: is too long`);
+  if (label.length === 0) throw malformed(`field ${field}: must not be empty`);
+  let ascii = true;
+  for (let i = 0; i < label.length; i++) {
+    if (label.charCodeAt(i) > 0x7f) {
+      ascii = false;
+      break;
+    }
+  }
+  const byteLen = ascii ? label.length : TEXT_ENCODER.encode(label).length;
+  if (byteLen > MAX_LABEL_BYTES) throw malformed(`field ${field}: is too long`);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -263,58 +297,29 @@ interface ParsedEnvelope {
 
 /** Strict structural extraction, mirroring the Rust `Fields` discipline. */
 function parseEnvelope(decoded: CborValue): ParsedEnvelope {
-  const envelope = requireMap(decoded, "envelope");
-  for (const [key] of envelope) {
-    if (key.kind !== "text") {
-      throw malformed("envelope: map keys must be text");
-    }
-    if (!ENVELOPE_FIELDS.has(key.value)) {
-      throw malformed(`envelope: unknown field ${key.value}`);
-    }
-  }
-  const bodyValue = mapField(envelope, "body");
+  const envelope = indexMapFields(requireMap(decoded, "envelope"), ENVELOPE_FIELDS, "envelope");
+  const bodyValue = envelope.get("body");
   if (bodyValue === undefined) throw malformed("field body: missing");
-  const body = requireMap(bodyValue, "body");
-  for (const [key] of body) {
-    if (key.kind !== "text") {
-      throw malformed("body: map keys must be text");
-    }
-    if (!BODY_FIELDS.has(key.value)) {
-      throw malformed(`body: unknown field ${key.value}`);
-    }
-  }
-  const version = requireUint(mapField(body, "v"), "v");
+  const body = indexMapFields(requireMap(bodyValue, "body"), BODY_FIELDS, "body");
+  const version = requireUint(body.get("v"), "v");
   if (version !== BODY_VERSION) {
     throw new AdmissionRejection("unsupported", `unsupported body version ${version}`);
   }
-  const payloadId = requireMap(
-    (() => {
-      const value = mapField(body, "payload_id");
-      if (value === undefined) throw malformed("field payload_id: missing");
-      return value;
-    })(),
-    "payload_id",
-  );
-  for (const [key] of payloadId) {
-    if (key.kind !== "text") {
-      throw malformed("payload_id: map keys must be text");
-    }
-    if (!PAYLOAD_ID_FIELDS.has(key.value)) {
-      throw malformed(`payload_id: unknown field ${key.value}`);
-    }
-  }
+  const payloadIdValue = body.get("payload_id");
+  if (payloadIdValue === undefined) throw malformed("field payload_id: missing");
+  const payloadId = indexMapFields(requireMap(payloadIdValue, "payload_id"), PAYLOAD_ID_FIELDS, "payload_id");
   return {
     bodyValue,
-    domain: requireText(mapField(body, "domain"), "domain"),
-    context: requireText(mapField(body, "context"), "context"),
-    signerId: requireText(mapField(body, "signer_id"), "signer_id"),
-    key: requireBytes(mapField(body, "key"), "key"),
-    suite: requireText(mapField(body, "suite"), "suite"),
-    payloadProfile: requireText(mapField(payloadId, "profile"), "payload_id.profile"),
-    payloadDigest: requireBytes(mapField(payloadId, "digest"), "payload_id.digest"),
-    payloadLength: requireUint(mapField(body, "payload_length"), "payload_length"),
-    payload: requireBytes(mapField(envelope, "payload"), "payload"),
-    signature: requireBytes(mapField(envelope, "signature"), "signature"),
+    domain: requireText(body.get("domain"), "domain"),
+    context: requireText(body.get("context"), "context"),
+    signerId: requireText(body.get("signer_id"), "signer_id"),
+    key: requireBytes(body.get("key"), "key"),
+    suite: requireText(body.get("suite"), "suite"),
+    payloadProfile: requireText(payloadId.get("profile"), "payload_id.profile"),
+    payloadDigest: requireBytes(payloadId.get("digest"), "payload_id.digest"),
+    payloadLength: requireUint(body.get("payload_length"), "payload_length"),
+    payload: requireBytes(envelope.get("payload"), "payload"),
+    signature: requireBytes(envelope.get("signature"), "signature"),
   };
 }
 
@@ -340,6 +345,25 @@ const DEFAULT_MAX_KEY_CACHE_SIZE = 256;
 export interface AdmissionGateOptions {
   /** Maximum number of imported Ed25519 CryptoKeys cached per gate instance (0 disables caching). */
   maxKeyCacheSize?: number;
+  /** Optional raw CBOR envelope byte cap enforced before decoding (throws `policy` rejection). */
+  maxEnvelopeBytes?: number;
+}
+
+/** Point-in-time admission and per-stage rejection telemetry for {@link AdmissionGate}. */
+export interface AdmissionGateStats {
+  readonly admitted: number;
+  readonly rejected: number;
+  readonly rejectionsByClass: Readonly<Record<AdmissionRejectionClass, number>>;
+}
+
+/** Snapshot of the admission gate's Ed25519 CryptoKey LRU cache telemetry. */
+export interface KeyCacheStats {
+  readonly size: number;
+  readonly maxSize: number;
+  readonly hits: number;
+  readonly misses: number;
+  readonly evictions: number;
+  readonly coalescedImports: number;
 }
 
 /** The admission gate. One gate, every path. */
@@ -348,8 +372,24 @@ export class AdmissionGate {
   readonly #directory: SignerDirectory;
   readonly #authorizer: AdmissionAuthorizer;
   readonly #maxKeyCacheSize: number;
+  readonly #maxEnvelopeBytes: number | undefined;
   readonly #keyCache = new Map<string, CryptoKey>();
   readonly #pendingKeyImports = new Map<string, Promise<CryptoKey>>();
+  #keyCacheHits = 0;
+  #keyCacheMisses = 0;
+  #keyCacheEvictions = 0;
+  #keyCacheCoalesced = 0;
+  #admitted = 0;
+  #rejected = 0;
+  #rejectionsByClass: Record<AdmissionRejectionClass, number> = {
+    malformed: 0,
+    unsupported: 0,
+    payload: 0,
+    bad_signature: 0,
+    signer_binding: 0,
+    unauthorized: 0,
+    policy: 0,
+  };
 
   constructor(
     policy: GatePolicy,
@@ -365,6 +405,78 @@ export class AdmissionGate {
       throw new RangeError(`invalid maxKeyCacheSize: ${String(maxKeyCacheSize)}`);
     }
     this.#maxKeyCacheSize = maxKeyCacheSize;
+    if (options?.maxEnvelopeBytes !== undefined) {
+      if (!Number.isSafeInteger(options.maxEnvelopeBytes) || options.maxEnvelopeBytes < 0) {
+        throw new RangeError(`invalid maxEnvelopeBytes: ${String(options.maxEnvelopeBytes)}`);
+      }
+      this.#maxEnvelopeBytes = options.maxEnvelopeBytes;
+    }
+  }
+
+  /** Returns a point-in-time snapshot of Ed25519 key-cache telemetry. */
+  keyCacheStats(): KeyCacheStats {
+    return {
+      size: this.#keyCache.size,
+      maxSize: this.#maxKeyCacheSize,
+      hits: this.#keyCacheHits,
+      misses: this.#keyCacheMisses,
+      evictions: this.#keyCacheEvictions,
+      coalescedImports: this.#keyCacheCoalesced,
+    };
+  }
+
+  /**
+   * Clears cached CryptoKey entries (for example after signer key rotation or
+   * memory pressure) while retaining monotonic lifetime telemetry counters.
+   */
+  clearKeyCache(): void {
+    this.#keyCache.clear();
+  }
+
+  /** Returns a point-in-time snapshot of admission acceptance and per-class rejection counts. */
+  stats(): AdmissionGateStats {
+    return {
+      admitted: this.#admitted,
+      rejected: this.#rejected,
+      rejectionsByClass: { ...this.#rejectionsByClass },
+    };
+  }
+
+  /** Resets admission and rejection counters without clearing the Ed25519 key cache. */
+  resetStats(): void {
+    this.#admitted = 0;
+    this.#rejected = 0;
+    this.#rejectionsByClass = {
+      malformed: 0,
+      unsupported: 0,
+      payload: 0,
+      bad_signature: 0,
+      signer_binding: 0,
+      unauthorized: 0,
+      policy: 0,
+    };
+  }
+
+  /**
+   * Evicts a single raw Ed25519 public key from the LRU CryptoKey cache
+   * without cold-flushing unrelated warm signers.
+   */
+  evictKey(rawKey: Uint8Array): boolean {
+    return this.#keyCache.delete(toHex(rawKey));
+  }
+
+  /** Fraction of key-cache lookups served from cache (`0` before any lookup). */
+  keyCacheHitRate(): number {
+    const total = this.#keyCacheHits + this.#keyCacheMisses;
+    return total === 0 ? 0 : this.#keyCacheHits / total;
+  }
+
+  /** Resets key-cache telemetry counters for per-window scrapes while keeping warm entries. */
+  resetKeyCacheStats(): void {
+    this.#keyCacheHits = 0;
+    this.#keyCacheMisses = 0;
+    this.#keyCacheEvictions = 0;
+    this.#keyCacheCoalesced = 0;
   }
 
   /**
@@ -373,6 +485,26 @@ export class AdmissionGate {
    * an {@link AdmissionRejection} naming the failing stage.
    */
   async admitCanonical(bytes: Uint8Array, context: AdmissionContext): Promise<AdmissionReceipt> {
+    try {
+      const receipt = await this.#admitCanonicalInner(bytes, context);
+      this.#admitted += 1;
+      return receipt;
+    } catch (error) {
+      if (error instanceof AdmissionRejection) {
+        this.#rejected += 1;
+        this.#rejectionsByClass[error.rejectionClass] += 1;
+      }
+      throw error;
+    }
+  }
+
+  async #admitCanonicalInner(bytes: Uint8Array, context: AdmissionContext): Promise<AdmissionReceipt> {
+    if (this.#maxEnvelopeBytes !== undefined && bytes.length > this.#maxEnvelopeBytes) {
+      throw new AdmissionRejection(
+        "policy",
+        `envelope of ${bytes.length} bytes exceeds the maximum of ${this.#maxEnvelopeBytes} bytes`,
+      );
+    }
     // Stage 1 — semantic validation: canonical decode, strict
     // field sets, label bounds, canonical round trip.
     let decoded: CborValue;
@@ -487,10 +619,12 @@ export class AdmissionGate {
     const cacheKey = toHex(parsed.key);
     let key = this.#keyCache.get(cacheKey);
     if (key !== undefined) {
+      this.#keyCacheHits += 1;
       // Refresh LRU order on cache hit.
       this.#keyCache.delete(cacheKey);
       this.#keyCache.set(cacheKey, key);
     } else {
+      this.#keyCacheMisses += 1;
       // Coalesce concurrent cold-cache imports for the same raw public key.
       let pending = this.#pendingKeyImports.get(cacheKey);
       if (pending === undefined) {
@@ -500,6 +634,8 @@ export class AdmissionGate {
             this.#pendingKeyImports.delete(cacheKey);
           });
         this.#pendingKeyImports.set(cacheKey, pending);
+      } else {
+        this.#keyCacheCoalesced += 1;
       }
       try {
         key = await pending;
@@ -514,7 +650,10 @@ export class AdmissionGate {
           this.#keyCache.delete(cacheKey);
         } else if (this.#keyCache.size >= this.#maxKeyCacheSize) {
           const oldest = this.#keyCache.keys().next().value;
-          if (oldest !== undefined) this.#keyCache.delete(oldest);
+          if (oldest !== undefined) {
+            this.#keyCache.delete(oldest);
+            this.#keyCacheEvictions += 1;
+          }
         }
         this.#keyCache.set(cacheKey, key);
       }
