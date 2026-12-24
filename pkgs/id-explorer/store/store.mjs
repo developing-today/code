@@ -2585,6 +2585,14 @@ async function start() {
   } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
     const owner=data.actor.guest ? null : data.actor.id;
     inspectPerson(owner,owner);
+  } else if (accounts && !data.actor.guest && params.get("connected")==="1" &&
+      (!params.has("account") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) && !params.has("pair")) {
+    // Native Credential Manager returns via ?account=1&connected=1.
+    // The fresh store API has confirmed the WebView session. Both success
+    // routes finish on the home screen, with linking available in Account.
+    const notice=$("#notice");
+    notice.textContent="Signed in to this app · "+short(data.actor.id);
+    $(".tools").before(notice);
   } else if (accounts && params.get("account")==="1") {
     const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
     if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
@@ -2592,11 +2600,9 @@ async function start() {
       accountDialog();
       if (app && params.get("connected")==="1")
         $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
-    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
+    } else manageIDs(data.actor.id);
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
-  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
-    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }

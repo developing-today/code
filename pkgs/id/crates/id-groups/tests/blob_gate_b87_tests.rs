@@ -55,12 +55,36 @@ fn decide_allows_member_fetch_and_respects_observe_policy() {
 
     let no_observe = BlobPolicy::default();
     assert!(decide(&access, &no_observe, &member, &hash, Request::Fetch));
-    assert!(!decide(&access, &no_observe, &member, &hash, Request::Observe));
-    assert!(!decide(&access, &no_observe, &outsider, &hash, Request::Fetch));
+    assert!(!decide(
+        &access,
+        &no_observe,
+        &member,
+        &hash,
+        Request::Observe
+    ));
+    assert!(!decide(
+        &access,
+        &no_observe,
+        &outsider,
+        &hash,
+        Request::Fetch
+    ));
 
     let with_observe = BlobPolicy::default().with_observe();
-    assert!(decide(&access, &with_observe, &member, &hash, Request::Observe));
-    assert!(!decide(&access, &with_observe, &outsider, &hash, Request::Observe));
+    assert!(decide(
+        &access,
+        &with_observe,
+        &member,
+        &hash,
+        Request::Observe
+    ));
+    assert!(!decide(
+        &access,
+        &with_observe,
+        &outsider,
+        &hash,
+        Request::Observe
+    ));
 }
 
 #[test]
@@ -76,7 +100,28 @@ fn decide_with_local_permits_local_readers_even_for_unreferenced_blobs() {
     let policy = BlobPolicy::default();
     let locals = BTreeSet::from([local]);
 
-    assert!(decide_with_local(&access, &policy, &locals, &local, &unreferenced, Request::Fetch));
-    assert!(decide_with_local(&access, &policy, &locals, &local, &unreferenced, Request::Observe));
-    assert!(!decide_with_local(&access, &policy, &locals, &member, &unreferenced, Request::Fetch));
+    assert!(decide_with_local(
+        &access,
+        &policy,
+        &locals,
+        &local,
+        &unreferenced,
+        Request::Fetch
+    ));
+    assert!(decide_with_local(
+        &access,
+        &policy,
+        &locals,
+        &local,
+        &unreferenced,
+        Request::Observe
+    ));
+    assert!(!decide_with_local(
+        &access,
+        &policy,
+        &locals,
+        &member,
+        &unreferenced,
+        Request::Fetch
+    ));
 }

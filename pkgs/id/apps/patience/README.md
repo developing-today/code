@@ -50,10 +50,10 @@ workflow's board-games job.
 
 ### Declared Manifest (`app.toml`)
 
-- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
 - **Web Interface:** `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `game/Game.roc`)
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` with 37 inline `expect` tests in `game/Game.roc` and 6 in `stdio/main.roc`, 43 total)
 
 Additional build and test targets from `pkgs/id/apps/patience/`:
 

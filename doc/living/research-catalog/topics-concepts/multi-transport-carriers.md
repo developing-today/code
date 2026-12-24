@@ -5,7 +5,7 @@
 - **Lane:** `lane-2` (`decentralization-protocols`)
 - **Tracking Issue(s):** `#20785`, `#13926`, `#13929`, `#28444`, `#28664`
 - **Related Entries:** [`../software-tools/iroh.md`](../software-tools/iroh.md), [`../crosscutting/offline-sync-revalidation.md`](../crosscutting/offline-sync-revalidation.md), [`../protocols-standards/webtransport-webrtc.md`](../protocols-standards/webtransport-webrtc.md), [`../protocols-standards/ietf-moq-media-over-quic.md`](../protocols-standards/ietf-moq-media-over-quic.md), [`../protocols-standards/p2panda-local-first-sync-stack.md`](../protocols-standards/p2panda-local-first-sync-stack.md), [`../protocols-standards/dtn-bundle-protocol-rfc9171-sneakernet.md`](../protocols-standards/dtn-bundle-protocol-rfc9171-sneakernet.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 - **Last Researched:** `2026-12-20`
 - **Next Refresh:** `2027-03-20`
 
@@ -45,7 +45,7 @@
 
 ## 4. Concrete Relevance to `developing-today/code`
 
-- **Epic `#13926` & Adapter Contract `#13929` (`multi-transport-reach-*`):** Defines the concrete `Carrier` trait metadata (`latency_tier`, `max_datagram_bytes`, `is_symmetric`, `supports_p2p`, `requires_online`) and Happy Eyeballs v3-style staggered fallback ladder across Iroh, WebTransport, WebRTC, WebSockets, and offline bundle export.
+- **Epic `#13926` & Adapter Contract `#13929` (`multi-transport-reach-*`):** Implemented security-tier and asymmetric-routing core in [`pkgs/id/crates/id-worlds/src/multi_transport.rs`](../../../../pkgs/id/crates/id-worlds/src/multi_transport.rs): `CarrierKind` (`Gopher`, `Telnet`, `SneakernetBundle`, `GeminiTls`, `Https`, `Ssh`, `IrohQuic`) with monotonic `security_tier() -> u8` (`0` plaintext, `1` signed offline bundle, `2` TLS/TOFU, `3` mutually authenticated E2E) and `supports_writes() -> bool`; `AsymmetricRoutePolicy` (`min_carrier`, `read_carrier`, `write_carrier`, `validate()`, `authorize_write()`); `StoreAndForwardEnvelope` + `verify_store_and_forward_receipt` (enforcing receipt-time capability revocation); `WorldJoinPolicy` + `JoinAccess::{Full, ReadOnly}` (`#18621`); `TransportError::{CarrierDowngrade, ReadOnlyCarrier, CapabilityRevoked}`; and `ExternalChatProxyAdapter`. A future capability-vector `Carrier` trait (e.g., `latency_tier`, `max_datagram_bytes`, `is_symmetric`, `supports_p2p`, `requires_online`) and Happy Eyeballs v3-style staggered fallback across WebTransport/WebRTC remain design targets rather than checked-in Rust symbols.
 - **ROC Arcade Spec 3/3 (`#28444`):** Enables spanning microcontroller/LoRa -> mobile PWA -> desktop -> datacenter tiers over a single idempotent, content-addressed message envelope.
 
 ## 5. Primary Citations & Links

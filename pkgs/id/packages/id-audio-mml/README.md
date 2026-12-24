@@ -153,3 +153,12 @@ Use `Arrangement.clip_with_tempos` instead when exporting a stand-alone
 selection that starts at tick zero. Its rebased timing may differ by one
 microsecond from a span measured on the original score because absolute
 boundaries are rounded before subtraction.
+
+## Exported Module Surface
+
+- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
+- **`Tempo`** (type: `Failure`): `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`.
+- **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
+- **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
+- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`.
+- **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.

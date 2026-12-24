@@ -1,6 +1,14 @@
 ## Allocate indivisible units in proportion to integer weights.
 Batch := {}.{
-    Failure := [TooManyParts, NoPositiveWeight, Overflow].{}
+    Failure := [TooManyParts, NoPositiveWeight, Overflow].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (TooManyParts, TooManyParts) => Bool.True
+            (NoPositiveWeight, NoPositiveWeight) => Bool.True
+            (Overflow, Overflow) => Bool.True
+            _ => Bool.False
+        }
+    }
 
     ## Returns one allocation per weight, in the same order. Tied
     ## remainders favor earlier entries. A zero weight receives zero.
@@ -108,3 +116,5 @@ expect Batch.reduce_weights([0, 0]) == Err(Batch.Failure.NoPositiveWeight)
 expect Batch.reduce_weights(List.repeat(1.U64, 65)) == Err(Batch.Failure.TooManyParts)
 expect Batch.active_parts([0, 4, 0, 2, 1]) == 3
 expect Batch.active_parts([0, 0]) == 0
+
+expect Batch.Failure.Overflow != Batch.Failure.NoPositiveWeight

@@ -109,7 +109,10 @@ fn notice_for_diff_separates_sides_uses_client_text_and_formats_fetch_sources() 
         .iter()
         .map(|line| line.class.as_str())
         .collect();
-    assert_eq!(client_ids, ref_set(&[CLASS_FS_READ_SELECTED, CLASS_UNKNOWN]));
+    assert_eq!(
+        client_ids,
+        ref_set(&[CLASS_FS_READ_SELECTED, CLASS_UNKNOWN])
+    );
     assert!(notice.client_side.iter().all(|line| line.deniable));
     assert_eq!(
         notice.deniable_classes(),
@@ -200,7 +203,12 @@ fn apply_choice_enforces_three_choices_per_class_denial_and_load_bearing_refusal
 
     // DontConnect: never connects, never re-baselines.
     assert_eq!(
-        apply_choice(NoticeChoice::DontConnect, &notice, &new_owned, &BTreeSet::new()),
+        apply_choice(
+            NoticeChoice::DontConnect,
+            &notice,
+            &new_owned,
+            &BTreeSet::new()
+        ),
         AppliedChoice {
             connects: false,
             remembered: None,
@@ -210,7 +218,12 @@ fn apply_choice_enforces_three_choices_per_class_denial_and_load_bearing_refusal
 
     // ConnectOnce: connects, leaves baseline untouched (remembered == None).
     assert_eq!(
-        apply_choice(NoticeChoice::ConnectOnce, &notice, &new_owned, &BTreeSet::new()),
+        apply_choice(
+            NoticeChoice::ConnectOnce,
+            &notice,
+            &new_owned,
+            &BTreeSet::new()
+        ),
         AppliedChoice {
             connects: true,
             remembered: None,
@@ -230,7 +243,11 @@ fn apply_choice_enforces_three_choices_per_class_denial_and_load_bearing_refusal
     assert!(!partial_deny.load_bearing_refusal);
     assert_eq!(
         partial_deny.remembered,
-        Some(owned_set(&[CLASS_CHAT_READ, CLASS_DEVICE_LOCATION, CLASS_NET_OUT]))
+        Some(owned_set(&[
+            CLASS_CHAT_READ,
+            CLASS_DEVICE_LOCATION,
+            CLASS_NET_OUT
+        ]))
     );
 
     // loc.position is registered as ProviderSide::Host (disclosure-only, not deniable),

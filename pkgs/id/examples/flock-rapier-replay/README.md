@@ -39,6 +39,9 @@ and `src/lib.rs`:
 
 - **Pinned dependencies**: `rapier2d = "=0.36.1"` and
   `bincode = "=2.0.1"` (with `serde`).
+- **Bincode decode boundary**: `Replay::resume` checks the input against
+  `MAX_CHECKPOINT_BYTES` (1 MiB) before decoding with bincode 2's
+  `config::standard()`, then rejects trailing bytes.
 - **Constants**: `POLICY_TRACE`, `FIXED_DT = 1.0 / 60.0`,
   `CHECKPOINT_TICK = 160`, `REPLAY_TICKS = 100`, `TOTAL_TICKS = 260`,
   `MAX_POLICY_WIND = 8`, and `MAX_IMPULSE_COMPONENT = 160`

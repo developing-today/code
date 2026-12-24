@@ -29,7 +29,10 @@ fn gate_for(sk: &SigningKey, signer: &str, scopes: &[&str], window: FreshnessWin
     let auth = SignerAuthorization {
         identity: signer.to_owned(),
         verifying_key: sk.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     };
     IngestGate::new(vec![auth], window)
 }
@@ -45,16 +48,36 @@ fn all_ingress_paths_reject_unsigned_malleable_tampered_and_unauthorized_envelop
 
     for path in IngressPath::ALL {
         let mut gate = gate_for(&sk, "peer:alice", &["scope:sync"], window);
-        let base = sign_envelope(&sk, "peer:alice", "scope:sync", b"payload", [1u8; 32], 1_000);
+        let base = sign_envelope(
+            &sk,
+            "peer:alice",
+            "scope:sync",
+            b"payload",
+            [1u8; 32],
+            1_000,
+        );
 
         // 1. Unsigned envelope fails closed.
         let mut unsigned = base.clone();
         unsigned.signature = None;
-        assert_eq!(gate.admit(path, &unsigned, 1_000), Err(RejectReason::Unsigned));
+        assert_eq!(
+            gate.admit(path, &unsigned, 1_000),
+            Err(RejectReason::Unsigned)
+        );
 
         // 2. Unknown signer key fails closed before signature check.
-        let unknown = sign_envelope(&other, "peer:alice", "scope:sync", b"payload", [2u8; 32], 1_000);
-        assert_eq!(gate.admit(path, &unknown, 1_000), Err(RejectReason::UnknownSigner));
+        let unknown = sign_envelope(
+            &other,
+            "peer:alice",
+            "scope:sync",
+            b"payload",
+            [2u8; 32],
+            1_000,
+        );
+        assert_eq!(
+            gate.admit(path, &unknown, 1_000),
+            Err(RejectReason::UnknownSigner)
+        );
 
         // 3. Signer mismatch fails closed as identity failure.
         let mut mismatched = base.clone();
@@ -72,15 +95,28 @@ fn all_ingress_paths_reject_unsigned_malleable_tampered_and_unauthorized_envelop
         if let Some(sig) = &mut malleable.signature {
             sig[32..64].fill(0xFF);
         }
-        assert_eq!(gate.admit(path, &malleable, 1_000), Err(RejectReason::InvalidSignature));
+        assert_eq!(
+            gate.admit(path, &malleable, 1_000),
+            Err(RejectReason::InvalidSignature)
+        );
 
         // 5. Payload byte tampering (digest mismatch) is rejected as SemanticInvalid.
         let mut tampered = base.clone();
         tampered.payload = b"mutated".to_vec();
-        assert_eq!(gate.admit(path, &tampered, 1_000), Err(RejectReason::SemanticInvalid));
+        assert_eq!(
+            gate.admit(path, &tampered, 1_000),
+            Err(RejectReason::SemanticInvalid)
+        );
 
         // 6. Unauthorized scope is rejected as NotAuthorized.
-        let wrong_scope = sign_envelope(&sk, "peer:alice", "scope:admin", b"payload", [3u8; 32], 1_000);
+        let wrong_scope = sign_envelope(
+            &sk,
+            "peer:alice",
+            "scope:admin",
+            b"payload",
+            [3u8; 32],
+            1_000,
+        );
         assert_eq!(
             gate.admit(path, &wrong_scope, 1_000),
             Err(RejectReason::NotAuthorized {
@@ -108,7 +144,14 @@ fn freshness_future_skew_and_u64_max_boundaries_enforce_exact_window() {
     assert!(gate.admit(IngressPath::Remote, &at_skew, 1_000).is_ok());
 
     // One second past future-skew boundary is rejected.
-    let past_skew = sign_envelope(&sk, "peer:alice", "scope:sync", b"too-new", [11u8; 32], 1_016);
+    let past_skew = sign_envelope(
+        &sk,
+        "peer:alice",
+        "scope:sync",
+        b"too-new",
+        [11u8; 32],
+        1_016,
+    );
     assert_eq!(
         gate.admit(IngressPath::Remote, &past_skew, 1_000),
         Err(RejectReason::FutureSkew)
@@ -126,7 +169,14 @@ fn freshness_future_skew_and_u64_max_boundaries_enforce_exact_window() {
     );
 
     // u64::MAX saturation does not overflow or panic.
-    let at_max = sign_envelope(&sk, "peer:alice", "scope:sync", b"max", [14u8; 32], u64::MAX);
+    let at_max = sign_envelope(
+        &sk,
+        "peer:alice",
+        "scope:sync",
+        b"max",
+        [14u8; 32],
+        u64::MAX,
+    );
     assert!(gate.admit(IngressPath::Local, &at_max, u64::MAX).is_ok());
 }
 
@@ -140,7 +190,14 @@ fn replay_and_resigned_payload_equivocation_on_same_event_id_are_rejected() {
     let mut gate = gate_for(&sk, "peer:alice", &["scope:sync"], window);
 
     let event_id = [42u8; 32];
-    let first = sign_envelope(&sk, "peer:alice", "scope:sync", b"original", event_id, 2_000);
+    let first = sign_envelope(
+        &sk,
+        "peer:alice",
+        "scope:sync",
+        b"original",
+        event_id,
+        2_000,
+    );
     assert!(gate.admit(IngressPath::Local, &first, 2_000).is_ok());
 
     // Exact replay over a different ingress path is rejected as Replay.
@@ -151,7 +208,14 @@ fn replay_and_resigned_payload_equivocation_on_same_event_id_are_rejected() {
 
     // Re-signed equivocation with different payload bytes but the same event_id
     // is also rejected as Replay while inside the freshness window.
-    let equivocating = sign_envelope(&sk, "peer:alice", "scope:sync", b"replaced", event_id, 2_005);
+    let equivocating = sign_envelope(
+        &sk,
+        "peer:alice",
+        "scope:sync",
+        b"replaced",
+        event_id,
+        2_005,
+    );
     assert_eq!(
         gate.admit(IngressPath::Hosted, &equivocating, 2_005),
         Err(RejectReason::Replay)

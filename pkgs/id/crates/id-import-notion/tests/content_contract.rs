@@ -21,7 +21,10 @@ fn classify_block_covers_clean_degraded_and_unknown_future_types() {
     for degraded in ["toggle", "callout", "table", "equation", "synced_block"] {
         assert_eq!(classify_block(degraded), BlockClass::Degraded, "{degraded}");
     }
-    assert_eq!(classify_block("future_ai_canvas_v9"), BlockClass::Unsupported);
+    assert_eq!(
+        classify_block("future_ai_canvas_v9"),
+        BlockClass::Unsupported
+    );
 }
 
 #[test]

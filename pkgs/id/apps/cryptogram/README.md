@@ -10,8 +10,9 @@ shown then.
 
 ## Manifest and capabilities
 
-`app.toml` declares `route = "/cryptogram"` (`mode = "adapter"`),
-`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
+`app.toml` declares `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`route = "/cryptogram"` (`mode = "adapter"`),
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/cryptogram-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `game/Game.roc` implements `wants` as `"{}"` (no host
@@ -27,6 +28,7 @@ than `64` UTF-8 bytes are ignored):
 - `hint`: fix the first cipher letter, in reading order, that is not yet read
   correctly. Any other cipher letter read as that plain letter is cleared.
 - `reset`: start the same puzzle again.
+- `new`: deal the next puzzle.
 
 The key line lists each cipher letter with its reading (`?` when unread) and
 how often it appears, most frequent first, as a frequency hint. A `!` marks a
