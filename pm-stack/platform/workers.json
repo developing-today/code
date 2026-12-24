@@ -401,7 +401,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
+      "lastDeployedCommit": "f3cef1ae210d43d10e0525436c5c5d0dad1e8965"
     },
     {
       "name": "cf-container-hello",
