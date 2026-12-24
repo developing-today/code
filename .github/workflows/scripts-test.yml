@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OK kind/bug tranche 39 guards (#30909 #1241 #23208 #16006)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_kitty_trailing_field_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_model_gap_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_serving_binary_skew_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_parked_release_path_guard.py' -v
+          python3 scripts/kitty_trailing_field_guard.py
+          python3 scripts/provider_model_gap_guard.py
+          python3 scripts/serving_binary_skew_guard.py
+          python3 scripts/parked_release_path_guard.py
+          echo LANE-OK-VERIFY-PASS
       - name: lane-OF effort/m tranche 21 guards (#9515 #9510 #9499 #9495)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_outbox_relay_lease_fence_guard.py' -v
