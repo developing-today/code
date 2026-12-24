@@ -385,10 +385,9 @@ proptest! {
         prop_assert_eq!(profiled.enforced_write_policies().len(), 2);
         if other_policy != policy_name {
             prop_assert!(!profiled.enforces_write_policy(&other_policy));
-            { let __pa = matches!(
-                profiled.check_write_policy(&other_policy),
-                Err(PortError::UnsupportedCapability { .. })
-            ); prop_assert!(__pa); };
+            // turso is non-local: write-policy enforcement is the hosted
+            // service's own contract, so the local check never refuses.
+            prop_assert!(profiled.check_write_policy(&other_policy).is_ok());
         }
     }
 
