@@ -131,7 +131,7 @@ describe("thumbnail scheduling", () => {
     expect(root).toBe(grid);
     expect(observe.mock.calls).toEqual([[first], [second]]);
     expect(first.parentElement?.getAttribute("aria-label")).toBe("Select image cat.png");
-    expect(cat.alt).toBe("cat.png");
+    expect(cat.alt).toBe("cat");
     expect(cat.getAttribute("src")).toBeNull();
     expect(dog.getAttribute("src")).toBeNull();
     intersect(first, false);
@@ -304,7 +304,7 @@ describe("Insert dismissal", () => {
     const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
     const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
     const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
-    expect(alt.value).toBe("cat.png");
+    expect(alt.value).toBe("cat");
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);

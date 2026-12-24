@@ -779,7 +779,7 @@ describe("upload completing after the document shrank (#1379)", () => {
           if (node.type.name === "image") alts.push(String(node.attrs.alt));
           return true;
         });
-        expect(alts).toEqual(["shrunk.png"]);
+        expect(alts).toEqual(["shrunk"]);
       });
       // Neither an upload failure nor an insertion failure was logged:
       // the upload succeeded and the image landed.
