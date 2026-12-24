@@ -49,6 +49,13 @@ Use `mode` to cycle to the next tower.
 
 Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>` (strictly validated; malformed saves fall back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (`id = "crank-castle"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/crank-castle`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle or over).
+
 ## Verified Playthrough Routes
 
 Classic seed-zero route (5 floors, 10 hooks, 22 beats, Rank S):
