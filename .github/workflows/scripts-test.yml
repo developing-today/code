@@ -28,6 +28,36 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run runtime-memo/canonical-envelope/petname-resolution/blob-dedup tests (#21997 #21548 #21508 #21506 lane-FH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_memo_cache.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_envelope.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_petname_resolution.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blob_dedup_scope.py' -v
+          python3 scripts/runtime_memo_cache.py
+          python3 scripts/canonical_envelope.py
+          python3 scripts/petname_resolution.py
+          python3 scripts/blob_dedup_scope.py
+      - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_verifybackup_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_inline_const_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cert_compression_policy.py' -v
+          python3 scripts/crt_static_linkage_check.py
+          python3 scripts/pg_verifybackup_gate.py
+          python3 scripts/rust_inline_const_audit.py
+          python3 scripts/tls_cert_compression_policy.py
+      - name: Run RBAC/k8sattributes/visibility-map/cargo-resolver tests (#25564 #25566 #25568 #25569 lane-EX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_rbac_baseline_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_node_filter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_visibility_map_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_virtual_workspace_resolver_lint.py' -v
+          python3 scripts/k8s_rbac_baseline_lint.py
+          python3 scripts/otel_k8sattributes_node_filter_lint.py
+          python3 scripts/pg_visibility_map_check.py
+          python3 scripts/cargo_virtual_workspace_resolver_lint.py
       - name: Run macro-fragment/ISA-compat/OAuth-PKCE/probe-shutdown tests (#27415 #27411 #27358 #27367 lane-FD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_macro_fragment_audit.py' -v
