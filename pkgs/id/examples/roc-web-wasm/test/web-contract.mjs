@@ -10,7 +10,9 @@
 // - view() is non-empty, and records() and wants() are empty or JSON;
 // - the same inputs on two instances keep their snapshots equal;
 // - a snapshot restored into a fresh instance gives back the same snapshot
-//   and view (apps whose snapshot is empty are listed, not failed).
+//   and records. Apps whose snapshot is empty, or whose view differs after
+//   a restore only in what records() leaves out (a transient status line),
+//   are listed, not failed.
 //
 // Apps whose bundle is missing are skipped and counted. With --report the
 // failures are printed but the exit code stays 0, for a first census.
@@ -109,8 +111,10 @@ async function check(appId) {
         problems.push(
           "restore(snapshot()) does not give back the same snapshot",
         );
+      else if (fresh.recordsRaw() !== left.recordsRaw())
+        problems.push("restore(snapshot()) gives different records");
       else if (fresh.view() !== left.view())
-        problems.push("restore(snapshot()) shows a different view");
+        notes.push("view differs after restore");
     }
   } catch (error) {
     problems.push(
@@ -133,15 +137,22 @@ if (shard) apps = apps.filter((_, i) => i % shard.count === shard.index);
 
 const tally = { pass: 0, fail: 0, missing: 0 };
 const empty = [];
+const viewOnly = [];
 for (const appId of apps) {
   const result = await check(appId);
   tally[result.status]++;
   if (result.status === "fail")
     console.log(`FAIL ${appId}: ${result.problems.join("; ")}`);
   if (result.notes?.includes("empty snapshot")) empty.push(appId);
+  if (result.notes?.includes("view differs after restore"))
+    viewOnly.push(appId);
 }
 if (empty.length)
   console.log(`empty snapshot (not failed): ${empty.join(" ")}`);
+if (viewOnly.length)
+  console.log(
+    `view differs after restore, records equal (not failed): ${viewOnly.join(" ")}`,
+  );
 console.log(
   `web contract: ${tally.pass} passed, ${tally.fail} failed, ${tally.missing} without a built bundle`,
 );
