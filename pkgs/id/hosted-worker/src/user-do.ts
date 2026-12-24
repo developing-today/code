@@ -425,6 +425,12 @@ export class UserDO {
    * request, and always before anything reads or exports it. */
   private pendingRequests = 0;
   private requestFlush: ReturnType<typeof setTimeout> | null = null;
+  /** The request cap's current window, held in memory once read
+   * (#29625 follow-up). Admitting a request changes only this; the
+   * window rows are written with the request counter, at most once
+   * per REQUEST_FLUSH_MS, so a capped request pays no write on its own
+   * response path. An eviction can lose at most that much counting. */
+  private capWindow: { start: number; count: number; dirty: boolean } | null = null;
   /** Serializes mutating storage writes across async boundaries so concurrent
    * PUTs cannot race past USER_CEILING_BYTES. */
   private writeGate: Promise<void> = Promise.resolve();
@@ -530,13 +536,20 @@ export class UserDO {
    * it has admitted. A window that has run out (or a clock that
    * moved backwards past its start) reads as a fresh, empty one. */
   private requestWindow(windowMs: number, now: number): { start: number; count: number } {
-    const rawStart = this.meta("request_window_start_ms");
-    const start = rawStart === null ? Number.NaN : Number(rawStart);
-    const count = Number(this.meta("request_window_count") ?? "0");
+    if (this.capWindow === null) {
+      const rawStart = this.meta("request_window_start_ms");
+      const count = Number(this.meta("request_window_count") ?? "0");
+      this.capWindow = {
+        start: rawStart === null ? Number.NaN : Number(rawStart),
+        count: Number.isFinite(count) ? count : 0,
+        dirty: false,
+      };
+    }
+    const { start, count } = this.capWindow;
     if (!Number.isFinite(start) || now < start || now - start >= windowMs) {
       return { start: now, count: 0 };
     }
-    return { start, count: Number.isFinite(count) ? count : 0 };
+    return { start, count };
   }
 
   /** Admit one request against the cap, or refuse it with a
@@ -556,8 +569,8 @@ export class UserDO {
       );
     }
     if (persist) {
-      this.setMeta("request_window_start_ms", String(current.start));
-      this.setMeta("request_window_count", String(current.count + 1));
+      this.capWindow = { start: current.start, count: current.count + 1, dirty: true };
+      this.scheduleRequestFlush();
     }
   }
 
@@ -565,6 +578,10 @@ export class UserDO {
    * REQUEST_FLUSH_MS, off the request's own response path. */
   private countRequest() {
     this.pendingRequests++;
+    this.scheduleRequestFlush();
+  }
+
+  private scheduleRequestFlush() {
     if (this.requestFlush !== null) return;
     this.requestFlush = setTimeout(() => {
       this.requestFlush = null;
@@ -577,10 +594,17 @@ export class UserDO {
    * fenced keeps its snapshot as exported: the few requests counted
    * just before the freeze are dropped rather than written into it. */
   private flushRequests() {
-    if (this.pendingRequests === 0) return;
+    const window = this.capWindow?.dirty ? this.capWindow : null;
+    if (this.pendingRequests === 0 && window === null) return;
     const n = this.pendingRequests;
     this.pendingRequests = 0;
+    if (window !== null) window.dirty = false;
     if (this.sourceFence() !== null) return;
+    if (window !== null) {
+      this.setMeta("request_window_start_ms", String(window.start));
+      this.setMeta("request_window_count", String(window.count));
+    }
+    if (n === 0) return;
     this.state.storage.sql.exec(
       "INSERT INTO meta (key, value) VALUES ('requests', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER)",
       String(n),
@@ -1234,8 +1258,23 @@ export class UserDO {
     identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
   ): Promise<Response> {
     // Every migration step reads or freezes the state it exports, so
-    // the request counter is written first (#29625 follow-up).
+    // the request counter and cap window are written first (#29625
+    // follow-up), and the window is read again afterwards in case the
+    // step replaced it.
     this.flushRequests();
+    this.capWindow = null;
+    try {
+      return await this.migrationStep(req, url, identity);
+    } finally {
+      this.capWindow = null;
+    }
+  }
+
+  private async migrationStep(
+    req: Request,
+    url: URL,
+    identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
+  ): Promise<Response> {
     if (req.headers.get(HDR_MIGRATION) !== "1") {
       throw new FailClosed(
         403,
