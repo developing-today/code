@@ -31,7 +31,15 @@ def audit_plan(commands, workspace=True):
     for tokens in parsed:
         if _is(tokens, "remove"):
             args = tokens[2:]
-            crates = [a for a in args if not a.startswith("-")]
+            crates = []
+            skip_next = False
+            for a in args:
+                if skip_next:
+                    skip_next = False
+                elif a in ("-p", "--package", "--target", "--manifest-path"):
+                    skip_next = True
+                elif not a.startswith("-"):
+                    crates.append(a)
             if not crates:
                 findings.append("cargo remove names no dependency")
             if workspace and "-p" not in args and "--package" not in args:
