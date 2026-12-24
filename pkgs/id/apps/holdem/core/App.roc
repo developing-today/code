@@ -129,13 +129,13 @@ new_match = |seed, players, stack, viewer| {
         button: players - 1,
         deck: [],
         commit: "",
-        stacks: List.map(seq(players), |_| stack),
-        bets: List.map(seq(players), |_| 0),
-        contrib: List.map(seq(players), |_| 0),
-        in_hand: List.map(seq(players), |_| Bool.False),
-        folded: List.map(seq(players), |_| Bool.False),
-        allin: List.map(seq(players), |_| Bool.False),
-        acted: List.map(seq(players), |_| Bool.False),
+        stacks: List.map(RocList.indices(players), |_| stack),
+        bets: List.map(RocList.indices(players), |_| 0),
+        contrib: List.map(RocList.indices(players), |_| 0),
+        in_hand: List.map(RocList.indices(players), |_| Bool.False),
+        folded: List.map(RocList.indices(players), |_| Bool.False),
+        allin: List.map(RocList.indices(players), |_| Bool.False),
+        acted: List.map(RocList.indices(players), |_| Bool.False),
         phase: "preflop",
         turn: 0,
         current_bet: 0,
@@ -169,14 +169,14 @@ can_act = |model, s| contending(model, s) and !flag(model.allin, s)
 next_seat : Model, U64, (U64 -> Bool) -> U64
 next_seat = |model, from, pred| {
     n = model.players
-    List.fold(seq(n), 99, |found, k| {
+    List.fold(RocList.indices(n), 99, |found, k| {
         s = (from + 1 + k) % n
         if found == 99 and pred(s) { s } else { found }
     })
 }
 
 seats : Model -> List(U64)
-seats = |model| seq(model.players)
+seats = |model| RocList.indices(model.players)
 
 total : List(U64) -> U64
 total = |list| List.fold(list, 0, |acc, x| acc + x)
@@ -305,7 +305,7 @@ shout : Str -> Str
 shout = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 street_index : Str -> U64
-street_index = |phase| List.fold(seq(4), 0, |found, i| if (List.get(streets, i) ?? "") == phase { i } else { found })
+street_index = |phase| List.fold(RocList.indices(4), 0, |found, i| if (List.get(streets, i) ?? "") == phase { i } else { found })
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
@@ -568,8 +568,8 @@ choose = |items, k| {
 
 score_five : List(U64) -> U64
 score_five = |five| {
-    counts = List.map(seq(13), |r| List.count_if(five, |c| rank(c) == r))
-    high_first = List.map(seq(13), |i| 12 - i)
+    counts = List.map(RocList.indices(13), |r| List.count_if(five, |c| rank(c) == r))
+    high_first = List.map(RocList.indices(13), |i| 12 - i)
     ordered = List.fold([4, 3, 2, 1], [], |acc, n| List.concat(acc, List.keep_if(high_first, |r| at(counts, r) == n)))
     distinct_ranks = List.count_if(counts, |n| n > 0)
     top = List.first(ordered) ?? 0
@@ -606,7 +606,7 @@ score_five = |five| {
         0
     }
     breakers = if straight { [straight_high] } else { ordered }
-    padded = List.concat(breakers, List.map(seq(5 - List.len(breakers)), |_| 0))
+    padded = List.concat(breakers, List.map(RocList.indices(5 - List.len(breakers)), |_| 0))
     category * category_base + List.fold(padded, 0, |acc, r| acc * 13 + r)
 }
 
@@ -792,7 +792,7 @@ restore = |raw| match RocJson.decode(raw) {
             shape_ok = List.all([List.len(stacks), List.len(bets), List.len(contrib), List.len(in_hand), List.len(folded), List.len(allin), List.len(acted)], |n| n == players)
             if !header_ok or !phase_ok or !shape_ok {
                 init(0)
-            } else if total(stacks) + total(contrib) != players * start_stack or !List.all(seq(players), |s| at(bets, s) <= at(contrib, s)) {
+            } else if total(stacks) + total(contrib) != players * start_stack or !List.all(RocList.indices(players), |s| at(bets, s) <= at(contrib, s)) {
                 init(0)
             } else {
                 saved_raise = RocJson.get_u64_or(obj, "min_raise", 0)
@@ -857,7 +857,7 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
 
 distinct : List(U64) -> U64
 distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
@@ -865,7 +865,7 @@ distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(List.len(seat_names)), 99, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(List.len(seat_names)), 99, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -883,10 +883,6 @@ holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -938,7 +934,7 @@ passive = |model, count| {
 play_hand : Model -> Model
 play_hand = |model| {
     start = model.hand_no
-    List.fold(seq(40), model, |m, _| if m.hand_no == start and m.phase != "over" { passive(m, 1) } else { m })
+    List.fold(RocList.indices(40), model, |m, _| if m.hand_no == start and m.phase != "over" { passive(m, 1) } else { m })
 }
 
 ## The seat on turn calls an all-in or goes all in, until the match ends.
@@ -955,7 +951,7 @@ shove = |model, count| {
 
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
-expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
+expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 
 # Hand categories rank in order.
 expect {
@@ -972,7 +968,7 @@ expect {
     ]
     scores = List.map(ladder, score_of)
     names = List.map(scores, hand_name)
-    List.all(seq(8), |i| at(scores, i) < at(scores, i + 1))
+    List.all(RocList.indices(8), |i| at(scores, i) < at(scores, i + 1))
     and names == category_names
 }
 

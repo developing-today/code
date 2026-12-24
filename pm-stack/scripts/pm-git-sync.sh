@@ -60,6 +60,15 @@ cd "$REPO" || {
 # A second registered worktree on main can hold the shared deploy branch
 # away from the primary clone. Report it on every timer cycle so the
 # condition is visible in the journal without changing the sync decision.
+# The configured path must be the clone's top level itself. A
+# subdirectory of some other checkout (or a plain directory inside
+# one) would otherwise sync that other clone: fetch, quarantine
+# its untracked files, and move its main (#13126).
+toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$toplevel" ] || [ "$(cd "$toplevel" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]; then
+  echo "pm-git-sync: ALERT (#12520) FAIL $REPO is not the top level of a git clone (toplevel: ${toplevel:-none}) — not pulling; merged changes stop deploying until this is resolved"
+  exit 1
+fi
 primary_worktree="$(pwd -P)"
 worktree_path=""
 while IFS= read -r line; do
@@ -188,14 +197,20 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
         [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$commit" ] && tag="$candidate" && break
         continue
       fi
-      tag="$candidate"
-      break
+      # Creation can still fail when the name is free but blocked,
+      # e.g. a refs/tags/rebuild-marker/<slug>/sub tag makes the
+      # slug a directory/file conflict. Walk to the next candidate
+      # instead of failing with main unmoved.
+      if git tag "$candidate" "$commit" >/dev/null 2>&1; then
+        tag="$candidate"
+        break
+      fi
     done
     if [ -z "$tag" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit — main not moved"
+      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit or cannot be created — main not moved"
       exit 1
     fi
-    if { ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null && ! git tag "$tag" "$commit" >/dev/null; } || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
+    if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
       echo "pm-git-sync: ALERT (#12520) FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
       exit 1
     fi

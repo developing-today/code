@@ -134,7 +134,7 @@ setup = |seed, puzzle, transform| {
         solution: shown(digits_of(base.solution), transform),
         greater: shown_pairs(read_pairs(base.clues), transform),
         cells: givens,
-        pencils: List.map(seq(cell_count), |_| 0),
+        pencils: List.map(RocList.indices(cell_count), |_| 0),
         moves: 0,
         hints: 0,
         journal: [],
@@ -145,12 +145,12 @@ setup = |seed, puzzle, transform| {
 
 ## The given digits of a bank puzzle, 0 for an empty cell.
 read_givens : List(Str) -> List(U64)
-read_givens = |clues| List.map(seq(cell_count), |i| digit_value(byte_at(clues, (i / size) * 2, (i % size) * 2)))
+read_givens = |clues| List.map(RocList.indices(cell_count), |i| digit_value(byte_at(clues, (i / size) * 2, (i % size) * 2)))
 
 ## The signs of a bank puzzle as pairs of cells, larger first.
 read_pairs : List(Str) -> List(Pair)
 read_pairs = |clues| {
-    across = List.fold(seq(cell_count), [], |acc, i| {
+    across = List.fold(RocList.indices(cell_count), [], |acc, i| {
         r = i / size
         c = i % size
         b = byte_at(clues, r * 2, c * 2 + 1)
@@ -164,7 +164,7 @@ read_pairs = |clues| {
             acc
         }
     })
-    List.fold(seq(cell_count), across, |acc, i| {
+    List.fold(RocList.indices(cell_count), across, |acc, i| {
         r = i / size
         c = i % size
         b = byte_at(clues, r * 2 + 1, c * 2)
@@ -218,12 +218,12 @@ source_cell = |j, t| {
 
 ## The cell where source cell `i` is shown under symmetry `t`.
 shown_cell : U64, U64 -> U64
-shown_cell = |i, t| List.fold(seq(cell_count), 0, |found, j| if source_cell(j, t) == i { j } else { found })
+shown_cell = |i, t| List.fold(RocList.indices(cell_count), 0, |found, j| if source_cell(j, t) == i { j } else { found })
 
 ## A digit grid under transform `t`: symmetry `t % 8`, and from 8 up each
 ## digit d turned into 6 - d.
 shown : List(U64), U64 -> List(U64)
-shown = |grid, t| List.map(seq(cell_count), |j| {
+shown = |grid, t| List.map(RocList.indices(cell_count), |j| {
     d = at(grid, source_cell(j, t % 8))
     if t >= 8 and d > 0 { 6 - d } else { d }
 })
@@ -363,7 +363,7 @@ handle_hint = |model| {
     if solved(model) {
         { ..model, last_msg: "ERROR: solved" }
     } else {
-        i = List.fold(seq(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
+        i = List.fold(RocList.indices(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
         d = at(model.solution, i)
         hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
         logged = log(hinted, "${U64.to_str(hinted.moves)}. hint ${cell_name(i)} = ${U64.to_str(d)}")
@@ -404,14 +404,14 @@ empty_count = |model| List.len(List.keep_if(model.cells, |d| d == 0))
 ## The cells that break a rule: a digit repeated in its row or column, or a
 ## sign between two filled cells that does not hold.
 conflicts : List(U64), List(Pair) -> List(U64)
-conflicts = |cells, greater| List.keep_if(seq(cell_count), |i| {
+conflicts = |cells, greater| List.keep_if(RocList.indices(cell_count), |i| {
     d = at(cells, i)
     d != 0 and (List.any(peers(i), |j| at(cells, j) == d) or List.any(greater, |p| broken(cells, p, i)))
 })
 
 ## The other cells in the row and column of cell `i`.
 peers : U64 -> List(U64)
-peers = |i| List.keep_if(seq(cell_count), |j| j != i and (j / size == i / size or j % size == i % size))
+peers = |i| List.keep_if(RocList.indices(cell_count), |j| j != i and (j / size == i / size or j % size == i % size))
 
 ## The sign `p` touches cell `i` and does not hold.
 broken : List(U64), Pair, U64 -> Bool
@@ -441,7 +441,7 @@ search = |givens, greater, cells, i, found| {
     } else if at(givens, i) != 0 {
         search(givens, greater, cells, i + 1, found)
     } else {
-        List.fold(seq(size), found, |acc, k| {
+        List.fold(RocList.indices(size), found, |acc, k| {
             if acc >= 2 or !fits(cells, greater, i, k + 1) {
                 acc
             } else {
@@ -458,12 +458,12 @@ cell_name = |i| "r${U64.to_str(i / size + 1)}c${U64.to_str(i % size + 1)}"
 
 marks_text : U64 -> Str
 marks_text = |marks| {
-    ds = List.keep_if(List.map(seq(size), |k| k + 1), |d| U64.bitwise_and(marks, pow2(d)) != 0)
+    ds = List.keep_if(List.map(RocList.indices(size), |k| k + 1), |d| U64.bitwise_and(marks, pow2(d)) != 0)
     if List.is_empty(ds) { "none" } else { Str.join_with(List.map(ds, U64.to_str), " ") }
 }
 
 pow2 : U64 -> U64
-pow2 = |n| List.fold(seq(n), 1, |acc, _| acc * 2)
+pow2 = |n| List.fold(RocList.indices(n), 1, |acc, _| acc * 2)
 
 sign_between : List(Pair), U64, U64, Str, Str -> Str
 sign_between = |greater, a, b, first_big, second_big| {
@@ -478,21 +478,21 @@ sign_between = |greater, a, b, first_big, second_big| {
 
 ## The grid as nine lines in the bank's own notation, filled cells as digits.
 grid_lines : Model -> List(Str)
-grid_lines = |model| List.fold(seq(size), [], |acc, r| {
-    row = Str.join_with(List.map(seq(size), |c| {
+grid_lines = |model| List.fold(RocList.indices(size), [], |acc, r| {
+    row = Str.join_with(List.map(RocList.indices(size), |c| {
         i = r * size + c
         d = at(model.cells, i)
         digit = if d == 0 { "." } else { U64.to_str(d) }
         if c == size - 1 { digit } else { "${digit}${sign_between(model.greater, i, i + 1, ">", "<")}" }
     }), "")
-    under = Str.join_with(List.map(seq(size), |c| sign_between(model.greater, r * size + c, r * size + c + size, "v", "^")), " ")
+    under = Str.join_with(List.map(RocList.indices(size), |c| sign_between(model.greater, r * size + c, r * size + c + size, "v", "^")), " ")
     if r == size - 1 { List.append(acc, row) } else { List.concat(acc, [row, under]) }
 })
 
 projection : Model -> List(Str)
 projection = |model| {
     bad = conflicts(model.cells, model.greater)
-    marked = List.keep_if(seq(cell_count), |i| at(model.cells, i) == 0 and at(model.pencils, i) != 0)
+    marked = List.keep_if(RocList.indices(cell_count), |i| at(model.cells, i) == 0 and at(model.pencils, i) != 0)
     marks = List.map(marked, |i| "pencil ${cell_name(i)}: ${marks_text(at(model.pencils, i))}")
     conflict_line = if List.is_empty(bad) { "conflicts: none" } else { "conflicts: ${Str.join_with(List.map(bad, cell_name), " ")}" }
     List.concat(List.append(grid_lines(model), conflict_line), marks)
@@ -608,7 +608,7 @@ restore = |raw| match RocJson.decode(raw) {
             } else {
                 base = setup(seed, puzzle, transform)
                 cells_ok = List.len(cell_bytes) == cell_count and List.all(cell_bytes, |b| b == 46 or digit_value(b) != 0)
-                givens_ok = List.all(seq(cell_count), |i| at(base.givens, i) == 0 or at(base.givens, i) == at(cells, i))
+                givens_ok = List.all(RocList.indices(cell_count), |i| at(base.givens, i) == 0 or at(base.givens, i) == at(cells, i))
                 pencils_ok = List.len(pencils) == cell_count and List.all(pencils, |p| p < 64 and p % 2 == 0)
                 if !cells_ok or !givens_ok or !pencils_ok {
                     init(0)
@@ -638,10 +638,6 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -659,10 +655,10 @@ run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
 ## The commands that fill every cell from the solution, row by row.
 solving : Model -> List(Str)
-solving = |model| List.map(seq(cell_count), |i| "set ${U64.to_str(i / size + 1)} ${U64.to_str(i % size + 1)} ${U64.to_str(at(model.solution, i))}")
+solving = |model| List.map(RocList.indices(cell_count), |i| "set ${U64.to_str(i / size + 1)} ${U64.to_str(i % size + 1)} ${U64.to_str(at(model.solution, i))}")
 
 all_views : List({ puzzle : U64, transform : U64 })
-all_views = List.join(List.map(seq(List.len(bank)), |p| List.map(seq(16), |t| { puzzle: p, transform: t })))
+all_views = List.join(List.map(RocList.indices(List.len(bank)), |p| List.map(RocList.indices(16), |t| { puzzle: p, transform: t })))
 
 # Every puzzle in every view: the solution fills the grid, breaks no rule
 # and agrees with the givens.
@@ -670,12 +666,12 @@ expect List.all(all_views, |v| {
     m = setup(1, v.puzzle, v.transform)
     List.all(m.solution, |d| d >= 1 and d <= 5)
     and List.is_empty(conflicts(m.solution, m.greater))
-    and List.all(seq(cell_count), |i| at(m.givens, i) == 0 or at(m.givens, i) == at(m.solution, i))
+    and List.all(RocList.indices(cell_count), |i| at(m.givens, i) == 0 or at(m.givens, i) == at(m.solution, i))
 })
 
 # Every puzzle has exactly one solution, and so do its turned and mirrored
 # views.
-expect List.all(seq(List.len(bank)), |p| {
+expect List.all(RocList.indices(List.len(bank)), |p| {
     m = setup(1, p, 0)
     count_solutions(m.givens, m.greater) == 1
 })
@@ -753,7 +749,7 @@ expect {
 expect {
     m = init(7)
     done = run(m, solving(m))
-    hinted = run(m, List.map(seq(cell_count), |_| "hint"))
+    hinted = run(m, List.map(RocList.indices(cell_count), |_| "hint"))
     solved(done)
     and done.last_msg == "SOLVED in 25 moves"
     and run(done, ["set 1 1 1"]).last_msg == "ERROR: solved"
@@ -779,7 +775,7 @@ expect {
     script = List.concat(["set 1 1 3", "pencil 2 2 4", "set 3 3 5", "clear 1 1", "hint", "check"], solving(start))
     finish = run(start, script)
     snap = snapshot(run(start, ["set 1 1 3"]))
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = run(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })

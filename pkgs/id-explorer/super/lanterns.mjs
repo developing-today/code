@@ -387,7 +387,14 @@ export function lanterns(api,mirror=false) {
     noteText=label+' · '+status+(replay?'':' · Replay in memory only')
     ui()
   }
-  if(api.results?.watch)api.onClose(api.results.watch(refreshReceipt))
+  function refreshScores(){
+    const plays=api.results?.rows?.().filter(row=>row.game==='lanterns')??[]
+    const best=plays.reduce((score,row)=>Math.max(score,row.score),0)
+    list.textContent=plays.length?'Records · '+plays.length+(plays.length===1?' play':' plays')+' · Best '+best:'Records'
+    refreshReceipt()
+  }
+  refreshScores()
+  if(api.results?.watch)api.onClose(api.results.watch(refreshScores))
   function finish(){
     run.end()
     saved=run.export()

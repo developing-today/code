@@ -105,6 +105,10 @@ class SelectorTests(unittest.TestCase):
             ["poll", ".."],
             ["kill", "-x"],
             ["poll", ".hidden"],
+            # Unicode alphanumerics and unbounded ids are not plain
+            # ASCII tokens and cannot name a daemon job.
+            ["kill", "\u00e9"],
+            ["poll", "a" * 129],
             ["run", "--timeout=86401", "--", "x"],
             ["poll", "j", "--wait=86401"],
             # Path-like arguments may contain spaces but never

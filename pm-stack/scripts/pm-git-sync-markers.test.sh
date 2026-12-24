@@ -165,6 +165,18 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
+# 8b. A path inside another checkout is not this clone: pointing
+#     PM_GIT_SYNC_REPO at a subdirectory must refuse, not sync the
+#     enclosing clone (#13126).
+mkdir -p "$clone/subdir"
+head_before="$(head_of "$clone")"
+if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then fail "a subdirectory repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "subdirectory refusal not named: $out"
+[ "$(head_of "$clone")" = "$head_before" ] || fail "enclosing clone moved despite subdirectory refusal"
+rmdir "$clone/subdir"
+if out="$(PM_GIT_SYNC_REPO="$tmp" bash "$sync" 2>&1)"; then fail "a non-clone repo path did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'not the top level' || fail "non-clone refusal not named: $out"
+
 # 9. A dirty tree or a clone parked off main stalls deployment the same
 #    way divergence does (#12520): both failures carry the ALERT marker
 #    the journal watch greps for, and neither pulls.
@@ -261,5 +273,19 @@ late_short="$(git -C "$clone" rev-parse --short=12 "$late_sha")"
 [ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_sha^{commit}")" = "$late_sha" ] || fail "late commit not kept under full sha: $out"
 printf '%s\n' "$out" | grep -q 'is NOT on main' || fail "wrong message for taken unexpected tag: $out"
 out="$(bash "$sync" 2>&1)" || fail "run after taken unexpected tag exited non-zero: $out"
+
+# 15. The slug tag name is free but uncreatable: a tag beneath it
+# (rebuild-marker/amd-702/sub) makes it a directory/file conflict.
+# Creation failure walks to the short-sha candidate instead of
+# failing with main unmoved (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 702"
+marker6="$(head_of "$clone")"
+git -C "$clone" tag "rebuild-marker/amd-702/sub" "$marker2"
+upstream fifteen
+out="$(bash "$sync" 2>&1)" || fail "D/F-blocked slug marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$(git -C "$clone" rev-parse --short=12 "$marker6")^{commit}")" = "$marker6" ] ||
+  fail "D/F-blocked marker not kept under short sha: $out"
+[ "$(cat "$clone/tracked.txt")" = fifteen ] || fail "pull after D/F-blocked marker did not land"
 
 echo "pm-git-sync markers suite passed."
