@@ -873,7 +873,10 @@ let cachedDepsPromise;
 // First-party JS reducers have no Wasm to fetch, so a standalone page could
 // only check their structure. Replay them in the page instead, but only for
 // the exact build the server re-simulates (#27951 C3C).
-const JS_REDUCERS = { rally: () => import("../super/rally.mjs").then(m => m.rallyGame) };
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
 export async function jsReducerFor(header) {
   const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
   if (!load) return null;

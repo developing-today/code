@@ -242,6 +242,7 @@ const RESULT_KIND_BY_ID = new Map([
     "tents-and-trees", "tidal-abbey", "tower-defense-grid", "traffic-jam", "twin-banco",
     "vaultbreak", "velvet-twenty-one", "volt-vault", "wildfire-spread", "window-tax",
     "word-search",
+    "missile-command", "quiet-march",
   ].map(id => [id, "completion"])),
   ...([
     "backgammon", "battleship", "brass-darts", "bulls-and-cows", "cairn", "checkers", "chess",
@@ -322,6 +323,7 @@ const HAS_SEED_IDS = new Set([
   "traffic-jam", "trio-drop", "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
   "vault-dice", "vaultbreak", "vector-tank", "velvet-twenty-one", "volt-vault",
   "wildfire-spread", "window-tax", "wireworld-lab", "word-search", "yacht",
+  "missile-command", "quiet-march",
 ]);
 const HAS_SETTINGS_IDS = new Set([
   "pacifism",
