@@ -13,7 +13,9 @@ from k8s_supplemental_groups_policy import (
 
 def pod(policy=None, volumes=None, groups=None):
     spec = {
-        "volumes": volumes if volumes is not None else [{"name": "data", "nfs": {"server": "nas", "path": "/share"}}],
+        "volumes": volumes
+        if volumes is not None
+        else [{"name": "data", "nfs": {"server": "nas", "path": "/share"}}],
         "containers": [{"name": "app"}],
         "securityContext": {},
     }
@@ -54,12 +56,8 @@ class SupplementalGroupsPolicyTest(unittest.TestCase):
 
     def test_implicit_group_dependency_under_strict(self):
         spec = pod(policy="Strict", groups=[1000])
-        findings = validate_pod(
-            spec, status_supplemental_groups=[1000, 2000]
-        )
-        self.assertEqual(
-            ["implicit-group-dependency"], [f["code"] for f in findings]
-        )
+        findings = validate_pod(spec, status_supplemental_groups=[1000, 2000])
+        self.assertEqual(["implicit-group-dependency"], [f["code"] for f in findings])
         self.assertEqual(
             [],
             validate_pod(spec, status_supplemental_groups=[1000]),
@@ -71,9 +69,7 @@ class SupplementalGroupsPolicyTest(unittest.TestCase):
             volumes=[{"name": "scratch", "emptyDir": {}}],
             groups=[1000],
         )
-        findings = validate_pod(
-            spec, status_supplemental_groups=[1000, 2000]
-        )
+        findings = validate_pod(spec, status_supplemental_groups=[1000, 2000])
         self.assertEqual("warning", findings[0]["severity"])
         self.assertEqual("implicit-groups-merged", findings[0]["code"])
 

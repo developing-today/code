@@ -107,11 +107,41 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   moved=0
   while IFS= read -r -d '' path; do
     dest="$qdir/$path"
-    if ! mkdir -p "$(dirname "$dest")" || ! mv -n -- "$path" "$dest" || [ -e "$path" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL could not move untracked '$path' to $dest — not pulling; merged changes stop deploying until this is resolved"
+    # The quarantine path is predictable (stamp + pid): a pre-planted
+    # symlink at the root, the stamp dir, or any destination directory
+    # component would redirect the move outside the quarantine. Refuse
+    # instead of following it.
+    dest_dir="$(dirname "$dest")"
+    prefix="$QUARANTINE_ROOT"
+    symlink_found=""
+    if [ -L "$prefix" ] || [ -L "$qdir" ]; then
+      symlink_found=1
+    else
+      rel_dir="${dest_dir#"$qdir"}"
+      rel_dir="${rel_dir#/}"
+      if [ -n "$rel_dir" ] && [ "$rel_dir" != "." ]; then
+        prefix="$qdir"
+        IFS='/' read -r -a components <<<"$rel_dir"
+        for component in "${components[@]}"; do
+          prefix="$prefix/$component"
+          if [ -L "$prefix" ]; then
+            symlink_found=1
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -n "$symlink_found" ]; then
+      printf 'pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked %q passes through a symlink (%q) — not moving or pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest_dir"
       exit 1
     fi
-    echo "pm-git-sync: moved untracked '$path' -> $dest"
+    if ! mkdir -p "$dest_dir" || ! mv -n -- "$path" "$dest" || [ -e "$path" ] || [ -L "$path" ]; then
+      printf 'pm-git-sync: ALERT (#12520) FAIL could not move untracked %q to %q — not pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest"
+      exit 1
+    fi
+    # %q: an untracked filename containing a newline must not forge
+    # extra journal lines (e.g. a fake "ok" line) when it is logged.
+    printf 'pm-git-sync: moved untracked %q -> %q\n' "$path" "$dest"
     moved=$((moved + 1))
   done < <(git ls-files --others --exclude-standard -z)
   echo "pm-git-sync: moved $moved untracked file(s) out of $REPO into $qdir"

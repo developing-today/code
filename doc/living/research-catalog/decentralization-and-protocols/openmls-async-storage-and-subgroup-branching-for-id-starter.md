@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Design safe `OpenMLS` integration guardrails for `id`:
+
 1. **Non-Cancellable Actor Wrapper**: Isolate `OpenMLS` `async` storage calls (`#1923`) inside a dedicated non-cancellable worker task so `tokio::select!` timeouts never corrupt group state.
 2. **ReInit & Deterministic Time**: Exercise `RFC 9420 §11.2` `ReInitGroupBuilder` for future IANA PQ suite migration and `LeafNodeLifetimePolicy::VerifyAt` for deterministic offline tests.

@@ -12,6 +12,7 @@ skipping target/ and .git/. Exit 0 always: this is an audit, not
 a gate -- the remaining families differ in model shape and
 wording and are tracked on #29671.
 """
+
 import os
 import re
 import sys
@@ -25,9 +26,7 @@ HANDLERS = [
     "handle_presets",
     "is_empty_ws",
 ]
-PRIVATE = {
-    name: re.compile(rf"^\s*{name}\s*[:=]", re.MULTILINE) for name in HANDLERS
-}
+PRIVATE = {name: re.compile(rf"^\s*{name}\s*[:=]", re.MULTILINE) for name in HANDLERS}
 SHARED = re.compile(
     r"\b(?:WorkspaceCommands|WorkspaceLine|WorkspaceModes|WorkspaceView)\."
 )

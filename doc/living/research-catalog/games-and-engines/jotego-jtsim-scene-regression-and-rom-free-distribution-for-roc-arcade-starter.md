@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Port JOTEGO `jtcores`'s catalog-scale quality practices to `doc/roc-arcade-program/`:
+
 1. **Source-Derived Catalog Index**: Enforce that human-readable game lists and downloadable JSON indexes are generated exclusively from per-game manifests.
 2. **Per-Game Golden Scene Fixtures**: Standardize deterministic input-replay scene checks (analogous to `jtsim -s <scene>`) in CI for every ROC Arcade cartridge.

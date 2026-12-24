@@ -37,13 +37,13 @@
 
 ## Design Trade-Offs
 
-| Dimension | Hand-Written JNI | UniFFI (`0.29–0.32.2`) + Coroutines | WebView + JS Bridge |
-| --- | --- | --- | --- |
-| API Surface Ergonomics | High boilerplate per function | Single `#[uniffi::export]` macro | JSON/postMessage bridge |
-| Call Overhead | Direct native call; zero-copy `ByteBuffer` | JNA dispatch + `RustBuffer` copy | IPC + JS serialization + GC |
-| Async Integration | Manual `CompletableFuture` / callback | Native Kotlin `suspend fun` ↔ Tokio | Promise / event listener |
-| Binary / Dependency Tax | Zero extra runtime deps | Requires `jna:5.16.0+@aar` (`libjnidispatch.so`) | System WebView (variable version) |
-| Best Fit in `id` / `Super` | Hot per-frame GPU/audio/buffer loops | Sync engine, CRDTs, crypto, parsers | Lightweight settings / OAuth / docs |
+| Dimension                  | Hand-Written JNI                           | UniFFI (`0.29–0.32.2`) + Coroutines              | WebView + JS Bridge                 |
+| -------------------------- | ------------------------------------------ | ------------------------------------------------ | ----------------------------------- |
+| API Surface Ergonomics     | High boilerplate per function              | Single `#[uniffi::export]` macro                 | JSON/postMessage bridge             |
+| Call Overhead              | Direct native call; zero-copy `ByteBuffer` | JNA dispatch + `RustBuffer` copy                 | IPC + JS serialization + GC         |
+| Async Integration          | Manual `CompletableFuture` / callback      | Native Kotlin `suspend fun` ↔ Tokio              | Promise / event listener            |
+| Binary / Dependency Tax    | Zero extra runtime deps                    | Requires `jna:5.16.0+@aar` (`libjnidispatch.so`) | System WebView (variable version)   |
+| Best Fit in `id` / `Super` | Hot per-frame GPU/audio/buffer loops       | Sync engine, CRDTs, crypto, parsers              | Lightweight settings / OAuth / docs |
 
 ## Failure Modes & Mitigations
 

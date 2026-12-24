@@ -22,7 +22,7 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Android job. A catalog-only build remains possible without Roc.
     from(rootProject.file("../../id-explorer/built/try/player")) {
         into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css")
+        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
     }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }

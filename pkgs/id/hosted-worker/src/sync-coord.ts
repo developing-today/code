@@ -134,6 +134,47 @@ export class SyncCoord {
     };
   }
 
+  /** The session that owns the peer's row, if any: read without the
+   * watermark, which holds every author (#30258). */
+  ownerOf(peerId: string): string | null {
+    const rows = this.sql
+      .exec("SELECT session_id FROM sync_coord WHERE tenant_id = ? AND peer_id = ?", this.tenantId, peerId)
+      .toArray();
+    return rows.length === 0 ? null : String(rows[0].session_id);
+  }
+
+  /** Keep the caller's live session alive when its watermark has not
+   * changed (#30258): the same checks as `advance`, without rewriting
+   * the watermark. */
+  touch(peerId: string, sessionId: string): void {
+    if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
+      throw new Error("invalid sync peer or session id");
+    }
+    const now = requireTimestamp(this.now());
+    const rows = this.sql
+      .exec(
+        "SELECT session_id, state, updated_ms FROM sync_coord WHERE tenant_id = ? AND peer_id = ?",
+        this.tenantId,
+        peerId,
+      )
+      .toArray();
+    const prior = rows[0];
+    if (
+      prior === undefined ||
+      String(prior.session_id) !== sessionId ||
+      prior.state !== "active" ||
+      now - Number(prior.updated_ms) >= LIVE_SESSION_TTL_MS
+    ) {
+      throw new SyncCoordConflict();
+    }
+    this.sql.exec(
+      "UPDATE sync_coord SET updated_ms = ? WHERE tenant_id = ? AND peer_id = ?",
+      now,
+      this.tenantId,
+      peerId,
+    );
+  }
+
   /** End only the caller's session, preserving its last agreed watermark. */
   end(peerId: string, sessionId: string): void {
     this.sql.exec(

@@ -192,9 +192,7 @@ impl TokenVerifier {
         }
         if let Some(nbf_val) = claims.get("nbf") {
             if !nbf_val.is_null() {
-                let nbf = nbf_val
-                    .as_i64()
-                    .ok_or("jwt nbf is not a valid timestamp")?;
+                let nbf = nbf_val.as_i64().ok_or("jwt nbf is not a valid timestamp")?;
                 if nbf > now {
                     return Err("jwt not yet valid".to_string());
                 }
@@ -402,7 +400,12 @@ mod verify_hardening_tests {
 
         let mut enc_jwk = jwk;
         enc_jwk.use_ = "enc".to_string();
-        let enc_verifier = TokenVerifier::new(ISSUER, Jwks { keys: vec![enc_jwk] });
+        let enc_verifier = TokenVerifier::new(
+            ISSUER,
+            Jwks {
+                keys: vec![enc_jwk],
+            },
+        );
         assert!(enc_verifier.verify_access_token(&token).is_err());
     }
 
@@ -419,22 +422,42 @@ mod verify_hardening_tests {
         let now = now_unix();
         let mut future_nbf = base_claims();
         future_nbf["nbf"] = json!(now + 120);
-        assert!(verifier.verify_access_token(&sign_raw(&key, &base_header(), &future_nbf)).is_err());
+        assert!(
+            verifier
+                .verify_access_token(&sign_raw(&key, &base_header(), &future_nbf))
+                .is_err()
+        );
 
         let mut bad_nbf = base_claims();
         bad_nbf["nbf"] = json!("not-a-timestamp");
-        assert!(verifier.verify_access_token(&sign_raw(&key, &base_header(), &bad_nbf)).is_err());
+        assert!(
+            verifier
+                .verify_access_token(&sign_raw(&key, &base_header(), &bad_nbf))
+                .is_err()
+        );
 
         let mut inverted_iat = base_claims();
         inverted_iat["iat"] = json!(now + 600);
-        assert!(verifier.verify_access_token(&sign_raw(&key, &base_header(), &inverted_iat)).is_err());
+        assert!(
+            verifier
+                .verify_access_token(&sign_raw(&key, &base_header(), &inverted_iat))
+                .is_err()
+        );
 
         let mut empty_sub = base_claims();
         empty_sub["sub"] = json!("");
-        assert!(verifier.verify_access_token(&sign_raw(&key, &base_header(), &empty_sub)).is_err());
+        assert!(
+            verifier
+                .verify_access_token(&sign_raw(&key, &base_header(), &empty_sub))
+                .is_err()
+        );
 
         let mut empty_aud_elem = base_claims();
         empty_aud_elem["aud"] = json!([""]);
-        assert!(verifier.verify_access_token(&sign_raw(&key, &base_header(), &empty_aud_elem)).is_err());
+        assert!(
+            verifier
+                .verify_access_token(&sign_raw(&key, &base_header(), &empty_aud_elem))
+                .is_err()
+        );
     }
 }

@@ -10,14 +10,11 @@ def pod(conditions, phase="Running", waiting=None):
     status = {
         "phase": phase,
         "conditions": [
-            {"type": kind, "status": value}
-            for kind, value in conditions.items()
+            {"type": kind, "status": value} for kind, value in conditions.items()
         ],
     }
     if waiting:
-        status["containerStatuses"] = [
-            {"state": {"waiting": {"reason": waiting}}}
-        ]
+        status["containerStatuses"] = [{"state": {"waiting": {"reason": waiting}}}]
     return {"status": status}
 
 
@@ -64,22 +61,16 @@ class PodReadyDiagnosticsTest(unittest.TestCase):
         self.assertIn("ImagePullBackOff", result["detail"])
 
     def test_missing_condition_is_unknown_not_stall(self):
-        result = diagnose_pod(
-            pod({"PodScheduled": "True", "Initialized": "False"})
-        )
+        result = diagnose_pod(pod({"PodScheduled": "True", "Initialized": "False"}))
         self.assertEqual("unknown-no-condition", result["category"])
         self.assertIn("older kubelet", result["detail"])
 
     def test_unscheduled_and_terminal_phases(self):
         self.assertEqual(
             "unscheduled",
-            diagnose_pod(pod({"PodScheduled": "False"}, phase="Pending"))[
-                "category"
-            ],
+            diagnose_pod(pod({"PodScheduled": "False"}, phase="Pending"))["category"],
         )
-        self.assertEqual(
-            "failed", diagnose_pod(pod({}, phase="Failed"))["category"]
-        )
+        self.assertEqual("failed", diagnose_pod(pod({}, phase="Failed"))["category"])
         self.assertEqual(
             "succeeded",
             diagnose_pod(pod({}, phase="Succeeded"))["category"],

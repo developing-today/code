@@ -35,7 +35,8 @@ class OtelMemoryLimiterLintTest(unittest.TestCase):
     def test_limiter_must_be_first_in_every_pipeline(self):
         config = clean_config()
         config["service"]["pipelines"]["metrics"]["processors"] = [
-            "batch", "memory_limiter",
+            "batch",
+            "memory_limiter",
         ]
         errors, _ = validate_config(config)
         self.assertEqual(1, len(errors))
@@ -86,7 +87,9 @@ class OtelMemoryLimiterLintTest(unittest.TestCase):
     def test_undefined_and_unused_instances(self):
         config = clean_config()
         config["processors"]["memory_limiter/spare"] = {
-            "check_interval": "1s", "limit_mib": 100, "spike_limit_mib": 20,
+            "check_interval": "1s",
+            "limit_mib": 100,
+            "spike_limit_mib": 20,
         }
         errors, warnings = validate_config(config)
         self.assertEqual([], errors)

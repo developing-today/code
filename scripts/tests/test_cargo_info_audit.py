@@ -1,4 +1,5 @@
 """Offline cargo info audit tests (#25941)."""
+
 import importlib.util
 import sys
 import unittest

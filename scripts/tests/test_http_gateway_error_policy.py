@@ -18,12 +18,8 @@ class GatewayErrorPolicyTest(unittest.TestCase):
         self.assertEqual(502, classify_upstream_failure("connection_reset"))
 
     def test_deadline_expiry_is_504(self):
-        self.assertEqual(
-            504, classify_upstream_failure("read_deadline_expired")
-        )
-        self.assertEqual(
-            504, classify_upstream_failure("connect_deadline_expired")
-        )
+        self.assertEqual(504, classify_upstream_failure("read_deadline_expired"))
+        self.assertEqual(504, classify_upstream_failure("connect_deadline_expired"))
 
     def test_unknown_kind_rejected_not_defaulted(self):
         with self.assertRaises(ValueError):
@@ -49,12 +45,8 @@ class GatewayErrorPolicyTest(unittest.TestCase):
         self.assertFalse(allowed)
 
     def test_retry_blocked_after_response_started_and_at_cap(self):
-        self.assertFalse(
-            retry_allowed("GET", 502, response_started=True)[0]
-        )
-        self.assertFalse(
-            retry_allowed("GET", 502, attempt=3, max_attempts=3)[0]
-        )
+        self.assertFalse(retry_allowed("GET", 502, response_started=True)[0])
+        self.assertFalse(retry_allowed("GET", 502, attempt=3, max_attempts=3)[0])
         self.assertFalse(retry_allowed("GET", 500)[0])
 
     def test_policy_audit(self):

@@ -610,7 +610,11 @@ impl<'a> Fields<'a> {
         self.uint_value(self.required(field)?, field)
     }
 
-    const fn uint_value(&self, value: &Value, field: &'static str) -> Result<u64, WorldDefinitionError> {
+    const fn uint_value(
+        &self,
+        value: &Value,
+        field: &'static str,
+    ) -> Result<u64, WorldDefinitionError> {
         match value {
             Value::UInt(value) => Ok(*value),
             _ => Err(WorldDefinitionError::Field {
