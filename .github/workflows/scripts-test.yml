@@ -79,6 +79,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run CSI/forwardconnector/pg_waldump/Kangaroo tests (#27142 #27143 #27144 #27146 lane-CQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_csi_storage_capacity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_forward_connector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_waldump_triage.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_kangaroo_flash_cache.py' -v
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
