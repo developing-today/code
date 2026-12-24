@@ -46,6 +46,17 @@ Commands := {}.{
         Submit(words) => (steps.apply)(model, words)
     }
 
+    ## `dispatch` for apps that also show rows in `extra_lines`: the
+    ## over-long, multi-line and help answers clear them.
+    dispatch_rows = |model, raw, limit, help_message, steps| match read(raw, limit) {
+        TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most ${limit.to_str()} UTF-8 bytes. Enter help for an example." }
+        Multiline => { ..model, ok: Bool.False, extra_lines: [], message: multiline_message }
+        Help => { ..model, ok: Bool.True, extra_lines: [], message: help_message }
+        Reset => (steps.reset)(seed_zero)
+        Example => (steps.example)(model)
+        Submit(words) => (steps.apply)(model, words)
+    }
+
     ## Original API for hosts that already supply a single line. The app
     ## owns help handling. Use read for arbitrary pasted input.
     parse : Str, U64 -> [TooLong, Reset, Example, Submit(List(Str))]
