@@ -31,12 +31,12 @@ const APPLIED_LEDGER = JSON.stringify({
 });
 const EMPTY_LEDGER = JSON.stringify({ version: 1, records: [] });
 
-async function fixture(files) {
+async function fixture(files: Record<string, string>) {
   const dir = await mkdtemp(join(tmpdir(), "verify-apply-"));
   for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), body);
   return {
     dir,
-    args: (...extra) => [
+    args: (...extra: string[]) => [
       "--deployed-applier",
       join(dir, "applier.ts"),
       "--deployed-server",
@@ -50,14 +50,14 @@ async function fixture(files) {
   };
 }
 
-async function run(args) {
+async function run(args: string[]) {
   const proc = Bun.spawn(["bun", "run", SCRIPT, ...args], { stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([proc.stdout.text(), proc.stderr.text()]);
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   return { code: await proc.exited, out, err };
 }
 
-const cleanups = [];
-const mk = async (files) => {
+const cleanups: string[] = [];
+const mk = async (files: Record<string, string>) => {
   const f = await fixture(files);
   cleanups.push(f.dir);
   return f;

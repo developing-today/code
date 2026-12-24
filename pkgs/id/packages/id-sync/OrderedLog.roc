@@ -61,6 +61,31 @@ OrderedLog := {}.{
             }
         }
     }
+
+    ## Whether any entry in `entries` carries identity `target`.
+    contains_key : List(entry), (entry -> Str), Str -> Bool
+    contains_key = |entries, key, target| List.any(entries, |item| key(item) == target)
+
+    ## Distinct entry identities in first-seen order without mutating replay order.
+    unique_keys : List(entry), (entry -> Str) -> List(Str)
+    unique_keys = |entries, key| {
+        # Match merge_all by avoiding Set(Str) on the pinned Wasm compiler.
+        var $seen = Dict.empty()
+        var $keys = []
+        for item in entries {
+            id = key(item)
+            if !Dict.contains($seen, id) {
+                $seen = Dict.insert($seen, id, Bool.True)
+                $keys = List.append($keys, id)
+            }
+        }
+        $keys
+    }
+
+    ## Whether `entries` already satisfies the caller's replay order `before`
+    ## without allocating or sorting.
+    is_sorted : List(entry), (entry, entry -> Bool) -> Bool
+    is_sorted = |entries, before| is_sorted_from(entries, before, 0)
 }
 
 # Advance an input on every step. Comparisons do not allocate list slices.
@@ -87,4 +112,36 @@ sorted = |entries, before| {
         right = sorted(List.drop_first(entries, middle), before)
         weave(left, right, before, 0, 0, List.with_capacity(size))
     }
+}
+
+is_sorted_from : List(entry), (entry, entry -> Bool), U64 -> Bool
+is_sorted_from = |entries, before, index| match (List.get(entries, index), List.get(entries, index + 1)) {
+    (Ok(first), Ok(second)) =>
+        if before(first, second) {
+            is_sorted_from(entries, before, index + 1)
+        } else {
+            Bool.False
+        }
+    _ => Bool.True
+}
+
+expect {
+    items = [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }]
+    OrderedLog.contains_key(items, |e| e.id, "a")
+        and !OrderedLog.contains_key(items, |e| e.id, "c")
+        and OrderedLog.unique_keys(items, |e| e.id) == ["b", "a"]
+        and !OrderedLog.is_sorted(items, |x, y| x.seq <= y.seq)
+}
+
+expect {
+    empty : List(U64)
+    empty = []
+    normalized = OrderedLog.normalize(
+        [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }],
+        |e| e.id,
+        |x, y| x.seq <= y.seq,
+    )
+    OrderedLog.is_sorted(normalized, |x, y| x.seq <= y.seq)
+        and OrderedLog.unique_keys(normalized, |e| e.id) == ["a", "b"]
+        and OrderedLog.is_sorted(empty, |x, y| x <= y)
 }
