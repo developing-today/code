@@ -747,11 +747,7 @@ export class UserDO {
 
   private persistPlaneSteps(steps: Record<Plane, LadderStep>) {
     this.persistStep(steps.do);
-    if (
-      this.eventLogResidency() === "d1" &&
-      this.sourceFence() === null &&
-      this.meta("d1_budget_step") !== steps.d1
-    ) {
+    if (this.eventLogResidency() === "d1" && this.sourceFence() === null && this.meta("d1_budget_step") !== steps.d1) {
       this.setMeta("d1_budget_step", steps.d1);
     }
   }
@@ -1017,7 +1013,11 @@ export class UserDO {
     const ns = this.env.BLOB_HOLDERS;
     if (ns === undefined) return null;
     const unavailable = () =>
-      new FailClosed(503, "blob_holder_unavailable", `the blob holder ledger could not ${route} this blob; retry later`);
+      new FailClosed(
+        503,
+        "blob_holder_unavailable",
+        `the blob holder ledger could not ${route} this blob; retry later`,
+      );
     let res: Response;
     try {
       res = await blobHolderStub(ns, jurisdiction, hash.slice(0, 2)).fetch(
@@ -1145,7 +1145,11 @@ export class UserDO {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
     if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
+      throw new FailClosed(
+        409,
+        "target_not_empty",
+        "a migration target must start without user data or continuity state",
+      );
     }
     const record: StagedTarget = {
       v: 1,
@@ -1396,7 +1400,13 @@ export class UserDO {
         watermark: current.watermark,
         tables,
         ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
+        digest: await snapshotDigest(
+          identity.bindingId,
+          identity.clientSideEncryption,
+          SCHEMA_VERSION,
+          tables,
+          continuity,
+        ),
       };
       return json(snapshot);
     }
@@ -1406,11 +1416,12 @@ export class UserDO {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
           const activated = JSON.parse(done) as { tenant_database_id?: string };
-          if (
-            this.env.TENANT_DB_ID !== undefined &&
-            activated.tenant_database_id !== this.env.TENANT_DB_ID
-          ) {
-            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          if (this.env.TENANT_DB_ID !== undefined && activated.tenant_database_id !== this.env.TENANT_DB_ID) {
+            throw new FailClosed(
+              409,
+              "tenant_database_proof_mismatch",
+              "activation proof does not name this tenant Worker's bound D1 database",
+            );
           }
           return json({ activated, idempotent: true });
         }
@@ -1427,7 +1438,11 @@ export class UserDO {
         this.env.TENANT_DB_ID !== undefined &&
         (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
       ) {
-        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+        throw new FailClosed(
+          409,
+          "tenant_database_proof_mismatch",
+          "activation proof does not name this tenant Worker's bound D1 database",
+        );
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
@@ -2315,7 +2330,11 @@ export class UserDO {
             }
           }
           if (body.max_events !== undefined) {
-            if (typeof body.max_events !== "number" || !Number.isFinite(body.max_events) || !Number.isSafeInteger(body.max_events)) {
+            if (
+              typeof body.max_events !== "number" ||
+              !Number.isFinite(body.max_events) ||
+              !Number.isSafeInteger(body.max_events)
+            ) {
               throw new Error("max_events must be finite integer");
             }
             maxEvents = Math.max(1, Math.min(512, body.max_events));
@@ -2575,15 +2594,7 @@ export class UserDO {
       }
       if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
         return await this.serializedWrite(async () =>
-          json(
-            await this.syncBlobHolders(
-              req,
-              url,
-              bindingId,
-              jurisdiction as Jurisdiction,
-              clientSideEncryption,
-            ),
-          ),
+          json(await this.syncBlobHolders(req, url, bindingId, jurisdiction as Jurisdiction, clientSideEncryption)),
         );
       }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
@@ -2746,9 +2757,7 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(
-              this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0,
-            );
+            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }
@@ -2763,7 +2772,8 @@ export class UserDO {
             if (value === null) throw bodyTooLarge(limit);
           } else {
             const declared = req.headers.get("content-length");
-            if (declared !== null && Number(declared) > headroom) throw this.headroomRefusal(headroom, Number(declared));
+            if (declared !== null && Number(declared) > headroom)
+              throw this.headroomRefusal(headroom, Number(declared));
             value = await readTextUpTo(req, headroom);
             if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
           }

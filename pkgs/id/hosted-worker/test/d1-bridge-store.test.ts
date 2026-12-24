@@ -480,18 +480,8 @@ test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queri
   for (const author of [AUTHOR, AUTHOR_B, authorC]) {
     await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
   }
-  await store.holdEvent(
-    { author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES },
-    [],
-    false,
-    10,
-  );
-  await store.holdEvent(
-    { author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES },
-    [],
-    false,
-    11,
-  );
+  await store.holdEvent({ author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES }, [], false, 10);
+  await store.holdEvent({ author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES }, [], false, 11);
 
   prepares = 0;
   const allHeads = await store.heads();
