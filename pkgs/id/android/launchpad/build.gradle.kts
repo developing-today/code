@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import java.util.Properties
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -84,7 +85,7 @@ val verifyPrivateOfflineModules by tasks.registering {
         )
         for (apk in apks) {
             check(apk.isFile) { "Missing unsigned Launchpad APK: ${apk.path}" }
-            java.util.zip.ZipFile(apk).use { zip ->
+            ZipFile(apk).use { zip ->
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val name = entries.nextElement().name
