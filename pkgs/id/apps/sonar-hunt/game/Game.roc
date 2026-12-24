@@ -4,6 +4,7 @@ import live.Seed
 import sim.SimSnapshot
 import hidden.HiddenView
 import graph.RunGraph
+import lib.RocList
 
 ## Sonar Hunt (#26106): dual-mode submarine warfare on a 12x10 seeded ocean
 ## with thermal ridges (^).
@@ -108,9 +109,6 @@ max_tape_bytes = 1200
 
 # --- basic helpers ---------------------------------------------------------
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 cell_idx : U64, U64 -> U64
 cell_idx = |x, y| y * grid_w + x
 
@@ -176,7 +174,7 @@ generate_ridges = |seed| {
     rng0 = Seed.split(Seed.from_u64(seed), 409)
     count_draw = draw_range(rng0, 5)
     target = 10 + count_draw.value
-    placed = List.fold(indices(60), { seed: count_draw.seed, ridges: List.repeat(0, grid_cells), placed: 0 }, |acc, _i| {
+    placed = List.fold(RocList.indices(60), { seed: count_draw.seed, ridges: List.repeat(0, grid_cells), placed: 0 }, |acc, _i| {
         if acc.placed >= target {
             acc
         } else {
@@ -265,7 +263,7 @@ sonar_reading = |ridges, sx, sy, tx, ty| {
 
 find_open_cell : List(U8), Seed.State, U64, U64 -> { seed : Seed.State, pt : Point }
 find_open_cell = |ridges, rng0, min_x, max_x| {
-    res = List.fold(indices(48), { seed: rng0, pt: { x: min_x, y: 1 }, found: Bool.False }, |acc, _i| {
+    res = List.fold(RocList.indices(48), { seed: rng0, pt: { x: min_x, y: 1 }, found: Bool.False }, |acc, _i| {
         if acc.found {
             acc
         } else {
@@ -300,7 +298,7 @@ sub_pos = |seed, ridges, tick| {
     rng0 = Seed.split(Seed.from_u64(seed), 733)
     start_res = find_open_cell(ridges, rng0, 0, grid_w - 1)
     d_draw = draw_range(start_res.seed, 4)
-    walk = List.fold(indices(tick), { seed: d_draw.seed, pt: start_res.pt, dir: d_draw.value }, |acc, _step| {
+    walk = List.fold(RocList.indices(tick), { seed: d_draw.seed, pt: start_res.pt, dir: d_draw.value }, |acc, _step| {
         nbrs = patrol_neighbors(ridges, acc.pt)
         nlen = List.len(nbrs)
         if nlen == 0 {
@@ -1218,11 +1216,11 @@ duel_cell_glyph = |m, x, y| {
 render_ocean : Model -> List(Str)
 render_ocean = |m| {
     col_hdr = "   A B C D E F G H I J K L"
-    rows = List.map(indices(grid_h), |y| {
+    rows = List.map(RocList.indices(grid_h), |y| {
         rn = y + 1
         pad = if rn < 10 { " ${rn.to_str()} " } else { "${rn.to_str()} " }
         cells = Str.join_with(
-            List.map(indices(grid_w), |x|
+            List.map(RocList.indices(grid_w), |x|
                 if m.mode == 0 { solo_cell_glyph(m, x, y) } else { duel_cell_glyph(m, x, y) },
             ),
             " ",
@@ -1565,15 +1563,15 @@ expect {
     r0 = generate_ridges(0)
     r7 = generate_ridges(7)
     r42 = generate_ridges(42)
-    ok0 = List.all(indices(24), |t| {
+    ok0 = List.all(RocList.indices(24), |t| {
         p = sub_pos(0, r0, t)
         p.x < grid_w and p.y < grid_h and !is_ridge(r0, p.x, p.y)
     })
-    ok7 = List.all(indices(24), |t| {
+    ok7 = List.all(RocList.indices(24), |t| {
         p = sub_pos(7, r7, t)
         p.x < grid_w and p.y < grid_h and !is_ridge(r7, p.x, p.y)
     })
-    ok42 = List.all(indices(24), |t| {
+    ok42 = List.all(RocList.indices(24), |t| {
         p = sub_pos(42, r42, t)
         p.x < grid_w and p.y < grid_h and !is_ridge(r42, p.x, p.y)
     })
@@ -1620,7 +1618,7 @@ expect {
 # 7: Solo exhausts all 14 charges without sinking -> phase "lost"
 expect {
     m0 = init(7)
-    after = List.fold(indices(14), m0, |st, _i| {
+    after = List.fold(RocList.indices(14), m0, |st, _i| {
         sp = sub_pos(7, st.ridges, st.ticks)
         far_x = if sp.x < 6 { 11 } else { 0 }
         far_y = if sp.y < 5 { 9 } else { 0 }
@@ -1632,7 +1630,7 @@ expect {
 # 8: Solo 24-turn timeout -> phase "lost"
 expect {
     m0 = init(0)
-    after = List.fold(indices(24), m0, |st, _i| update(st, 1, "x"))
+    after = List.fold(RocList.indices(24), m0, |st, _i| update(st, 1, "x"))
     after.ticks == 24 and after.phase == "lost"
 }
 

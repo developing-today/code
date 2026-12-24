@@ -31,7 +31,6 @@ Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topol
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no cells exist).
 - Subject identifiers use `id.notebook/v1:cell:<encoded_id>` with percent-encoding for bytes outside `[A-Za-z0-9._-]`.
 
-
 ## Build & Test
 
 ```bash
@@ -40,3 +39,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Platforms and manifest
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/notebook` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`, and `wasm_bundle = "web/notebook-web.wasm"`.

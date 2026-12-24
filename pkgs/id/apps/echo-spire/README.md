@@ -1,7 +1,7 @@
 # Echo Spire
 
 A pure Roc precision hazard course and Simultaneous Multi-Replay Overlay showcase
-inspired by *Super Meat Boy*, *Celeste*, and *Trackmania*.
+inspired by _Super Meat Boy_, _Celeste_, and _Trackmania_.
 
 Climb **12 handcrafted, deterministic rooms** (`17×9` grid). Every single attempt—deaths,
 retries, and clears—is automatically recorded into `id-replay-overlay`'s bounded
@@ -12,48 +12,51 @@ as synchronized ghosts directly inside the game or exported as ID-graph JSON for
 ## Controls
 
 ### Movement & Actions (1 tick per move)
-| Command | Aliases | Effect |
-| --- | --- | --- |
-| `left` | `l`, `a` | Move left 1 cell |
-| `right` | `r`, `d` | Move right 1 cell |
-| `up` | `u`, `w`, `jump` | Move up 1 cell |
-| `down` | `s` | Move down 1 cell |
-| `dash` | `space` | Dash up to 2 cells in facing direction (consumes dash charge) |
-| `wait` | `.` | Hold position for 1 tick while saws & lasers advance |
+
+| Command | Aliases          | Effect                                                        |
+| ------- | ---------------- | ------------------------------------------------------------- |
+| `left`  | `l`, `a`         | Move left 1 cell                                              |
+| `right` | `r`, `d`         | Move right 1 cell                                             |
+| `up`    | `u`, `w`, `jump` | Move up 1 cell                                                |
+| `down`  | `s`              | Move down 1 cell                                              |
+| `dash`  | `space`          | Dash up to 2 cells in facing direction (consumes dash charge) |
+| `wait`  | `.`              | Hold position for 1 tick while saws & lasers advance          |
 
 ### Course Navigation
-| Command | Effect |
-| --- | --- |
-| `room <1-12>` | Jump directly to room 1–12 (each room keeps its own replay timeline) |
-| `retry` | Commit active progress (if any) and respawn at `@` with full dash & crystals |
-| `next` | Advance to the next room (capped at 12) |
+
+| Command       | Effect                                                                       |
+| ------------- | ---------------------------------------------------------------------------- |
+| `room <1-12>` | Jump directly to room 1–12 (each room keeps its own replay timeline)         |
+| `retry`       | Commit active progress (if any) and respawn at `@` with full dash & crystals |
+| `next`        | Advance to the next room (capped at 12)                                      |
 
 ### Simultaneous Multi-Replay Overlay Playback
-| Command | Effect |
-| --- | --- |
-| `overlay` | Toggle simultaneous multi-ghost overlay view on/off |
-| `play` | Start/resume overlay playback and show overlay view |
-| `pause` | Pause overlay playback at the current playhead tick |
+
+| Command                                    | Effect                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| `overlay`                                  | Toggle simultaneous multi-ghost overlay view on/off                    |
+| `play`                                     | Start/resume overlay playback and show overlay view                    |
+| `pause`                                    | Pause overlay playback at the current playhead tick                    |
 | `speed <25\|50\|100\|200\|400\|800\|1600>` | Set playback speed in hundredths (`25` = `0.25x` .. `1600` = `16.00x`) |
-| `step <n>` | Step playhead by signed integer ticks (e.g. `step 1`, `step -2`) |
-| `scrub <tick>` | Jump playhead directly to `<tick>` clamped to `[0, duration]` |
-| `filter <all\|last25\|winners\|failures>` | Filter displayed ghosts and failure markers |
-| `loop <on\|off>` | Toggle looping playback when reaching timeline duration |
+| `step <n>`                                 | Step playhead by signed integer ticks (e.g. `step 1`, `step -2`)       |
+| `scrub <tick>`                             | Jump playhead directly to `<tick>` clamped to `[0, duration]`          |
+| `filter <all\|last25\|winners\|failures>`  | Filter displayed ghosts and failure markers                            |
+| `loop <on\|off>`                           | Toggle looping playback when reaching timeline duration                |
 
 In `roc-stdio`, enter `records` to print the current JSON export payload.
 
 ## Tiles & Hazards
 
-| Symbol | Meaning |
-| --- | --- |
-| `@` | Player / room start |
-| `E` | Exit gate (clears the room) |
-| `#` | Solid wall |
-| `^` | Spikes (instant death, cause: `"spike"`) |
-| `S` | Moving saw (deterministic oscillation, cause: `"saw"`) |
+| Symbol     | Meaning                                                                   |
+| ---------- | ------------------------------------------------------------------------- |
+| `@`        | Player / room start                                                       |
+| `E`        | Exit gate (clears the room)                                               |
+| `#`        | Solid wall                                                                |
+| `^`        | Spikes (instant death, cause: `"spike"`)                                  |
+| `S`        | Moving saw (deterministic oscillation, cause: `"saw"`)                    |
 | `\|` / `:` | Timed laser beam (active `\|` kills with `"laser"`, inactive `:` is safe) |
-| `B` | Bounce pad (launches 2 cells upward and refreshes dash) |
-| `*` | Dash crystal (refreshes dash charge; respawns on retry/death) |
+| `B`        | Bounce pad (launches 2 cells upward and refreshes dash)                   |
+| `*`        | Dash crystal (refreshes dash charge; respawns on retry/death)             |
 
 Overlay glyphs: `G` active ghost, `W` waiting ghost, `C` cleared ghost, `X` failed ghost
 (or death marker `x` for earlier deaths), `2`–`9` / `+` when multiple ghosts share a cell.
@@ -90,3 +93,14 @@ roc check web/main.roc
 roc check stdio/main.roc
 roc test game/main.roc
 ```
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Route:** `/echo-spire`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/echo-spire-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Build script:** `web/build.sh`

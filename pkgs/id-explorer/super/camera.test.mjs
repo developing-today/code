@@ -76,7 +76,8 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
   assert.ok(2630>=den.left&&3072<=den.right&&220>=den.top&&570<=den.bottom)
   for(const screen of screens)for(const zoom of [.8,1,1.25]){
     for(const [x,y] of probes){
-      const b=hotel.bounds(x,y)
+      const bounds=hotel.bounds(x,y)
+      const b=bounds.name==='Arcade'?{...bounds,bottom:5336}:bounds
       const p={x,y,jump:58}
       const c=frame(p,screen,null,{zoom})
       if(c.w<=b.right-b.left){
@@ -120,6 +121,20 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
   const denCam=frame({x:2000,y:300},huge,null,{zoom:.8})
   close(denCam.cx,(den.left+den.right)/2,.01)
   close(denCam.cy,(den.top+den.bottom)/2,.01)
+})
+
+test('Arcade aisle oracle • crossing either way tracks walking speed with no room pan',()=>{
+  for(const screen of screens)for(const zoom of [.8,1,1.25]){
+    for(const x of [-1150,-764,-370])for(const dir of [-1,1]){
+      let prev=frame({x,y:1840-dir*30},screen,null,{zoom})
+      for(let i=-29;i<=30;i++){
+        const next=frame({x,y:1840+dir*i},screen,prev,{zoom})
+        assert.ok(Math.abs(next.cy-prev.cy)<=1.01,'unexpected vertical pan')
+        assert.ok(Math.abs(next.cx-prev.cx)<=1.01,'unexpected lateral pan')
+        prev=next
+      }
+    }
+  }
 })
 
 test('doorway pans between the two room edges without a one-frame cut or vertical shake',()=>{

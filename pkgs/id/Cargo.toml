@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-wire",
   "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",

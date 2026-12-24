@@ -136,14 +136,20 @@ impl PreflightShortfallAccumulator {
     ///
     /// # Errors
     /// Excess input invalidates the whole window. No prefix can be released.
-    pub fn observe(&mut self, sample: PreflightShortfallSample) -> Result<(), PreflightShortfallError> {
+    pub fn observe(
+        &mut self,
+        sample: PreflightShortfallSample,
+    ) -> Result<(), PreflightShortfallError> {
         if self.refused || self.samples_seen == self.sample_limit {
             self.refused = true;
             self.cells.clear();
             return Err(PreflightShortfallError::TooManySamples);
         }
         self.samples_seen += 1;
-        self.cells.entry(sample.kind).or_default().insert(sample.participant);
+        self.cells
+            .entry(sample.kind)
+            .or_default()
+            .insert(sample.participant);
         Ok(())
     }
 
@@ -156,13 +162,16 @@ impl PreflightShortfallAccumulator {
             return Err(PreflightShortfallError::TooManySamples);
         }
         let minimum = self.minimum_participants;
-        Ok(self.cells.into_iter().filter_map(|(kind, participants)| {
-            let participants = participants.len();
-            (participants >= minimum).then_some(PreflightShortfallCell { kind, participants })
-        }).collect())
+        Ok(self
+            .cells
+            .into_iter()
+            .filter_map(|(kind, participants)| {
+                let participants = participants.len();
+                (participants >= minimum).then_some(PreflightShortfallCell { kind, participants })
+            })
+            .collect())
     }
 }
-
 
 /// Project a fixed set of preflight shortfall categories with small cells omitted.
 ///
@@ -189,6 +198,10 @@ pub fn aggregate_preflight_shortfalls(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod shortfall_aggregate_tests {
     use super::*;
 
@@ -266,10 +279,22 @@ mod shortfall_aggregate_tests {
             participants: 2,
         }];
         assert_eq!(valid.finish(), Ok(expected.clone()));
-        assert_eq!(aggregate_preflight_shortfalls(&input, 2, input.len()), Ok(expected));
-        assert_eq!(capped.observe(input[3]), Err(PreflightShortfallError::TooManySamples));
-        assert_eq!(capped.observe(input[0]), Err(PreflightShortfallError::TooManySamples));
-        assert_eq!(capped.finish(), Err(PreflightShortfallError::TooManySamples));
+        assert_eq!(
+            aggregate_preflight_shortfalls(&input, 2, input.len()),
+            Ok(expected)
+        );
+        assert_eq!(
+            capped.observe(input[3]),
+            Err(PreflightShortfallError::TooManySamples)
+        );
+        assert_eq!(
+            capped.observe(input[0]),
+            Err(PreflightShortfallError::TooManySamples)
+        );
+        assert_eq!(
+            capped.finish(),
+            Err(PreflightShortfallError::TooManySamples)
+        );
     }
 
     #[test]
