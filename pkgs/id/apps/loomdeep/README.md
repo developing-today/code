@@ -191,7 +191,7 @@ A complete new plan changes undamaged slots in place. Each damaged slot keeps it
 
 ## Hosts and persistence
 
-From `pkgs/id` with the toolchain in `../id-explorer/starter-tools.nix`, run `bash apps/loomdeep/web/build.sh`, `bash apps/loomdeep/program/build.sh` and `bash apps/loomdeep/stdio/build.sh` to produce the three targets. Use `roc test apps/loomdeep/program/main.roc` and `node examples/roc-web-wasm/test/loomdeep.mjs` for the rules and replay tests.
+From `pkgs/id` with the toolchain in `../id-explorer/starter-tools.nix`, run `bash apps/loomdeep/web/build.sh` (`roc-web-wasm`, `web/loomdeep-web.wasm`), `bash apps/loomdeep/program/build.sh` (`roc-world`), and `bash apps/loomdeep/stdio/build.sh` (`roc-stdio`) to produce the three platforms declared in `app.toml` (`default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players", "time.tick"]`). Use `roc test apps/loomdeep/program/main.roc` and `node examples/roc-web-wasm/test/loomdeep.mjs` for the rules and replay tests.
 
 The line host accepts one command per line. Use x or z to advance manually and send tick for each clock pulse when running. Use uppercase for a 12-instruction program. The browser also accepts lowercase programs. Use `records` for the current structured result. The web and ID World hosts expose versioned snapshots. They store both plans, live memory, worker addresses, stock, clock, seats and pending orders. They are bounded local game state, not signed proof of a score.
 

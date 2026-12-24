@@ -17,3 +17,5 @@ $WASM_TOOLS strip vector-tank-web.wasm -o vector-tank-web.wasm.stripped
 mv vector-tank-web.wasm.stripped vector-tank-web.wasm
 $WASM_TOOLS validate vector-tank-web.wasm
 echo "Built vector-tank-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget vector-tank vector-tank-web.wasm

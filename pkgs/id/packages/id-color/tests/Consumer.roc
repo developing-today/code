@@ -164,3 +164,26 @@ expect {
             }
         }))))
 }
+
+expect {
+    palette = [grey(118), grey(64), grey(0), grey(200)]
+    too_many = List.repeat(grey(0), 65)
+    match (
+        Contrast.highest_contrast(grey(255), palette),
+        Contrast.highest_contrast(grey(255), []),
+        Contrast.highest_contrast(grey(255), too_many),
+        Contrast.best_meeting(grey(255), [grey(118), grey(64)], Contrast.Target.AaaNormal),
+        Contrast.best_meeting(grey(255), [grey(118), grey(64)], Contrast.Target.AaNormal),
+        Contrast.best_meeting(grey(255), [grey(200), grey(180)], Contrast.Target.AaLarge),
+    ) {
+        (
+            Ok(Contrast.Selection.Chosen(strongest)),
+            Ok(Contrast.Selection.NoMatch),
+            Err(Contrast.PaletteFailure.TooManyCandidates),
+            Ok(Contrast.Selection.Chosen(aaa_best)),
+            Ok(Contrast.Selection.Chosen(aa_best)),
+            Ok(Contrast.Selection.NoMatch),
+        ) => strongest.r == 0 and aaa_best.r == 64 and aa_best.r == 64
+        _ => Bool.False
+    }
+}

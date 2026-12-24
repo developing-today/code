@@ -16,3 +16,5 @@ mv http-status-ref-web.wasm.opt http-status-ref-web.wasm
 $WASM_TOOLS strip http-status-ref-web.wasm -o http-status-ref-web.wasm.stripped
 mv http-status-ref-web.wasm.stripped http-status-ref-web.wasm
 $WASM_TOOLS validate http-status-ref-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget http-status-ref http-status-ref-web.wasm

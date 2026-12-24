@@ -16,3 +16,5 @@ mv sourdough-hydration-web.wasm.opt sourdough-hydration-web.wasm
 $WASM_TOOLS strip sourdough-hydration-web.wasm -o sourdough-hydration-web.wasm.stripped
 mv sourdough-hydration-web.wasm.stripped sourdough-hydration-web.wasm
 $WASM_TOOLS validate sourdough-hydration-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sourdough-hydration sourdough-hydration-web.wasm

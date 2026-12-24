@@ -3,6 +3,8 @@ id = "crank-castle"
 name = "Crank Castle"
 version = "0.1.0"
 description = "Two clocksmiths ride one moving floor to rescue the castle chimes."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

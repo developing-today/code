@@ -1,6 +1,6 @@
 # Skat (skat)
 
-Three-seat Skat on `roc-world`, `roc-web-wasm` and `roc-stdio`, with the bidding auction, the skat exchange, suit, grand and null contracts, ramsch when every seat passes, and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Three-seat Skat on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), with the bidding auction, the skat exchange, suit, grand and null contracts, ramsch when every seat passes, and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed> [hands]`.
 

@@ -5,6 +5,22 @@ Varint := {}.{
     Failure := [Truncated, Overflow, NonCanonical].{}
     ExactFailure := [Prefix(Failure), TrailingBytes].{}
 
+    ## Maximum canonical byte length for a 64-bit base-128 varint.
+    max_bytes : U64
+    max_bytes = 10
+
+    ## Exact encoded byte length (1..10) for an unsigned value without allocating.
+    encoded_len : U64 -> U64
+    encoded_len = |value| encoded_len_next(value, 1)
+
+    ## Exact encoded byte length (1..10) for a ZigZag signed value without allocating.
+    encoded_signed_len : I64 -> U64
+    encoded_signed_len = |value| {
+        encoded = if value < 0 { I64.to_u64_wrap(-(value + 1)) * 2 + 1 }
+            else { I64.to_u64_wrap(value) * 2 }
+        encoded_len(encoded)
+    }
+
     ## Seven low bits per byte, least-significant group first.
     encode : U64 -> List(U8)
     encode = |value| encode_next(value, [])
@@ -49,7 +65,52 @@ Varint := {}.{
             else { Err(ExactFailure.TrailingBytes) }
     }
 
+    ## Encode a sequence of unsigned integers into one contiguous byte buffer.
+    encode_list : List(U64) -> List(U8)
+    encode_list = |values| List.fold(values, [], |out, value| encode_next(value, out))
+
+    ## Decode a contiguous buffer of canonical unsigned varints until exhaustion.
+    decode_list : List(U8) -> Try(List(U64), Failure)
+    decode_list = |bytes| decode_list_next(bytes, 0, [])
+
+    ## Encode a sequence of ZigZag signed integers into one contiguous byte buffer.
+    encode_signed_list : List(I64) -> List(U8)
+    encode_signed_list = |values| List.fold(values, [], |out, value| {
+        encoded = if value < 0 { I64.to_u64_wrap(-(value + 1)) * 2 + 1 }
+            else { I64.to_u64_wrap(value) * 2 }
+        encode_next(encoded, out)
+    })
+
+    ## Decode a contiguous buffer of canonical ZigZag signed varints until exhaustion.
+    decode_signed_list : List(U8) -> Try(List(I64), Failure)
+    decode_signed_list = |bytes| decode_signed_list_next(bytes, 0, [])
+
+    ## Read one unsigned varint starting at byte `offset` without slicing `bytes`.
+    decode_prefix_at : List(U8), U64 -> Try(Decoded, Failure)
+    decode_prefix_at = |bytes, offset| {
+        if offset >= List.len(bytes) {
+            Err(Failure.Truncated)
+        } else {
+            decode_next_at(bytes, offset, 0, 0)
+        }
+    }
+
+    ## Read one ZigZag signed varint starting at byte `offset` without slicing `bytes`.
+    decode_signed_prefix_at : List(U8), U64 -> Try(SignedDecoded, Failure)
+    decode_signed_prefix_at = |bytes, offset| match decode_prefix_at(bytes, offset) {
+        Err(reason) => Err(reason)
+        Ok(item) => {
+            half = U64.to_i64_wrap(item.value / 2)
+            value = if item.value % 2 == 0 { half } else { -half - 1 }
+            Ok({ value, consumed: item.consumed })
+        }
+    }
+
 }
+
+encoded_len_next : U64, U64 -> U64
+encoded_len_next = |value, count|
+    if value < 128 { count } else { encoded_len_next(value / 128, count + 1) }
 
 encode_next : U64, List(U8) -> List(U8)
 encode_next = |value, out| {
@@ -59,7 +120,10 @@ encode_next = |value, out| {
 }
 
 decode_next : List(U8), U64, U64 -> Try(Varint.Decoded, Varint.Failure)
-decode_next = |bytes, index, prior| match List.get(bytes, index) {
+decode_next = |bytes, index, prior| decode_next_at(bytes, 0, index, prior)
+
+decode_next_at : List(U8), U64, U64, U64 -> Try(Varint.Decoded, Varint.Failure)
+decode_next_at = |bytes, offset, index, prior| match List.get(bytes, offset + index) {
     Err(_) => Err(Varint.Failure.Truncated)
     Ok(byte) => {
         more = byte >= 128
@@ -67,9 +131,48 @@ decode_next = |bytes, index, prior| match List.get(bytes, index) {
         if index == 9 and (more or low > 1) { Err(Varint.Failure.Overflow) }
         else {
             value = prior + U64.shl_wrap(low, U64.to_u8_wrap(index * 7))
-            if more { decode_next(bytes, index + 1, value) }
+            if more { decode_next_at(bytes, offset, index + 1, value) }
             else if index > 0 and low == 0 { Err(Varint.Failure.NonCanonical) }
             else { Ok({ value, consumed: index + 1 }) }
         }
     }
 }
+
+decode_list_next : List(U8), U64, List(U64) -> Try(List(U64), Varint.Failure)
+decode_list_next = |bytes, offset, out| {
+    if offset >= List.len(bytes) {
+        Ok(out)
+    } else {
+        match decode_next_at(bytes, offset, 0, 0) {
+            Err(reason) => Err(reason)
+            Ok(item) => decode_list_next(bytes, offset + item.consumed, List.append(out, item.value))
+        }
+    }
+}
+
+decode_signed_list_next : List(U8), U64, List(I64) -> Try(List(I64), Varint.Failure)
+decode_signed_list_next = |bytes, offset, out| {
+    if offset >= List.len(bytes) {
+        Ok(out)
+    } else {
+        match decode_next_at(bytes, offset, 0, 0) {
+            Err(reason) => Err(reason)
+            Ok(item) => {
+                half = U64.to_i64_wrap(item.value / 2)
+                value = if item.value % 2 == 0 { half } else { -half - 1 }
+                decode_signed_list_next(bytes, offset + item.consumed, List.append(out, value))
+            }
+        }
+    }
+}
+
+expect match Varint.decode_prefix_at(Varint.encode_list([0, 300, 16384]), 1) {
+    Ok(item) => item.value == 300 and item.consumed == 2
+    Err(_) => Bool.False
+}
+expect match Varint.decode_signed_prefix_at(Varint.encode_signed_list([0, -1, 42]), 1) {
+    Ok(item) => item.value == -1 and item.consumed == 1
+    Err(_) => Bool.False
+}
+expect (match Varint.decode_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_signed_prefix_at([], 0) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })

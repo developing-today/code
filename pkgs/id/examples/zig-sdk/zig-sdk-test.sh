@@ -8,6 +8,11 @@
 #
 # Usage: zig-sdk-test.sh
 #   Accepts no positional arguments.
+#
+# ABI contract: ../roc-world/ABI.md (Plaza ABI v1: plaza_abi_version() -> 1,
+# required exports memory/plaza_alloc/plaza_free/plaza_init/plaza_update/
+# plaza_view/plaza_out_len, screen/1 wire format, and ## Capability protocol
+# v: 1 envelope). Verified alongside ../zig-counter/build.sh.
 set -euo pipefail
 
 usage() {

@@ -27,6 +27,16 @@ FrameDelta := {}.{
         Ok(_) => Ok(build_slice(old, edits, 0))
     }
 
+    ## Prepare an undo delta against the frame that applying edits would
+    ## produce. The caller still owns history and picks the correct frame.
+    ## Validate all edits without building the full resulting frame.
+    reverse_edits : List(U8), List(Edit), U64 -> Try(List(Edit), Failure)
+    reverse_edits = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.map(edits, |edit|
+            { index: edit.index, byte: List.get(old, edit.index) ?? edit.byte }))
+    }
+
     ## Version 1, little-endian U16 frame size and edit count, then
     ## (little-endian U16 offset, U8 replacement) records.
     encode : Envelope, U64 -> Try(List(U8), Failure)

@@ -9,11 +9,7 @@ use id_sync::serving_limits::{
 };
 
 fn ensure(cond: bool, msg: &str) -> Result<(), String> {
-    if cond {
-        Ok(())
-    } else {
-        Err(msg.to_owned())
-    }
+    if cond { Ok(()) } else { Err(msg.to_owned()) }
 }
 
 fn ensure_eq<T: PartialEq + Debug>(left: &T, right: &T, label: &str) -> Result<(), String> {
@@ -37,8 +33,16 @@ fn effective_clamps_to_platform_ceilings_and_validate_rejects_zero() -> Result<(
         max_requests_per_minute: 120,
     };
     let eff = ShareServingLimits::effective(Some(&owner_wide), &ceilings);
-    ensure_eq(&eff.max_objects_per_fetch, &500, "objects clamped to ceiling")?;
-    ensure_eq(&eff.max_bytes_per_fetch, &5_000, "owner tighter byte limit kept")?;
+    ensure_eq(
+        &eff.max_objects_per_fetch,
+        &500,
+        "objects clamped to ceiling",
+    )?;
+    ensure_eq(
+        &eff.max_bytes_per_fetch,
+        &5_000,
+        "owner tighter byte limit kept",
+    )?;
     ensure_eq(&eff.max_requests_per_minute, &30, "rpm clamped to ceiling")?;
 
     let zero_obj = ShareServingLimits {
@@ -99,7 +103,8 @@ fn plan_fetch_serves_oversized_object_atomically_and_partitions_losslessly() -> 
 }
 
 #[test]
-fn serving_gate_aggregate_refusal_preserves_rate_slot_and_concurrency_bounds() -> Result<(), String> {
+fn serving_gate_aggregate_refusal_preserves_rate_slot_and_concurrency_bounds() -> Result<(), String>
+{
     let owner_limits = OwnerAggregateLimits {
         max_objects_per_window: 5,
         max_bytes_per_window: 100,
@@ -182,7 +187,9 @@ fn serving_gate_aggregate_refusal_preserves_rate_slot_and_concurrency_bounds() -
         .map_err(|err| format!("initial check failed: {err:?}"))?;
     limiter.prune(RATE_WINDOW_MS);
     ensure(
-        limiter.check("s", "r", &share_limits, RATE_WINDOW_MS).is_ok(),
+        limiter
+            .check("s", "r", &share_limits, RATE_WINDOW_MS)
+            .is_ok(),
         "rate window reopens after prune at window boundary",
     )?;
 

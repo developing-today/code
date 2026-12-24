@@ -16,3 +16,5 @@ mv recipe-scaler-web.wasm.opt recipe-scaler-web.wasm
 $WASM_TOOLS strip recipe-scaler-web.wasm -o recipe-scaler-web.wasm.stripped
 mv recipe-scaler-web.wasm.stripped recipe-scaler-web.wasm
 $WASM_TOOLS validate recipe-scaler-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget recipe-scaler recipe-scaler-web.wasm

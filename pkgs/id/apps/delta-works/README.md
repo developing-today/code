@@ -38,3 +38,16 @@ All players act as one engineer in host input order. No clock, platform services
 Each pulse visits the previous front and inspects four neighbours per active tile. New arrivals mark tiles immediately to prevent double counting. They propagate on the next pulse. Excavating beside an old pool wakes its adjacent wet tiles even if the previous front is empty. The test oracle scans all 117 tiles against the previous map and compares every pulse on the winning route, a late reopening and an unattended flood in every orientation.
 
 A `D1` snapshot stores the valley, current cursor and up to eighteen three-byte orders with their coordinates. The maximum is 59 bytes regardless of free cursor movement. Loading replays the orders and requires an exact re-encoding. Invalid saves start a new valley-zero run. The state hash covers the map, orientation, cursor, turn, job count, pond count and outcome. It excludes the input history and traversal order.
+
+## Hosts and checks
+
+Supports the eight platforms declared in `app.toml` at route `/delta-works`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`).
+
+From `pkgs/id/apps/delta-works` inside the pinned ID build environment on a Fleet runner:
+
+```sh
+roc test game/main.roc        # 16 expect checks in game/Game.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

@@ -52,7 +52,7 @@ permissions:
 # run_id so every merged tree gets its own completed run; PR runs share
 # a per-ref group so a new push supersedes the stale run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -206,6 +206,17 @@ jobs:
             bench-report.md
             results.jsonl
           if-no-files-found: ignore
+
+      # id-core instruction counts (#23063): five CPU hot paths counted
+      # under Valgrind cachegrind and held to 2% of the committed
+      # baseline (pkgs/id/crates/id-core/benches/README.md). Counts are
+      # near-deterministic on shared runners, so unlike the wall-time
+      # report above this step fails the job on a regression. It runs
+      # last so a regression never skips the wall-time report.
+      - name: Check id-core instruction counts
+        if: ${{ !inputs.transport_session_roundtrip }}
+        working-directory: pkgs/id
+        run: nix develop --command python3 scripts/core_icount.py --check
 
   # The two-machine session_roundtrip run (#18619). The host serves the
   # bench hub and publishes a rendezvous file (its iroh address and one

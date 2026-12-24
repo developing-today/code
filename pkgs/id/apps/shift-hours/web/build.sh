@@ -16,3 +16,5 @@ mv shift-hours-web.wasm.opt shift-hours-web.wasm
 $WASM_TOOLS strip shift-hours-web.wasm -o shift-hours-web.wasm.stripped
 mv shift-hours-web.wasm.stripped shift-hours-web.wasm
 $WASM_TOOLS validate shift-hours-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget shift-hours shift-hours-web.wasm

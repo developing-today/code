@@ -258,12 +258,12 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    for entry in &stamped {
-                        let _ = replication_sender.send(ReplicationUpdate::Append {
-                            header_version,
-                            entry: journal_entry_line(entry),
-                        });
-                    }
+                    publish_replication_appends(
+                        &replication_sender,
+                        header_version,
+                        &stamped,
+                        journal_entry_line,
+                    );
                 }
             }
         }

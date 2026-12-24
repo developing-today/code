@@ -3,6 +3,8 @@ id = "lemming-rescue"
 name = "Lemming Rescue"
 version = "0.1.0"
 description = "Guide a march of ten lemmings from the hatch to the exit. Spend a small budget of blockers, builders, diggers and floaters to save the quota before beat 300."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

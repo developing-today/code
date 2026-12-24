@@ -66,8 +66,14 @@ fn duplicate_currency_id_or_symbol_does_not_burn_ledger_ids() {
     let first = reg
         .register_currency(currency_input("c1", "SYM", "issuer-a"))
         .unwrap();
-    assert!(reg.register_currency(currency_input("c1", "OTH", "issuer-a")).is_err());
-    assert!(reg.register_currency(currency_input("c2", "SYM", "issuer-a")).is_err());
+    assert!(
+        reg.register_currency(currency_input("c1", "OTH", "issuer-a"))
+            .is_err()
+    );
+    assert!(
+        reg.register_currency(currency_input("c2", "SYM", "issuer-a"))
+            .is_err()
+    );
 
     let next = reg
         .register_currency(currency_input("c2", "NEW", "issuer-a"))

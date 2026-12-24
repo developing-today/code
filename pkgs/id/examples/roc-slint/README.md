@@ -62,7 +62,7 @@ nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --co
   set -euo pipefail
   bash pkgs/id/apps/study/verify.sh
   cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml
-  cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml \\
+  cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml \
     --test study_parity -- --ignored --nocapture
 '
 ```

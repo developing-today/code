@@ -1,3 +1,9 @@
+## Tutorial core implementing both the 8-function ABI v1 program record
+## (`App.program`: `init`, `update`, `view`, `layout`, `records`, `wants`,
+## `snapshot`, `restore` for `../../../roc-world/ABI.md` via `../program/main.roc`
+## and `../../../roc-web-wasm/ABI.md` via `../web/main.roc`, with non-trapping
+## `restore` fallback) and the 3-function `App.stdio_program` adapter for
+## `../../../roc-stdio/platform.roc` via `../stdio/main.roc` (exposed by `main.roc`).
 import lib.Ui
 import lib.Line
 import lib.RocJson
