@@ -154,7 +154,15 @@ function snapshot(m) {
   if (m.mode === 3) out.push(`dice ${diceText(m.a)}`);
   return out.join("\n");
 }
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0) return m;
+  const kept = JSON.parse(status);
+  return snapshot(m) === body ? { ...m, message: kept.message, ok: kept.ok } : m;
+}
+function restoreBody(text) {
   const entries = text.split("\n");
   let m = init(0);
   for (const [i, e] of entries.entries()) {

@@ -149,7 +149,7 @@ apply = |model, words| {
 }
 
 handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot: snapshot_body, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
 summary_line = |model| arg(calc_lines(model), 0)

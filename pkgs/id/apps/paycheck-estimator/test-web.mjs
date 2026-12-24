@@ -117,7 +117,15 @@ function snapshot(m) {
   const pay = m.basis === 1 ? [`salary ${fixed(m.amount)} ${p}`] : m.basis === 2 ? [`wage ${fixed(m.amount)} ${p}`] : m.basis === 3 ? [`hourly ${fixed(m.amount)} ${fixed(m.hours)} ${p}`] : [];
   return [...pay, ...m.rates.map(r => `withhold ${r.name} ${fixed(r.pct)}`)].join("\n");
 }
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0) return m;
+  const kept = JSON.parse(status);
+  return snapshot(m) === body ? { ...m, message: kept.message, ok: kept.ok } : m;
+}
+function restoreBody(text) {
   const entries = text === "" ? [] : text.split("\n");
   let m = init();
   for (const [i, e] of entries.entries()) {
