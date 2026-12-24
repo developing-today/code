@@ -76,6 +76,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run zanzibar-zookie/pg-cumulative-stats/mimir-ingest/k8s-ingress tests (#25379 #25377 #25375 #25353 lane-MA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_zanzibar_zookie_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_cumulative_stats_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mimir_ingest_storage_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_ingress_portability_lint.py' -v
+          python3 scripts/zanzibar_zookie_guard.py
+          python3 scripts/pg_cumulative_stats_guard.py
+          python3 scripts/mimir_ingest_storage_guard.py
+          python3 scripts/k8s_ingress_portability_lint.py
       - name: Run speech-pool-routing/account-merge/iroh-relay-activation/capability-gateway tests (#9801 #13975 #14719 #21533 lane-LQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_speech_pool_routing_policy.py' -v
