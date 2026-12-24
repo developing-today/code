@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run datalog/cap-expr/rest-list/moderation-queue tests (#21524 #21539 #21544 #21550 lane-DY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_stratified_datalog.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cap_requirement_expr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rest_list_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_moderation_review_queue.py' -v
+          python3 scripts/stratified_datalog.py
+          python3 scripts/cap_requirement_expr.py
+          python3 scripts/rest_list_contract.py
+          python3 scripts/moderation_review_queue.py
       - name: Run lane DV helper tests (#1047 #1091 #1672 #1891)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_dv_helpers.py' -v
