@@ -810,6 +810,34 @@ export class BridgeStore {
       }));
   }
 
+  /** The range index's buckets with entries whose author is within
+   * `from`..`to` (inclusive, null for no bound), in key order: what a
+   * flight's compared ranges reach (#30222). */
+  rangeBucketsWithin(from: string | null, to: string | null): RangeBucket[] {
+    const where = ["count != 0"];
+    const binds: string[] = [];
+    if (from !== null) {
+      where.push("author >= ?");
+      binds.push(from);
+    }
+    if (to !== null) {
+      where.push("author <= ?");
+      binds.push(to);
+    }
+    return this.sql
+      .exec(
+        `SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE ${where.join(" AND ")} ORDER BY author, bucket`,
+        ...binds,
+      )
+      .toArray()
+      .map((r) => ({
+        author: String(r.author),
+        bucket: Number(r.bucket),
+        count: Number(r.count),
+        fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+      }));
+  }
+
   /** The buckets where the index differs from a recomputation over
    * the sync set, by `author/bucket`: empty when the index is right. */
   checkRangeIndex(): string[] {
