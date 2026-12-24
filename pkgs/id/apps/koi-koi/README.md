@@ -67,6 +67,7 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 - `web/` builds `web/koi-koi-web.wasm` for `roc-web-wasm`; the page buttons send `koikoi`, `stop`, `new 1` and `help`.
 - `stdio/` reads one command per line and prints the viewer's table after each (`roc-stdio`).
 - With `line_mode = true` and `default_surface = "semantic"` in `app.toml`, the line adapter also serves `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "koi-koi"`, `name = "Koi-Koi"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
