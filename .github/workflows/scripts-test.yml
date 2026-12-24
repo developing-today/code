@@ -252,6 +252,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run http-416/421-422/accept-encoding/vary-trailer tests (#25855 #25865 #25774 #25758 lane-NS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_http_416_range_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_421_422_retry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_accept_encoding_negotiation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_vary_trailer_cache_key_guard.py' -v
+          python3 scripts/http_416_range_guard.py
+          python3 scripts/http_421_422_retry_guard.py
+          python3 scripts/accept_encoding_negotiation_guard.py
+          python3 scripts/vary_trailer_cache_key_guard.py
+          echo LANE-NS-VERIFY-PASS
       - name: Run host-trust/pm-identity/three-machine/pool-rung tests (#10665 #19542 #15112 #9563 lane-NT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_host_trust_boundary_guard.py' -v
