@@ -1653,3 +1653,112 @@ async fn api_drafts_sync_get(
         }),
     )
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn api_and_snapshot_structs_reject_unknown_fields() {
+        let cases: &[(&str, Result<(), serde_json::Error>)] = &[
+            (
+                "LayoutCapsStateSnap",
+                serde_json::from_str::<LayoutCapsStateSnap>(r#"{"page_presets":{},"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "LayoutIntrospectReq",
+                serde_json::from_str::<LayoutIntrospectReq>(r#"{"tier":0,"rogue":true}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "ViewportIn",
+                serde_json::from_str::<ViewportIn>(r#"{"w":1280,"h":720,"rogue":1}"#).map(|_| ()),
+            ),
+            (
+                "LayoutWorkspaceReq",
+                serde_json::from_str::<LayoutWorkspaceReq>(r#"{"preset":"quarters","rogue":true}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapSideInput",
+                serde_json::from_str::<CapSideInput>(r#"{"capabilities":["layout.self"],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapsComposeReq",
+                serde_json::from_str::<CapsComposeReq>(
+                    r#"{"mode":"embed","parent":{"capabilities":[]},"child":{"capabilities":[]},"rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+            (
+                "CrossBoundaryCallReq",
+                serde_json::from_str::<CrossBoundaryCallReq>(r#"{"mode":"embed","rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapsNoticeReq",
+                serde_json::from_str::<CapsNoticeReq>(r#"{"baseline":[],"requested":[],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "TwoKeyCheckReq",
+                serde_json::from_str::<TwoKeyCheckReq>(
+                    r#"{"capability":"client.file.read","world_grant":true,"local_user_opt_in":true,"rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+            (
+                "CapsClassifyReq",
+                serde_json::from_str::<CapsClassifyReq>(r#"{"capability":"http.fetch","rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "LibraryGateReq",
+                serde_json::from_str::<LibraryGateReq>(r#"{"platform_surface":[],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "DraftSyncQuery",
+                serde_json::from_str::<DraftSyncQuery>(r#"{"docId":"d1","rogue":1}"#).map(|_| ()),
+            ),
+            (
+                "DraftSyncPostReq",
+                serde_json::from_str::<DraftSyncPostReq>(
+                    r#"{"docId":"d1","content":"hi","rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+        ];
+        for (name, res) in cases {
+            let err = res
+                .as_ref()
+                .expect_err(&format!("{name} must reject unknown fields"));
+            assert!(
+                err.to_string().contains("unknown field"),
+                "{name}: unexpected error: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_app_manifest_remains_open_for_unrelated_toml_sections() {
+        let parsed: RawAppManifest = toml::from_str(
+            "[package]
+name = "demo"
+[app]
+purity = "pure"
+extra = true
+[platforms]
+permissions = ["layout.self"]
+",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.app.and_then(|a| a.purity).as_deref(),
+            Some("pure")
+        );
+    }
+}
