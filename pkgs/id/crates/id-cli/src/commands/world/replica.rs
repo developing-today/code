@@ -194,3 +194,19 @@ fn parse_admission_lease(bytes: &[u8]) -> Result<SignedAdmissionLease> {
     id_core::json_unique::from_slice_without_duplicate_keys(bytes)
         .map_err(anyhow::Error::from)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::parse_admission_lease;
+
+    #[test]
+    fn parse_admission_lease_rejects_duplicate_json_keys() {
+        let dup = br#"{"lease":{},"lease":{},"signature":"00"}"#;
+        let err = parse_admission_lease(dup).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("duplicate"),
+            "expected duplicate-key rejection, got: {err:#}"
+        );
+    }
+}
