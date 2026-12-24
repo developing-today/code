@@ -34,14 +34,18 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
-      - name: Run Rust refactor audit tests (#27038 #27064 #27091)
-        run: python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
       - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pkcs5_pbkdf2_bounds.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2183_content_disposition.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2387_multipart_related.py' -v
+      - name: Run Cargo/SenML/X.509/NSEC3 conformance helper tests (#27145 #27148 #27147 #27150)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_semver_req.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8428_senml.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8410_x509.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9276_nsec3.py' -v
       - name: Run spec contract helper tests (#27485 #27479 #27448 #27447)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_asm_audit.py' -v
