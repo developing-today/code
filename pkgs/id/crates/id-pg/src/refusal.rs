@@ -204,3 +204,23 @@ mod tests {
         assert!(collapsed.is_collapsed());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn refusal_roundtrips_canonical_and_rejects_unknown_fields() {
+        let canonical = Refusal::not_available();
+        let mut val = serde_json::to_value(&canonical).unwrap();
+        let roundtrip: Refusal = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(roundtrip, canonical);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("detail".to_string(), serde_json::json!("leaked_relation"));
+        let err = serde_json::from_value::<Refusal>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+    }
+}
