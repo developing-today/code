@@ -127,7 +127,31 @@ if ((${#args[@]} == 0)); then
 fi
 
 echo "test-shard-sandbox $shard/$count targets: ${args[*]}"
-cargo nextest run --all-features "${args[@]}" -E 'not test(serve_tests)'
+# #29822: one Nix shard links nearly 190 executables. Keeping all of
+# them until nextest starts exhausted the runner while another check
+# was linking. Reuse dependencies in a private build directory and
+# retire only the test executables from each successful batch.
+batch_size=16
+if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
+  target_dir="$(mktemp -d "$NIX_BUILD_TOP/id-shard.XXXXXXXX")"
+  [[ -n $target_dir && -d $target_dir ]] || exit 1
+  export CARGO_TARGET_DIR="$target_dir"
+  for ((start = 0; start < ${#args[@]}; start += batch_size)); do
+    batch=("${args[@]:start:batch_size}")
+    cargo nextest run --all-features "${batch[@]}" -E 'not test(serve_tests)'
+    for arg in "${batch[@]}"; do
+      # Cargo names each executable <target>-<16 hex digits>. The
+      # nullglob setting above keeps absent files out of the loop.
+      for binary in "$target_dir/debug/deps/${arg#--test=}"-????????????????; do
+        if [[ -f $binary && -x $binary && ${binary##*-} =~ ^[0-9a-f]{16}$ ]]; then
+          rm -- "$binary"
+        fi
+      done
+    done
+  done
+else
+  cargo nextest run --all-features "${args[@]}" -E 'not test(serve_tests)'
+fi
 
 if [ "$shard" -eq 0 ]; then
   cargo nextest run --all-features --bins -E 'not test(serve_tests)'
