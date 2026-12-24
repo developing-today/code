@@ -90,6 +90,7 @@ impl Feature {
 
 /// A query refused before any network call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Refusal {
     /// The stable error code.
     pub code: RefusalCode,
