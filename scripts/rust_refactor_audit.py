@@ -15,6 +15,7 @@ Scans .rs files (excluding doc/, target/ and .git/) for:
 Prints one line per site plus a summary count per category. Exit 0 always:
 this is an audit, not a gate.
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -25,7 +26,7 @@ PATTERNS = {
         r"from_bytes_with_nul(?:_unchecked)?\s*\(|CString::new\s*\(\s*(?:b)?\""
     ),
     "crate_limit_attr": re.compile(
-        r"#\[?\s*!\s*\[\s*(?:recursion_limit|type_length_limit)\s*\("
+        r"#\s*!\s*\[\s*(?:recursion_limit|type_length_limit)\s*(?:\(|=)"
     ),
 }
 SKIP_DIRS = {".git", "target", "doc", "node_modules"}
@@ -43,9 +44,11 @@ def scan_text(text):
 def scan_tree(root):
     root = Path(root)
     results = []
-    for path in sorted(root.rglob("*.rs")):
-        if any(part in SKIP_DIRS for part in path.relative_to(root).parts):
-            continue
+    paths = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        paths.extend(Path(dirpath) / f for f in filenames if f.endswith(".rs"))
+    for path in sorted(paths):
         try:
             text = path.read_text(errors="replace")
         except OSError:
