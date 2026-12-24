@@ -42,3 +42,8 @@ This supplement synthesizes the `/.well-known/` URI path-prefix reservation, IAN
 
 - [RFC 8615: Well-Known Uniform Resource Identifiers (URIs) -- RFC Editor](https://www.rfc-editor.org/info/rfc8615/)
 - [RFC 8615 History -- IETF Datatracker](https://datatracker.ietf.org/doc/rfc8615/history/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Multi-tenant privilege escalation over origin metadata | Allowing user-controlled routes or static uploads to claim `/.well-known/*` on a shared hostname | Reserve `/.well-known/` at the edge router/reverse proxy and restrict writes strictly to platform-controlled metadata handlers |
+| Misplaced subpath well-known lookups | Mounting a discovery document at `/tenant/.well-known/foo` while expecting RFC 8615 well-known semantics | Root well-known URIs at `/.well-known/<suffix>` (with any path-based tenant component placed *after* the suffix when the protocol permits, as in RFC 8414) |
+| Ad-hoc unregistered suffix collisions | Inventing private `/.well-known/<name>` paths without checking the IANA registry | Check the IANA Well-Known URIs registry before deploying new suffixes and register public protocol suffixes (`provisional` or `permanent`) |
