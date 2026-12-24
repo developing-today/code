@@ -19,6 +19,7 @@ core-arena 458752 # measured 414702 bytes, 2026-12-23
 cribbage 458752 # measured 412422 bytes, 2026-12-23
 data-schema-format 524288 # measured 468735 bytes, 2026-12-23
 deck-delver 9830400 # measured 8936447 bytes, 2026-12-23
+dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
 diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
