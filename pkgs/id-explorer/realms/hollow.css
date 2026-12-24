@@ -6,20 +6,21 @@
 }
 :root {
   color-scheme: dark;
-  --ink: #fff0cf;
-  --gold: #fac267;
-  --mint: #8be1bd;
-  --muted: #b5cbd0;
-  --edge: #36505a;
-  --base: #10202b;
-  --tile: #1a303e;
-  font:
-    16px / 1.4 system-ui,
-    sans-serif;
+  --ink: var(--id-text, #fff0cf);
+  --gold: var(--id-warm, #fac267);
+  --mint: var(--id-accent, #8be1bd);
+  --muted: var(--id-muted, #b5cbd0);
+  --edge: var(--id-border, #36505a);
+  --base: var(--id-bg, #10202b);
+  --tile: var(--id-panel, #1a303e);
+  font: 16px / 1.4 var(--id-font, system-ui, sans-serif);
 }
 body {
   margin: 0;
   min-height: 100svh;
+  min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse at 28% -10%, #23433f 0, transparent 62%), #09151f;
   color: var(--ink);
 }
@@ -54,7 +55,7 @@ button {
   border-radius: 10px;
   font-weight: 650;
   padding: 0.52rem 0.8rem;
-  min-height: 42px;
+  min-height: 44px;
   cursor: pointer;
   touch-action: manipulation;
   box-shadow: inset 0 -2px #0002;
@@ -338,7 +339,7 @@ main {
   font-size: 0.85rem;
   background: none;
   border: none;
-  min-height: 39px;
+  min-height: 44px;
   box-shadow: none;
 }
 #modes button:first-child {
@@ -407,7 +408,7 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 .hud button {
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 10px;
 }
 #home {
@@ -599,7 +600,7 @@ body:has(dialog[open]) {
   }
   .bar button {
     padding-inline: 10px;
-    min-height: 39px;
+    min-height: 44px;
   }
   h1 {
     font-size: 1.4rem;
@@ -663,7 +664,7 @@ body:has(dialog[open]) {
   .belt button {
     font-size: 0.84rem;
     gap: 3px;
-    min-height: 43px;
+    min-height: 44px;
   }
   .chamber {
     padding: 6px;
@@ -787,7 +788,7 @@ body:has(dialog[open]) {
   }
   .drive button,
   .belt button {
-    min-height: 38px;
+    min-height: 44px;
     padding-block: 3px;
   }
   .cargo .stock {

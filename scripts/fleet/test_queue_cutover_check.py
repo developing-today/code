@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import os
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +65,19 @@ class TimerEvidence(unittest.TestCase):
             self.db.execute("UPDATE events SET detail=? WHERE id=3", (json.dumps(bad),))
             self.assertFalse(self.series(), field)
 
+    def test_oracle_malformed_detail_is_failed_tick_not_crash(self):
+        # #30093: malformed/non-object detail JSON must fail the
+        # series by name, not raise out of evidence().
+        for bad in (
+            "not json",
+            "[]",
+            '"text"',
+            '{"repos": []}',
+            '{"repos": {"developing-today/code": "x"}}',
+        ):
+            self.db.execute("UPDATE events SET detail=? WHERE id=3", (bad,))
+            self.assertFalse(self.series(), bad)
+
     def test_oracle_missed_tick_and_recent_legacy_writes(self):
         self.assertEqual(self.read(check.LEGACY)[0]["count(*)"], 4)
         self.db.execute("DELETE FROM events WHERE id=3")
@@ -77,3 +91,43 @@ class TimerEvidence(unittest.TestCase):
             check.main(["d1", "unexpected"])
         self.assertEqual(err.exception.code, 2)
         call.assert_not_called()
+
+
+class MissingCredential(unittest.TestCase):
+    def test_missing_credential_names_the_secret(self):
+        # #30093: the failure must name which credential is absent.
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit) as err:
+                check.main(["legacy"])
+        self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
+        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
+        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "x"}, clear=True):
+            with self.assertRaises(SystemExit) as err:
+                check.main(["legacy"])
+        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
+        self.assertNotIn("CLOUDFLARE_API_TOKEN,", str(err.exception))
+
+
+class FailureSummary(unittest.TestCase):
+    def test_names_failed_checks_and_age(self):
+        # #30093: the d1 exit must say which sub-checks failed.
+        report = {
+            "events": 3,
+            "latest_age_seconds": 586674,
+            "cadence": False,
+            "systemd": False,
+            "writes": False,
+            "watermarks": False,
+            "heads": True,
+            "recent_timer_series": False,
+        }
+        summary = check.failure_summary(report)
+        self.assertIn("cadence, systemd, writes, watermarks", summary)
+        self.assertNotIn("heads", summary.split("failed checks:")[1].split("(")[0])
+        self.assertIn("586674s old", summary)
+        self.assertIn("events=3", summary)
+
+    def test_no_events_report(self):
+        summary = check.failure_summary({"recent_timer_series": False, "events": 0})
+        self.assertIn("cadence, systemd, writes, watermarks, heads", summary)
+        self.assertIn("no refresh events", summary)

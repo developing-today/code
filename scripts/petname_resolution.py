@@ -9,6 +9,7 @@ diff instead of silently entering the flipped target. The host
 wires this to id-core petname.rs and leased id.ns.binding/v1
 records; the skeleton table here is a bounded subset.
 """
+
 from __future__ import annotations
 
 import unicodedata
@@ -18,11 +19,32 @@ from dataclasses import dataclass
 # canonical representative so "chess" and a Cyrillic-lookalike twin
 # share one skeleton and cannot both be registered as distinct.
 _CONFUSABLES = {
-    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
-    "А": "a", "В": "b", "Е": "e", "К": "k", "М": "m", "Н": "h", "О": "o",
-    "Р": "p", "С": "c", "Т": "t", "Х": "x",
-    "ο": "o", "α": "a", "ν": "v", "ρ": "p", "τ": "t",
-    "0": "o", "1": "l", "rn": "m",
+    "а": "a",
+    "е": "e",
+    "о": "o",
+    "р": "p",
+    "с": "c",
+    "у": "y",
+    "х": "x",
+    "А": "a",
+    "В": "b",
+    "Е": "e",
+    "К": "k",
+    "М": "m",
+    "Н": "h",
+    "О": "o",
+    "Р": "p",
+    "С": "c",
+    "Т": "t",
+    "Х": "x",
+    "ο": "o",
+    "α": "a",
+    "ν": "v",
+    "ρ": "p",
+    "τ": "t",
+    "0": "o",
+    "1": "l",
+    "rn": "m",
 }
 # Default-ignorable code points are stripped from skeletons.
 _IGNORABLE = {"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"}
@@ -34,7 +56,7 @@ def skeleton(name: str) -> str:
     folded = unicodedata.normalize("NFKC", name).casefold()
     out, i = [], 0
     while i < len(folded):
-        pair = folded[i:i + 2]
+        pair = folded[i : i + 2]
         if pair in _CONFUSABLES:
             out.append(_CONFUSABLES[pair])
             i += 2
@@ -75,8 +97,12 @@ class Resolution:
     cap_removed: frozenset[str] = frozenset()
 
 
-def resolve(query_name: str, upstreams: list[list[Candidate]],
-            pin: Pin | None = None, quorum: int | None = None) -> Resolution:
+def resolve(
+    query_name: str,
+    upstreams: list[list[Candidate]],
+    pin: Pin | None = None,
+    quorum: int | None = None,
+) -> Resolution:
     """Ordered priority chain: the first upstream with any candidate
     wins (later upstreams are not consulted), unless a k-of-n quorum
     is set, in which case at least k upstreams must agree on the
@@ -98,14 +124,19 @@ def resolve(query_name: str, upstreams: list[list[Candidate]],
             return Resolution("quorum-unmet")
         # Highest-priority upstream's candidate among quorum winners.
         winner_keys = {(c[0].world_id, c[0].publisher_key) for c in winners}
-        chosen = next(c for u in nonempty for c in u
-                      if (c.world_id, c.publisher_key) in winner_keys)
+        chosen = next(
+            c
+            for u in nonempty
+            for c in u
+            if (c.world_id, c.publisher_key) in winner_keys
+        )
     else:
         chosen = nonempty[0][0]
     if pin is not None and skeleton(pin.query_name) == skeleton(query_name):
         if (chosen.world_id, chosen.publisher_key) != (pin.world_id, pin.publisher_key):
             return Resolution(
-                "halted-target-flip", chosen,
+                "halted-target-flip",
+                chosen,
                 cap_added=chosen.capabilities - pin.capabilities,
                 cap_removed=pin.capabilities - chosen.capabilities,
             )

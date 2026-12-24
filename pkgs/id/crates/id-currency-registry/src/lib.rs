@@ -26,7 +26,13 @@
 //!   [`MIGRATION_0002_DOWN`] creating `grant_record`);
 //! - behind the `postgres` feature, `PostgresStore`: the same seam
 //!   written through to those tables (#10070 item 1), tested against
-//!   a real Postgres by `scripts/test-postgres-store.sh`.
+//!   a real Postgres by `scripts/test-postgres-store.sh`;
+//! - the deterministic account factory ([`factory`], slice F2 of the
+//!   #2062 design, issue #2318) for BLAKE3-derived idempotent
+//!   `TigerBeetle` account specs;
+//! - the refundable-grants control-plane service ([`grants`], slice G1
+//!   of the #2065 design, issue #2294) for pending-transfer grants and
+//!   correction lineage.
 //!
 //! Ratified range split (design section 6, decision 2):
 //! `0x00000001..=0x000FFFFF` is tenancy/system, `0x00100000..` is

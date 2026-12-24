@@ -5,10 +5,17 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from cms_kem_recipient_audit import audit_inventory, validate_kem_recipient  # noqa: E402
 
-GOOD = {"version": 0, "rid": "skid:01", "kem": "id-alg-ml-kem-768",
-        "kemct": b"\x00" * 1088, "kem_ciphertext_length": 1088,
-        "kdf": "id-hkdf-with-sha256", "kek_length": 32,
-        "key_wrap_algorithm": "id-aes256-wrap", "encrypted_key": b"\x01" * 40}
+GOOD = {
+    "version": 0,
+    "rid": "skid:01",
+    "kem": "id-alg-ml-kem-768",
+    "kemct": b"\x00" * 1088,
+    "kem_ciphertext_length": 1088,
+    "kdf": "id-hkdf-with-sha256",
+    "kek_length": 32,
+    "key_wrap_algorithm": "id-aes256-wrap",
+    "encrypted_key": b"\x01" * 40,
+}
 
 
 class TestKemRecipient(unittest.TestCase):
@@ -37,7 +44,9 @@ class TestKemRecipient(unittest.TestCase):
         self.assertTrue(validate_kem_recipient(dict(GOOD, kemct=b"\x00" * 10)))
 
     def test_inventory_dispositions(self):
-        self.assertFalse(audit_inventory(["x509-cert", "ml-kem", "hpke"])["cms_present"])
+        self.assertFalse(
+            audit_inventory(["x509-cert", "ml-kem", "hpke"])["cms_present"]
+        )
         self.assertTrue(audit_inventory(["cms", "x509-cert"])["cms_present"])
         self.assertIn("no-action", audit_inventory([])["disposition"])
 

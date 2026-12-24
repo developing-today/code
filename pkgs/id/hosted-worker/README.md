@@ -330,8 +330,12 @@ without that pinned key, the route stays closed.
   cooling-off window, drop, tombstone). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
-  it. Bound as `TENANT_OPS` in `wrangler.toml` but not routed by
-  the front door — the tenancy Worker drives it. The Turso
+  it. Bound as `TENANT_OPS` in `wrangler.toml` and
+  `wrangler.deploy.toml`; the front door routes owner-scoped
+  `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
+  owner actor from the authenticated binding and failing closed
+  (`503 tenant_ops_unavailable`) when unconfigured (operator and
+  platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
   fails closed. `test/tenant-ops.test.ts` exercises the machine
   against the real tenancy migrations.

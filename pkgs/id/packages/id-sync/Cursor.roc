@@ -110,6 +110,33 @@ Cursor := {}.{
             ((remaining - 1) / limit) + 1
         }
     }
+
+    ## Advance `committed` to `incoming` only when `incoming` is the immediate next sequence ID.
+    advance_if_next : U64, U64 -> U64
+    advance_if_next = |committed, incoming| match inspect(committed, incoming) {
+        Apply(next) => next
+        _ => committed
+    }
+
+    ## Events still remaining up to `head` after applying an inclusive replay window.
+    remaining_after_window : U64, { first : U64, last : U64 } -> U64
+    remaining_after_window = |head, window| {
+        if window.last < window.first {
+            head
+        } else if head > window.last {
+            head - window.last
+        } else {
+            0
+        }
+    }
+
+    ## Count of retained events in `(pruned_through, head]`, saturating at 0.
+    retained_count : U64, U64 -> U64
+    retained_count = |pruned_through, head| if head > pruned_through { head - pruned_through } else { 0 }
+
+    ## True when a positive sequence ID falls at or behind `pruned_through`.
+    is_pruned : U64, U64 -> Bool
+    is_pruned = |sequence, pruned_through| sequence > 0 and sequence <= pruned_through
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -133,3 +160,18 @@ expect Cursor.replay_pages(3, 10, 3) == 3
 expect Cursor.replay_pages(4, 10, 3) == 2
 expect Cursor.replay_pages(10, 10, 3) == 0
 expect Cursor.replay_pages(3, 10, 0) == 0
+
+expect Cursor.advance_if_next(4, 5) == 5
+expect Cursor.advance_if_next(4, 4) == 4
+expect Cursor.advance_if_next(4, 7) == 4
+expect Cursor.advance_if_next(4, 0) == 4
+expect Cursor.remaining_after_window(10, { first: 4, last: 7 }) == 3
+expect Cursor.remaining_after_window(10, { first: 8, last: 10 }) == 0
+expect Cursor.remaining_after_window(10, { first: 8, last: 4 }) == 10
+expect Cursor.retained_count(5, 12) == 7
+expect Cursor.retained_count(12, 12) == 0
+expect Cursor.retained_count(15, 12) == 0
+expect Cursor.is_pruned(3, 5)
+expect Cursor.is_pruned(5, 5)
+expect !Cursor.is_pruned(0, 5)
+expect !Cursor.is_pruned(6, 5)

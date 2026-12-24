@@ -12,10 +12,11 @@ Pure multi-platform Roc vector canvas (`roc-world`, `roc-web-wasm`, `roc-stdio`,
 
 ## Platforms & Contract
 
-- **Supported platforms (`app.toml`):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web interface:** `mode = "adapter"`, `route = "/sketch"`, `wasm_bundle = "web/sketch-web.wasm"`
+- **App metadata (`app.toml`):** `id = "sketch"`, `name = "Sketch"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/sketch"`, `wasm_bundle = "web/sketch-web.wasm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "semantic"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 4 inline `expect` tests in `core/App.roc`)
 
 ## Commands & Events
 

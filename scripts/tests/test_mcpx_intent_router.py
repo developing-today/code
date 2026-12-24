@@ -1,4 +1,5 @@
 """Administration-by-intent router tests (#1931)."""
+
 import importlib.util
 import sys
 import unittest
@@ -11,13 +12,28 @@ sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
 OPS = [
-    mod.Operation("server.restart", ("restart", "server"),
-                  {"name": "str", "delay": "int"}, ("name",), "write"),
-    mod.Operation("server.kill", ("kill", "server", "session"),
-                  {"name": "str"}, ("name",), "destructive"),
+    mod.Operation(
+        "server.restart",
+        ("restart", "server"),
+        {"name": "str", "delay": "int"},
+        ("name",),
+        "write",
+    ),
+    mod.Operation(
+        "server.kill",
+        ("kill", "server", "session"),
+        {"name": "str"},
+        ("name",),
+        "destructive",
+    ),
     mod.Operation("config.get", ("get", "config"), {}, (), "read"),
-    mod.Operation("config.set", ("set", "config"),
-                  {"key": "str", "value": "str"}, ("key", "value"), "write"),
+    mod.Operation(
+        "config.set",
+        ("set", "config"),
+        {"key": "str", "value": "str"},
+        ("key", "value"),
+        "write",
+    ),
 ]
 
 

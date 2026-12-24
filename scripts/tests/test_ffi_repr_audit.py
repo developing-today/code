@@ -15,23 +15,25 @@ class TestAudit(unittest.TestCase):
 
     def test_missing_repr_flagged(self):
         result = audit_source(BAD)
-        self.assertTrue(any("Point" in e and "repr(C)" in e
-                            for e in result["errors"]), result)
+        self.assertTrue(
+            any("Point" in e and "repr(C)" in e for e in result["errors"]), result
+        )
 
     def test_transmute_flagged(self):
         result = audit_source(BAD)
         self.assertTrue(any("transmute" in e for e in result["errors"]))
 
     def test_justified_transmute_allowed(self):
-        src = ("fn g(v: i32) { let _e = unsafe { transmute(v) }; "
-               "// ffi-audit: justified same-layout newtype }\n")
+        src = (
+            "fn g(v: i32) { let _e = unsafe { transmute(v) }; "
+            "// ffi-audit: justified same-layout newtype }\n"
+        )
         self.assertEqual(audit_source(src)["errors"], [])
 
     def test_packed_field_reference_flagged(self):
         result = audit_source(BAD)
         self.assertEqual(result["packed_types"], ["Wire"])
-        self.assertTrue(any("packed" in e for e in result["errors"]),
-                        result)
+        self.assertTrue(any("packed" in e for e in result["errors"]), result)
 
     def test_packed_copy_and_addr_of_allowed(self):
         src = """

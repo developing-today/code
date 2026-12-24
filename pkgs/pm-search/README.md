@@ -23,8 +23,8 @@ record in
   - **Drive** — the patch-exchange roots via the `drive-door` Worker
     (service binding; name match over cached listings),
   - **GitHub** — issue + code search over `developing-today/code`.
-  The ID graph and fleet queue have no HTTP search surface yet; the
-  backend returns them as explicit `not_wired` groups.
+    The ID graph and fleet queue have no HTTP search surface yet; the
+    backend returns them as explicit `not_wired` groups.
 - **`android/`** — the PM Android app (package `today.developing.pm`).
   One search screen; grouped results with source labels; URL results
   open in the browser, Atlas chunks expand in place. Build and

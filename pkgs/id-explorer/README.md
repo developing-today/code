@@ -282,6 +282,20 @@ Read without signing in. Choose **Change room** to open another public room.
 A private group has a separate membership and composer. **On this device**
 opens the local workspace. Local entries are never posted automatically.
 
+The **All apps** counter in `/try/store/` shows all visible runtime listings
+(`entries().length`), not `src/packaged.json` alone. As of `2026-12-24` (repo
+`f0e7197f4` / live `c6ec13e6`), `/try/store/api` serves **405** visible listings
+(`0` hidden): **376** from `src/packaged.json` (`375` `pkgs/id/apps/*/app.toml`
+manifests + `notes-wall`), **13** web-native/bundled app seeds (`crew-calls`,
+`driftline`, `flight`, `garden`, `graph`, `peers`, `powder-gates`,
+`signal-loom`, `skyline-roll`, `summit-circuit`, `super`, `table-workshop`,
+`windward`), and **16** platform seeds (`web-wasm` + 15 in
+`platforms/listings.mjs`). `discoverCatalog()` in `src/store.mjs` adds the
+`super-backroom-pool` fixture when `includeFixtures = true` (the default;
+**406** total, or **405** with `{ includeFixtures: false }`).
+Earlier snapshots showing `All apps · 377` reflected a smaller pre-expansion
+seed set combined with the same formula.
+
 ### Where your work goes
 
 - The player reopens your latest device session by app and Launchpad ID.
