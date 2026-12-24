@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-KN Astra umbrella tranche 14 checks
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_view_migration_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_catalogue_example_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conformance_witness_age_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rng_migration_order_guard.py' -v
+          python3 scripts/hidden_view_migration_guard.py --self-check
+          python3 scripts/roc_catalogue_example_guard.py --self-check
+          python3 scripts/conformance_witness_age_guard.py --self-check
+          python3 scripts/rng_migration_order_guard.py --self-check
       - name: Run t3-proxy/openclaw-picker/push-registry-d1/nixos-autorebuild guard tests (#17171 #9551 #15561 #18338 lane-KF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_t3_proxy_provisioning_guard.py' -v
