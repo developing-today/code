@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run interior-mutability/networkpolicy/aes-gcm-siv/pod-security tests (#24035 #24038 #24060 #24069 lane-GU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_interior_mutability_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_networkpolicy_default_deny.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_aes_gcm_siv_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_security_admission.py' -v
+          python3 scripts/rust_interior_mutability_audit.py
+          python3 scripts/k8s_networkpolicy_default_deny.py
+          python3 scripts/aes_gcm_siv_policy.py
+          python3 scripts/k8s_pod_security_admission.py
       - name: Run sdp-dcmap/rust-method/smtp-8bitmime/kubelet-restart tests (#29442 #29443 #29444 #29445 lane-GR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_sdp_dcmap_check.py' -v
