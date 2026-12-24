@@ -25,6 +25,13 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LF guards
+        run: |
+          python3 -m unittest tests.test_atlas_shard_fanout_guard tests.test_ci_tiering_guard tests.test_atlas_serve_shard_guard tests.test_adapter_conformance_guard -v
+          python3 scripts/atlas_shard_fanout_guard.py
+          python3 scripts/ci_tiering_guard.py
+          python3 scripts/atlas_serve_shard_guard.py
+          python3 scripts/adapter_conformance_guard.py
       - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
