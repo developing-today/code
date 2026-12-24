@@ -246,7 +246,7 @@ grep -q 'up to date' shared-uptodate.out ||
 # ── Boundary cases (#23832) ───────────────────────────────────────
 # Explicitly empty CARGO_TARGET_DIR refuses instead of defaulting.
 before="$(wc -l <"$tmp/cargo.log")"
-if CARGO_TARGET_DIR= bash ./build.sh lib debug >emptytarget.out 2>emptytarget.err; then
+if CARGO_TARGET_DIR='' bash ./build.sh lib debug >emptytarget.out 2>emptytarget.err; then
   fail "empty CARGO_TARGET_DIR was accepted (silently defaulted)"
 fi
 grep -q 'CARGO_TARGET_DIR is set but empty' emptytarget.err ||

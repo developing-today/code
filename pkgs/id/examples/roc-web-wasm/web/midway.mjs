@@ -1,5 +1,7 @@
-// Input and presentation for both ID browser hosts. The world remains
-// responsible for the clock, physics, scores, and all move validation.
+// Input and presentation metadata for both ID browser hosts (`../ABI.md`
+// and `../../roc-world/ABI.md`, including declared `time.tick` capability
+// subscriptions). The world remains responsible for the clock, physics,
+// scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
@@ -43,6 +45,9 @@ export const midway = new Map([
   ["bridge-builder", playhouse("puzzles","Bridge Builder",
     "Brace the deck with beams and cables under a budget, then send the truck. Overloaded members break and failures cascade. H, U, R and L add members from the cursor.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
+  ["mirror-market", playhouse("puzzles","Mirror Market",
+    "Make your row mirror the north row: read right to left with every sign turned. A trade mirrors a span, swapping its ends and turning its signs; trading the same pair twice puts it back.",
+    [["a","Left"],["d","Right"],["x","Pick end"],["u","Undo"],["v","Level"]])],
   ["window-tax", playhouse("puzzles","Window Tax",
     "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
@@ -55,6 +60,12 @@ export const midway = new Map([
   ["reef-rush", playhouse("puzzles","Reef Rush",
     "Steer a school of 48 fish with a lure around a shrinking reef into four kelp beds in turn. Each swim is ten ticks. Half the school must be in a bed to feed it.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"],["r","Retry"]])],
+  ["centipede-trail", playhouse("arcade","Centipede Trail",
+    "Shoot the centipede as it winds down the mushroom field. Hit segments turn into mushrooms and split the chain. Watch for the flea, the spider and the scorpion.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Fire"]], ["time.tick"])],
+  ["berzerk-rooms", playhouse("arcade","Berzerk Rooms",
+    "Get out of three robot rooms. Walls are live, shots turn back once off a wall, and Otto walks in through the walls if you stay too long. X fires the way you face.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Fire"]], ["time.tick"])],
   ["cave-copter", playhouse("arcade","Cave Copter",
     "Hold Thrust to climb or release to fall. X toggles thrust on a keyboard. Keep clear of the rock as the cave narrows every 50 columns. Fly 240 to win.",
     [["x","Thrust"]], ["time.tick"])],
@@ -67,6 +78,9 @@ export const midway = new Map([
   ["domino-topple", playhouse("arcade","Domino Topple",
     "Lay dominoes, turners, forks and balls, then tip the starter. Knock down every flag with the chain. F changes the piece under the cursor and X tips the starter.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["f","Piece"],["c","Clear"],["x","Tip"]], ["time.tick"])],
+  ["bomber-arena", playhouse("arcade","Bomber Arena",
+    "Catch the rival R in a blast. Bombs burst in a cross three beats after they land and break + blocks, which can leave b for an extra bomb or r for more reach.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Bomb"]], ["time.tick"])],
   ["marble-roll", playhouse("arcade","Marble Roll",
     "Tilt the marble down the course to the goal before par. Open edges drop it back to the last checkpoint and a moving platform crosses the gap. X levels the course.",
     [["a","Tilt left"],["w","Tilt up"],["s","Tilt down"],["d","Tilt right"],["x","Level"]], ["time.tick"])],
@@ -79,6 +93,9 @@ export const midway = new Map([
   ["orbit-arcade", playhouse("arcade","Gravity Gunner",
     "Shoot six satellites around a central mass. Inner rings orbit faster. Burn out or in to change rings and phase. Shots curve along their ring. Dodge or shoot the backwards debris.",
     [["w","Burn out"],["s","Burn in"],["x","Fire"]], ["time.tick"])],
+  ["lemming-rescue", playhouse("arcade","Lemming Rescue",
+    "Open the hatch and pick lemmings as they march. Spend a few blockers, builders, diggers and floaters to bring enough of the ten home before beat 300.",
+    [["x","Start"],["a","Previous"],["d","Next"],["b","Block"],["u","Build"],["g","Dig"],["f","Float"]], ["time.tick"])],
   ["domino-docks", playhouse("boards","Domino Docks",
     "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
     [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
@@ -260,6 +277,30 @@ export const midway = new Map([
   ["cairn", game("Cairn",
     "Take turns building. Capture an adjacent rival from a pile at least as high. Control a row or column for two bonus points.",
     [...arrows,["x","Build"],["z","Double"]])],
+  ["rogue-fov-dungeon", game("Rogue FOV Dungeon",
+    "Explore five shadowed floors with integer shadowcast sightlines. Bump foes to fight, drink potions with Z, read reveal scrolls with F, descend stairs with X, and claim the Floor 5 Amulet *.",
+    [...arrows,["x","Wait / Stairs"],["z","Potion"],["f","Scroll"],["v","Difficulty"]])],
+  ["sonar-hunt", game("Sonar Hunt",
+    "Hunt the hidden submarine across thermal ridges with active sonar pings (X), passive hydrophone bearings (Z), and depth charges (F). Press U before turn 1 for a 2-player Ping Duel.",
+    [...arrows,["x","Ping"],["f","Charge / Torpedo"],["z","Listen / Decoy"],["u","Mode"],["v","Difficulty"]], ["players"],["P1","P2"])],
+  ["defender-scroll", game("Defender Scroll",
+    "Patrol a wrap-around planetary sector with a live radar minimap. Shoot Landers before they abduct humanoids (H), catch falling humanoids mid-air, fire smart-bombs (Z), and jump via hyperspace (F).",
+    [...arrows,["x","Laser"],["z","Smart-bomb"],["f","Hyperspace"],["p","Pause"],["v","Difficulty"]], ["time.tick"])],
+  ["tempest-tunnel", game("Tempest Tunnel",
+    "Ride the rim of cycling geometric tunnel webs (CIRCLE, SQUARE, V-WING). Fire bolts down lanes (X), unleash the per-wave superzapper (Z), and warp forward on wave clear.",
+    [["a","Lane left"],["d","Lane right"],["x","Fire"],["z","Zapper"],["tick","Tick"],["v","Difficulty"]])],
+  ["lunar-lander", game("Lunar Lander",
+    "Tilt the lander (A/D) and burn the main engine (W/thrust) against gravity and gusts to land softly on scored terrain pads across three stages.",
+    [["a","Tilt left"],["d","Tilt right"],["s","Level"],["w","Thrust"],["o","Coast"],["tick","Tick"],["x","Next stage"]])],
+  ["snake-arena", game("Snake Arena",
+    "Outmaneuver a deterministic 2-ply AI rival on a simultaneous-move 8x8 grid with tail-vacation collisions and multi-round match progression.",
+    [["w","North"],["d","East"],["s","South"],["a","West"],["tick","Tick"],["x","Next round"]])],
+  ["hex-tactics", game("Hex Tactics",
+    "Radius-3 axial hex skirmish for two sides or a deterministic AI bot. Move infantry, archers and riders across seeded shrine, hill and forest terrain; hold the shrine three rounds or eliminate the rival squad.",
+    [["end","End turn"],["bot","Computer plays B"],["reset","New match"]])],
+  ["cart-runner", game("Cart Runner",
+    "Fantasy-console fixed-tick endless runner with jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking and replay hash verification.",
+    [["jump","Jump"],["slide","Slide"],["reset","Restart"]], ["time.tick"])],
 ]);
 
 export function gameKey(key) {
@@ -267,7 +308,9 @@ export function gameKey(key) {
   if (key === " " || key === "Enter") return "x";
   const arrow = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"].indexOf(key);
   if (arrow >= 0) return arrows[arrow][0];
-  if (key === "reset" || key === "tick") return key;
+  // Word commands that a touch button sends as is. No keyboard event's key is
+  // spelled in lower case like these, so they never shadow a typed key.
+  if (["reset","tick","end","bot","jump","slide"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 

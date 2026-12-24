@@ -117,7 +117,7 @@ impl EventStore {
                     && !seen.contains(group)
                 {
                     seen.push(*group);
-                    groups.push(self.group_members_snapshot(
+                    groups.push(self.group_members_at_frontier(
                         group,
                         frontier.clone(),
                         resolution,
@@ -144,7 +144,7 @@ impl EventStore {
         }
         let groups = match &rescind.target {
             crate::idset::Entry::Group { id: group, .. } => {
-                vec![self.group_members_snapshot(group, frontier.clone(), resolution)?]
+                vec![self.group_members_at_frontier(group, frontier.clone(), resolution)?]
             }
             _ => Vec::new(),
         };
@@ -284,6 +284,81 @@ impl EventStore {
         Ok(GroupMembers::new(*group, frontier, *resolution, members))
     }
 
+    fn group_members_at_frontier(
+        &self,
+        group: &Hash,
+        frontier: Vec<Hash>,
+        resolution: &Hash,
+    ) -> Result<GroupMembers, StoreError> {
+        use std::collections::{HashMap, HashSet, VecDeque};
+
+        let mut txn = self.db.begin_read()?;
+        let (stored, forks, headers) = resolve::load(&mut txn)?;
+        let residue = super::compaction::load_residue_read(&txn)?;
+        let mut parents: HashMap<Hash, Vec<Hash>> = HashMap::new();
+        for item in &stored {
+            let mut deps = item.event.header.extensions.after.clone();
+            if let Some(backlink) = item.event.header.backlink {
+                deps.push(backlink);
+            }
+            parents.insert(item.event.id, deps);
+        }
+        for header in &headers {
+            let mut deps = header.header.extensions.after.clone();
+            if let Some(backlink) = header.header.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(header.id).or_insert(deps);
+        }
+        for item in &residue {
+            let mut deps = item.after.clone();
+            if let Some(backlink) = item.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(item.id).or_insert(deps);
+        }
+        let mut ancestors: HashSet<Hash> = HashSet::new();
+        let mut queue: VecDeque<Hash> = VecDeque::new();
+        for tip in &frontier {
+            if parents.contains_key(tip) && ancestors.insert(*tip) {
+                queue.push_back(*tip);
+            }
+        }
+        while let Some(id) = queue.pop_front() {
+            if let Some(deps) = parents.get(&id) {
+                for dep in deps {
+                    if parents.contains_key(dep) && ancestors.insert(*dep) {
+                        queue.push_back(*dep);
+                    }
+                }
+            }
+        }
+        let resolved = if ancestors.is_empty() {
+            resolve::resolve(&stored, &forks, &headers, &residue)?
+        } else {
+            let f_stored: Vec<_> = stored
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.event.id))
+                .collect();
+            let f_headers: Vec<_> = headers
+                .into_iter()
+                .filter(|header| ancestors.contains(&header.id))
+                .collect();
+            let f_residue: Vec<_> = residue
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.id))
+                .collect();
+            resolve::resolve(&f_stored, &forks, &f_headers, &f_residue)?
+        };
+        let members: BTreeMap<AuthorKey, Role> = resolved
+            .projection
+            .as_ref()
+            .and_then(|projection| projection.group(group))
+            .map(|view| view.members.clone())
+            .unwrap_or_default();
+        Ok(GroupMembers::new(*group, frontier, *resolution, members))
+    }
+
     /// Expands the stored writer set published by `id` at the set event's
     /// own publishing frontier (its signed `after` dependencies and
     /// backlink), under `resolution`.
@@ -320,7 +395,7 @@ impl EventStore {
                 && !seen.contains(group)
             {
                 seen.push(*group);
-                groups.push(self.group_members_snapshot(group, frontier.clone(), resolution)?);
+                groups.push(self.group_members_at_frontier(group, frontier.clone(), resolution)?);
             }
         }
         Ok(expand_set(&set, &frontier, resolution, &groups, retro)?)
@@ -439,9 +514,11 @@ mod tests {
     use super::*;
     use crate::idset::project::{Scope, View, project};
     use crate::idset::{Entry, Excludes, encode_writer_body};
+    use id_core::membership::AuthId;
     use id_core::waiting::WaitingLimits;
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::Ingest;
+    use p2panda_auth::group::{GroupAction, GroupMember};
     use p2panda_core::SigningKey;
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -479,6 +556,47 @@ mod tests {
         .unwrap();
         assert!(matches!(
             store.ingest_with_body(&event.bytes, body, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        event.id
+    }
+
+    fn ingest_group(
+        store: &mut EventStore,
+        key: &SigningKey,
+        seq: u32,
+        backlink: Option<Hash>,
+        after: Vec<Hash>,
+        group: Option<Hash>,
+        action: &GroupAction<AuthId, ()>,
+    ) -> Hash {
+        let body = id_core::membership::body::encode_body(action).unwrap();
+        let event = sign(
+            key,
+            seq,
+            backlink,
+            Some(&body),
+            ChainExt {
+                kind: "group.op".to_owned(),
+                group,
+                after,
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            store
+                .ingest_with_body(&event.bytes, Some(&body), 0)
+                .unwrap(),
             Ingest::Accepted { .. }
         ));
         event.id
@@ -550,6 +668,75 @@ mod tests {
             prop_assert_eq!(after.uncounted.len(), usize::from(!include_history));
             prop_assert!(store.event_by_id(&claim).unwrap().is_some());
         }
+    }
+
+    #[test]
+    fn writer_set_group_expansion_uses_its_pinned_membership_frontier() {
+        // Oracle: a writer set observes the membership at its signed causal
+        // frontier; a later removal changes the current roster, not that set.
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[51; 32]);
+        let member = SigningKey::from_bytes(&[52; 32]);
+        let owner_author = *owner.verifying_key().as_bytes();
+        let member_author = *member.verifying_key().as_bytes();
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (
+                    GroupMember::Individual(AuthId::Key(owner_author)),
+                    p2panda_auth::Access::manage(),
+                ),
+                (
+                    GroupMember::Individual(AuthId::Key(member_author)),
+                    p2panda_auth::Access::read(),
+                ),
+            ],
+        };
+        let group = ingest_group(&mut store, &owner, 0, None, Vec::new(), None, &create);
+        let set = WriterSet {
+            set_id: WriterSet::derive_set_id(&owner_author, "grouped"),
+            version: 1,
+            owner: owner_author,
+            scope: Some("grouped".to_owned()),
+            entries: vec![Entry::Group {
+                id: group,
+                role_min: crate::groups::Role::Read,
+                include_history: false,
+            }],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let set_event = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(group),
+            vec![group],
+            crate::idset::WRITER_KIND,
+            Some(&set_body),
+        );
+        let remove = GroupAction::Remove {
+            member: GroupMember::Individual(AuthId::Key(member_author)),
+        };
+        let removed = ingest_group(
+            &mut store,
+            &owner,
+            2,
+            Some(set_event),
+            vec![set_event],
+            Some(group),
+            &remove,
+        );
+
+        let resolution = Hash::digest(b"membership-resolution");
+        let expanded = store
+            .expand_stored_writer_set(&set_event, &resolution, false)
+            .unwrap();
+        assert!(expanded.contains(&member_author));
+        let current = store
+            .group_members_snapshot(&group, vec![removed], &resolution)
+            .unwrap();
+        assert!(!current.members.contains_key(&member_author));
     }
 
     #[test]

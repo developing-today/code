@@ -1005,6 +1005,29 @@ impl ReplicationTracker {
         })
     }
 
+    /// Resume a tail-only session from a cursor recomputed from a
+    /// committed journal under this exact world/source/header. Callers
+    /// must not accept a cursor supplied by an untrusted peer.
+    pub(crate) fn resume_from_verified_cursor(
+        world_id: &str,
+        pinned_source: [u8; 32],
+        header_version: u32,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+        cursor: ReplicationCursor,
+    ) -> Result<Self, ReplicationError> {
+        if !(JOURNAL_VERSION..=MAX_JOURNAL_VERSION).contains(&header_version) {
+            return Err(ReplicationError::UnsupportedJournalVersion(header_version));
+        }
+        Ok(Self {
+            world_id: world_id.to_string(),
+            pinned_source,
+            session_nonce,
+            header_version,
+            cursor,
+            last_frame_digest: [0; 32],
+        })
+    }
+
     /// The current verified chain position.
     #[must_use]
     pub fn cursor(&self) -> ReplicationCursor {

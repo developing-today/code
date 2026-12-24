@@ -27,7 +27,7 @@ const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)||x.id==="copper-current"));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
@@ -330,6 +330,20 @@ async function exercise() {
     }
     console.log("Midway touch OK",id);
   }
+  await open("copper-current");
+  await page.tap('#surface .sem-button[data-action="switch"]');
+  for (let step = 0; step < 4; step++) {
+    await page.tap('#surface .sem-button[data-action="step"]');
+  }
+  const copperResult = await records();
+  assert.equal(copperResult.position,4);
+  assert.equal(copperResult.route,"bonus");
+  assert.equal(copperResult.bonus,true);
+  assert.equal(copperResult.app_result.app_id,"copper-current");
+  assert.equal(copperResult.app_result.outcome,"bonus");
+  assert.ok(await page.locator('#surface .sem-button').evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),"Copper Current touch targets are at least 44px tall");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Copper Current has no horizontal scrolling");
+  console.log("Copper Current 360px touch OK");
   // Exercise each new table with the real touch controls. First keep all
   // four seats human to distinguish the first handoff from CPU activity.
   for (const [id,moves] of [["domino-docks","dswax"],["ice-crown","dax"],
@@ -734,7 +748,7 @@ async function exercise() {
     // shared workspaces in plain language, never the raw capability name,
     // and makes clear local notes remain available.
     const vaultStatus=await page.textContent("#status");
-    assert.match(vaultStatus,/can't reach the shared notes workspace, the shared graph workspace/);
+    assert.match(vaultStatus,/can't reach the shared notes workspace and the shared graph workspace/);
     assert.match(vaultStatus,/still works with what's saved in this browser/);
     assert.ok(!vaultStatus.includes("graph.read"),vaultStatus);
     const editor=page.locator('form[data-form-id="save_note"]');

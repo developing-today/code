@@ -19,7 +19,7 @@
 //!   basis and the outcome stay as computed, and each match carries a
 //!   [`Count`] that says whether this view counts it and, if not, why.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use p2panda_core::Hash;
 
@@ -168,10 +168,16 @@ impl EvidenceSet {
             }
         }
         for fork in batch.forks {
-            let seq = self.forks.entry(fork.author).or_insert(u64::MAX);
-            if fork.seq < *seq {
-                *seq = fork.seq;
-                added += 1;
+            match self.forks.entry(fork.author) {
+                Entry::Vacant(slot) => {
+                    slot.insert(fork.seq);
+                    added += 1;
+                }
+                Entry::Occupied(mut slot) if fork.seq < *slot.get() => {
+                    *slot.get_mut() = fork.seq;
+                    added += 1;
+                }
+                Entry::Occupied(_) => {}
             }
         }
         added
@@ -847,5 +853,25 @@ mod tests {
             count_of(&view_of(&[&batch], &only_a), "chess"),
             Count::NotCounted(NotCounted::UntrackedPlayer)
         );
+    }
+
+    #[test]
+    fn max_seq_fork_proof_is_counted_as_added_once() {
+        let mut set = EvidenceSet::new();
+        let before = set.frontier();
+        let mut max_fork = Batch::default();
+        max_fork.forks.push(ForkProof {
+            author: A,
+            seq: u64::MAX,
+        });
+        assert_eq!(set.ingest(&max_fork.evidence()), 1);
+        let after_first = set.frontier();
+        assert_ne!(before, after_first);
+        assert_eq!(set.ingest(&max_fork.evidence()), 0);
+        assert_eq!(set.frontier(), after_first);
+
+        let mut lower_fork = Batch::default();
+        lower_fork.forks.push(ForkProof { author: A, seq: 5 });
+        assert_eq!(set.ingest(&lower_fork.evidence()), 1);
     }
 }

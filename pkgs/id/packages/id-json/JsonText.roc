@@ -34,6 +34,121 @@ JsonText := {}.{
     ## JSON object, returning its exact JSON value text.
     member : Str, Str -> Try(Str, [NotFound])
     member = |text, name| member_of(text, name)
+
+    ## True when `text` is a valid JSON object containing top-level key `name`.
+    has_member : Str, Str -> Bool
+    has_member = |text, name| match member_of(text, name) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Look up the first top-level member with decoded key `name` and decode
+    ## JSON string escapes via `plain`; non-string values are returned verbatim.
+    member_plain : Str, Str -> Try(Str, [NotFound])
+    member_plain = |text, name| match member_of(text, name) {
+        Ok(raw) => Ok(plain_text(raw))
+        Err(NotFound) => Err(NotFound)
+    }
+
+    ## Top-level decoded keys of a valid JSON object in source order, or `[]`
+    ## when `text` is not a valid object.
+    keys : Str -> List(Str)
+    keys = |text| List.map(members_of(text), |entry| entry.key)
+
+    ## True when `text` is a valid JSON document whose root value is an object.
+    is_object : Str -> Bool
+    is_object = |text| match compact_text(text) {
+        Ok(compacted) => Str.starts_with(compacted, "{")
+        Err(_) => Bool.False
+    }
+
+    ## True when `text` is a valid JSON document whose root value is an array.
+    is_array : Str -> Bool
+    is_array = |text| match compact_text(text) {
+        Ok(compacted) => Str.starts_with(compacted, "[")
+        Err(_) => Bool.False
+    }
+
+    ## Top-level elements of a valid JSON array, each as its exact JSON text,
+    ## or an empty list when `text` is not a valid array.
+    elements : Str -> List(Str)
+    elements = |text| elements_of(text)
+
+    ## Look up the `index`-th top-level element of a valid JSON array, returning
+    ## its exact JSON value text.
+    element : Str, U64 -> Try(Str, [NotFound])
+    element = |text, index| match List.get(elements_of(text), index) {
+        Ok(value) => Ok(value)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Encode a Roc string as an RFC 8259 JSON string token with surrounding
+    ## double quotes and control characters escaped.
+    quote : Str -> Str
+    quote = |text| quote_text(text)
+
+    ## Count top-level members in a valid JSON object.
+    member_count : Str -> Try(U64, [NotAnObject])
+    member_count = |text| if is_object(text) { Ok(List.len(members_of(text))) } else { Err(NotAnObject) }
+
+    ## Count top-level elements in a valid JSON array.
+    element_count : Str -> Try(U64, [NotAnArray])
+    element_count = |text| if is_array(text) { Ok(List.len(elements_of(text))) } else { Err(NotAnArray) }
+
+    ## Walk nested JSON objects by a sequence of decoded keys, returning the
+    ## exact JSON value text at the leaf (or the validated root when `path` is empty).
+    get_path : Str, List(Str) -> Try(Str, [NotFound])
+    get_path = |text, path| {
+        if List.is_empty(path) {
+            if is_valid(text) { Ok(text) } else { Err(NotFound) }
+        } else {
+            walk_path(text, path, 0)
+        }
+    }
+
+    ## Walk nested JSON objects via `get_path` and decode JSON string escapes
+    ## with `plain`; non-string values are returned verbatim.
+    get_path_plain : Str, List(Str) -> Try(Str, [NotFound])
+    get_path_plain = |text, path| match get_path(text, path) {
+        Ok(raw) => Ok(plain_text(raw))
+        Err(NotFound) => Err(NotFound)
+    }
+
+    ## True when `text` is a valid JSON document whose root value is a string.
+    is_string : Str -> Bool
+    is_string = |text| match compact_text(text) {
+        Ok(compacted) => Str.starts_with(compacted, "\"")
+        Err(_) => Bool.False
+    }
+
+    ## True when `text` is a valid JSON document whose root value is `null`.
+    is_null : Str -> Bool
+    is_null = |text| match compact_text(text) {
+        Ok(compacted) => compacted == "null"
+        Err(_) => Bool.False
+    }
+
+    ## True when `text` is a valid JSON document whose root value is `true` or `false`.
+    is_bool : Str -> Bool
+    is_bool = |text| match compact_text(text) {
+        Ok(compacted) => compacted == "true" or compacted == "false"
+        Err(_) => Bool.False
+    }
+
+    ## Look up the `index`-th top-level element of a valid JSON array and decode
+    ## JSON string escapes via `plain`; non-string values are returned verbatim.
+    element_plain : Str, U64 -> Try(Str, [NotFound])
+    element_plain = |text, index| match element(text, index) {
+        Ok(raw) => Ok(plain_text(raw))
+        Err(NotFound) => Err(NotFound)
+    }
+
+    ## True when `text` is valid JSON and every key in `path` resolves via `get_path`.
+    has_path : Str, List(Str) -> Bool
+    has_path = |text, path| match get_path(text, path) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 format_lines : Str -> Try(List(Str), { at : U64, why : Str })
@@ -65,19 +180,80 @@ member_of = |text, name| {
     }
 }
 
+walk_path : Str, List(Str), U64 -> Try(Str, [NotFound])
+walk_path = |current, path, i| match List.get(path, i) {
+    Err(_) => Ok(current)
+    Ok(key) => match member_of(current, key) {
+        Ok(next) => walk_path(next, path, i + 1)
+        Err(NotFound) => Err(NotFound)
+    }
+}
+
 members_of : Str -> List({ key : Str, value : Str })
 members_of = |text| {
     bytes = Str.to_utf8(text)
-    valid = match format_lines(text) {
-        Ok(_) => Bool.True
-        Err(_) => Bool.False
-    }
     match tokenize(bytes, 0, []) {
-        Ok(tokens) if valid => match List.first(tokens) {
-            Ok(first) if first.kind == Open(123) => gather(bytes, tokens, 1, [])
-            _ => []
+        Ok(tokens) => match compact_layout(bytes, tokens, 0, { stack: [], want: Value, out: "" }) {
+            Ok(_) => match List.first(tokens) {
+                Ok(first) if first.kind == Open(123) => gather(bytes, tokens, 1, [])
+                _ => []
+            }
+            Err(_) => []
         }
-        _ => []
+        Err(_) => []
+    }
+}
+
+elements_of : Str -> List(Str)
+elements_of = |text| {
+    bytes = Str.to_utf8(text)
+    match tokenize(bytes, 0, []) {
+        Ok(tokens) => match compact_layout(bytes, tokens, 0, { stack: [], want: Value, out: "" }) {
+            Ok(_) => match List.first(tokens) {
+                Ok(first) if first.kind == Open(91) => gather_elements(bytes, tokens, 1, [])
+                _ => []
+            }
+            Err(_) => []
+        }
+        Err(_) => []
+    }
+}
+
+quote_text : Str -> Str
+quote_text = |text| {
+    escaped = escape_bytes(Str.to_utf8(text), 0, [34])
+    Str.from_utf8_lossy(List.append(escaped, 34))
+}
+
+hex_lower : U8 -> U8
+hex_lower = |n| if n < 10 { 48 + n } else { 87 + n }
+
+escape_bytes : List(U8), U64, List(U8) -> List(U8)
+escape_bytes = |bytes, i, out| {
+    if i >= List.len(bytes) {
+        out
+    } else {
+        c = at(bytes, i)
+        next = if c == 34 {
+            List.concat(out, [92, 34])
+        } else if c == 92 {
+            List.concat(out, [92, 92])
+        } else if c == 8 {
+            List.concat(out, [92, 98])
+        } else if c == 12 {
+            List.concat(out, [92, 102])
+        } else if c == 10 {
+            List.concat(out, [92, 110])
+        } else if c == 13 {
+            List.concat(out, [92, 114])
+        } else if c == 9 {
+            List.concat(out, [92, 116])
+        } else if c < 32 {
+            List.concat(out, [92, 117, 48, 48, hex_lower(c / 16), hex_lower(c % 16)])
+        } else {
+            List.append(out, c)
+        }
+        escape_bytes(bytes, i + 1, next)
     }
 }
 
@@ -292,6 +468,17 @@ gather = |bytes, tokens, i, out| match (List.get(tokens, i), List.get(tokens, i 
     _ => out
 }
 
+gather_elements : List(U8), List(Token), U64, List(Str) -> List(Str)
+gather_elements = |bytes, tokens, i, out| match List.get(tokens, i) {
+    Ok(first) if first.kind != Close(93) => {
+        last = value_end(tokens, i, 0)
+        stop = (List.get(tokens, last) ?? first).stop
+        value = Str.from_utf8_lossy(List.sublist(bytes, { start: first.start, len: stop - first.start }))
+        gather_elements(bytes, tokens, last + 2, List.append(out, value))
+    }
+    _ => out
+}
+
 ## The index of the last token of the value starting at `i`.
 value_end : List(Token), U64, U64 -> U64
 value_end = |tokens, i, depth| match List.get(tokens, i) {
@@ -397,3 +584,55 @@ expect JsonText.is_valid("[1,]") == Bool.False
 expect JsonText.member("{\"alg\":\"HS256\",\"exp\":1893456000}", "alg") == Ok("\"HS256\"")
 expect JsonText.member("{\"alg\":\"HS256\"}", "missing") == Err(NotFound)
 expect JsonText.member("[1,2]", "alg") == Err(NotFound)
+
+expect JsonText.has_member("{\"alg\":\"HS256\",\"exp\":1893456000}", "alg") == Bool.True
+expect JsonText.has_member("{\"alg\":\"HS256\"}", "missing") == Bool.False
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\",\"n\":42}", "name") == Ok("café")
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\",\"n\":42}", "n") == Ok("42")
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\"}", "missing") == Err(NotFound)
+expect JsonText.keys("{\"b\":1,\"a\":2}") == ["b", "a"]
+expect JsonText.keys("[1,2]") == []
+expect JsonText.is_object(" { \"a\" : 1 } ") == Bool.True
+expect JsonText.is_object("[1, 2]") == Bool.False
+expect JsonText.is_object("{\"a\":}") == Bool.False
+expect JsonText.is_array(" [ 1 , 2 ] ") == Bool.True
+expect JsonText.is_array("{\"a\":1}") == Bool.False
+expect JsonText.is_array("[1,]") == Bool.False
+expect JsonText.elements("[1, [2, 3], {\"a\": true}, \"ok\"]") == ["1", "[2, 3]", "{\"a\": true}", "\"ok\""]
+expect JsonText.elements("[]") == []
+expect JsonText.elements("{\"a\":1}") == []
+expect JsonText.elements("[1,]") == []
+expect JsonText.element("[10, 20, 30]", 1) == Ok("20")
+expect JsonText.element("[10, 20]", 2) == Err(NotFound)
+expect JsonText.quote("hello") == "\"hello\""
+expect JsonText.quote("a\"b\\c\nd\te") == "\"a\\\"b\\\\c\\nd\\te\""
+expect JsonText.plain(JsonText.quote("café \"x\"\nline2")) == "café \"x\"\nline2"
+expect JsonText.is_valid(JsonText.quote("tab\there")) == Bool.True
+expect JsonText.member_count("{}") == Ok(0)
+expect JsonText.member_count("{\"a\":1,\"b\":[2,3]}") == Ok(2)
+expect JsonText.member_count("[1,2]") == Err(NotAnObject)
+expect JsonText.member_count("{\"a\":}") == Err(NotAnObject)
+expect JsonText.element_count("[]") == Ok(0)
+expect JsonText.element_count("[1, {\"a\":2}, true]") == Ok(3)
+expect JsonText.element_count("{\"a\":1}") == Err(NotAnArray)
+expect JsonText.element_count("[1,]") == Err(NotAnArray)
+expect JsonText.get_path("{\"a\":{\"b\":{\"c\":42}}}", ["a", "b", "c"]) == Ok("42")
+expect JsonText.get_path("{\"a\":{\"b\":\"caf\\u00e9\"}}", ["a", "b"]) == Ok("\"caf\\u00e9\"")
+expect JsonText.get_path_plain("{\"a\":{\"b\":\"caf\\u00e9\"}}", ["a", "b"]) == Ok("café")
+expect JsonText.get_path("{\"a\":1}", ["a", "b"]) == Err(NotFound)
+expect JsonText.get_path("{\"a\":1}", []) == Ok("{\"a\":1}")
+expect JsonText.get_path("{\"a\":}", []) == Err(NotFound)
+expect JsonText.is_string(" \"hello\" ") == Bool.True
+expect JsonText.is_string("42") == Bool.False
+expect JsonText.is_string("\"unterminated") == Bool.False
+expect JsonText.is_null(" null ") == Bool.True
+expect JsonText.is_null("false") == Bool.False
+expect JsonText.is_bool(" true ") == Bool.True
+expect JsonText.is_bool("false") == Bool.True
+expect JsonText.is_bool("\"true\"") == Bool.False
+expect JsonText.element_plain("[\"caf\\u00e9\", 42]", 0) == Ok("café")
+expect JsonText.element_plain("[\"caf\\u00e9\", 42]", 1) == Ok("42")
+expect JsonText.element_plain("[\"caf\\u00e9\"]", 2) == Err(NotFound)
+expect JsonText.has_path("{\"a\":{\"b\":1}}", ["a", "b"]) == Bool.True
+expect JsonText.has_path("{\"a\":{\"b\":1}}", ["a", "c"]) == Bool.False
+expect JsonText.has_path("{\"a\":}", []) == Bool.False

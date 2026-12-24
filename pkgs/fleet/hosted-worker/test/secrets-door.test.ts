@@ -103,6 +103,85 @@ test("only the main-branch Turso admin workflow can read the named token", async
   assert.equal(((await deniedName.json()) as { error: string }).error, "secret_name_denied");
 });
 
+test("Actions grants: deploy workflows read their granted names, nothing else", async () => {
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-value");
+  await store.put("bitwarden-secrets-manager-access-token.bws", "bws-value");
+  await store.put("onepassword.service-account-token", "op-value");
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const base = {
+    iss: "https://token.actions.githubusercontent.com",
+    aud: "fleet-secrets-turso-admin",
+    sub: "repo:developing-today/code:push",
+    iat: now,
+    exp: now + 300,
+    repository: "developing-today/code",
+    ref: "refs/heads/main",
+  };
+  const asWorkflow = (workflow: string, event_name: string) =>
+    harness.sign({
+      ...base,
+      event_name,
+      workflow_ref: `developing-today/code/.github/workflows/${workflow}@refs/heads/main`,
+    });
+  const lookup = (token: string, query: string) =>
+    dispatch(
+      new Request(`https://fleet-hosted.test/v1/secrets/actions/lookup?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      deps,
+    );
+
+  // A deploy workflow on push reads its granted token, legacy shape.
+  const deploy = await asWorkflow("fleet-hosted-deploy.yml", "push");
+  const one = await lookup(deploy, "name=cloudflare.api-token-account-wide");
+  assert.equal(one.status, 200);
+  assert.equal(((await one.json()) as { value: string }).value, "cf-value");
+
+  // The same workflow under an event its grant does not list is denied.
+  const wrongEvent = await lookup(
+    await asWorkflow("fleet-hosted-deploy.yml", "schedule"),
+    "name=cloudflare.api-token-account-wide",
+  );
+  assert.equal(wrongEvent.status, 403);
+  assert.equal(((await wrongEvent.json()) as { error: string }).error, "actions_identity_denied");
+
+  // A granted workflow cannot read a name outside its grant.
+  const wrongName = await lookup(deploy, "name=turso.platform-api-token-muse-cli");
+  assert.equal(wrongName.status, 403);
+  assert.equal(((await wrongName.json()) as { error: string }).error, "secret_name_denied");
+
+  // A workflow with no grant is denied outright.
+  const ungranted = await lookup(
+    await asWorkflow("fleet-hosted-worker-tests.yml", "workflow_dispatch"),
+    "name=cloudflare.api-token-account-wide",
+  );
+  assert.equal(ungranted.status, 403);
+  assert.equal(((await ungranted.json()) as { error: string }).error, "actions_identity_denied");
+
+  // A multi-name grant answers with an entries list.
+  const proof = await asWorkflow("fleet-two-secret-proof.yml", "workflow_dispatch");
+  const multi = await lookup(
+    proof,
+    "name=bitwarden-secrets-manager-access-token.bws&name=onepassword.service-account-token",
+  );
+  assert.equal(multi.status, 200);
+  const multiBody = (await multi.json()) as { entries: { name: string; value?: string }[] };
+  assert.equal(multiBody.entries.length, 2);
+  assert.equal(multiBody.entries[0].value, "bws-value");
+  assert.equal(multiBody.entries[1].value, "op-value");
+
+  // One name outside the grant denies the whole multi-name request.
+  const mixed = await lookup(
+    proof,
+    "name=bitwarden-secrets-manager-access-token.bws&name=cloudflare.api-token-account-wide",
+  );
+  assert.equal(mixed.status, 403);
+  assert.equal(((await mixed.json()) as { error: string }).error, "secret_name_denied");
+});
+
 function syncReq(token: string, body: unknown): Request {
   return bearerReq("/v1/secrets/sync", token, {
     method: "POST",

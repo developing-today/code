@@ -2114,7 +2114,7 @@ pub(crate) fn escape_table_code_span_pipes(markdown: &str) -> String {
 }
 
 /// Restore protected newlines in the converted document: the token
-/// only ever stands inside a link `href` or image `src` attr (the
+/// only ever stands inside a link `href` or image `src`/`linkHref` attr (the
 /// parse produced it from a destination), so only those string attrs
 /// are rewritten — literal text that happens to contain the token
 /// string is untouched.
@@ -2122,7 +2122,7 @@ pub(crate) fn restore_attr_newlines(value: &mut Value, token: &str) {
     match value {
         Value::Object(map) => {
             for (key, val) in map.iter_mut() {
-                if (key == "href" || key == "src")
+                if (key == "href" || key == "src" || key == "linkHref")
                     && let Value::String(text) = val
                     && text.contains(token)
                 {

@@ -96,7 +96,7 @@ class TestP0Modules(unittest.TestCase):
         self.assertTrue(p06_map[5203].safety.allowed)  # type: ignore[union-attr]
         self.assertFalse(p06_map[9448].safety.allowed)  # type: ignore[union-attr]
 
-    def test_p0_3_requires_allow_close_and_verified_git_proof(self) -> None:
+    def test_p0_3_proof_cannot_authorize_closure(self) -> None:
         # Default (allow_close=False) -> strictly audit_only
         default_acts = plan_p0_3(self.snapshot, self.manifest, now_utc=self.now)
         self.assertEqual(len(default_acts), 3)
@@ -108,7 +108,7 @@ class TestP0Modules(unittest.TestCase):
         )
         self.assertTrue(all(not a.mutates for a in no_git_acts))
 
-        # allow_close=True WITH mock git proof returning 0 -> close_issue planned
+        # allow_close=True WITH mock git proof returning 0 -> still audit only
         def fake_git_ok(
             cmd: list[str], **_kwargs: object
         ) -> subprocess.CompletedProcess[str]:
@@ -122,7 +122,9 @@ class TestP0Modules(unittest.TestCase):
             allow_close=True,
             git_runner=fake_git_ok,
         )
-        self.assertTrue(all(a.action_type == "close_issue" for a in verified_acts))
+        self.assertTrue(
+            all(a.action_type == "audit_only" and not a.mutates for a in verified_acts)
+        )
         a9434 = next(a for a in verified_acts if a.issue_number == 9434)
         self.assertEqual(a9434.params["direct_unlocks"], [9448])
 

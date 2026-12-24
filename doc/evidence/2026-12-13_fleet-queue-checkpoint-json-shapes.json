@@ -11,10 +11,7 @@
     "turso": "retained Turso source"
   },
   "table": "checkpoints",
-  "identity_columns": [
-    "worker_id",
-    "key"
-  ],
+  "identity_columns": ["worker_id", "key"],
   "compared_column": "value",
   "read_only": true,
   "values_read": true,

@@ -26,12 +26,14 @@
 #   DEPLOYED_COMMIT    (required) full commit SHA the release deployed
 #   WORKFLOW           (default cf-worker-versions-release.yml) workflow
 #                      that deployed this Worker (a file name, not a path)
-#   WORKERS_JSON       (default pm-stack/platform/workers.json)
-#   REMOTE             (default origin)
-#   TARGET_BRANCH      (default main)
-#   MAX_ATTEMPTS       (default 8) bounded push attempts, integer >= 1
-#   RETRY_BASE_SECONDS (default 2) backoff base; per-attempt delay is
-#                      attempt * base plus up to 5s of jitter
+#   WORKERS_JSON        (default pm-stack/platform/workers.json)
+#   WORKERS_MATRIX_JSON (default deploy/workers-migration-matrix.json;
+#                        synced atomically when present, or required if set)
+#   REMOTE              (default origin)
+#   TARGET_BRANCH       (default main)
+#   MAX_ATTEMPTS        (default 8) bounded push attempts, integer >= 1
+#   RETRY_BASE_SECONDS  (default 2) backoff base; per-attempt delay is
+#                       attempt * base plus up to 5s of jitter
 #
 # The caller must run this in a disposable checkout dedicated to the
 # record commit: a retry performs `git reset --hard` onto the fetched
@@ -59,11 +61,13 @@ DEPLOYED_COMMIT="${DEPLOYED_COMMIT:-}"
 # configuration error, never a silent default.
 WORKFLOW="${WORKFLOW-cf-worker-versions-release.yml}"
 WORKERS_JSON="${WORKERS_JSON-pm-stack/platform/workers.json}"
+WORKERS_MATRIX_EXPLICIT="${WORKERS_MATRIX_JSON+1}"
+WORKERS_MATRIX_JSON="${WORKERS_MATRIX_JSON-deploy/workers-migration-matrix.json}"
 REMOTE="${REMOTE-origin}"
 TARGET_BRANCH="${TARGET_BRANCH-main}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS-8}"
 RETRY_BASE_SECONDS="${RETRY_BASE_SECONDS-2}"
-for env_name in WORKFLOW WORKERS_JSON REMOTE TARGET_BRANCH MAX_ATTEMPTS RETRY_BASE_SECONDS; do
+for env_name in WORKFLOW WORKERS_JSON WORKERS_MATRIX_JSON REMOTE TARGET_BRANCH MAX_ATTEMPTS RETRY_BASE_SECONDS; do
   if [ -z "${!env_name}" ]; then
     echo "record-worker-deploy: $env_name must not be empty" >&2
     usage
@@ -125,50 +129,83 @@ RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
 # claiming the deploy is already recorded. Absolute and `..` paths
 # write outside the checkout the same way, before `git add` can
 # refuse them. Refuse all of these before any git or file operation.
-case "$WORKERS_JSON" in
-/* | .. | ../* | */.. | */../*)
-  echo "record-worker-deploy: WORKERS_JSON must be a repo-relative path without '..': $WORKERS_JSON" >&2
-  usage
-  exit 2
-  ;;
-esac
-workers_json_prefix=""
-workers_json_rest="$WORKERS_JSON"
-while [ -n "$workers_json_rest" ]; do
-  case "$workers_json_rest" in
-  */*)
-    workers_json_part="${workers_json_rest%%/*}"
-    workers_json_rest="${workers_json_rest#*/}"
-    ;;
-  *)
-    workers_json_part="$workers_json_rest"
-    workers_json_rest=""
-    ;;
-  esac
-  if [ -n "$workers_json_prefix" ]; then
-    workers_json_prefix="$workers_json_prefix/$workers_json_part"
-  else
-    workers_json_prefix="$workers_json_part"
-  fi
-  if [ -L "$workers_json_prefix" ]; then
-    echo "record-worker-deploy: WORKERS_JSON must not traverse a symlink: $workers_json_prefix" >&2
+check_repo_relative_no_symlink() {
+  local label="$1"
+  local value="$2"
+  case "$value" in
+  /* | .. | ../* | */.. | */../*)
+    echo "record-worker-deploy: $label must be a repo-relative path without '..': $value" >&2
     usage
     exit 2
-  fi
-done
+    ;;
+  esac
+  local prefix=""
+  local rest="$value"
+  local part=""
+  while [ -n "$rest" ]; do
+    case "$rest" in
+    */*)
+      part="${rest%%/*}"
+      rest="${rest#*/}"
+      ;;
+    *)
+      part="$rest"
+      rest=""
+      ;;
+    esac
+    if [ -n "$prefix" ]; then
+      prefix="$prefix/$part"
+    else
+      prefix="$part"
+    fi
+    if [ -L "$prefix" ]; then
+      echo "record-worker-deploy: $label must not traverse a symlink: $prefix" >&2
+      usage
+      exit 2
+    fi
+  done
+}
+
+check_repo_relative_no_symlink "WORKERS_JSON" "$WORKERS_JSON"
 if [ ! -f "$WORKERS_JSON" ] || [ ! -r "$WORKERS_JSON" ]; then
   echo "record-worker-deploy: WORKERS_JSON is not a readable regular file: $WORKERS_JSON" >&2
   usage
   exit 2
 fi
 
+check_repo_relative_no_symlink "WORKERS_MATRIX_JSON" "$WORKERS_MATRIX_JSON"
+matrix_active=0
+if [ -e "$WORKERS_MATRIX_JSON" ]; then
+  if [ ! -f "$WORKERS_MATRIX_JSON" ] || [ ! -r "$WORKERS_MATRIX_JSON" ]; then
+    echo "record-worker-deploy: WORKERS_MATRIX_JSON is not a readable regular file: $WORKERS_MATRIX_JSON" >&2
+    usage
+    exit 2
+  fi
+  matrix_active=1
+elif [ -n "$WORKERS_MATRIX_EXPLICIT" ]; then
+  echo "record-worker-deploy: WORKERS_MATRIX_JSON is not a readable regular file: $WORKERS_MATRIX_JSON" >&2
+  usage
+  exit 2
+fi
+
 # The record write itself: identical transformation to the one the
 # workflow ran inline before #15041. Idempotent — re-applying it onto a
-# newer workers.json sets the same three fields for this Worker.
+# newer workers.json sets the same three fields for this Worker, and
+# mirrors last_deployed_commit into deploy/workers-migration-matrix.json
+# when present so deploy/test_workers_matrix.py stays in parity.
 write_record() {
-  WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKFLOW="$WORKFLOW" WORKERS_JSON="$WORKERS_JSON" \
+  WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKFLOW="$WORKFLOW" \
+    WORKERS_JSON="$WORKERS_JSON" WORKERS_MATRIX_JSON="$WORKERS_MATRIX_JSON" \
+    MATRIX_ACTIVE="$matrix_active" \
     python3 - <<'PY'
-import json, os, sys
+import json, os, re, sys
+
+WORKERS_JSON_ALIAS_INV = {
+    "atlas-search": "atlas-search-worker",
+    "id-launchpad": "id-launchpad-worker",
+    "mcpx": "mcpx-worker",
+}
+
 path = os.environ["WORKERS_JSON"]
 try:
     with open(path) as fh:
@@ -179,27 +216,68 @@ try:
 except Exception as exc:
     print(f"record-worker-deploy: cannot parse {path}: {exc}", file=sys.stderr)
     sys.exit(1)
+worker = os.environ["WORKER"]
+deployed = os.environ["DEPLOYED_COMMIT"]
 matches = [
     entry
     for entry in workers
-    if isinstance(entry, dict) and entry.get("name") == os.environ["WORKER"]
+    if isinstance(entry, dict) and entry.get("name") == worker
 ]
 if not matches:
-    raise SystemExit(f"worker not in workers.json: {os.environ['WORKER']}")
+    raise SystemExit(f"worker not in workers.json: {worker}")
 if len(matches) > 1:
     # Duplicate entries (#23784): updating only the first would leave
     # a stale second copy certifying a different deploy. Refuse
     # before any write so the registry disagreement is fixed first.
     raise SystemExit(
-        f"duplicate entries for worker {os.environ['WORKER']} in {path}: "
+        f"duplicate entries for worker {worker} in {path}: "
         f"{len(matches)} entries share the name; refusing to record"
     )
 matches[0]["deploy"] = "actions"
 matches[0]["workflow"] = os.environ["WORKFLOW"]
-matches[0]["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
+matches[0]["lastDeployedCommit"] = deployed
 with open(path, "w") as fh:
     json.dump(data, fh, indent=2)
     fh.write("\n")
+
+if os.environ.get("MATRIX_ACTIVE") == "1":
+    mpath = os.environ["WORKERS_MATRIX_JSON"]
+    try:
+        with open(mpath) as fh:
+            mraw = fh.read()
+        mdata = json.loads(mraw)
+        units = mdata["units"]
+        if not isinstance(units, list):
+            raise ValueError("units is not a list")
+    except Exception as exc:
+        print(f"record-worker-deploy: cannot parse {mpath}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    unit_id = WORKERS_JSON_ALIAS_INV.get(worker, worker)
+    umatches = [
+        entry
+        for entry in units
+        if isinstance(entry, dict) and entry.get("unit_id") == unit_id
+    ]
+    if len(umatches) > 1:
+        raise SystemExit(
+            f"duplicate entries for unit_id {unit_id} in {mpath}: "
+            f"{len(umatches)} entries share the unit_id; refusing to record"
+        )
+    if umatches:
+        old = umatches[0].get("last_deployed_commit")
+        if old != deployed:
+            old_pat = "null" if old is None else f'"{re.escape(str(old))}"'
+            pat = re.compile(
+                rf'("unit_id":\s*"{re.escape(unit_id)}"[^{{}}]*?"last_deployed_commit":\s*){old_pat}',
+                re.S,
+            )
+            new_mraw, count = pat.subn(rf'\1"{deployed}"', mraw, count=1)
+            if count != 1:
+                raise SystemExit(
+                    f"could not surgically update last_deployed_commit for {unit_id} in {mpath}"
+                )
+            with open(mpath, "w") as fh:
+                fh.write(new_mraw)
 PY
 }
 
@@ -218,13 +296,17 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
     git fetch "$REMOTE" "+refs/heads/${TARGET_BRANCH}:refs/record-worker-deploy/base"
     git reset --hard refs/record-worker-deploy/base >/dev/null
   fi
+  tracked_paths=("$WORKERS_JSON")
+  if [ "$matrix_active" -eq 1 ] && [ -f "$WORKERS_MATRIX_JSON" ]; then
+    tracked_paths+=("$WORKERS_MATRIX_JSON")
+  fi
   write_record
-  if git diff --quiet -- "$WORKERS_JSON"; then
+  if git diff --quiet -- "${tracked_paths[@]}"; then
     echo "workers.json already records this deploy." >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
     echo "record-worker-deploy: $WORKERS_JSON already records $WORKER at $DEPLOYED_COMMIT; nothing to push."
     exit 0
   fi
-  git add "$WORKERS_JSON"
+  git add "${tracked_paths[@]}"
   git commit -q -m "cf-worker release: record $WORKER at ${DEPLOYED_COMMIT:0:12} (#14941)"
   push_log="$(mktemp)" || push_log=""
   if [ -z "$push_log" ] || [ ! -f "$push_log" ]; then

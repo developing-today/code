@@ -3327,6 +3327,56 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
 
+    // A failed parent-directory sync happens after rename: the live path may
+    // already name the replacement, while a crash could still restore the
+    // previous directory entry. Fail closed so no later append is acknowledged
+    // across that uncertain durability boundary. The injected error is the
+    // oracle; the test does not claim to simulate a power loss.
+    #[test]
+    fn journal_directory_sync_failure_refuses_later_appends() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (mut journal, mut entries) = FileJournal::open(&path, "w").unwrap();
+        let before = JournalEntry::CapsGranted {
+            granted: vec!["before-directory-sync-failure".to_owned()],
+        };
+        journal.append(&before).unwrap();
+        entries.push(before);
+
+        let compacted = JournalEntry::CapsGranted {
+            granted: vec!["compacted-before-failed-directory-sync".to_owned()],
+        };
+        entries.push(compacted);
+        let error = journal
+            .compact_with_directory_sync(&entries, |_| {
+                Err(std::io::Error::other("injected directory sync failure"))
+            })
+            .expect_err("a failed directory sync cannot report compaction success");
+        assert!(format!("{error:#}").contains("sync world directory"));
+
+        let replacement = entries.iter().flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+        let after = JournalEntry::CapsGranted {
+            granted: vec!["must-not-be-acknowledged".to_owned()],
+        };
+        let append_error = journal
+            .append(&after)
+            .expect_err("the journal stays unusable after uncertain directory durability");
+        assert!(
+            append_error
+                .to_string()
+                .contains("unusable after a failed compaction")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(
+            replayed, entries,
+            "only the fully renamed replacement replays"
+        );
+    }
+
     // The production cap leaves ordinary appends untouched, and a capped
     // journal does not disturb a healthy neighbour (the DoS probe shape).
     #[test]
