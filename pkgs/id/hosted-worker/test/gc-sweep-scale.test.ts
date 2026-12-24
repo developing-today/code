@@ -122,7 +122,7 @@ test("GcSweeper.mark uses a single batched gc_candidate SELECT regardless of unr
   let candidateSelects = 0;
   const countingSql = {
     exec(query: string, ...params: unknown[]) {
-      if (/^\s*select/i.test(query) && /gc_candidate/i.test(query)) {
+      if (/^\s*select\b/i.test(query) && /\bgc_candidate\b/i.test(query)) {
         candidateSelects++;
       }
       return gcDb.sql.exec(query, ...params);
