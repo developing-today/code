@@ -138,6 +138,28 @@ Varint := {}.{
     decode_bytes_framed : List(U8) -> Try({ bytes : List(U8), consumed : U64 }, Failure)
     decode_bytes_framed = |buffer| decode_bytes_framed_at(buffer, 0)
 
+    ## Prefix a UTF-8 string with its canonical varint byte length.
+    encode_str_framed : Str -> List(U8)
+    encode_str_framed = |text| encode_bytes_framed(Str.to_utf8(text))
+
+    ## Decode one length-delimited UTF-8 string starting at `offset`.
+    decode_str_framed_at : List(U8), U64 -> Try({ text : Str, consumed : U64 }, [Frame(Failure), BadUtf8])
+    decode_str_framed_at = |buffer, offset| match decode_bytes_framed_at(buffer, offset) {
+        Err(reason) => Err(Frame(reason))
+        Ok(frame) => match Str.from_utf8(frame.bytes) {
+            Ok(text) => Ok({ text, consumed: frame.consumed })
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Decode one length-delimited UTF-8 string from the start of `buffer`.
+    decode_str_framed : List(U8) -> Try({ text : Str, consumed : U64 }, [Frame(Failure), BadUtf8])
+    decode_str_framed = |buffer| decode_str_framed_at(buffer, 0)
+
+    ## Count canonical varints in a contiguous buffer without allocating a decoded list.
+    count_list : List(U8) -> Try(U64, Failure)
+    count_list = |bytes| count_list_next(bytes, 0, 0)
+
 }
 
 encoded_len_next : U64, U64 -> U64
@@ -178,6 +200,18 @@ decode_list_next = |bytes, offset, out| {
         match decode_next_at(bytes, offset, 0, 0) {
             Err(reason) => Err(reason)
             Ok(item) => decode_list_next(bytes, offset + item.consumed, List.append(out, item.value))
+        }
+    }
+}
+
+count_list_next : List(U8), U64, U64 -> Try(U64, Varint.Failure)
+count_list_next = |bytes, offset, count| {
+    if offset >= List.len(bytes) {
+        Ok(count)
+    } else {
+        match decode_next_at(bytes, offset, 0, 0) {
+            Err(reason) => Err(reason)
+            Ok(item) => count_list_next(bytes, offset + item.consumed, count + 1)
         }
     }
 }
@@ -229,3 +263,28 @@ expect {
     }
     first_ok and second_ok and short_err
 }
+expect {
+    f1 = Varint.encode_str_framed("hello")
+    f2 = Varint.encode_str_framed("")
+    combined = List.concat(f1, f2)
+    first_ok = match Varint.decode_str_framed(combined) {
+        Ok(item) => item.text == "hello" and item.consumed == 6
+        Err(_) => Bool.False
+    }
+    second_ok = match Varint.decode_str_framed_at(combined, 6) {
+        Ok(item) => item.text == "" and item.consumed == 1
+        Err(_) => Bool.False
+    }
+    bad_utf8 = match Varint.decode_str_framed([1, 255]) {
+        Err(BadUtf8) => Bool.True
+        _ => Bool.False
+    }
+    truncated = match Varint.decode_str_framed([3, 65]) {
+        Err(Frame(Varint.Failure.Truncated)) => Bool.True
+        _ => Bool.False
+    }
+    first_ok and second_ok and bad_utf8 and truncated
+}
+expect Varint.count_list([]) == Ok(0)
+expect Varint.count_list(Varint.encode_list([0, 300, 16384])) == Ok(3)
+expect (match Varint.count_list([128]) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })

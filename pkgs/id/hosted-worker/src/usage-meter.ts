@@ -136,7 +136,8 @@ export function evaluateUsageBudget(meter: UsageMeter, limitBytes: number): Usag
   const totalBytes = totalMeterBytes(meter);
   const remainingBytes = totalBytes >= limitBytes ? 0 : limitBytes - totalBytes;
   const overBudgetBytes = totalBytes > limitBytes ? totalBytes - limitBytes : 0;
-  const utilizationRatio = limitBytes === 0 ? (totalBytes === 0 ? 0 : Number.POSITIVE_INFINITY) : totalBytes / limitBytes;
+  const utilizationRatio =
+    limitBytes === 0 ? (totalBytes === 0 ? 0 : Number.POSITIVE_INFINITY) : totalBytes / limitBytes;
   return {
     totalBytes,
     limitBytes,

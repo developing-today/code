@@ -40,17 +40,17 @@ proptest! {
         let Some(name) = names.get(idx) else {
             return Ok(());
         };
-        let Ok(parsed) = CapName::parse(name.as_str()) else {
-            prop_assert!(false, "catalog name should parse into CapName");
+        let toml_src = format!("schema_version = 1\nrequired = {{ cap = \"{name}\" }}\n");
+        if name == "RegistryProbe" {
+            prop_assert!(CapName::parse(name).is_err());
+            prop_assert!(TypedCapProfile::parse_toml(&toml_src).is_err());
             return Ok(());
-        };
+        }
+        let parsed = CapName::parse(name)
+            .map_err(|err| TestCaseError::fail(format!("catalog capability {name}: {err:?}")))?;
         prop_assert_eq!(parsed.as_str(), name.as_str());
-
-        let toml_src = format!("schema_version = 1\nrequired = [\"{name}\"]\n");
-        let Ok(profile) = TypedCapProfile::parse_toml(&toml_src) else {
-            prop_assert!(false, "valid single-cap requirements TOML should parse");
-            return Ok(());
-        };
+        let profile = TypedCapProfile::parse_toml(&toml_src)
+            .map_err(|err| TestCaseError::fail(format!("single-cap profile for {name}: {err:?}")))?;
         let doc = profile.to_doc();
         let Ok(roundtrip) = TypedCapProfile::from_doc(&doc) else {
             prop_assert!(false, "from_doc should round-trip to_doc");

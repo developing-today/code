@@ -13,7 +13,7 @@ use id_sync::federation::slices::b31_peer_classes::{
     Decision, Direction, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
-    FreshnessWindow, IngressPath, IngestGate, SignerAuthorization, payload_digest, sign_envelope,
+    FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, payload_digest, sign_envelope,
 };
 use proptest::prelude::*;
 

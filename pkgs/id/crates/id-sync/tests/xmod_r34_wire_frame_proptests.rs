@@ -10,9 +10,7 @@
 use id_sync::wire_frame::carrier::{
     CarrierClass, class_of, security_tier_of, unwrap as carrier_unwrap, wrap as carrier_wrap,
 };
-use id_sync::wire_frame::{
-    ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR,
-};
+use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR};
 use proptest::prelude::*;
 
 fn arb_frame_kind() -> impl Strategy<Value = FrameKind> {
@@ -37,7 +35,10 @@ fn arb_carrier_class() -> impl Strategy<Value = CarrierClass> {
 }
 
 fn arb_extensions() -> impl Strategy<Value = Vec<(u16, Vec<u8>)>> {
-    prop::collection::vec((1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)), 0..6)
+    prop::collection::vec(
+        (1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)),
+        0..6,
+    )
 }
 
 fn arb_frame() -> impl Strategy<Value = FrameV1> {
@@ -54,7 +55,18 @@ fn arb_frame() -> impl Strategy<Value = FrameV1> {
         prop::collection::vec(any::<u8>(), 0..256),
     )
         .prop_map(
-            |(minor, kind, flags, sender, recipient, stream_id, sequence, timestamp_ms, extensions, payload)| {
+            |(
+                minor,
+                kind,
+                flags,
+                sender,
+                recipient,
+                stream_id,
+                sequence,
+                timestamp_ms,
+                extensions,
+                payload,
+            )| {
                 FrameV1 {
                     major: SCHEMA_MAJOR,
                     minor,
