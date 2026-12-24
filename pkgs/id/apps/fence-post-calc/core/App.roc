@@ -97,14 +97,7 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 400) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Use posts for a fence run or balusters for a railing. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 400, "Use posts for a fence run or balusters for a railing. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
 example = |model| apply(model, ["posts", "12", "1.8"])

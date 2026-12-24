@@ -369,12 +369,7 @@ test("drainRehomedEventLog skips remote D1 syncEntries read when the DO event lo
     },
   } as unknown as Parameters<typeof drainRehomedEventLog>[1];
 
-  const second = await drainRehomedEventLog(
-    src.store,
-    guardedTarget,
-    D1_RESIDENT,
-    NOW + DRAIN_RETENTION_MS + 1,
-  );
+  const second = await drainRehomedEventLog(src.store, guardedTarget, D1_RESIDENT, NOW + DRAIN_RETENTION_MS + 1);
   assert.equal(d1Reads, 0);
   assert.deepEqual(second, { events: 0, proofHeaders: 0, waiting: 0 });
 });
@@ -429,7 +424,8 @@ test("drainRehomedEventLog counts multiple missing DO events without dropping th
 
   await assert.rejects(
     () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS),
-    (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
+    (e: unknown) =>
+      e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
   );
   assert.deepEqual(src.store.canonical(), shape);
 });

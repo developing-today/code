@@ -480,18 +480,8 @@ test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queri
   for (const author of [AUTHOR, AUTHOR_B, authorC]) {
     await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
   }
-  await store.holdEvent(
-    { author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES },
-    [],
-    false,
-    10,
-  );
-  await store.holdEvent(
-    { author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES },
-    [],
-    false,
-    11,
-  );
+  await store.holdEvent({ author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES }, [], false, 10);
+  await store.holdEvent({ author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES }, [], false, 11);
 
   prepares = 0;
   const allHeads = await store.heads();
@@ -518,7 +508,7 @@ test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queri
   assert.equal(prepares, 1, "releasable() should fetch all ready waiting rows in one query");
 });
 
-test("heldIds checks a whole batch in one query per 33 ids (#29742)", async () => {
+test("heldIds checks a whole batch in one query per 99 ids (#29742, #29915)", async () => {
   const inner = fakeD1Binding();
   let prepares = 0;
   const counting: D1Binding = {
@@ -539,12 +529,15 @@ test("heldIds checks a whole batch in one query per 33 ids (#29742)", async () =
     .bind("e4".repeat(32), AUTHOR_B, 5, EVENT_BYTES)
     .run();
 
-  const absent = Array.from({ length: 60 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const absent = Array.from({ length: 110 }, (_, i) => i.toString(16).padStart(64, "0"));
   const asked = [eventId(AUTHOR, 0), ...absent, "e3".repeat(32), "e4".repeat(32), eventId(AUTHOR, 0)];
   prepares = 0;
   const held = await store.heldIds(asked);
   assert.deepEqual([...held].sort(), [eventId(AUTHOR, 0), "e3".repeat(32), "e4".repeat(32)].sort());
-  assert.equal(prepares, 2, "63 distinct ids are two queries, not one per id");
+  assert.equal(prepares, 2, "113 distinct ids are two queries, not one per id");
+  prepares = 0;
+  await store.heldIds(asked.slice(0, 64));
+  assert.equal(prepares, 1, "a 64-event push is one query");
   for (const id of asked) assert.equal(held.has(id), (await store.heldEvent(id)) !== null, id);
   assert.equal((await store.heldIds([])).size, 0);
 });
@@ -580,11 +573,11 @@ test("heldEventsById reads a whole want with its bytes, as heldEvent would (#297
     .bind("e3".repeat(32), AUTHOR_B, 2, new Uint8Array([9]))
     .run();
 
-  const absent = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const absent = Array.from({ length: 100 }, (_, i) => i.toString(16).padStart(64, "0"));
   const asked = ["e3".repeat(32), ...absent, eventId(AUTHOR, 0), "e4".repeat(32)];
   prepares = 0;
   const found = await store.heldEventsById(asked);
-  assert.equal(prepares, 2, "43 ids are two queries");
+  assert.equal(prepares, 2, "103 ids are two queries");
   assert.equal(found.size, 3);
   for (const id of asked) assert.deepEqual(found.get(id) ?? null, await store.heldEvent(id), id);
   assert.deepEqual([...(found.get("e3".repeat(32))?.bytes ?? [])], [9]);
@@ -617,4 +610,32 @@ test("a pull page over 30 authors is one tops read and three group reads, not 31
     [...authors].sort(),
   );
   assert.equal(prepares, 4);
+});
+
+test("bucketKeysMany reads 33 buckets a query, each bound once (#30012)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 40 }, (_, i) => (i + 1).toString(16).padStart(64, "a"));
+  const idOf = (author: string) => `e${author.slice(1)}`;
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: idOf(author), bytes: EVENT_BYTES });
+  }
+  prepares = 0;
+  const keys = await store.bucketKeysMany(authors.map((author) => ({ author, bucket: 0 })));
+  assert.equal(prepares, 2, "40 buckets are two queries");
+  for (const author of authors) {
+    assert.deepEqual(keys.get(`${author}/0`), [{ author, seq: 0, id: idOf(author) }]);
+  }
+  assert.deepEqual((await store.bucketKeysMany([{ author: authors[0], bucket: 1 }])).get(`${authors[0]}/1`), []);
 });

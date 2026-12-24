@@ -210,3 +210,52 @@ batch is checked before it merges.
   `build-midway-test.sh`, broken since the size budget landed.
 - #29845 added `Commands.dispatch` to id-app-kit; it is now the whole
   `update` of 32 one-calculation apps.
+
+## 2026-12-24T06-12-00Z Update: rows, viewer apps, the seated table and board-game stdio
+
+- #29848 and #29850 moved 26 more apps onto `Commands.dispatch` and
+  `dispatch_rows`. #29855 added `Commands.route_event` for six
+  host-driven viewer apps.
+- #29859 added `Rng.park_miller_sample` for 24 games that kept only the
+  next state and index of a draw.
+- #29863 and #29871 added `WorkspaceModes.preset`, `preset_with` and
+  `pin`, which take the app's own first step as a phrase, for eight apps.
+- #29867 added `Panel.seated_table`, the whole view of six seated card games.
+- #29877 made `roc-kit.py list` show unannotated kit functions by their
+  parameters, and print each module's whole first sentence.
+- #29893 added `Inspect.stdio_turns`, the line protocol of six two-seat
+  board games' stdio mains. Their native binaries print byte-identical
+  output to the old adapters.
+- A census of main now finds no helper of two or more lines repeated across
+  six or more apps. Web mains have two shapes and program mains three. A
+  full remote sweep passes all 1,489 entrypoints and 448 package suites.
+
+## 2026-12-24T06-55-00Z Update: saves, tape play, status adapters and the conventions chapter
+
+- #29920 added `Tape.write_seed` and `replay_seed` for saves with no level
+  digit, and moved seven more games' saves onto `Tape`. Of the games that
+  still write their own header, 16 keep a format `Tape` can't express
+  without changing saved text; #29534 lists them.
+- #29933, #29939 and #29958 moved 30 games' hand-written byte folds onto
+  `Tape.play`. The guard now refuses those folds, which brings it to 76
+  helper texts.
+- #29948 added `Inspect.stdio_status` for three live games. 124 stdio mains
+  now use an `Inspect` adapter, each checked byte-identical against main.
+- #29943 added the book chapter "Roc app conventions". It covers the app
+  layout, the fixed web and program hosts, how to choose a stdio adapter,
+  saves, records and the remote checks.
+
+## 2026-12-24T07-56-00Z Update: host checks, terminal views and starter templates
+
+- #29973 added `scripts/roc_app_host_shape.py` to `roc-test.sh`. Every web
+  and program host must stay the four-line standard the conventions chapter
+  describes.
+- #29982 moved four more utility apps onto `Commands.dispatch`.
+- #29989 added `Panel.table_text`, the terminal view of 19 table and board
+  games.
+- #29997 and #30003 added `roc-kit.py new --template game` and
+  `--template tool`. They start a seeded game on `Rng`, `Tape` and `Record`,
+  or a calculator on the workspace kit. A remote run built each for web,
+  terminal and world.
+- #29970 fixed id-color's new `invert` expects, which a full sweep of main
+  caught.

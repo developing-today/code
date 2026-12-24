@@ -54,16 +54,12 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help} ${ws_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => match handle_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match handle_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 ViewMode : [Calc, Lines(List(Str))]

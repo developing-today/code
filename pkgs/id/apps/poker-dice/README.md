@@ -21,9 +21,11 @@ there are no suits and no tiebreaks within a hand.
 
 ## Controls
 
-The same lowercase keys work on the `roc-web-wasm`, `roc-world`, and
-`roc-stdio` surfaces (`default_surface = "text"`, `line_mode = true`,
-web route `/poker-dice`, bundle `web/poker-dice-web.wasm`). Stdio takes
+The same lowercase keys work across all 8 platforms declared in `app.toml`
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, and `roc-ssh`; `default_surface = "text"`,
+`line_mode = true`, web route `/poker-dice`, bundle
+`web/poker-dice-web.wasm`). Stdio takes
 one command per line and also accepts `records` to print the JSON records
 projection.
 

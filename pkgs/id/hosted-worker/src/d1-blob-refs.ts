@@ -201,10 +201,7 @@ export class D1BlobRefStore {
   /** Fetch multiple blob references in chunked `IN (...)` queries to avoid
    *  N sequential D1 round-trips. Validates and deduplicates all hashes
    *  upfront and caps each chunk at D1's 100-parameter query ceiling. */
-  async getBatch(
-    hashes: readonly string[],
-    chunkSize = DEFAULT_BATCH_CHUNK_SIZE,
-  ): Promise<Map<string, BlobRef>> {
+  async getBatch(hashes: readonly string[], chunkSize = DEFAULT_BATCH_CHUNK_SIZE): Promise<Map<string, BlobRef>> {
     if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || chunkSize > DEFAULT_BATCH_CHUNK_SIZE) {
       throw new Error(`batch chunk size must be a safe integer between 1 and ${DEFAULT_BATCH_CHUNK_SIZE}`);
     }

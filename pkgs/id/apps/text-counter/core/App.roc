@@ -52,14 +52,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 4000) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 4000 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Count pasted text with count followed by the text. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 4000, "Count pasted text with count followed by the text. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),

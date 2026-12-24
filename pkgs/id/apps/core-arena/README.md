@@ -6,7 +6,8 @@ firewalled grid with three contested network relay nodes, fight five
 progressive AI rival tiers, and inspect simultaneous multi-bot battle replays
 and persistent match history.
 
-Built as a pure Roc game targeting `roc-world`, `roc-web-wasm`, and `roc-stdio`,
+Built as a pure Roc game targeting `roc-world`, `roc-web-wasm`, `roc-stdio`,
+`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`,
 using:
 
 - `pkgs/id/packages/id-replay-overlay` (`Overlay.Timeline` & `id.replay-overlay/v1` JSON)
@@ -109,6 +110,6 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 
 `game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `{"v":1,"subscribe":[],"requests":[]}` from `wants` (no live subscriptions or runtime capability requests).
 
-`app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+`app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`), `stdio/` (`main.roc`), and `web/` (`main.roc`, `build.sh`).

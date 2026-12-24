@@ -68,6 +68,9 @@ final class OfflineAssets {
         if (!url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
+        // pair.mjs pins its peer protocol for browser caches. The matching
+        // script ships under its bare asset name in this APK.
+        if ("club/peers.mjs?v=public1".equals(file)) return PATH + "club/peers.mjs";
         Matcher module = MODULE.matcher(file);
         if (catalog != null && module.matches() && catalog.contains(module.group(1))) return PATH + file;
         if (STATIC_FILES.contains(file) || SCRIPT.matcher(file).matches()) return PATH + file;

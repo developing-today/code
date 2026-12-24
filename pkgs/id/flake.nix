@@ -1175,12 +1175,15 @@
                 src = ./.;
                 nativeBuildInputs = [ pkgs.biome ];
                 buildPhase = ''
+                  # The offline snapshot has byte-pinned JSON, including
+                  # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
                     --files-ignore-unknown=true \
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*' -not -path './vendor/*')
+                      -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
+                      -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out

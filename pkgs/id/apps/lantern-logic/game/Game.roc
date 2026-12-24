@@ -57,10 +57,7 @@ Draw : { rng : U64, index : U64 }
 
 ## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- puzzles -----------------------------------------------------------------
 

@@ -1,4 +1,3 @@
-import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
@@ -6,6 +5,7 @@ import lib.RocText
 import lib.RocList
 import hash.Sha256
 import cards.Cards
+import kit.Panel
 
 ## cribbage: two-seat Cribbage to 121 with per-viewer hands, a hidden crib,
 ## pegging to 31, hand and crib counting, a committed shuffle and a
@@ -549,31 +549,10 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, width, height| {
-    w = if width == 0 { 80 } else { width }
-    h = if height == 0 { 24 } else { height }
-    n = List.len(model.journal)
-    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
-    root = Ui.document([
-        Ui.page("Cribbage", [
-            Ui.heading(1, "Cribbage as seen by ${model.viewer}"),
-            Ui.alert("info", model.last_msg),
-            Ui.panel("Table", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
-            Ui.panel("Journal", [Ui.list("ordered", journal)]),
-            Ui.status_bar_text("cribbage", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
-        ]),
-    ])
-    Ui.render_json(Ui.doc("Cribbage", root, [
-        Ui.action("new", "new 1", "New match"),
-        Ui.action("help", "help", "Help"),
-    ]))
-}
+layout = |model, width, height| Panel.seated_table({ title: "Cribbage", app_id: "cribbage", viewer: model.viewer, message: model.last_msg, table: projection(model, model.viewer), journal: model.journal, status: status_line(model), width, height })
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 

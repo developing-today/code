@@ -79,14 +79,7 @@ init : U64 -> Model
 init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => fail(model, "Use at most 300 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}" }
-    Reset => init(0)
-    Example => apply(model, ["192.168.1.0/26"])
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}", { reset: init, example: |m| apply(m, ["192.168.1.0/26"]), apply })
 
 fail : Model, Str -> Model
 fail = |model, message| { ..model, ok: Bool.False, message }

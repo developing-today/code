@@ -82,6 +82,7 @@ import {
   produceTwoSourceExport,
   produceExportSets,
   parseExportCursor,
+  citedContentHashes,
   EXPORT_PAGE_BYTES,
   EXPORT_PAGE_DEFAULT,
   EXPORT_PAGE_MAX,
@@ -422,6 +423,13 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/bridge/export/objects",
 ]);
 
+/** Largest pull body (#29872): the caller's per-author positions,
+ * about 90 bytes an author, so a store of some ten thousand authors
+ * still fits. */
+const PULL_BODY_MAX = 1024 * 1024;
+/** Largest heads list a pull answer carries in its header (#29872). */
+export const PULL_HEADS_HEADER_MAX = 64 * 1024;
+
 /** The paged export's blob read (#29830): cap-exempt like the rest of
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
@@ -490,6 +498,25 @@ export class UserDO {
       // reads it, so later exports read only the blobs objects cite.
       // A fact about immutable bytes; not migrated, relearned after.
       sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
+      // #29950: a paged export page looks up only the blobs its objects
+      // cite, by BLAKE3, and the blobs whose BLAKE3 is not known yet,
+      // whose number triggers keep so a page need not look for them
+      // once there are none.
+      sql.exec("CREATE INDEX IF NOT EXISTS blob_content_by_blake3 ON blob_content(blake3)");
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS blob_content_unknown (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)",
+      );
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_ins AFTER INSERT ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n + NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_del AFTER DELETE ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n - NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_ins AFTER INSERT ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n - EXISTS (SELECT 1 FROM blobs b WHERE b.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_del AFTER DELETE ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n + EXISTS (SELECT 1 FROM blobs b WHERE b.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`INSERT INTO blob_content_unknown (k, n)
+        SELECT 1, (SELECT COUNT(*) FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash))
+         WHERE NOT EXISTS (SELECT 1 FROM blob_content_unknown)`);
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -747,11 +774,7 @@ export class UserDO {
 
   private persistPlaneSteps(steps: Record<Plane, LadderStep>) {
     this.persistStep(steps.do);
-    if (
-      this.eventLogResidency() === "d1" &&
-      this.sourceFence() === null &&
-      this.meta("d1_budget_step") !== steps.d1
-    ) {
+    if (this.eventLogResidency() === "d1" && this.sourceFence() === null && this.meta("d1_budget_step") !== steps.d1) {
       this.setMeta("d1_budget_step", steps.d1);
     }
   }
@@ -1017,7 +1040,11 @@ export class UserDO {
     const ns = this.env.BLOB_HOLDERS;
     if (ns === undefined) return null;
     const unavailable = () =>
-      new FailClosed(503, "blob_holder_unavailable", `the blob holder ledger could not ${route} this blob; retry later`);
+      new FailClosed(
+        503,
+        "blob_holder_unavailable",
+        `the blob holder ledger could not ${route} this blob; retry later`,
+      );
     let res: Response;
     try {
       res = await blobHolderStub(ns, jurisdiction, hash.slice(0, 2)).fetch(
@@ -1145,7 +1172,11 @@ export class UserDO {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
     if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
+      throw new FailClosed(
+        409,
+        "target_not_empty",
+        "a migration target must start without user data or continuity state",
+      );
     }
     const record: StagedTarget = {
       v: 1,
@@ -1396,7 +1427,13 @@ export class UserDO {
         watermark: current.watermark,
         tables,
         ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
+        digest: await snapshotDigest(
+          identity.bindingId,
+          identity.clientSideEncryption,
+          SCHEMA_VERSION,
+          tables,
+          continuity,
+        ),
       };
       return json(snapshot);
     }
@@ -1406,11 +1443,12 @@ export class UserDO {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
           const activated = JSON.parse(done) as { tenant_database_id?: string };
-          if (
-            this.env.TENANT_DB_ID !== undefined &&
-            activated.tenant_database_id !== this.env.TENANT_DB_ID
-          ) {
-            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          if (this.env.TENANT_DB_ID !== undefined && activated.tenant_database_id !== this.env.TENANT_DB_ID) {
+            throw new FailClosed(
+              409,
+              "tenant_database_proof_mismatch",
+              "activation proof does not name this tenant Worker's bound D1 database",
+            );
           }
           return json({ activated, idempotent: true });
         }
@@ -1427,7 +1465,11 @@ export class UserDO {
         this.env.TENANT_DB_ID !== undefined &&
         (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
       ) {
-        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+        throw new FailClosed(
+          409,
+          "tenant_database_proof_mismatch",
+          "activation proof does not name this tenant Worker's bound D1 database",
+        );
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
@@ -1653,6 +1695,38 @@ export class UserDO {
 
   /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
    * migration source learns nothing new, so its export stays a read. */
+  /** The blobs a paged export page needs (#29950): those whose known
+   * BLAKE3 one of its objects cites, and those whose BLAKE3 is not
+   * known yet, since any of them might be cited. Not every blob, and
+   * not the content index of every blob, on every page. */
+  private exportPageBlobs(page: readonly { id: string; bytes: Uint8Array }[]): { hash: string }[] {
+    const sql = this.state.storage.sql;
+    const cited = [...new Set(page.flatMap((event) => citedContentHashes(event.bytes, event.id)))];
+    const hashes = new Set<string>();
+    for (let i = 0; i < cited.length; i += 90) {
+      const chunk = cited.slice(i, i + 90);
+      const rows = sql
+        .exec(
+          `SELECT c.hash AS hash FROM blob_content c JOIN blobs b ON b.hash = c.hash
+            WHERE c.blake3 IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) hashes.add(String(row.hash));
+    }
+    const unknown = sql.exec("SELECT n FROM blob_content_unknown WHERE k = 1").toArray();
+    if (unknown.length === 0 || Number(unknown[0].n) > 0) {
+      for (const row of sql
+        .exec(
+          "SELECT b.hash AS hash FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash)",
+        )
+        .toArray()) {
+        hashes.add(String(row.hash));
+      }
+    }
+    return [...hashes].sort().map((hash) => ({ hash }));
+  }
+
   private blobContentIndex(): BlobContentIndex {
     const sql = this.state.storage.sql;
     return {
@@ -2237,6 +2311,8 @@ export class UserDO {
             const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
             const store: SyncEventStore = this.eventLog().store;
             const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const batchHeadsOnly = req.headers.get("x-bridge-heads-for") === "batch";
+            const batchAuthors = new Set<string>();
             const receipt = mintVerifiedBridgeBatch(peer, body);
             const admission = await admitHostedBridgeBatch({
               journal: this.bridgeStore(),
@@ -2251,6 +2327,7 @@ export class UserDO {
               prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
               outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
               preflight: async (events) => {
+                for (const event of events) batchAuthors.add(event.authorHex);
                 // The storage ceiling is checked after strict whole-batch
                 // decode, still before prepare hooks or any retained write.
                 let newBytes = 0;
@@ -2277,7 +2354,10 @@ export class UserDO {
             // durable conflict reports; this path never selects a branch.
             return json({
               outcomes: outcomes.map(serializeOutcome),
-              heads: await store.heads(),
+              // A caller that already holds the heads asks for its
+              // batch's authors only (#29956), and is spared every
+              // author's chain on every batch.
+              heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
               conflicts: await store.conflictReports(),
             });
           }),
@@ -2285,8 +2365,8 @@ export class UserDO {
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
-        const rawBytes = await readBytesUpTo(req, 64 * 1024);
-        if (rawBytes === null) throw bodyTooLarge(64 * 1024);
+        const rawBytes = await readBytesUpTo(req, PULL_BODY_MAX);
+        if (rawBytes === null) throw bodyTooLarge(PULL_BODY_MAX);
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
@@ -2315,7 +2395,11 @@ export class UserDO {
             }
           }
           if (body.max_events !== undefined) {
-            if (typeof body.max_events !== "number" || !Number.isFinite(body.max_events) || !Number.isSafeInteger(body.max_events)) {
+            if (
+              typeof body.max_events !== "number" ||
+              !Number.isFinite(body.max_events) ||
+              !Number.isSafeInteger(body.max_events)
+            ) {
               throw new Error("max_events must be finite integer");
             }
             maxEvents = Math.max(1, Math.min(512, body.max_events));
@@ -2355,17 +2439,22 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return this.withNextNonce(
-          req,
-          new Response(encodeBatch(batch), {
-            status: 200,
-            headers: {
-              "content-type": "application/octet-stream",
-              "x-bridge-more": more ? "1" : "0",
-              "x-bridge-heads": JSON.stringify(await store.heads()),
-            },
-          }),
-        );
+        // The heads travel in a header while they are small. A store with
+        // many authors would pass what a response header may carry, so
+        // past PULL_HEADS_HEADER_MAX they are left out and marked, and
+        // the caller reads them from the heads leg (#29872).
+        // A caller that reads heads only from the last page says so
+        // (#29894), and a page with more then skips reading every
+        // author's chain.
+        const headsAtEnd = req.headers.get("x-bridge-heads-at-end") === "1";
+        const headers: Record<string, string> = {
+          "content-type": "application/octet-stream",
+          "x-bridge-more": more ? "1" : "0",
+        };
+        const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
+        if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
+        else headers["x-bridge-heads-omitted"] = "1";
+        return this.withNextNonce(req, new Response(encodeBatch(batch), { status: 200, headers }));
       }
       // A paged export (#29830 slice 2): the same objects as the export
       // below, a bounded page at a time in (author, seq) order, each
@@ -2399,12 +2488,9 @@ export class UserDO {
           bytes += event.bytes.length;
         }
         const more = page.length < read.length;
-        const blobRows = this.state.storage.sql
-          .exec("SELECT hash FROM blobs ORDER BY hash")
-          .toArray()
-          .map((r) => ({ hash: String(r.hash) }));
         const watermark = await log.store.appliedCount();
         try {
+          const blobRows = this.exportPageBlobs(page);
           const sets = await produceExportSets(
             page,
             blobRows,
@@ -2575,15 +2661,7 @@ export class UserDO {
       }
       if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
         return await this.serializedWrite(async () =>
-          json(
-            await this.syncBlobHolders(
-              req,
-              url,
-              bindingId,
-              jurisdiction as Jurisdiction,
-              clientSideEncryption,
-            ),
-          ),
+          json(await this.syncBlobHolders(req, url, bindingId, jurisdiction as Jurisdiction, clientSideEncryption)),
         );
       }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
@@ -2746,9 +2824,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(
-              this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0,
-            );
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }
@@ -2763,7 +2844,8 @@ export class UserDO {
             if (value === null) throw bodyTooLarge(limit);
           } else {
             const declared = req.headers.get("content-length");
-            if (declared !== null && Number(declared) > headroom) throw this.headroomRefusal(headroom, Number(declared));
+            if (declared !== null && Number(declared) > headroom)
+              throw this.headroomRefusal(headroom, Number(declared));
             value = await readTextUpTo(req, headroom);
             if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
           }

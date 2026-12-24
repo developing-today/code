@@ -257,11 +257,7 @@ export interface FenceStatusSnapshot {
 }
 
 /** Pure observability snapshot of a store's migration fence and epoch floor. */
-export function describeFenceStatus(
-  fence: SourceFence | null,
-  floor: number,
-  nowMs: number,
-): FenceStatusSnapshot {
+export function describeFenceStatus(fence: SourceFence | null, floor: number, nowMs: number): FenceStatusSnapshot {
   if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
     throw fenceCorrupt();
   }

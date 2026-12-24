@@ -20,10 +20,18 @@ function fakeSql() {
 
 function makeDo() {
   const bucket = {
-    async head() { return null; },
-    async get() { return null; },
-    async put() { return; },
-    async delete() { return; },
+    async head() {
+      return null;
+    },
+    async get() {
+      return null;
+    },
+    async put() {
+      return;
+    },
+    async delete() {
+      return;
+    },
   };
   return new BlobHolderDO(
     {

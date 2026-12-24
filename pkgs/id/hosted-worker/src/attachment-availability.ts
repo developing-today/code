@@ -86,7 +86,10 @@ export async function liveReferencePage(
   let rows: readonly unknown[];
   try {
     if (source.backend === "d1") {
-      const result = await source.db.prepare(SQL).bind(...args).all();
+      const result = await source.db
+        .prepare(SQL)
+        .bind(...args)
+        .all();
       if ("success" in result && result.success !== true) throw new Error("query failed");
       rows = result.results;
     } else if (source.backend === "turso") {
@@ -142,7 +145,10 @@ export async function attachmentPageWithMetrics(
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_ATTACHMENT_PAGE_LIMIT) {
     return {
       ok: false,
-      refusal: verificationRefusal("malformed", `concurrency must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`),
+      refusal: verificationRefusal(
+        "malformed",
+        `concurrency must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`,
+      ),
     };
   }
   const clock = opts.now ?? Date.now;

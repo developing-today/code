@@ -35,8 +35,8 @@ function buildTenancy(ids: string[]) {
         const stmt = db.prepare(sql);
         const make = (params: unknown[]) => ({
           bind: (...next: unknown[]) => make(next),
-          first: async <T,>() => (stmt.get(...(params as never[])) as T | undefined) ?? null,
-          all: async <T,>() => ({ results: stmt.all(...(params as never[])) as T[] }),
+          first: async <T>() => (stmt.get(...(params as never[])) as T | undefined) ?? null,
+          all: async <T>() => ({ results: stmt.all(...(params as never[])) as T[] }),
           run: async () => stmt.run(...(params as never[])),
         });
         return make([]);

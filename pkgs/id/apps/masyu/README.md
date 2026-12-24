@@ -1,6 +1,6 @@
 # Masyu (masyu)
 
-Masyu on `roc-world`, `roc-web-wasm` and `roc-stdio`. Draw one closed loop through the centres of the cells so that it passes through every pearl.
+Masyu targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `id = "masyu"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/masyu`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/masyu-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, and 17 inline `expect` tests in `core/App.roc`. Draw one closed loop through the centres of the cells so that it passes through every pearl.
 
 - The loop runs between the centres of side-by-side cells. It never crosses itself and never branches.
 - At a white pearl (`o`) the loop goes straight through, and it turns in the cell before the pearl, the cell after it, or both.

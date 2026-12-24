@@ -25,6 +25,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
 | The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
 | Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
+| Keep a step out of a dispatcher that compiles too big | `RocApart.run(either, value, step)`                               |
 
 ## JSON (`lib` and `json`)
 
@@ -40,18 +41,28 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
 ## Seeds, hashes and games
 
-| Need                                                          | Call                                                                                           | Alias                                                   |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Deal an unbiased index from a seed                            | `Rng.park_miller_draw(state, count)`                                                           | `rng: "../../../packages/id-rng/package.roc"`           |
-| Advance a xorshift state                                      | `Rng.step(state)`                                                                              | `rng`                                                   |
-| SHA-256 as lowercase hex                                      | `Sha256.hash_bytes(bytes)`                                                                     | `hash: "../../../packages/id-hash/package.roc"`         |
-| Deal a deck by drawing without replacement                    | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                  | `cards: "../../../packages/id-cards/package.roc"`       |
-| Write or read a card in the app's own letters                 | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                      | `cards`                                                 |
-| Save, replay and report a seeded Midway game                  | `Tape.write`, `Tape.replay`, `Record.completion`                                               | `kit: "../../../packages/id-midway-kit/package.roc"`    |
-| A Midway game's whole `stdio/main.roc`                        | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset` | `midway: "../../../packages/id-midway-kit/package.roc"` |
-| The same with saves: `snapshot`, `restore`, `view` and `quit` | `Inspect.stdio_full(Game.program, app_id)`                                                     | `midway`                                                |
-| Save every command, or the history with a hash                | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                    | `midway`                                                |
-| The level word, and the key-path cap                          | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                | `midway`                                                |
+| Need                                                             | Call                                                                                                    | Alias                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Deal an unbiased index from a seed                               | `Rng.park_miller_draw(state, count)`                                                                    | `rng: "../../../packages/id-rng/package.roc"`            |
+| Advance a xorshift state                                         | `Rng.step(state)`                                                                                       | `rng`                                                    |
+| Draw an index as `{ rng, index }`, with 0 when none can be drawn | `Rng.park_miller_sample(state, count)`                                                                  | `rng`                                                    |
+| SHA-256 as lowercase hex                                         | `Sha256.hash_bytes(bytes)`                                                                              | `hash: "../../../packages/id-hash/package.roc"`          |
+| Deal a deck by drawing without replacement                       | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                           | `cards: "../../../packages/id-cards/package.roc"`        |
+| Write or read a card in the app's own letters                    | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                               | `cards`                                                  |
+| Show a seat only its own hand, or every hand but its own         | `HiddenView.own_only(viewer, hands)`, `HiddenView.others_only(viewer, hands)`                           | `hidden: "../../../packages/id-hidden-view/package.roc"` |
+| Hide hands or single cards by the game's own rule                | `HiddenView.by_visibility(viewer, seats, hands)`, `HiddenView.by_card_visibility(viewer, masks, hands)` | `hidden`                                                 |
+| Save, replay and report a seeded Midway game                     | `Tape.write`, `Tape.replay` (or `write_seed`, `replay_seed` with no level), `Record.completion`         | `kit: "../../../packages/id-midway-kit/package.roc"`     |
+| A Midway game's whole `stdio/main.roc`                           | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset`          | `midway: "../../../packages/id-midway-kit/package.roc"`  |
+| The same with saves: `snapshot`, `restore`, `view` and `quit`    | `Inspect.stdio_full(Game.program, app_id)`                                                              | `midway`                                                 |
+| A two-seat board game's `stdio/main.roc` line protocol           | `program = Inspect.stdio_turns(Game.program, app_id, summary, seat)`                                    | `midway`                                                 |
+| A live game's status-line `stdio/main.roc`                       | `program = Inspect.stdio_status(Game.program, app_id, summary, status)`                                 | `midway`                                                 |
+| Save every command, or the history with a hash                   | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                             | `midway`                                                 |
+| The level word, and the key-path cap                             | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                         | `midway`                                                 |
+
+`HiddenView` returns `Redacted(length)` for a hidden hand and `FaceDown` for a
+hidden card, and conceals everything when the viewer or a mask is out of
+range. It only shapes what is shown: the host must still bind the viewer to
+a seat, and the full model must never be sent.
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.
@@ -62,6 +73,16 @@ Alias: `kit: "../../../packages/id-app-kit/package.roc"`. A one-calculation
 app's whole `update` is
 `Commands.dispatch(model, raw, limit, help_message, { reset, example, apply })`,
 which answers over-long lines, multi-line pastes and `help` itself.
+`Commands.dispatch_rows` is the same for apps that list results in
+`extra_lines`. A host-driven app's whole `update` is
+`Commands.route_event(model, pid, event, { json, line })`, which counts the
+event, ignores the host and routes JSON and text to the app's handlers.
+A seated table game's whole `layout` is
+`Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`,
+which shows the viewer's table, the last 12 journal lines and the viewport
+size, with New match and Help actions.
+Its terminal view is `Panel.table_text(status, rows, message)`: the status
+line, each row indented by two spaces, then the last message.
 
 ## Utility workspaces (`util`)
 
@@ -74,6 +95,7 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 | `preset save`, `load` and `del`                                             | `WorkspaceCommands.preset(model, words, current, summary, restore)`                                |
 | The same commands, plus `pin` and `compare`, answered in one `message` line | `WorkspaceLine.apply(model, words, app_id, hooks)`                                                 |
 | The same commands for apps that switch a view `mode`                        | `WorkspaceModes.apply(model, words, hooks)`                                                        |
+| `preset` and `pin` alone, for apps that switch a view `mode`                | `WorkspaceModes.preset(model, words, first, restore)`, `WorkspaceModes.pin(model, words, first)`   |
 | The same commands for apps that show a `workspace_view`                     | `WorkspaceView.apply(model, words, hooks)`                                                         |
 | `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
 | A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
@@ -83,7 +105,9 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 and `extra_lines` fields. Undo and redo take the app's own
 `restore(model, workspace, message)` step. `WorkspaceLine` needs only
 `workspace`, `ok` and `message`, and takes the app's `snapshot`, `summary`,
-`active`, `replay` and `compare` functions as hooks.
+`active`, `replay` and `compare` functions as hooks. In `WorkspaceModes.preset`
+and `pin`, `first` names the step to take before saving or pinning, such as
+"Run a rent calculation".
 
 ## Graph proposals (`graph`)
 

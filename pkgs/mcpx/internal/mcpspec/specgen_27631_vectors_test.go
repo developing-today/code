@@ -21,8 +21,6 @@ import (
 	"testing"
 )
 
-var specGen27631LegacyRevisions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
-
 // want is per revision, in Revisions() order: true means the block
 // validates as a CallToolResult (legacy) / complete tools/call result
 // (2026-07-28).
