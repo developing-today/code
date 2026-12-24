@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
+use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
     FileJournal, JOURNAL_ACK_BATCH_SIZE, MAX_JOURNAL_BYTES, ModuleDir, world_bound_to_partition,
 };
@@ -38,6 +39,9 @@ fn file_journal_open_and_partition_binding_check() {
 
     let journal_path = dir.path().join("w-b78.journal");
     let (journal, entries) = FileJournal::open(&journal_path, "w-b78").unwrap();
-    assert!(entries.is_empty());
+    assert_eq!(entries.len(), 1);
+    assert!(
+        matches!(&entries[0], JournalEntry::Created { world_id, .. } if world_id == "w-b78")
+    );
     assert_eq!(journal.unsynced_appends(), 0);
 }

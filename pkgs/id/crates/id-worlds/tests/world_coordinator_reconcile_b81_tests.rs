@@ -1,17 +1,28 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::Path;
+
+use id_worlds::host::{HostFile, WorldRecord};
 use id_worlds::world::{
     Coordinator, ExportReceipt, ImportReceipt, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 
+fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
+    let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
+    host.worlds.insert("arena".to_owned(), WorldRecord::default());
+    host.bind_jurisdiction("arena", jurisdiction).unwrap();
+    host.worlds.remove("arena").unwrap()
+}
+
 #[test]
 fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
     assert_eq!(STUCK_THRESHOLD_MS, 60_000);
-    let mut coord = Coordinator::new_for_world(1, Some("eu-central"));
+    let world = world_with_jurisdiction("eu-central");
+    let mut coord = Coordinator::new_for_world(&world, "eu-central", 1).unwrap();
     assert_eq!(coord.world_jurisdiction(), Some("eu-central"));
 
     coord
-        .register_owner_in_jurisdiction("ent-r", "eu-1", Some("eu-central"), 1)
+        .register_owner_in_jurisdiction("ent-r", "eu-1", 1, Some("eu-central"))
         .unwrap();
     coord
         .start_handoff_in_jurisdiction(

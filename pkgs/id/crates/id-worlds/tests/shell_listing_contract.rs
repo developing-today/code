@@ -55,7 +55,7 @@ fn shell_listing_bytes_round_trip_and_signed_bundle_verification() {
 
     let key = SigningKey::from_bytes(&[21u8; 32]);
     let bundle = publish_listing(&listing, 1, &key).unwrap();
-    let signed = read_listing(&bundle).unwrap();
+    let signed = read_listing(&bundle.to_bytes()).unwrap();
     assert_eq!(signed.version, 1);
     assert_eq!(signed.listing, listing);
 }

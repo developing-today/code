@@ -13,8 +13,7 @@ fn parse_and_restore_replica_journal_from_created_entry() {
         version: 1,
         world_id: "world-rep".to_owned(),
     };
-    let line = journal_entry_line(&created).unwrap();
-    let bytes = format!("{line}\n").into_bytes();
+    let bytes = journal_entry_line(&created);
 
     let entries = parse_replica_journal(&bytes, "world-rep").unwrap();
     assert_eq!(entries.len(), 1);
@@ -42,6 +41,6 @@ fn parse_replica_journal_rejects_wrong_world_id() {
         version: 1,
         world_id: "world-a".to_owned(),
     };
-    let bytes = format!("{}\n", journal_entry_line(&created).unwrap()).into_bytes();
+    let bytes = journal_entry_line(&created);
     assert!(parse_replica_journal(&bytes, "world-b").is_err());
 }

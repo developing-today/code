@@ -9,7 +9,7 @@ fn embedded_shell_contract_parses_and_checks_unknown_frames() {
     assert_eq!(SHELL_CONTRACT_VERSION, 1);
     assert!(!SHELL_CONTRACT_JSON.is_empty());
 
-    let contract = ShellContract::embedded();
+    let contract = ShellContract::embedded().unwrap();
     let reparsed = ShellContract::parse(SHELL_CONTRACT_JSON).unwrap();
     assert_eq!(contract.version, reparsed.version);
 

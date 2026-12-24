@@ -26,7 +26,7 @@ fn make_artifact(interface: FunctionInterface, module_hash: &str) -> FunctionArt
         function: interface.function().to_owned(),
         module: vec![1, 2, 3],
         diagnostics: String::new(),
-        provenance: ModuleProvenance::Inline,
+        provenance: ModuleProvenance::Artifact,
         module_hash: module_hash.to_owned(),
         interface,
         interface_hash,

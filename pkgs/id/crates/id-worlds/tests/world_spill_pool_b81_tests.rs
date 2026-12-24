@@ -31,7 +31,8 @@ fn spill_pool_plans_failover_only_after_lease_expiry() {
     assert_eq!(chosen.identity, "node-b");
 
     let mut lease = WriteLease::bootstrap();
-    lease.apply_grant("node-a", 1, Some(10_000), 10).unwrap();
+    lease.apply_revoke("do", 1, "handoff", 1).unwrap();
+    lease.apply_grant("node-a", 2, Some(10_000), 2).unwrap();
     assert!(matches!(
         pool.plan_failover(&lease, 5_000, 50, 5),
         Err(FailoverPlanError::TermStillLive)

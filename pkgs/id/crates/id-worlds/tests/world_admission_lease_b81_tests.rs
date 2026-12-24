@@ -23,8 +23,8 @@ fn signed_admission_lease_issue_verify_and_remaining_ms() {
     let lease = SignedAdmissionLease::issue("world-a", &key, now, 60_000).unwrap();
 
     assert_eq!(lease.lease.duration_ms(), 60_000);
-    assert!(lease.verify(&source, "world-a", now + 10_000).is_ok());
-    assert!(lease.admits_new_spectator(&source, "world-a", now + 10_000));
+    assert!(lease.verify(source, "world-a", now + 10_000).is_ok());
+    assert!(lease.admits_new_spectator(source, "world-a", now + 10_000));
     assert_eq!(lease.remaining_ms(now + 10_000), 50_000);
 }
 
@@ -39,19 +39,19 @@ fn signed_admission_lease_rejects_excessive_duration_and_wrong_bindings() {
 
     let lease = SignedAdmissionLease::issue("world-a", &key, now, 30_000).unwrap();
     assert_eq!(
-        lease.verify(&other.verifying_key().to_bytes(), "world-a", now),
+        lease.verify(other.verifying_key().to_bytes(), "world-a", now),
         Err(AdmissionLeaseError::WrongSource)
     );
     assert_eq!(
-        lease.verify(&key.verifying_key().to_bytes(), "world-b", now),
+        lease.verify(key.verifying_key().to_bytes(), "world-b", now),
         Err(AdmissionLeaseError::WrongWorld)
     );
     assert_eq!(
-        lease.verify(&key.verifying_key().to_bytes(), "world-a", now - 1),
+        lease.verify(key.verifying_key().to_bytes(), "world-a", now - 1),
         Err(AdmissionLeaseError::NotYetValid)
     );
     assert_eq!(
-        lease.verify(&key.verifying_key().to_bytes(), "world-a", now + 30_001),
+        lease.verify(key.verifying_key().to_bytes(), "world-a", now + 30_001),
         Err(AdmissionLeaseError::Expired)
     );
 }

@@ -35,7 +35,7 @@ fn tracking_in_envelope_update_applies_while_pinned_requires_approval() {
     let v2 = release(&alice, "chess", 2);
 
     let mut installed = v1.provenance();
-    installed.policy = InstallPolicy::Track;
+    installed.policy = InstallPolicy::Tracking;
 
     check_line(&installed, v2.manifest()).unwrap();
 
@@ -47,7 +47,7 @@ fn tracking_in_envelope_update_applies_while_pinned_requires_approval() {
     let decision = decide_update(&installed, v2.manifest(), caps, &MigrationProbe::Passed).unwrap();
     assert!(matches!(decision, UpdateDecision::Applies(_)));
 
-    installed.policy = InstallPolicy::Pin;
+    installed.policy = InstallPolicy::Pinned;
     let pinned_decision =
         decide_update(&installed, v2.manifest(), caps, &MigrationProbe::Passed).unwrap();
     assert!(matches!(pinned_decision, UpdateDecision::ApprovalRequired(_)));

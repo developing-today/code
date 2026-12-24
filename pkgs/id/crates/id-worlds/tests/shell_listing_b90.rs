@@ -21,7 +21,7 @@ fn valid_listing() -> ShellListing {
         artifact: ListingArtifact {
             name: "demo-shell".to_owned(),
             version: "0.1.0".to_owned(),
-            digest: "a".repeat(64),
+            digest: format!("blake3:{}", "a".repeat(64)),
         },
         source: ListingSource {
             location: "https://example.com/demo-shell".to_owned(),
@@ -31,7 +31,7 @@ fn valid_listing() -> ShellListing {
         contract: ListingContractPin {
             version: 1,
             revision: 1,
-            digest: "b".repeat(64),
+            digest: format!("blake3:{}", "b".repeat(64)),
         },
         statement: ListingStatement {
             sends,
@@ -42,7 +42,7 @@ fn valid_listing() -> ShellListing {
         exclusions: Vec::new(),
         evidence: vec![ListingEvidence {
             kind: CONFORMANCE_REPORT_EVIDENCE.to_owned(),
-            digest: "c".repeat(64),
+            digest: format!("blake3:{}", "c".repeat(64)),
         }],
         extensions: BTreeMap::new(),
     }

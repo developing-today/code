@@ -35,6 +35,7 @@ fn open_vs_reviewed_posture_controls_listing_and_pending() {
     let open = Admission::with_config(AdmissionConfig {
         posture: AdmissionPosture::Open,
         response_hours: BTreeMap::new(),
+        trusted_tombstone_keys: std::collections::BTreeSet::new(),
     });
     assert_eq!(open.config().posture, AdmissionPosture::Open);
     assert!(open.lists("hash-abc"));
@@ -43,6 +44,7 @@ fn open_vs_reviewed_posture_controls_listing_and_pending() {
     let reviewed = Admission::with_config(AdmissionConfig {
         posture: AdmissionPosture::Reviewed,
         response_hours: BTreeMap::new(),
+        trusted_tombstone_keys: std::collections::BTreeSet::new(),
     });
     assert_eq!(reviewed.config().posture, AdmissionPosture::Reviewed);
     assert!(!reviewed.lists("hash-abc"));

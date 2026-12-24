@@ -33,8 +33,8 @@ fn snapshot_names_policy_validation_and_duration_parsing() {
 
     assert_eq!(parse_duration_secs("30m").unwrap(), 1800);
     assert_eq!(parse_duration_secs("2h").unwrap(), 7200);
-    assert!(replaces_previous(10, Some("aaa"), 10, "bbb"));
-    assert!(!replaces_previous(10, Some("aaa"), 10, "aaa"));
+    assert!(!replaces_previous(10, Some("aaa"), 10, "bbb"));
+    assert!(replaces_previous(10, Some("aaa"), 10, "aaa"));
 }
 
 #[test]

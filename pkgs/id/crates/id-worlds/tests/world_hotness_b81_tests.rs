@@ -12,15 +12,15 @@ fn hotness_evaluate_reports_healthy_for_idle_samples() {
             at_ms: 1_000,
             commands_total: 10,
             queue_depth: 0,
-            command_p95_us: 100,
-            journal_p95_us: 100,
+            command_p95_us: Some(100),
+            journal_p95_us: Some(100),
         },
         HotnessSample {
             at_ms: 2_000,
             commands_total: 12,
             queue_depth: 0,
-            command_p95_us: 120,
-            journal_p95_us: 110,
+            command_p95_us: Some(120),
+            journal_p95_us: Some(110),
         },
     ];
     let report = evaluate(&samples, &thresholds);
@@ -36,15 +36,15 @@ fn hotness_evaluate_fires_critical_on_extreme_command_latency() {
             at_ms: 1_000,
             commands_total: 1,
             queue_depth: 0,
-            command_p95_us: thresholds.command_latency_crit_us + 5_000,
-            journal_p95_us: 100,
+            command_p95_us: Some(thresholds.command_latency_critical_us + 5_000),
+            journal_p95_us: Some(100),
         },
         HotnessSample {
             at_ms: 2_000,
             commands_total: 2,
             queue_depth: 0,
-            command_p95_us: thresholds.command_latency_crit_us + 5_000,
-            journal_p95_us: 100,
+            command_p95_us: Some(thresholds.command_latency_critical_us + 5_000),
+            journal_p95_us: Some(100),
         },
     ];
     let report = evaluate(&samples, &thresholds);

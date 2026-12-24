@@ -41,7 +41,7 @@ fn prune_export_sets_removes_sets_covered_by_newer_snapshot() {
             name: "inc-1".to_owned(),
             set_kind: ExportSetKind::Incremental,
             base_ordinal: 10,
-            entries: 5,
+            entries: 15,
         },
         CustodySet {
             name: "snap-2".to_owned(),
@@ -53,7 +53,7 @@ fn prune_export_sets_removes_sets_covered_by_newer_snapshot() {
             name: "inc-2".to_owned(),
             set_kind: ExportSetKind::Incremental,
             base_ordinal: 20,
-            entries: 3,
+            entries: 23,
         },
     ];
 

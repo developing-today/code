@@ -36,23 +36,13 @@ fn replication_constants_and_cursor_chaining_are_deterministic() {
 fn signed_replication_envelope_round_trips_and_verifies_signature() {
     let key = signing_key(22);
     let source = key.verifying_key().to_bytes();
-    let base = chain_base_cursor("world-rep", &source, 1);
     let nonce = [0xAB_u8; SESSION_NONCE_BYTES];
     let payload = b"{\"kind\":\"created\"}\n".to_vec();
-    let after = advance_cursor(base, b"{\"kind\":\"created\"}");
 
-    let env = ReplicationEnvelope::snapshot(
-        "world-rep".to_owned(),
-        source,
-        nonce,
-        1,
-        base,
-        after,
-        1,
-        payload.clone(),
-    );
+    let env = ReplicationEnvelope::snapshot("world-rep", source, 1, nonce, [0; 32], payload.clone())
+        .unwrap();
     assert_eq!(env.kind, ReplicationKind::Snapshot);
-    assert_eq!(env.entry_count, 1);
+    assert_eq!(env.entry_count(), 1);
     assert_eq!(env.payload_digest, payload_digest(&payload));
 
     let signed = SignedReplicationEnvelope::sign(&key, env);

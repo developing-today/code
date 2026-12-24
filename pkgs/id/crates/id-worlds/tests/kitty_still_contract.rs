@@ -30,10 +30,11 @@ fn prepare_still_respects_budget_and_gate() {
     );
 
     let mut gate = GraphicsGate::new(true);
-    assert!(matches!(prepare_still(&[], budget, &gate), Err(StillPrepError::EmptyAsset)));
+    assert!(prepare_still(&[], budget, &gate).unwrap().is_none());
     assert!(prepare_still(ONE_BY_ONE_PNG, budget, &gate).unwrap().is_none());
 
     gate.record_answer(PayloadClass::Png, true);
+    assert!(matches!(prepare_still(&[], budget, &gate), Err(StillPrepError::EmptyAsset)));
     let prepared = prepare_still(ONE_BY_ONE_PNG, budget, &gate).unwrap().unwrap();
     assert!(prepared.is_passthrough());
     assert_eq!((prepared.width(), prepared.height()), (1, 1));

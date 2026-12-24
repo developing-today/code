@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::{
-    ClientRoute, HandoffOperations, OperationKind, OpsError, RouteDecision,
+    ClientRoute, Coordinator, HandoffOperations, OperationKind, OpsError, RouteDecision,
 };
 
 #[test]
 fn handoff_operations_gates_begin_and_routes_client_requests() {
-    let mut ops = HandoffOperations::with_gate(1, false);
+    let mut ops = HandoffOperations::with_gate(Coordinator::new(1), false);
     assert!(!ops.handoffs_enabled());
     ops.coordinator_mut()
         .register_owner("ent-op", "r1", 1)
@@ -42,5 +42,5 @@ fn handoff_operations_gates_begin_and_routes_client_requests() {
         RouteDecision::InTransit(_)
     ));
     let snap = ops.ops_snapshot(250);
-    assert_eq!(snap.in_transit.len(), 1);
+    assert_eq!(snap.in_transit_count, 1);
 }

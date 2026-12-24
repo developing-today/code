@@ -18,13 +18,13 @@ fn world_metrics_records_commands_latencies_and_aggregates_capacity() {
 
     let snap1 = m1.snapshot_with_participants(2, 3);
     assert_eq!(snap1.commands_total, 2);
-    assert_eq!(snap1.commands_refused, 1);
+    assert_eq!(snap1.commands_refused_total, 1);
     assert_eq!(snap1.frame_bytes_total, 512);
     assert_eq!(snap1.sessions, 2);
     assert_eq!(snap1.participants, 3);
-    assert!(snap1.command_latency.p95_us >= snap1.command_latency.p50_us);
+    assert!(snap1.command_latency.p95_us() >= snap1.command_latency.p50_us());
 
     let host = HostCapacitySnapshot::aggregate(&[snap1]);
-    assert_eq!(host.worlds, 1);
+    assert_eq!(host.active_worlds, 1);
     assert_eq!(host.sessions, 2);
 }

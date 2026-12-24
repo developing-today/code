@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::{
-    DO_WRITE_LEASE_HOLDER, FileMode, FileScope, JoinCapability, MAX_CHECKPOINT_PART_BYTES,
-    WRITE_LEASE_RENEWAL_INTERVAL_MS, WRITE_LEASE_TERM_MS, WorldLimits, WorldPolicy, WriteLease,
+    DO_WRITE_LEASE_HOLDER, FileMode, FileScope, Isolation, JoinCapability,
+    MAX_CHECKPOINT_PART_BYTES, WRITE_LEASE_RENEWAL_INTERVAL_MS, WRITE_LEASE_TERM_MS, WorldLimits,
+    WorldPolicy, WriteLease,
 };
 
 #[test]
@@ -21,23 +22,30 @@ fn write_lease_applies_grant_renew_and_revoke_and_validates_writer() {
 
     let mut lease = WriteLease::bootstrap();
     assert!(lease.is_bootstrap());
-    lease.apply_grant("node-1", 1, Some(10_000), 1).unwrap();
-    assert!(lease.check_writer("node-1", 1, 5_000).is_ok());
-    assert!(lease.check_writer("node-2", 1, 5_000).is_err());
-    assert!(lease.check_writer("node-1", 1, 10_001).is_err());
+    lease.apply_revoke("do", 1, "handoff", 1).unwrap();
+    lease.apply_grant("node-1", 2, Some(10_000), 2).unwrap();
+    assert!(lease.check_writer("node-1", 2, 5_000).is_ok());
+    assert!(lease.check_writer("node-2", 2, 5_000).is_err());
+    assert!(lease.check_writer("node-1", 2, 10_001).is_err());
 
-    lease.apply_renew("node-1", 1, 20_000, 2).unwrap();
-    assert!(lease.check_writer("node-1", 1, 15_000).is_ok());
+    lease.apply_renew("node-1", 2, 20_000, 3).unwrap();
+    assert!(lease.check_writer("node-1", 2, 15_000).is_ok());
 
-    lease.apply_revoke("node-1", 2, "handoff", 3).unwrap();
-    assert!(lease.check_writer("node-1", 2, 15_000).is_err());
+    lease.apply_revoke("node-1", 3, "handoff", 4).unwrap();
+    assert!(lease.check_writer("node-1", 3, 15_000).is_err());
     assert!(lease.validate_history().is_ok());
 }
 
 #[test]
 fn world_policy_file_allowed_enforces_scope_and_mode() {
-    let policy = WorldPolicy::default();
-    assert_eq!(policy.file_scope, FileScope::WorldRoot);
+    let policy = WorldPolicy {
+        isolation: Isolation::Isolated,
+        cross_world_write: false,
+        cross_world_forced: false,
+        file_scope: FileScope::Confined,
+        file_write_override: false,
+    };
+    assert_eq!(policy.file_scope, FileScope::Confined);
     assert!(policy.file_allowed(FileMode::Read, true));
     assert!(!policy.file_allowed(FileMode::Read, false));
 }

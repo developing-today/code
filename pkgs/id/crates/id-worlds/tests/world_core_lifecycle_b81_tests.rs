@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_caps::world_caps::{CapabilityBounds, WorldScopes};
-use id_worlds::world::{WorldCore, WorldEventKind, WorldLimits};
+use id_worlds::world::{CapabilityBounds, WorldCore, WorldEventKind, WorldLimits, WorldScopes};
 
 #[test]
 fn world_core_issues_attenuates_sequences_and_revokes_tree() {
@@ -24,7 +23,7 @@ fn world_core_issues_attenuates_sequences_and_revokes_tree() {
     assert_eq!(ev2.sequence, 2);
 
     let snap = core.snapshot(&child_tok).unwrap();
-    assert_eq!(snap.sequence, 2);
+    assert_eq!(snap.current_sequence, 2);
 
     let page = core.events_after(&child_tok, 1).unwrap();
     assert!(!page.needs_snapshot);

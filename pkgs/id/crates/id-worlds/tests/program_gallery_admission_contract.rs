@@ -42,19 +42,19 @@ fn admission_open_and_reviewed_postures_and_transparency_paging() {
 
     let too_long = "x".repeat(MAX_NOTE_BYTES + 1);
     assert_eq!(
-        open.remove(sample_identity(&hash), ReasonClass::Spam, 100, Some(&too_long), None),
+        open.remove(sample_identity(&hash), ReasonClass::Spam, 100, Some(too_long), None),
         Err(AdmissionError::Note)
     );
 
     let entry = open
-        .remove(sample_identity(&hash), ReasonClass::Spam, 100, Some("spam"), None)
+        .remove(sample_identity(&hash), ReasonClass::Spam, 100, Some("spam".to_owned()), None)
         .unwrap();
     assert_eq!(entry.sequence, 1);
     assert!(entry.hides());
     assert!(!open.lists(&hash));
 
     let reinstated = open
-        .reinstate(&hash, 200, Some("appealed"), None)
+        .reinstate(&hash, 200, Some("appealed".to_owned()), None)
         .unwrap();
     assert_eq!(reinstated.action, AdmissionAction::Reinstated);
     assert_eq!(reinstated.reverses, Some(1));
@@ -68,6 +68,7 @@ fn admission_open_and_reviewed_postures_and_transparency_paging() {
     let reviewed = Admission::with_config(AdmissionConfig {
         posture: AdmissionPosture::Reviewed,
         response_hours: BTreeMap::new(),
+        trusted_tombstone_keys: std::collections::BTreeSet::new(),
     });
     assert!(!reviewed.lists(&hash));
     assert!(reviewed.is_pending(&hash));

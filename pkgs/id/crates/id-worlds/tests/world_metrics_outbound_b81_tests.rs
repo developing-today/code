@@ -24,7 +24,7 @@ fn session_queue_metrics_tracks_deliver_refuse_and_coalesce() {
     assert_eq!(snap.refused_frames, 1);
     assert_eq!(snap.coalesced_frames, 1);
 
-    let agg = world_metrics.outbound_metrics();
+    let agg = world_metrics.outbound_metrics().snapshot();
     assert_eq!(agg.refused_frames, 1);
     assert_eq!(agg.coalesced_frames, 1);
 }

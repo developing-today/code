@@ -21,10 +21,14 @@ impl FsRead for FakeFs {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
     }
 
-    fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+    fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
         self.children
             .get(path)
             .cloned()
+            .map(|mut children| {
+                children.truncate(cap);
+                children
+            })
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
     }
 }

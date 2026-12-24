@@ -15,7 +15,7 @@ fn tracker_accepts_valid_snapshot_and_terminal_frames() {
     let key = signing_key(31);
     let source = key.verifying_key().to_bytes();
     let nonce = [0x42_u8; SESSION_NONCE_BYTES];
-    let mut tracker = ReplicationTracker::new("world-trk".to_owned(), source, 1, nonce).unwrap();
+    let mut tracker = ReplicationTracker::new("world-trk", source, 1, nonce).unwrap();
     let base = chain_base_cursor("world-trk", &source, 1);
     assert_eq!(tracker.cursor(), base);
     assert_eq!(tracker.header_version(), 1);
@@ -24,21 +24,12 @@ fn tracker_accepts_valid_snapshot_and_terminal_frames() {
         version: 1,
         world_id: "world-trk".to_owned(),
     };
-    let line = journal_entry_line(&created).unwrap();
-    let mut payload = line.as_bytes().to_vec();
-    payload.push(b'\n');
-    let after = advance_cursor(base, line.as_bytes());
+    let line = journal_entry_line(&created);
+    let payload = line.clone();
+    let after = advance_cursor(base, &line);
 
-    let snap_env = ReplicationEnvelope::snapshot(
-        "world-trk".to_owned(),
-        source,
-        nonce,
-        1,
-        base,
-        after,
-        1,
-        payload,
-    );
+    let snap_env =
+        ReplicationEnvelope::snapshot("world-trk", source, 1, nonce, [0; 32], payload).unwrap();
     let snap_frame = SignedReplicationEnvelope::sign(&key, snap_env)
         .encode_frame()
         .unwrap();
@@ -53,7 +44,7 @@ fn tracker_rejects_malformed_and_wrong_nonce_frames() {
     let source = key.verifying_key().to_bytes();
     let nonce = [0x11_u8; SESSION_NONCE_BYTES];
     let wrong_nonce = [0x22_u8; SESSION_NONCE_BYTES];
-    let mut tracker = ReplicationTracker::new("world-trk".to_owned(), source, 1, nonce).unwrap();
+    let mut tracker = ReplicationTracker::new("world-trk", source, 1, nonce).unwrap();
 
     assert!(matches!(
         tracker.accept(b"not-a-valid-frame"),
@@ -61,13 +52,8 @@ fn tracker_rejects_malformed_and_wrong_nonce_frames() {
     ));
 
     let base = chain_base_cursor("world-trk", &source, 1);
-    let term_env = ReplicationEnvelope::terminal(
-        "world-trk".to_owned(),
-        source,
-        wrong_nonce,
-        1,
-        base,
-    );
+    let term_env =
+        ReplicationEnvelope::terminal("world-trk", source, 1, wrong_nonce, base, [0; 32]);
     let frame = SignedReplicationEnvelope::sign(&key, term_env)
         .encode_frame()
         .unwrap();

@@ -34,7 +34,7 @@ fn pkarr_pointer_roundtrips_signs_and_verifies_fetched_bundle() {
     assert_eq!(decoded, ptr);
 
     let item = sign_pointers(&author, &[ptr.clone()], 1_795_000_000_000_000).unwrap();
-    assert!(item.packet.len() <= PKARR_MAX_PACKET_BYTES);
+    assert!(item.dns_packet.len() <= PKARR_MAX_PACKET_BYTES);
 
     check_fetched(&ptr, &bundle).unwrap();
 }

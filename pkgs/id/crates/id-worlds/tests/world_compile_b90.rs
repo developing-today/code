@@ -84,7 +84,7 @@ fn function_interface_hash_is_deterministic_and_check_activation_guards_binding(
         function: "echo".to_owned(),
         module: vec![0, 1, 2],
         diagnostics: String::new(),
-        provenance: ModuleProvenance::Inline,
+        provenance: ModuleProvenance::Artifact,
         module_hash: "mod-hash".to_owned(),
         interface: iface_a.clone(),
         interface_hash: iface_a.interface_hash(),

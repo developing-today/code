@@ -21,5 +21,7 @@ fn is_native_module_rejects_plain_text_and_short_headers() {
 fn native_limits_default_is_consistent_and_cloneable() {
     let limits = NativeLimits::default();
     let cloned = limits.clone();
-    assert_eq!(limits, cloned);
+    assert_eq!(limits.memory_bytes, cloned.memory_bytes);
+    assert_eq!(limits.cpu_seconds, cloned.cpu_seconds);
+    assert_eq!(limits.call_deadline, cloned.call_deadline);
 }

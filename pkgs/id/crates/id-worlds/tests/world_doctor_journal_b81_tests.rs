@@ -13,8 +13,8 @@ fn doctor_validates_clean_journal_and_detects_torn_tail() {
         version: 1,
         world_id: "doc-world".to_owned(),
     };
-    let line = journal_entry_line(&created).unwrap();
-    std::fs::write(&path, format!("{line}\n")).unwrap();
+    let line = journal_entry_line(&created);
+    std::fs::write(&path, &line).unwrap();
 
     let (count, version) = validate_journal_file(&path).unwrap();
     assert_eq!(count, 1);
@@ -30,7 +30,9 @@ fn doctor_validates_clean_journal_and_detects_torn_tail() {
     assert_eq!(check_journal(&inputs).severity, Severity::Ok);
 
     // Append an incomplete torn tail without newline.
-    std::fs::write(&path, format!("{line}\n{{\"kind\":\"truncated\"")).unwrap();
+    let mut torn_bytes = line.clone();
+    torn_bytes.extend_from_slice(b"{\"kind\":\"truncated\"");
+    std::fs::write(&path, torn_bytes).unwrap();
     let torn = journal_facts(&path).unwrap();
     assert!(torn.torn_tail);
     assert_eq!(check_journal(&inputs).severity, Severity::Warn);

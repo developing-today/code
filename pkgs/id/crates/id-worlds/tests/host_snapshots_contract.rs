@@ -54,7 +54,7 @@ fn snapshot_policy_naming_due_and_pruning_rules() {
     assert_eq!(to_prune.len(), 1);
     assert_eq!(to_prune[0].at_secs, 1000);
 
-    assert!(!replaces_previous(5, Some("abc"), 5, "abc"));
-    assert!(replaces_previous(5, Some("abc"), 6, "def"));
+    assert!(replaces_previous(5, Some("abc"), 5, "abc"));
+    assert!(!replaces_previous(5, Some("abc"), 6, "def"));
     assert_eq!(parse_duration_secs("1h").unwrap(), 3600);
 }

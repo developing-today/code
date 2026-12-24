@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use id_worlds::kitty_graphics::{GraphicsGate, PayloadClass};
 use id_worlds::kitty_still::{
@@ -17,7 +17,7 @@ const ONE_BY_ONE_PNG: &[u8] = &[
     b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
 ];
 
-struct MemStillSource(BTreeMap<blake3::Hash, Vec<u8>>);
+struct MemStillSource(HashMap<blake3::Hash, Vec<u8>>);
 
 impl StillSource for MemStillSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
@@ -60,7 +60,7 @@ fn prepares_passthrough_png_and_enforces_budget_and_errors() {
 fn lookup_still_verifies_content_hash() {
     let good_hash = blake3::hash(ONE_BY_ONE_PNG);
     let wrong_hash = blake3::hash(b"different");
-    let mut map = BTreeMap::new();
+    let mut map = HashMap::new();
     map.insert(good_hash, ONE_BY_ONE_PNG.to_vec());
     map.insert(wrong_hash, ONE_BY_ONE_PNG.to_vec());
     let src = MemStillSource(map);

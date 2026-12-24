@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_worlds::world::ModuleProvenance;
+use id_worlds::world::{ModuleProvenance, SourceBuildProvenance};
 use id_worlds::world_compile::{
     ActivationRefusal, CompileSpec, FunctionArtifact, FunctionBinding, FunctionInterface,
     FunctionShape, MAX_COMPILE_FILES, check_activation, validate_spec,
@@ -51,13 +51,15 @@ fn function_interface_hash_and_check_activation_refusals() {
         function: "score".to_owned(),
         module: b"wasm".to_vec(),
         diagnostics: String::new(),
-        provenance: ModuleProvenance {
+        provenance: ModuleProvenance::SourceBuild(SourceBuildProvenance {
+            schema_version: 1,
+            compiler_blake3: "22".repeat(32),
             compiler_version: "roc-0.0".to_owned(),
-            platform_hash: "00".repeat(32),
-            source_hash: "11".repeat(32),
+            platform_blake3: "00".repeat(32),
+            source_blake3: "11".repeat(32),
             target: "wasm32".to_owned(),
-            args: Vec::new(),
-        },
+            arguments: Vec::new(),
+        }),
         module_hash: blake3::hash(b"wasm").to_hex().to_string(),
         interface_hash: iface.interface_hash(),
         interface: iface,

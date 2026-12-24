@@ -72,6 +72,18 @@ fn signs_files_and_prevents_duplicate_open_appeal() {
     assert_eq!(log.len(), 1);
     assert!(log.get(&fact.id).is_some());
 
-    let dup = log.file(signed, &view, &AllowAllStanding, &NoneDecided, 2_600, None);
-    assert!(matches!(dup, Err(AppealError::AlreadyOpen(_))));
+    // Re-filing the same signed appeal returns the fact already logged.
+    let dup = log
+        .file(signed, &view, &AllowAllStanding, &NoneDecided, 2_600, None)
+        .unwrap();
+    assert_eq!(dup.id, fact.id);
+    assert_eq!(log.len(), 1);
+
+    // A distinct second appeal by the same appellant on the same action
+    // is refused while the first is still open.
+    let second =
+        SignedAppeal::sign(&hash, "Please review this revocation again", 2_100, &appellant)
+            .unwrap();
+    let dup2 = log.file(second, &view, &AllowAllStanding, &NoneDecided, 2_600, None);
+    assert!(matches!(dup2, Err(AppealError::AlreadyOpen(_))));
 }

@@ -54,8 +54,9 @@ fn graphics_gate_tracks_query_and_acceptance() {
     let mut gate = GraphicsGate::new(true);
     assert!(!gate.accepts(PayloadClass::Png));
     assert!(gate.query(PayloadClass::Png).is_some());
-    // Second query while outstanding is suppressed.
-    assert!(gate.query(PayloadClass::Png).is_none());
+    // Re-querying closes the class until a matching answer is recorded.
+    assert!(gate.query(PayloadClass::Png).is_some());
+    assert!(!gate.accepts(PayloadClass::Png));
 
     gate.record_answer(PayloadClass::Png, true);
     assert!(gate.accepts(PayloadClass::Png));

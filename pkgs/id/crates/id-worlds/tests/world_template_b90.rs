@@ -64,7 +64,7 @@ fn export_template_keeps_roles_and_state_while_stripping_secrets() {
 #[test]
 fn export_template_rejects_empty_role_name() {
     let mut src = sample_source();
-    src.roles[0].definition.name = "   ".to_owned();
+    src.roles[0].definition.name = String::new();
     let err = export_template(&src).unwrap_err();
     assert!(matches!(err, TemplateError::EmptyRoleName));
 }

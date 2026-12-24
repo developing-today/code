@@ -1,14 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::{
-    JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS, JournalAckMode, JournalAdminHistory,
-    JournalEntry, MAX_JOURNAL_VERSION, journal_version_required_by,
+    JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION, JOURNAL_VERSION_GOVERNANCE_GRANTS,
+    JournalAckMode, JournalAdminHistory, JournalEntry, MAX_JOURNAL_VERSION,
+    journal_version_required_by,
 };
 
 #[test]
 fn journal_version_constants_and_required_version_are_consistent() {
     assert_eq!(JOURNAL_VERSION, 1);
-    assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+    assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+    assert!(MAX_JOURNAL_VERSION >= JOURNAL_VERSION_GOVERNANCE_GRANTS);
     assert!(MAX_JOURNAL_VERSION >= JOURNAL_VERSION);
 
     let created = JournalEntry::Created {

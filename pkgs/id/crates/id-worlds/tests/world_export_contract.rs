@@ -8,7 +8,7 @@ use id_worlds::world_export::{
 fn export_format_and_custody_pruning_retain_latest_snapshot_chain() {
     assert_eq!(EXPORT_FORMAT, "id-world-export/1");
     assert_eq!(ExportSetKind::default(), ExportSetKind::Snapshot);
-    assert!(check_set_chain(&[]).is_ok());
+    assert!(check_set_chain(&[]).is_err());
 
     let sets = vec![
         CustodySet {

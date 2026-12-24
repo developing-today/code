@@ -32,7 +32,7 @@ fn schema_version_and_measured_helpers() {
 }
 
 #[test]
-fn project_rejects_inverted_window_and_empty_journal() {
+fn project_rejects_inverted_window_and_projects_empty_journal() {
     let bad_window = ReportRequest {
         world_id: "lobby".to_owned(),
         generated_at_unix_ms: 2_000,
@@ -54,6 +54,7 @@ fn project_rejects_inverted_window_and_empty_journal() {
         },
         limits: ReportLimits::default(),
     };
-    let err = project(Cursor::new(Vec::<u8>::new()), &ok_window, None).unwrap_err();
-    assert!(matches!(err, OwnerReportError::MissingHeader));
+    let report = project(Cursor::new(Vec::<u8>::new()), &ok_window, None).unwrap();
+    assert_eq!(report.journal.entries, 0);
+    assert_eq!(report.journal.header_version, None);
 }

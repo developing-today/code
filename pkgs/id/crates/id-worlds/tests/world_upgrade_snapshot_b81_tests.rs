@@ -23,25 +23,28 @@ fn program_snapshot_encodes_and_decodes_cleanly() {
 #[test]
 fn upgrade_program_carries_unchanged_without_migrator_and_migrates_with_one() {
     let mut prog = RunningProgram {
-        version: "v1".to_owned(),
-        snapshot: ProgramSnapshot::new(b"old".to_vec()),
+        version: 1,
+        snapshot: ProgramSnapshot::new(b"old".to_vec()).encode().unwrap(),
     };
-    let out = upgrade_program(&mut prog, "v2", None).unwrap();
+    let out = upgrade_program(&mut prog, 2, None).unwrap();
     assert_eq!(out, UpgradeOutcome::CarriedUnchanged);
-    assert_eq!(prog.version, "v2");
-    assert_eq!(prog.snapshot.state, b"old");
+    assert_eq!(prog.version, 2);
+    assert_eq!(ProgramSnapshot::decode(&prog.snapshot).unwrap().state, b"old");
 
     let mut prog2 = RunningProgram {
-        version: "v2".to_owned(),
-        snapshot: ProgramSnapshot::new(b"old".to_vec()),
+        version: 2,
+        snapshot: ProgramSnapshot::new(b"old".to_vec()).encode().unwrap(),
     };
-    let migrator = |state: &[u8]| -> anyhow::Result<Vec<u8>> {
+    let migrator = |state: &[u8], _from: u32, _to: u32| -> anyhow::Result<Vec<u8>> {
         let mut out = state.to_vec();
         out.extend_from_slice(b"-v3");
         Ok(out)
     };
-    let out2 = upgrade_program(&mut prog2, "v3", Some(&migrator)).unwrap();
+    let out2 = upgrade_program(&mut prog2, 3, Some(&migrator)).unwrap();
     assert_eq!(out2, UpgradeOutcome::Migrated);
-    assert_eq!(prog2.version, "v3");
-    assert_eq!(prog2.snapshot.state, b"old-v3");
+    assert_eq!(prog2.version, 3);
+    assert_eq!(
+        ProgramSnapshot::decode(&prog2.snapshot).unwrap().state,
+        b"old-v3"
+    );
 }

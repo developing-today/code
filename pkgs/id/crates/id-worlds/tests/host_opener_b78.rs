@@ -24,6 +24,10 @@ impl WorldOpener for EmptyOpener {
     fn list(&self) -> Vec<String> {
         Vec::new()
     }
+
+    fn durable(&self) -> bool {
+        false
+    }
 }
 
 #[tokio::test]

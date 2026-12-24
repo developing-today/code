@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_caps::world_caps::{CapabilityBounds, WorldScopes};
-use id_worlds::world::{JournalEntry, WorldCore, WorldLimits};
+use id_worlds::world::{CapabilityBounds, JournalEntry, WorldCore, WorldLimits, WorldScopes};
 
 #[test]
 fn world_core_restores_from_created_entry_and_binds_author_key() {
