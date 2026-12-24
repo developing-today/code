@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Atlas · Drive patch exchange · GitHub — one query, grouped results."
+            text = "Atlas (live) · Atlas Ledger · Drive patch exchange · GitHub — one query, grouped results."
             textSize = 13f
             setPadding(0, dp(2), 0, dp(10))
         }
