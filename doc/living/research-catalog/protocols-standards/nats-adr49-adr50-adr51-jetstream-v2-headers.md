@@ -13,6 +13,7 @@
 ## Overview
 
 NATS Server `2.12+` introduced JetStream API level 2 by encoding three high-level distributed primitives directly into standard NATS message headers—avoiding new binary wire frames so existing proxies and observability tools keep working:
+
 - **`ADR-49` (Distributed CRDT Counters)**: `Nats-Incr` header drives convergent per-subject counters across mirrors/sources.
 - **`ADR-50` (Atomic Batch Publishing)**: `Nats-Batch-Id`, `Nats-Batch-Sequence`, and `Nats-Batch-Commit` guarantee all-or-nothing multi-message stream ingestion.
 - **`ADR-51` (Delayed Message Scheduling)**: `Nats-Schedule` (`@at`, `@hourly`, `@every`), `Nats-Schedule-Target`, `Nats-Schedule-Source`, `Nats-Schedule-TTL`, and `Nats-Schedule-Next` turn JetStream into a persistent distributed scheduler.

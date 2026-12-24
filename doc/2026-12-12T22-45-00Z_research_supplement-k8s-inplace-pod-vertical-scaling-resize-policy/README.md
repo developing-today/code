@@ -17,13 +17,13 @@ supports it.
 
 ## 2. Resource State Model & `resizePolicy` (`F106`)
 
-| Pod Field / Policy | Role & Semantics |
-| --- | --- |
-| **`spec.containers[*].resources`** | Mutable **desired** CPU and memory requests/limits, updated via `--subresource=resize` (`kubectl patch`/`apply`/`edit`) |
-| **`status.containerStatuses[*].resources`** | **Actual** resources currently applied to the running container by kubelet (primary field for monitoring/validation) |
-| **`status.containerStatuses[*].allocatedResources`** | Resources confirmed as allocated by kubelet for internal node scheduling logic |
-| **`resizePolicy: NotRequired` (default)** | Kubelet applies the resource change to the running container without restarting it |
-| **`resizePolicy: RestartContainer`** | Kubelet restarts the container to apply new resource values (common for memory-bound runtimes like JVMs that size heaps at startup) |
+| Pod Field / Policy                                   | Role & Semantics                                                                                                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **`spec.containers[*].resources`**                   | Mutable **desired** CPU and memory requests/limits, updated via `--subresource=resize` (`kubectl patch`/`apply`/`edit`)             |
+| **`status.containerStatuses[*].resources`**          | **Actual** resources currently applied to the running container by kubelet (primary field for monitoring/validation)                |
+| **`status.containerStatuses[*].allocatedResources`** | Resources confirmed as allocated by kubelet for internal node scheduling logic                                                      |
+| **`resizePolicy: NotRequired` (default)**            | Kubelet applies the resource change to the running container without restarting it                                                  |
+| **`resizePolicy: RestartContainer`**                 | Kubelet restarts the container to apply new resource values (common for memory-bound runtimes like JVMs that size heaps at startup) |
 
 - **Combined CPU + Memory Edits**: If a container sets `NotRequired` for CPU
   and `RestartContainer` for memory, changing CPU alone resizes in place
@@ -43,7 +43,7 @@ supports it.
   require `RestartContainer`).
 - **Unsupported Targets**: Non-restartable init containers, ephemeral
   containers, Windows Pods, and Pods managed by static CPU or Memory manager
-  policies do not support in-place resize (restartable sidecar containers *are*
+  policies do not support in-place resize (restartable sidecar containers _are_
   supported).
 
 ## 4. Operational Rollout Guidance (`F108`)

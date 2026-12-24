@@ -154,7 +154,7 @@ pub(crate) fn read_crl(path: &Path) -> Result<Vec<u8>> {
             std::str::from_utf8(&bytes).map_err(|_| CertError::manifest("CRL PEM is not UTF-8"))?;
         pem_decode_all(text)?
             .into_iter()
-            .find(|(label, _)| label == "X509 CRL" || label == "CRL")
+            .find(|(label, _)| label == "X509 CRL")
             .map(|(_, der)| der)
             .ok_or_else(|| CertError::manifest("PEM file contains no X509 CRL block"))
     } else {
@@ -309,7 +309,7 @@ pub fn generate(req: &GenerateRequest, selector: Option<&str>) -> Result<Vec<u8>
             }
         }
     }
-    revoked.sort_by(|a, b| a.serial_number.to_bytes().cmp(&b.serial_number.to_bytes()));
+    revoked.sort_by_key(|a| a.serial_number.to_bytes());
     let crl_params = rcgen::CertificateRevocationListParams {
         this_update: req.this_update.0,
         next_update: req.next_update.0,

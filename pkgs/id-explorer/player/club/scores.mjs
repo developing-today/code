@@ -1,3 +1,4 @@
+import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
 // The local scorebook is a personal-best table. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Private backup never
@@ -623,7 +624,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         if (row.id===viewer) return node("span","You");
         const active=following.some(other=>other.id===row.id);
         const control=button(active?"Unfollow":"Follow",()=>load(friends,{action:"follow",id:row.id,follow:!active}));
-        control.setAttribute("aria-label",control.textContent+" "+row.name+" · "+row.id.slice(-8));
+        control.setAttribute("aria-label",control.textContent+" "+row.name+accountSuffix(row.id));
         return control;
       };
       const scope=friends?"Following + you":"Public top 100";
@@ -658,7 +659,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
           for (const person of following) {
             const entry=node("div");
             entry.className="row";
-            entry.append(face(person.avatar),node("bdi",person.name),node("small",person.id.slice(-8)),follow(person));
+            entry.append(face(person.avatar),node("bdi",person.name),node("small",accountSuffix(person.id)),follow(person));
             people.append(entry);
           }
           publicPanel.append(people);

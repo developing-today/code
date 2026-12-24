@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocCap
+import lib.RocText
 
 ## timers: named countdown timers and a Pomodoro cycle that keep ringing while
 ## the app is closed (#21554).
@@ -135,11 +136,11 @@ wants = |model| {
     if List.is_empty(requests) {
         "{}"
     } else {
-        encode_json_safe(RocJson.Object([
+        RocJson.encode_or(RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "subscribe", value: RocJson.Array([]) },
             { key: "requests", value: RocJson.Array(requests) },
-        ]))
+        ]), "{}")
     }
 }
 
@@ -351,7 +352,7 @@ handle_clear = |model| {
 pomodoro_settings : List(Str) -> { ok : Bool, work : U64, short : U64, long : U64, every : U64 }
 pomodoro_settings = |args| {
     count = List.len(args)
-    pick = |idx, fallback| if idx < count { parse_u64_or(arg(args, idx), 0) } else { fallback }
+    pick = |idx, fallback| if idx < count { RocText.digits_u64_or(arg(args, idx), 12, 0) } else { fallback }
     work = pick(0, 25)
     short = pick(1, 5)
     long = pick(2, 15)
@@ -459,11 +460,11 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(event) => {
-        cap = json_str_or(event, "cap", "")
+        cap = RocJson.get_string_or(event, "cap", "")
         if cap == "result" {
-            id = json_str_or(event, "id", "")
+            id = RocJson.get_string_or(event, "id", "")
             answered = RocCap.answered(model.cap, id)
-            ok = json_bool_or(event, "ok", Bool.False)
+            ok = RocJson.get_bool_or(event, "ok", Bool.False)
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
@@ -486,8 +487,8 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
-            sid = json_str_or(event, "id", "")
+        } else if cap == "schedule" and RocJson.get_string_or(event, "event", "") == "fired" {
+            sid = RocJson.get_string_or(event, "id", "")
             match List.find_first(model.scheduled, |s| s.sid == sid) {
                 Err(_) => model
                 Ok(s) => {
@@ -605,7 +606,7 @@ stdio_view = |model| {
 # --- Records, snapshot, restore --------------------------------------------
 
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("timers") },
     { key: "timers", value: RocJson.Array(List.map(model.timers, timer_json)) },
     { key: "running", value: num(List.count_if(model.timers, |t| t.state == "running")) },
@@ -615,7 +616,7 @@ records = |model| encode_json_safe(RocJson.Object([
     { key: "refused", value: num(model.refused) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -639,10 +640,10 @@ timer_json = |t| RocJson.Object([
 ## A timer from a snapshot, kept only when it is one the app could have made.
 timer_from_json : RocJson -> List(Timer)
 timer_from_json = |doc| {
-    name = json_str_or(doc, "name", "")
-    pomo = json_bool_or(doc, "pomo", Bool.False)
-    state = json_str_or(doc, "state", "")
-    phase = json_str_or(doc, "phase", "")
+    name = RocJson.get_string_or(doc, "name", "")
+    pomo = RocJson.get_bool_or(doc, "pomo", Bool.False)
+    state = RocJson.get_string_or(doc, "state", "")
+    phase = RocJson.get_string_or(doc, "phase", "")
     length = json_u64_or(doc, "length", 0)
     settings = {
         ok: Bool.True,
@@ -687,9 +688,9 @@ sched_json = |s| RocJson.Object([
 
 sched_from_json : RocJson -> List(Sched)
 sched_from_json = |doc| {
-    sid = json_str_or(doc, "sid", "")
-    req = json_str_or(doc, "req", "")
-    name = json_str_or(doc, "name", "")
+    sid = RocJson.get_string_or(doc, "sid", "")
+    req = RocJson.get_string_or(doc, "req", "")
+    name = RocJson.get_string_or(doc, "name", "")
     if Str.starts_with(sid, "timer-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and valid_name(name) {
         [{ sid: sid, req: req, name: name, at: json_u64_or(doc, "at", 0) }]
     } else {
@@ -698,7 +699,7 @@ sched_from_json = |doc| {
 }
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("TMR1") },
     { key: "timers", value: RocJson.Array(List.map(model.timers, timer_json)) },
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, sched_json)) },
@@ -707,25 +708,16 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "has_now", value: RocJson.Bool(model.has_now) },
     { key: "now_ms", value: num(model.now_ms) },
     { key: "next_sid", value: num(model.next_sid) },
-    { key: "awaiting", value: RocJson.Array(List.map(model.awaiting, |line| RocJson.String(line))) },
-    { key: "rings", value: RocJson.Array(List.map(model.rings, |r| RocJson.String(r))) },
+    { key: "awaiting", value: RocJson.from_strings(model.awaiting) },
+    { key: "rings", value: RocJson.from_strings(model.rings) },
     { key: "fired", value: num(model.fired) },
     { key: "refused", value: num(model.refused) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
+]), "{}")
 
 json_strings : RocJson, Str -> List(Str)
-json_strings = |obj, key| List.fold(json_array(obj, key), [], |acc, item| match RocJson.as_string(item) {
+json_strings = |obj, key| List.fold(RocJson.get_array_or(obj, key, []), [], |acc, item| match RocJson.as_string(item) {
     Ok(s) => List.append(acc, Line.format_line(s))
     Err(_) => acc
 })
@@ -738,17 +730,17 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "TMR1" {
+        if RocJson.get_string_or(obj, "v", "") != "TMR1" {
             init(0)
         } else {
-            timers = List.take_first(unique_timers(List.fold(json_array(obj, "timers"), [], |acc, item| List.concat(acc, timer_from_json(item)))), max_timers)
-            scheduled = List.take_first(List.fold(json_array(obj, "scheduled"), [], |acc, item| List.concat(acc, sched_from_json(item))), max_timers * 2)
+            timers = List.take_first(unique_timers(List.fold(RocJson.get_array_or(obj, "timers", []), [], |acc, item| List.concat(acc, timer_from_json(item)))), max_timers)
+            scheduled = List.take_first(List.fold(RocJson.get_array_or(obj, "scheduled", []), [], |acc, item| List.concat(acc, sched_from_json(item))), max_timers * 2)
             awaiting = List.take_first(List.keep_if(json_strings(obj, "awaiting"), |line| check_timed(Line.parse_line(line).command, Line.parse_line(line).args) == "" and List.any(["start", "pause", "resume", "pomodoro", "skip"], |c| c == Line.parse_line(line).command)), max_awaiting)
             {
                 timers: timers,
                 scheduled: scheduled,
-                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), json_array(obj, "requests")),
-                has_now: json_bool_or(obj, "has_now", Bool.False),
+                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), RocJson.get_array_or(obj, "requests", [])),
+                has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
                 next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 awaiting: awaiting,
@@ -756,7 +748,7 @@ restore = |raw| match RocJson.decode(raw) {
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY timers")),
+                last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY timers")),
             }
         }
 }
@@ -779,7 +771,7 @@ parse_duration = |text| {
     if len == 0 or len > 16 {
         { ok: Bool.False, ms: 0 }
     } else if List.all(bytes, |b| b >= 48 and b <= 57) {
-        minutes = parse_u64_or(text, 0)
+        minutes = RocText.digits_u64_or(text, 12, 0)
         { ok: minutes > 0 and len <= 6, ms: minutes * ms_per_minute }
     } else {
         start = { ok: Bool.True, ms: 0, cur: 0, digits: 0, last: 4 }
@@ -869,18 +861,6 @@ digits = |bytes, start, count| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 ## Like `parse_u64_or`, for Unix milliseconds: up to 18 digits.
 parse_wide_or : Str, U64 -> U64
 parse_wide_or = |text, fallback| {
@@ -892,30 +872,6 @@ parse_wide_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

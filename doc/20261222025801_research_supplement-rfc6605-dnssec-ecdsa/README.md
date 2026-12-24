@@ -8,10 +8,10 @@
 
 RFC 6605 assigns two elliptic-curve signature algorithms in the IANA DNS Security Algorithm Numbers registry:
 
-| Value | Mnemonic | Curve / Hash | Public Key Size | Signature Size |
-| --- | --- | --- | --- | --- |
-| `13` | `ECDSAP256SHA256` | NIST P-256 / SHA-256 | 64 octets | 64 octets |
-| `14` | `ECDSAP384SHA384` | NIST P-384 / SHA-384 | 96 octets | 96 octets |
+| Value | Mnemonic          | Curve / Hash         | Public Key Size | Signature Size |
+| ----- | ----------------- | -------------------- | --------------- | -------------- |
+| `13`  | `ECDSAP256SHA256` | NIST P-256 / SHA-256 | 64 octets       | 64 octets      |
+| `14`  | `ECDSAP384SHA384` | NIST P-384 / SHA-384 | 96 octets       | 96 octets      |
 
 Validators implementing Algorithm 13 or Algorithm 14 MUST also support NSEC3 (RFC 5155); no separate NSEC3-specific algorithm numbers are required.
 

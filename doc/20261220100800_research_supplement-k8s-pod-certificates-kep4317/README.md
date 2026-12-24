@@ -16,6 +16,7 @@ Instead of deploying custom sidecar agents or CSI drivers solely to mint TLS/mTL
 ## 2. `PodCertificateRequest` API Structure and Constraints
 
 Key `spec` fields:
+
 - `signerName`: Identifies the target signer controller.
 - `podName` and `podUID`: Bind the request to the specific pod scheduled on the requesting node.
 - `stubPKCS10Request`: A minimal PKCS#10 CSR carrying the public key; `kube-apiserver` verifies the CSR signature.
@@ -23,6 +24,7 @@ Key `spec` fields:
 - `unverifiedUserAnnotations`: Optional domain-prefixed metadata passed by pod authors; signers must validate or reject unrecognized keys rather than trusting them implicitly.
 
 Key `status` semantics (immutable once finalized):
+
 - Mutually exclusive terminal conditions (`status: "True"`): `Issued`, `Denied` (e.g., reason `UnsupportedKeyType`), or `Failed`.
 - On issuance, the signer populates `status.certificateChain`, denormalized `status.notBefore` / `status.notAfter` timestamps matching the leaf certificate, and `status.beginRefreshAt` telling kubelet when to initiate rotation.
 

@@ -8,9 +8,9 @@
 
 This supplement summarizes the unstable `rustc` split-linking flags `-Z no-link` and `-Z link-only`, grounded in:
 
-1. The Rust Unstable Book, *`link_only`*: `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/link-only.html`.
+1. The Rust Unstable Book, _`link_only`_: `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/link-only.html`.
 2. `rustc_session::options` compiler flag definitions: `https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_session/options.rs.html`.
-3. Rust Internals design discussion, *Pre-RFC: Alternative approach to `-Zno-link`/`-Zlink-only` split linking*: `https://internals.rust-lang.org/t/pre-rfc-alternative-approach-to-zno-link-zlink-only-split-linking/14842`.
+3. Rust Internals design discussion, _Pre-RFC: Alternative approach to `-Zno-link`/`-Zlink-only` split linking_: `https://internals.rust-lang.org/t/pre-rfc-alternative-approach-to-zno-link-zlink-only-split-linking/14842`.
 
 ## Mechanism and Two-Phase Workflow
 

@@ -24,7 +24,10 @@ fn terminal_profile_tiers_and_display_mode_parsing() {
     assert_eq!(tier1.tier(), PresentationTier::Tier1);
 
     assert_eq!(DisplayMode::parse("auto"), Some(DisplayMode::Auto));
-    assert_eq!(DisplayMode::parse("alternate"), Some(DisplayMode::Alternate));
+    assert_eq!(
+        DisplayMode::parse("alternate"),
+        Some(DisplayMode::Alternate)
+    );
     assert_eq!(DisplayMode::parse("primary"), Some(DisplayMode::Primary));
     assert_eq!(DisplayMode::parse("text"), Some(DisplayMode::Text));
     assert_eq!(DisplayMode::parse("unknown"), None);
@@ -35,7 +38,11 @@ fn terminal_profile_tiers_and_display_mode_parsing() {
 #[test]
 fn text_delta_round_trips_and_tier_presenter_records_frames() {
     let prev = vec!["line 1".to_owned(), "line 2".to_owned()];
-    let next = vec!["line 1".to_owned(), "line 2 edited".to_owned(), "line 3".to_owned()];
+    let next = vec![
+        "line 1".to_owned(),
+        "line 2 edited".to_owned(),
+        "line 3".to_owned(),
+    ];
 
     let delta = TextDelta::between(&prev, &next);
     assert!(!delta.is_empty());

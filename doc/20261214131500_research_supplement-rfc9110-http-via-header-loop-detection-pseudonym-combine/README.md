@@ -20,7 +20,7 @@ Every HTTP proxy or gateway MUST append its own entry to the `Via` header field 
 
 - **Forwarding-loop prevention**: A proxy detects routing loops by checking whether its own `received-by` identifier (or pseudonym) already appears in an incoming request's `Via` header and rejecting looped requests rather than forwarding indefinitely.
 - **Pseudonymizing internal infrastructure**: Proxies behind a firewall or CDN edge SHOULD replace internal DNS hostnames and ports with a non-sensitive `pseudonym` token so internal network topology is not leaked externally while still preserving loop detection.
-- **Distinct from client IP forwarding**: `Via` identifies *intermediaries* and protocol hops, never the originating client's IP address (which is the separate domain of `Forwarded` in RFC 7239).
+- **Distinct from client IP forwarding**: `Via` identifies _intermediaries_ and protocol hops, never the originating client's IP address (which is the separate domain of `Forwarded` in RFC 7239).
 
 ## 4. Combining Entries and Blind Tunneling (`E210`)
 

@@ -13,7 +13,7 @@
 
 ## Overview
 
-**Samod** (`github.com/alexjg/samod`, Old English for *"simultaneously, together"*) is Alex Good's MIT-licensed Rust implementation of the `automerge-repo` document management, storage, and sync protocol, designed to replace the legacy `automerge-repo-rs` crate (which was wire- and disk-incompatible with JavaScript `@automerge/automerge-repo`).
+**Samod** (`github.com/alexjg/samod`, Old English for _"simultaneously, together"_) is Alex Good's MIT-licensed Rust implementation of the `automerge-repo` document management, storage, and sync protocol, designed to replace the legacy `automerge-repo-rs` crate (which was wire- and disk-incompatible with JavaScript `@automerge/automerge-repo`).
 
 ## Initial Verified Findings (Late 2026)
 

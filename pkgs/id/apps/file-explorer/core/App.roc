@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
 
 ## File Explorer — Composable two-pane `id-layout` explorer over the ID store
 ## and capability-gated (`client.file.read`) scoped local filesystem.
@@ -200,8 +201,8 @@ is_path_traversal = |raw_path| {
     len = List.len(bytes)
     has_nul_or_bs = List.any(bytes, |b| b == 0 or b == 92)
     starts_slash = len > 0 and byte_at(bytes, 0) == 47
-    clean = bytes_to_str(bytes)
-    low = bytes_to_str(lowercase_bytes(bytes))
+    clean = RocText.text_of(bytes)
+    low = RocText.text_of(lowercase_bytes(bytes))
     has_nul_or_bs
         or starts_slash
         or clean == ".."
@@ -543,7 +544,7 @@ encode_file_item = |it| {
     RocJson.Object([
         { key: "name", value: RocJson.String(it.name) },
         { key: "blake3", value: RocJson.String(it.blake3) },
-        { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+        { key: "tags", value: RocJson.from_strings(it.tags) },
         { key: "mime", value: RocJson.String(it.mime) },
         { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
         { key: "open_with", value: RocJson.String(open_with_for(it.name)) },
@@ -555,7 +556,7 @@ records = |model| {
     solved = solve_pane_count(if model.steps == 999999 { 999999 } else { 1280 }, 800)
     s_items = filter_items(model.store_files, model.tag_filter)
     l_items = filter_items(visible_local(model), model.tag_filter)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("file-explorer") },
             { key: "local_granted", value: RocJson.Bool(model.local_granted) },
@@ -571,7 +572,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -580,13 +581,13 @@ snapshot = |model| {
         RocJson.Object([
             { key: "name", value: RocJson.String(it.name) },
             { key: "blake3", value: RocJson.String(it.blake3) },
-            { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+            { key: "tags", value: RocJson.from_strings(it.tags) },
             { key: "mime", value: RocJson.String(it.mime) },
             { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
             { key: "content", value: RocJson.String(it.content) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("FE1") },
             { key: "store_files", value: RocJson.Array(store_j) },
@@ -599,9 +600,9 @@ snapshot = |model| {
             { key: "last_open_app", value: RocJson.String(model.last_open_app) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -609,7 +610,7 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "FE1" {
+            if RocJson.get_string_or(doc, "v", "") != "FE1" {
                 init(0)
             } else {
                 raw_store = json_arr_or(doc, "store_files")
@@ -619,30 +620,30 @@ restore = |raw| {
                         Err(_) => acc
                     })
                     {
-                        name: json_str_or(it, "name", "unnamed"),
-                        blake3: json_str_or(it, "blake3", ""),
+                        name: RocJson.get_string_or(it, "name", "unnamed"),
+                        blake3: RocJson.get_string_or(it, "blake3", ""),
                         tags: tags,
-                        mime: json_str_or(it, "mime", "application/octet-stream"),
-                        size: json_u64_or(it, "size", 0),
-                        content: json_str_or(it, "content", ""),
+                        mime: RocJson.get_string_or(it, "mime", "application/octet-stream"),
+                        size: RocJson.get_number_u64_or(it, "size", 0),
+                        content: RocJson.get_string_or(it, "content", ""),
                     }
                 })
                 store = if List.is_empty(restored_store) { make_store_files({}) } else { restored_store }
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
                 })
                 {
                     store_files: store,
-                    local_granted: json_bool_or(doc, "local_granted", Bool.False),
-                    selected: json_str_or(doc, "selected", "readme.md"),
-                    tag_filter: json_str_or(doc, "tag_filter", ""),
-                    last_error: json_str_or(doc, "last_error", ""),
-                    last_read_ok: json_bool_or(doc, "last_read_ok", Bool.True),
-                    last_read_content: json_str_or(doc, "last_read_content", ""),
-                    last_open_app: json_str_or(doc, "last_open_app", "docs-viewer"),
-                    steps: json_u64_or(doc, "steps", 0),
+                    local_granted: RocJson.get_bool_or(doc, "local_granted", Bool.False),
+                    selected: RocJson.get_string_or(doc, "selected", "readme.md"),
+                    tag_filter: RocJson.get_string_or(doc, "tag_filter", ""),
+                    last_error: RocJson.get_string_or(doc, "last_error", ""),
+                    last_read_ok: RocJson.get_bool_or(doc, "last_read_ok", Bool.True),
+                    last_read_content: RocJson.get_string_or(doc, "last_read_content", ""),
+                    last_open_app: RocJson.get_string_or(doc, "last_open_app", "docs-viewer"),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { [reply] } else { lines },
                 }
@@ -651,42 +652,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
@@ -713,9 +678,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -733,7 +698,7 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
@@ -744,19 +709,13 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bs| List.map(bs, lower_byte)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 is_hex64 : Str -> Bool
 is_hex64 = |s| {

@@ -505,6 +505,19 @@
             };
           };
 
+        # The standard Cargo hook copies the whole release tree before
+        # checking, exhausting CI disk on deps/*.rlib (#29822). Tests use
+        # ci-check, so the release outputs are still intact at install time.
+        buildIdRuntime =
+          args:
+          pkgs.rustPlatform.buildRustPackage (
+            args
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
+              installPhase = builtins.readFile ./nix/install-runtime.sh;
+            }
+          );
+
         # Common metadata for all apps and packages
         commonMeta = {
           homepage = "https://github.com/developing-today/code";
@@ -731,6 +744,21 @@
                 extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
               };
             };
+            # #29822: the full check compiled the identical release crash
+            # binary five times. Keep all five recipes and their filters in
+            # one build directory. A failure still runs the other recipes
+            # for diagnostics and fails the entire derivation.
+            crashGateSuite = mkCheckWith {
+              name = "crash-gate-suite";
+              checkCommand = ''
+                failed=0
+                for recipe in crash-gate crash-gate-sampled crash-gate-sweep crash-gate-control crash-gate-ingest; do
+                  echo "Running $recipe"
+                  just "$recipe" || failed=1
+                done
+                test "$failed" -eq 0
+              '';
+            };
             individualChecks = {
               # CI-safe checks (read-only): cargo-fmt-check web-fmt-check clippy-lint web-lint test-sandbox test-crate-integration test-web-unit test-web-typecheck roc-test roc-examples doc build release
               # NixOS VM integration tests (Linux only): nixos-serve nixos-world-host nixos-e2e
@@ -920,17 +948,13 @@
               # split into web/markdown/ submodules landed under #4704 and
               # the entry was removed there, completing #1438.
               prod-lines-check = mkCheckLean "prod-lines-check" "prod-lines-check";
-              crash-gate = mkCheck "crash-gate" "crash-gate";
-              # PR-gate splits of crash-gate (#551): the aggregate above runs
-              # every heavy full sweep serially (~15 min, the slowest PR
-              # check). These four checks partition the same tests by name
-              # filter and run in parallel on PRs; crash-gate itself stays
-              # for local use and the nightly full flake check, and is
-              # excluded from the PR list in check-id-pr-checks.sh.
-              crash-gate-sampled = mkCheck "crash-gate-sampled" "crash-gate-sampled";
-              crash-gate-sweep = mkCheck "crash-gate-sweep" "crash-gate-sweep";
-              crash-gate-control = mkCheck "crash-gate-control" "crash-gate-control";
-              crash-gate-ingest = mkCheck "crash-gate-ingest" "crash-gate-ingest";
+              # Any Nix entry point runs the complete suite. The individual
+              # just recipes remain available for targeted investigation.
+              crash-gate = crashGateSuite;
+              crash-gate-sampled = crashGateSuite;
+              crash-gate-sweep = crashGateSuite;
+              crash-gate-control = crashGateSuite;
+              crash-gate-ingest = crashGateSuite;
               # Drift guard for the generated just-recipes.json (#2729): fails
               # when the checked-in JSON disagrees with the justfile on the
               # semantic recipe fields. The recipe projects out generation
@@ -1160,14 +1184,29 @@
               biome-check = pkgs.stdenv.mkDerivation {
                 name = "id-biome-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.biome ];
+                nativeBuildInputs = [
+                  pkgs.biome
+                  pkgs.b3sum
+                  pkgs.jq
+                ];
                 buildPhase = ''
+                  # The public-shell report is byte-pinned checker output (#20320).
+                  # Match treefmt.toml and check its exact bytes against the listing.
+                  listing=./contract/examples/public-shell/listing
+                  digest=$(b3sum --no-names "$listing/report.json")
+                  jq -e --arg digest "blake3:$digest" \
+                    '[.evidence[] | select(.kind == "conformance-report") | .digest] == [$digest]' \
+                    "$listing/listing.json" > /dev/null
+                  # The offline snapshot has byte-pinned JSON, including
+                  # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
                     --files-ignore-unknown=true \
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*' -not -path './vendor/*')
+                      -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
+                      -not -path "$listing/report.json" \
+                      -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1218,9 +1257,16 @@
               shfmt-check = pkgs.stdenv.mkDerivation {
                 name = "id-shfmt-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.shfmt ];
+                nativeBuildInputs = [
+                  pkgs.shfmt
+                  pkgs.python3
+                ];
                 buildPhase = ''
+                  # The recovery fixture preserves historical source bytes (#23588).
+                  # Validate its manifest instead of reformatting the archived copy.
+                  python3 -B scripts/preservation-fixture.py verify preservation/fixtures/offline-recovery-v1
                   find . -name '*.sh' -not -path '*/node_modules/*' \
+                    -not -path './preservation/fixtures/offline-recovery-v1/source/*' \
                     -exec shfmt -d -i 2 -s {} +
                 '';
                 installPhase = ''
@@ -1413,7 +1459,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id";
                 version = "0.1.0";
                 src = ./.;
@@ -1522,7 +1568,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id-lib";
                 version = "0.1.0";
                 src = ./.;

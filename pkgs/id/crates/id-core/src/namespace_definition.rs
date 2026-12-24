@@ -811,7 +811,7 @@ impl UnresolvedRecord {
     /// The namespace the record names, when its map carries a
     /// well-formed one.
     #[must_use]
-    pub fn namespace(&self) -> Option<&NamespaceId> {
+    pub const fn namespace(&self) -> Option<&NamespaceId> {
         self.namespace.as_ref()
     }
 

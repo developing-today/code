@@ -4,8 +4,8 @@
 - **Track / Cells**: Track H (`H715-H717`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *`pg_opclass`*: <https://www.postgresql.org/docs/current/catalog-pg-opclass.html>
-  - PostgreSQL Documentation, *Operator Classes and Operator Families*: <https://www.postgresql.org/docs/current/indexes-opclass.html>
+  - PostgreSQL Documentation, _`pg_opclass`_: <https://www.postgresql.org/docs/current/catalog-pg-opclass.html>
+  - PostgreSQL Documentation, _Operator Classes and Operator Families_: <https://www.postgresql.org/docs/current/indexes-opclass.html>
 
 ## 1. Purpose and Role in the Indexing Architecture
 
@@ -13,17 +13,17 @@
 
 ## 2. Schema and Column Reference
 
-| Column | Type | References | Meaning |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier. |
-| `opcmethod` | `oid` | `pg_am.oid` | Index access method the operator class belongs to (e.g., `btree`, `hash`, `gist`, `gin`, `brin`). |
-| `opcname` | `name` | -- | Name of the operator class within its namespace. |
-| `opcnamespace` | `oid` | `pg_namespace.oid` | Schema namespace containing the operator class. |
-| `opcowner` | `oid` | `pg_authid.oid` | Owner role of the operator class. |
-| `opcfamily` | `oid` | `pg_opfamily.oid` | Containing operator family. |
-| `opcintype` | `oid` | `pg_type.oid` | Data type of the table column indexed by this operator class. |
-| `opcdefault` | `bool` | -- | `true` if this operator class is the default for `(opcmethod, opcintype)`. |
-| `opckeytype` | `oid` | `pg_type.oid` | Type of key data stored inside the index, or `0` when identical to `opcintype`. |
+| Column         | Type   | References         | Meaning                                                                                           |
+| -------------- | ------ | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `oid`          | `oid`  | --                 | Row identifier.                                                                                   |
+| `opcmethod`    | `oid`  | `pg_am.oid`        | Index access method the operator class belongs to (e.g., `btree`, `hash`, `gist`, `gin`, `brin`). |
+| `opcname`      | `name` | --                 | Name of the operator class within its namespace.                                                  |
+| `opcnamespace` | `oid`  | `pg_namespace.oid` | Schema namespace containing the operator class.                                                   |
+| `opcowner`     | `oid`  | `pg_authid.oid`    | Owner role of the operator class.                                                                 |
+| `opcfamily`    | `oid`  | `pg_opfamily.oid`  | Containing operator family.                                                                       |
+| `opcintype`    | `oid`  | `pg_type.oid`      | Data type of the table column indexed by this operator class.                                     |
+| `opcdefault`   | `bool` | --                 | `true` if this operator class is the default for `(opcmethod, opcintype)`.                        |
+| `opckeytype`   | `oid`  | `pg_type.oid`      | Type of key data stored inside the index, or `0` when identical to `opcintype`.                   |
 
 ## 3. Structural Invariants
 
@@ -53,5 +53,5 @@ ORDER BY index_method, opclass_name;
 
 ## 5. Primary References
 
-- PostgreSQL Documentation, *System Catalogs -- `pg_opclass`*: <https://www.postgresql.org/docs/current/catalog-pg-opclass.html>
-- PostgreSQL Documentation, *Operator Classes and Operator Families*: <https://www.postgresql.org/docs/current/indexes-opclass.html>
+- PostgreSQL Documentation, _System Catalogs -- `pg_opclass`_: <https://www.postgresql.org/docs/current/catalog-pg-opclass.html>
+- PostgreSQL Documentation, _Operator Classes and Operator Families_: <https://www.postgresql.org/docs/current/indexes-opclass.html>

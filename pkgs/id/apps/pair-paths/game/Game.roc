@@ -1,4 +1,8 @@
 import lib.RocJson
+import lib.Pointer
+import rng.Rng
+import lib.RocList
+import lib.RocText
 
 ## Pair Paths: join each pair of same-letter endpoints with a path of
 ## orthogonal steps so that the paths never cross and together fill every
@@ -68,15 +72,15 @@ init = |seed| deal(seed, 0)
 deal : U64, U64 -> Model
 deal = |seed, pref| {
     n = if pref >= 5 and pref <= 8 { pref } else { 5 + seed % 4 }
-    start = xorshift(U64.bitwise_xor(xorshift(U64.bitwise_xor(seed, 11400714819323198485)), n))
-    shuffled = List.fold(range(0, 12 * n * n), { path: snake(n), rng: start }, |acc, _| {
-        next = xorshift(acc.rng)
+    start = Rng.step(U64.bitwise_xor(Rng.step(U64.bitwise_xor(seed, 11400714819323198485)), n))
+    shuffled = List.fold(RocList.range(0, 12 * n * n), { path: snake(n), rng: start }, |acc, _| {
+        next = Rng.step(acc.rng)
         { path: backbite(n, acc.path, next), rng: next }
     })
-    routes = cut(n, shuffled.path, xorshift(shuffled.rng))
+    routes = cut(n, shuffled.path, Rng.step(shuffled.rng))
     ends = List.fold(List.map_with_index(routes, |r, i| { r, color: i + 1 }), List.repeat(0, n * n), |grid, e| {
-        a = set_at(grid, List.first(e.r) ?? 0, e.color)
-        set_at(a, List.last(e.r) ?? 0, e.color)
+        a = RocList.replace_at(grid, List.first(e.r) ?? 0, e.color)
+        RocList.replace_at(a, List.last(e.r) ?? 0, e.color)
     })
     {
         seed,
@@ -94,7 +98,7 @@ deal = |seed, pref| {
 
 ## The boustrophedon path: left to right on even rows, right to left on odd.
 snake : U64 -> List(U64)
-snake = |n| List.fold(range(0, n), [], |acc, r| List.concat(acc, List.map(range(0, n), |c| if r % 2 == 0 { r * n + c } else { r * n + n - 1 - c })))
+snake = |n| List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, List.map(RocList.range(0, n), |c| if r % 2 == 0 { r * n + c } else { r * n + n - 1 - c })))
 
 ## One backbite move: join an end of the path to one of its other
 ## neighbours and reverse the loop that makes, so the path stays
@@ -118,26 +122,18 @@ backbite = |n, path, rnd| {
 ## Cut the path into segments of three or more cells, at most twelve.
 cut : U64, List(U64), U64 -> List(List(U64))
 cut = |n, path, seed| {
-    done = List.fold(range(0, n * n), { rest: path, segs: [], rng: seed }, |acc, _| {
+    done = List.fold(RocList.range(0, n * n), { rest: path, segs: [], rng: seed }, |acc, _| {
         left = List.len(acc.rest)
         if left == 0 {
             acc
         } else {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             want = 3 + next % (2 * n - 3)
             take = if left < 6 or List.len(acc.segs) + 1 >= max_pairs { left } else if left < want + 3 { left - 3 } else { want }
             { rest: List.drop_first(acc.rest, take), segs: List.append(acc.segs, List.take_first(acc.rest, take)), rng: next }
         }
     })
     done.segs
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 ## ---- grid helpers ----------------------------------------------------------
@@ -164,11 +160,11 @@ path_of = |model, color| if color == 0 { [] } else { List.get(model.paths, color
 
 ## The two endpoints of a colour.
 ends_of : Model, U64 -> List(U64)
-ends_of = |model, color| List.keep_if(range(0, model.size * model.size), |i| value_at(model.ends, i) == color)
+ends_of = |model, color| List.keep_if(RocList.range(0, model.size * model.size), |i| value_at(model.ends, i) == color)
 
 ## The colour whose path covers each cell, 0 for none.
 owners : Model -> List(U64)
-owners = |model| List.fold(range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| set_at(g, i, color)))
+owners = |model| List.fold(RocList.range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| RocList.replace_at(g, i, color)))
 
 ## A path joins its pair when it runs from one endpoint to the other.
 connected : Model, U64 -> Bool
@@ -180,7 +176,7 @@ connected = |model, color| {
 }
 
 connected_count : Model -> U64
-connected_count = |model| List.len(List.keep_if(range(1, model.pairs + 1), |c| connected(model, c)))
+connected_count = |model| List.len(List.keep_if(RocList.range(1, model.pairs + 1), |c| connected(model, c)))
 
 filled : Model -> U64
 filled = |model| List.len(List.keep_if(owners(model), |v| v > 0))
@@ -193,7 +189,7 @@ solved = |model| connected_count(model) == model.pairs and filled(model) == mode
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -203,7 +199,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -269,10 +265,10 @@ legal_path = |model, color, cells| {
     count = List.len(cells)
     first = List.first(cells) ?? 0
     in_grid = List.all(cells, |i| i < n * n)
-    steps = List.all(range(1, count), |k| adjacent(n, List.get(cells, k - 1) ?? 0, List.get(cells, k) ?? 0))
-    unique = List.all(range(0, count), |k| index_in(cells, List.get(cells, k) ?? 0) == k)
+    steps = List.all(RocList.range(1, count), |k| adjacent(n, List.get(cells, k - 1) ?? 0, List.get(cells, k) ?? 0))
+    unique = List.all(RocList.range(0, count), |k| index_in(cells, List.get(cells, k) ?? 0) == k)
     own_ends = List.all(cells, |i| value_at(model.ends, i) == 0 or value_at(model.ends, i) == color)
-    stops = List.all(range(1, count), |k| {
+    stops = List.all(RocList.range(1, count), |k| {
         i = List.get(cells, k) ?? 0
         value_at(model.ends, i) != color or k + 1 == count
     })
@@ -282,7 +278,7 @@ legal_path = |model, color, cells| {
 ## The path cut back to just before its first cell in `cells`.
 cut_at : List(U64), List(U64) -> List(U64)
 cut_at = |path, cells| {
-    hit = List.fold(range(0, List.len(path)), List.len(path), |found, k| if found == List.len(path) and List.contains(cells, List.get(path, k) ?? 0) { k } else { found })
+    hit = List.fold(RocList.range(0, List.len(path)), List.len(path), |found, k| if found == List.len(path) and List.contains(cells, List.get(path, k) ?? 0) { k } else { found })
     List.take_first(path, hit)
 }
 
@@ -297,7 +293,7 @@ color_arg = |text, pairs| {
         0
     } else {
         b = List.first(bytes) ?? 0
-        k = List.fold(range(0, List.len(letters)), max_pairs, |found, j| if found == max_pairs and List.get(letters, j) == Ok(b) { j } else { found })
+        k = List.fold(RocList.range(0, List.len(letters)), max_pairs, |found, j| if found == max_pairs and List.get(letters, j) == Ok(b) { j } else { found })
         if k < pairs { k + 1 } else { 0 }
     }
 }
@@ -324,7 +320,7 @@ draw_move : U64, U64, List(U64) -> Str
 draw_move = |n, color, cells| "draw ${color_name(color)} ${Str.join_with(List.map(cells, |i| spot(n, i)), " ")}"
 
 color_name : U64 -> Str
-color_name = |color| lower(letter(color))
+color_name = |color| RocText.lowercase(letter(color))
 
 letter : U64 -> Str
 letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(letters, color - 1) ?? 63 }]) {
@@ -340,10 +336,11 @@ letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(lette
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        button = press.button
+        valid = press.release and press.is_click and (button == "primary" or button == "secondary")
+        x = press.x
+        y = press.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -386,20 +383,20 @@ grid_rows : Model -> List(Str)
 grid_rows = |model| {
     n = model.size
     own = owners(model)
-    List.map(range(0, n), |r| Str.join_with(List.map(range(0, n), |c| cell_char(model, own, r * n + c)), ""))
+    List.map(RocList.range(0, n), |r| Str.join_with(List.map(RocList.range(0, n), |c| cell_char(model, own, r * n + c)), ""))
 }
 
 view : Model -> Str
 view = |model| {
     n = model.size
     own = owners(model)
-    numbers = "    ${Str.join_with(List.map(range(0, n), |c| pad_left((c + 1).to_str(), 2)), "")}"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
+    numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 2)), "")}"
+    row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
     title = "PAIR PATHS ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} pairs=${model.pairs.to_str()}"
     active = if model.active > 0 { " - drawing ${letter(model.active)}" } else { "" }
     status = if model.won { "SOLVED: every pair joined and every cell filled" } else { "Joined ${connected_count(model).to_str()}/${model.pairs.to_str()} - filled ${filled(model).to_str()}/${(n * n).to_str()} - moves ${List.len(model.history).to_str()}${active}" }
     help = "draw <letter> <row,col> ..., clear <letter>, reset, new <seed> [5|6|7|8]"
-    Str.join_with(List.concat(List.concat([title, numbers], List.map(range(0, n), row_line)), [status, help]), "\n")
+    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, n), row_line)), [status, help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -411,14 +408,14 @@ wants = |_model| "{}"
 ## The public projection: endpoints, the player's own paths and progress.
 ## The routes the deal was cut from never appear.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("pair-paths") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
         { key: "pairs", value: RocJson.Number(model.pairs.to_str()) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
-        { key: "paths", value: json_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
+        { key: "paths", value: RocJson.from_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
         { key: "joined", value: RocJson.Number(connected_count(model).to_str()) },
         { key: "filled", value: RocJson.Number(filled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
@@ -434,6 +431,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -441,15 +439,16 @@ records = |model| encode(
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The grid is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a grid or won field
@@ -457,18 +456,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "grid") == grid_rows(m) and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "grid", []) == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -477,54 +476,18 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 reverse : List(U64) -> List(U64)
 reverse = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 
 ## The index of `x` in the list, or its length when absent.
 index_in : List(U64), U64 -> U64
-index_in = |list, x| List.fold(range(0, List.len(list)), List.len(list), |found, k| if found == List.len(list) and List.get(list, k) == Ok(x) { k } else { found })
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
+index_in = |list, x| List.fold(RocList.range(0, List.len(list)), List.len(list), |found, k| if found == List.len(list) and List.get(list, k) == Ok(x) { k } else { found })
 
 upper : Str -> Str
 upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
 }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -534,9 +497,6 @@ solving_moves = |model| List.map_with_index(model.routes, |route, k| draw_move(m
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## A hand-made 3x3 board: A joins the top corners, B joins the middle-left
 ## cell to the bottom-right corner.
@@ -556,32 +516,32 @@ tiny = {
 ## Every deal, at every size: the routes cover the grid once, each has at
 ## least three cells, its ends are the pair's endpoints, and it steps
 ## orthogonally.
-expect List.all([5, 6, 7, 8], |size| List.all(range(0, 4), |seed| {
+expect List.all([5, 6, 7, 8], |size| List.all(RocList.range(0, 4), |seed| {
     g = deal(seed, size)
     n = g.size
     all = List.fold(g.routes, [], |acc, r| List.concat(acc, r))
     n == size
     and g.pairs >= 2 and g.pairs <= max_pairs
     and List.len(all) == n * n
-    and List.all(range(0, n * n), |i| List.contains(all, i))
+    and List.all(RocList.range(0, n * n), |i| List.contains(all, i))
     and List.all(List.map_with_index(g.routes, |r, k| { r, color: k + 1 }), |e| {
         List.len(e.r) >= 3
-        and ends_of(g, e.color) == List.keep_if(range(0, n * n), |i| i == (List.first(e.r) ?? 0) or i == (List.last(e.r) ?? 0))
-        and List.all(range(1, List.len(e.r)), |k| adjacent(n, List.get(e.r, k - 1) ?? 0, List.get(e.r, k) ?? 0))
+        and ends_of(g, e.color) == List.keep_if(RocList.range(0, n * n), |i| i == (List.first(e.r) ?? 0) or i == (List.last(e.r) ?? 0))
+        and List.all(RocList.range(1, List.len(e.r)), |k| adjacent(n, List.get(e.r, k - 1) ?? 0, List.get(e.r, k) ?? 0))
     })
 }))
 
 ## The backbite move keeps a path Hamiltonian.
 expect {
-    p = List.fold(range(0, 200), snake(5), |path, k| backbite(5, path, xorshift(k + 1)))
-    List.len(p) == 25 and List.all(range(0, 25), |i| List.contains(p, i)) and List.all(range(1, 25), |k| adjacent(5, List.get(p, k - 1) ?? 0, List.get(p, k) ?? 0))
+    p = List.fold(RocList.range(0, 200), snake(5), |path, k| backbite(5, path, Rng.step(k + 1)))
+    List.len(p) == 25 and List.all(RocList.range(0, 25), |i| List.contains(p, i)) and List.all(RocList.range(1, 25), |k| adjacent(5, List.get(p, k - 1) ?? 0, List.get(p, k) ?? 0))
 }
 
 ## Deal determinism: same seed, same deal; size choice honored.
 expect deal(11, 0) == deal(11, 0)
 expect init(3) == deal(3, 0)
 expect deal(4, 5).size == 5 and deal(4, 6).size == 6 and deal(4, 7).size == 7 and deal(4, 8).size == 8
-expect List.all(range(0, 4), |s| deal(s, 0).size == 5 + s)
+expect List.all(RocList.range(0, 4), |s| deal(s, 0).size == 5 + s)
 expect deal(1, 6).routes != deal(2, 6).routes
 
 ## Colour letters and cells.
@@ -640,12 +600,12 @@ expect {
 ## path cell to cut back, tap the far endpoint to finish, and a secondary
 ## tap clears.
 expect {
-    a = update(tiny, 0, click("primary", 0, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("primary", 2, 0))
-    d = update(c, 0, click("primary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
-    f = update(b, 0, click("primary", 1, 1))
+    a = update(tiny, 0, Pointer.click("primary", 0, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("primary", 2, 0))
+    d = update(c, 0, Pointer.click("primary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
+    f = update(b, 0, Pointer.click("primary", 1, 1))
     a.history == ["draw a 1,1"]
     and b.paths == [[0, 1], []]
     and c.paths == [[0, 1, 2], []]
@@ -654,9 +614,9 @@ expect {
     and e.paths == [[], []]
     and List.last(e.history) == Ok("clear a")
     and f.paths == [[0, 1, 4], []]
-    and update(tiny, 0, click("primary", 1, 1)) == tiny
-    and update(tiny, 0, click("middle", 0, 0)) == tiny
-    and update(tiny, 0, click("primary", 3, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 1, 1)) == tiny
+    and update(tiny, 0, Pointer.click("middle", 0, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 3, 0)) == tiny
 }
 
 ## Every size is winnable by its routes, and one route short is not a win.

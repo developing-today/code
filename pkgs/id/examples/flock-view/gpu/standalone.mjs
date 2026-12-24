@@ -1,4 +1,7 @@
 // Usage: bun standalone.mjs NEW_FILE.html. Creates one file and never replaces it.
+// Bundles `bench.mjs` and `../../flock-roc/migration.flock` into a standalone HTML
+// page; invokes no Wasm32 guest ABI exports (`../../roc-web-wasm/ABI.md`,
+// `../../roc-world/ABI.md`) directly.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 

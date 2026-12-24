@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b499` (`offset-producer-seat`, Track I `I661-I663`)
 - **Primary Sources**:
-  - *The `rustc` Book -- Codegen Options (`-C strip`)* ([doc.rust-lang.org](https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip)).
+  - _The `rustc` Book -- Codegen Options (`-C strip`)_ ([doc.rust-lang.org](https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip)).
   - Rust stabilization history: `-C strip` stabilized in Rust 1.58; Cargo `profile.<name>.strip` stabilized in Rust 1.59 ([libcnb.rs #319 reference](https://github.com/heroku/libcnb.rs/issues/319)).
 
 ## 1. Purpose and Modes
@@ -40,5 +40,5 @@ Passing `RUSTFLAGS="-C strip=symbols"` directly to `rustc` also works when overr
 
 ## 5. References
 
-1. *The `rustc` Book -- Codegen Options (`strip`)*: https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip
-2. *Rust 1.58/1.59 `-C strip` stabilization context*: https://github.com/heroku/libcnb.rs/issues/319
+1. _The `rustc` Book -- Codegen Options (`strip`)_: https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip
+2. _Rust 1.58/1.59 `-C strip` stabilization context_: https://github.com/heroku/libcnb.rs/issues/319

@@ -91,7 +91,10 @@ impl fmt::Display for RegisterError {
         match self {
             Self::Malformed(what) => write!(f, "malformed schema: {what}"),
             Self::VersionConflict { type_name, version } => {
-                write!(f, "schema {type_name} v{version} already registered differently")
+                write!(
+                    f,
+                    "schema {type_name} v{version} already registered differently"
+                )
             }
         }
     }
@@ -115,7 +118,7 @@ pub enum Value {
 impl Value {
     /// The primitive type of this value.
     #[must_use]
-    pub fn ty(&self) -> FieldType {
+    pub const fn ty(&self) -> FieldType {
         match self {
             Self::Bool(_) => FieldType::Bool,
             Self::Int(_) => FieldType::Int,
@@ -235,10 +238,29 @@ impl SchemaRegistry {
         Ok(())
     }
 
+    /// One registered schema version, if any.
+    #[must_use]
+    pub fn get(&self, type_name: &str, version: u32) -> Option<&SchemaDef> {
+        self.types
+            .get(type_name)
+            .and_then(|versions| versions.get(&version))
+    }
+
+    /// Every registered version of a type, oldest first. An unknown
+    /// type has none.
+    pub fn versions(&self, type_name: &str) -> impl Iterator<Item = &SchemaDef> {
+        self.types
+            .get(type_name)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+    }
+
     /// The highest registered version of a type, if any.
     #[must_use]
     pub fn latest_version(&self, type_name: &str) -> Option<u32> {
-        self.types.get(type_name).and_then(|v| v.keys().next_back().copied())
+        self.types
+            .get(type_name)
+            .and_then(|v| v.keys().next_back().copied())
     }
 
     /// Validate a submission against the registered schema version.
@@ -253,10 +275,12 @@ impl SchemaRegistry {
             .types
             .get(&sub.type_name)
             .ok_or_else(|| ValidateError::UnknownType(sub.type_name.clone()))?;
-        let def = versions.get(&sub.version).ok_or(ValidateError::UnknownVersion {
-            type_name: sub.type_name.clone(),
-            version: sub.version,
-        })?;
+        let def = versions
+            .get(&sub.version)
+            .ok_or(ValidateError::UnknownVersion {
+                type_name: sub.type_name.clone(),
+                version: sub.version,
+            })?;
         for (name, value) in &sub.fields {
             let spec = def
                 .fields
@@ -311,13 +335,13 @@ impl AdmissionLedger {
 
     /// The ledger's current epoch.
     #[must_use]
-    pub fn epoch(&self) -> u64 {
+    pub const fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// Move the current epoch forward. Moving it backward (or to the
     /// same value) is refused and changes nothing.
-    pub fn advance_epoch(&mut self, next: u64) -> bool {
+    pub const fn advance_epoch(&mut self, next: u64) -> bool {
         if next <= self.epoch {
             return false;
         }
@@ -330,7 +354,12 @@ impl AdmissionLedger {
     /// `idempotency_key` names the submission, `payload_digest` is a
     /// digest of its canonical payload, and `epoch` is the writer epoch
     /// the submission was stamped in.
-    pub fn admit(&mut self, idempotency_key: &str, payload_digest: u64, epoch: u64) -> AdmitOutcome {
+    pub fn admit(
+        &mut self,
+        idempotency_key: &str,
+        payload_digest: u64,
+        epoch: u64,
+    ) -> AdmitOutcome {
         if epoch < self.epoch {
             return AdmitOutcome::StaleEpoch;
         }
@@ -343,7 +372,7 @@ impl AdmissionLedger {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.admitted
-            .insert(idempotency_key.to_string(), (payload_digest, seq));
+            .insert(idempotency_key.to_owned(), (payload_digest, seq));
         AdmitOutcome::Admitted(seq)
     }
 
@@ -380,7 +409,7 @@ mod tests {
 
     fn sub(version: u32) -> Submission {
         let mut fields = BTreeMap::new();
-        fields.insert("title".to_string(), Value::Text("hello".into()));
+        fields.insert("title".to_owned(), Value::Text("hello".into()));
         Submission {
             type_name: "note.post".into(),
             version,

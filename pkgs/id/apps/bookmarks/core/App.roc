@@ -817,7 +817,7 @@ triple_line : Str, Str, Str -> Str
 triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
 
 strings : List(Str) -> RocJson
-strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
+strings = |items| RocJson.from_strings(items)
 
 mark_json : Bookmark -> RocJson
 mark_json = |b| RocJson.Object([
@@ -869,8 +869,8 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        marks = List.fold(List.take_first(array_field(doc, "bookmarks"), max_marks), [], |acc, v| {
-            id = num_field(v, "id")
+        marks = List.fold(List.take_first(RocJson.get_array_or(doc, "bookmarks", []), max_marks), [], |acc, v| {
+            id = RocJson.get_number_u64_or(v, "id", 0)
             taken = List.any(acc, |b| b.id == id)
             match check_url(acc, str_field(v, "url")) {
                 Ok(url) => {
@@ -889,8 +889,8 @@ restore = |text| match RocJson.decode(text) {
             }
         })
         highest = List.fold(marks, 0, |acc, b| if b.id > acc { b.id } else { acc })
-        stored_next = num_field(doc, "next_id")
-        selected = num_field(doc, "selected")
+        stored_next = RocJson.get_number_u64_or(doc, "next_id", 0)
+        selected = RocJson.get_number_u64_or(doc, "selected", 0)
         {
             marks,
             next_id: if stored_next > highest { stored_next } else { highest + 1 },
@@ -898,23 +898,14 @@ restore = |text| match RocJson.decode(text) {
             clipping: 0,
             importing: Bool.False,
             buffer: [],
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED ${List.len(marks).to_str()} bookmarks",
         }
     }
 }
 
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
-
 strings_field : RocJson, Str -> List(Str)
-strings_field = |doc, key| List.map(array_field(doc, key), |v| match RocJson.as_string(v) {
+strings_field = |doc, key| List.map(RocJson.get_array_or(doc, key, []), |v| match RocJson.as_string(v) {
     Ok(t) => Line.format_line(t)
     Err(_) => ""
 })
@@ -926,15 +917,6 @@ str_field = |doc, key| match RocJson.get(doc, key) {
         Err(_) => ""
     }
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 bool_field : RocJson, Str -> Bool

@@ -4,7 +4,7 @@
 - **Track / Cells**: Track C (`C721-C723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 9042, *Sieve Email Filtering: Delivery by MAILBOXID* (B. Gondwana, June 2021): <https://www.rfc-editor.org/info/rfc9042/>
+  - IETF RFC 9042, _Sieve Email Filtering: Delivery by MAILBOXID_ (B. Gondwana, June 2021): <https://www.rfc-editor.org/info/rfc9042/>
 
 ## 1. Motivation: Rename-Resilient Mail Filtering
 

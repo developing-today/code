@@ -11,13 +11,13 @@ The `pg_publication_tables` system view reports the effective mapping between lo
 
 ## 2. Schema Reference (Table 53.20)
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `pubname` | `name` | `pg_publication.pubname` | Name of the publication. |
-| `schemaname` | `name` | `pg_namespace.nspname` | Name of the schema containing the table. |
-| `tablename` | `name` | `pg_class.relname` | Name of the published table. |
-| `attnames` | `name[]` | `pg_attribute.attname` | Names of table columns included in the publication; contains all table columns when no explicit column list was specified. |
-| `rowfilter` | `text` | -- | Human-readable expression for the table's publication qualifying condition (`WHERE` clause), or null when unfiltered. |
+| Column       | Type     | References               | Description                                                                                                                |
+| ------------ | -------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `pubname`    | `name`   | `pg_publication.pubname` | Name of the publication.                                                                                                   |
+| `schemaname` | `name`   | `pg_namespace.nspname`   | Name of the schema containing the table.                                                                                   |
+| `tablename`  | `name`   | `pg_class.relname`       | Name of the published table.                                                                                               |
+| `attnames`   | `name[]` | `pg_attribute.attname`   | Names of table columns included in the publication; contains all table columns when no explicit column list was specified. |
+| `rowfilter`  | `text`   | --                       | Human-readable expression for the table's publication qualifying condition (`WHERE` clause), or null when unfiltered.      |
 
 ## 3. Operational Considerations for Logical Replication
 

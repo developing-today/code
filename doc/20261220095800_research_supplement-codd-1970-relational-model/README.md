@@ -3,7 +3,7 @@
 - **Batch / Track / Cells**: `21513-b437` / Track A / `A580-A582`
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - E. F. Codd, "A Relational Model of Data for Large Shared Data Banks", *Communications of the ACM*, Vol. 13, No. 6, June 1970, pp. 377-387 (`https://doi.org/10.1145/362384.362685`)
+  - E. F. Codd, "A Relational Model of Data for Large Shared Data Banks", _Communications of the ACM_, Vol. 13, No. 6, June 1970, pp. 377-387 (`https://doi.org/10.1145/362384.362685`)
   - University of Pennsylvania archive PDF: `https://www.engineering.upenn.edu/~zives/03f/cis550/codd.pdf`
 
 ## 1. Data Independence and Representation Failures
@@ -19,9 +19,9 @@ Protecting application code from internal representation changes requires exposi
 ## 2. Mathematical Relations, Relationships, and Normalization
 
 - **N-ary Relations**: Given domains $S_1, S_2, ..., S_n$ (not necessarily distinct), a relation $R$ is a set of $n$-tuples where each element $i$ is drawn from $S_i$. Because a relation is a mathematical set, rows are unordered and duplicate tuples do not exist.
-- **Domain-Unordered Relationships**: To relieve users from tracking positional column indices, Codd distinguishes domain-ordered relations from domain-unordered *relationships*, where each column (role) carries a distinct name within the relation.
+- **Domain-Unordered Relationships**: To relieve users from tracking positional column indices, Codd distinguishes domain-ordered relations from domain-unordered _relationships_, where each column (role) carries a distinct name within the relation.
 - **Primary Keys and Foreign Keys**: A primary key is a minimal non-redundant combination of domains whose values uniquely identify each tuple. A foreign key is a domain (or combination) in one relation whose values match primary key values in another relation, establishing cross-relation links purely by value rather than physical address.
-- **Normalization (First Normal Form)**: Relations may initially contain *nonsimple* (relation-valued) domains, such as a nested `salary history` relation inside `employee`. Codd defines an elimination procedure -- normalization -- that flattens nested nonsimple domains into separate simple-domain relations linked by primary keys, provided the graph of nonsimple domains forms a collection of trees and no primary key contains a nonsimple domain. Normalized relations map cleanly to uniform two-dimensional arrays and eliminate pointer-based navigation.
+- **Normalization (First Normal Form)**: Relations may initially contain _nonsimple_ (relation-valued) domains, such as a nested `salary history` relation inside `employee`. Codd defines an elimination procedure -- normalization -- that flattens nested nonsimple domains into separate simple-domain relations linked by primary keys, provided the graph of nonsimple domains forms a collection of trees and no primary key contains a nonsimple domain. Normalized relations map cleanly to uniform two-dimensional arrays and eliminate pointer-based navigation.
 
 ## 3. Universal Data Sublanguage, Operations, Redundancy, and Consistency
 

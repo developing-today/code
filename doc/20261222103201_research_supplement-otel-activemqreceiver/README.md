@@ -12,14 +12,14 @@ Note: For **ActiveMQ Artemis**, operators typically use `jmxreceiver` with custo
 
 ## 2. Core Configuration Parameters
 
-| Field | Default | Description |
-| --- | --- | --- |
-| `endpoint` | `localhost:1099` | ActiveMQ JMX service URL or `host:port` RMI endpoint. |
-| `collection_interval` | `10s` | Interval at which MBeans are polled and emitted. |
-| `username` / `password` | `""` | Optional JMX authentication credentials (supply via `${env:...}`). |
-| `jar_path` | `/opt/opentelemetry-java-contrib-jmx-metrics.jar` | Path to the OpenTelemetry JMX Metric Gatherer JAR on the Collector host. |
-| `keystore_path` / `truststore_path` | `""` | JKS/PKCS12 keystores for TLS-protected JMX RMI connections. |
-| `additional_jars` | `[]` | Extra JARs added to the JMX Gatherer classpath when custom SSL/SASL providers are needed. |
+| Field                               | Default                                           | Description                                                                               |
+| ----------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `endpoint`                          | `localhost:1099`                                  | ActiveMQ JMX service URL or `host:port` RMI endpoint.                                     |
+| `collection_interval`               | `10s`                                             | Interval at which MBeans are polled and emitted.                                          |
+| `username` / `password`             | `""`                                              | Optional JMX authentication credentials (supply via `${env:...}`).                        |
+| `jar_path`                          | `/opt/opentelemetry-java-contrib-jmx-metrics.jar` | Path to the OpenTelemetry JMX Metric Gatherer JAR on the Collector host.                  |
+| `keystore_path` / `truststore_path` | `""`                                              | JKS/PKCS12 keystores for TLS-protected JMX RMI connections.                               |
+| `additional_jars`                   | `[]`                                              | Extra JARs added to the JMX Gatherer classpath when custom SSL/SASL providers are needed. |
 
 ### Example Collector Configuration
 

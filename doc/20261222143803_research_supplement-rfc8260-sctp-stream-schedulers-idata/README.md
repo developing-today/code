@@ -4,8 +4,8 @@
 - **Track / Cells**: Track B (`B718-B720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8260, *Stream Schedulers and User Message Interleaving for the Stream Control Transmission Protocol* (R. Stewart, M. Tuexen, S. Loreto, R. Seggelmann, November 2017): <https://www.rfc-editor.org/info/rfc8260/>
-  - IETF RFC 8831, *WebRTC Data Channels* (requiring RFC 8260 for large-message interleaving): <https://www.rfc-editor.org/info/rfc8831/>
+  - IETF RFC 8260, _Stream Schedulers and User Message Interleaving for the Stream Control Transmission Protocol_ (R. Stewart, M. Tuexen, S. Loreto, R. Seggelmann, November 2017): <https://www.rfc-editor.org/info/rfc8260/>
+  - IETF RFC 8831, _WebRTC Data Channels_ (requiring RFC 8260 for large-message interleaving): <https://www.rfc-editor.org/info/rfc8831/>
 
 ## 1. Problem Solved: Sender-Side Head-of-Line Blocking Across Streams
 
@@ -22,14 +22,14 @@ In base SCTP (RFC 4960 / RFC 9260), fragmented user messages use `DATA` chunks t
 
 RFC 8260 defines six stream scheduler algorithms selectable via the socket API (`SCTP_STREAM_SCHEDULER` / `SCTP_STREAM_SCHEDULER_VALUE`):
 
-| Constant | Scheduler | Behavior |
-| --- | --- | --- |
-| `SCTP_SS_FCFS` | First-Come, First-Served | Sends messages strictly in application submission order (baseline default). |
-| `SCTP_SS_RR` | Round-Robin | Cycles across outgoing streams per message (or per fragment when `I-DATA` is negotiated). |
-| `SCTP_SS_RR_PKT` | Round-Robin per Packet | Bundles only `DATA`/`I-DATA` chunks from a single stream into each packet, limiting single-packet loss impact to one stream. |
-| `SCTP_SS_PRIO` | Priority-Based | Strict priority scheduling per stream (`0` = highest priority; higher numeric value = lower priority). |
-| `SCTP_SS_FB` | Fair Bandwidth | Accounts for message lengths across streams to equalize capacity utilization (greatly improved by `I-DATA` interleaving). |
-| `SCTP_SS_WFQ` | Weighted Fair Queueing | Allocates proportional capacity across streams according to per-stream configurable weights. |
+| Constant         | Scheduler                | Behavior                                                                                                                     |
+| ---------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `SCTP_SS_FCFS`   | First-Come, First-Served | Sends messages strictly in application submission order (baseline default).                                                  |
+| `SCTP_SS_RR`     | Round-Robin              | Cycles across outgoing streams per message (or per fragment when `I-DATA` is negotiated).                                    |
+| `SCTP_SS_RR_PKT` | Round-Robin per Packet   | Bundles only `DATA`/`I-DATA` chunks from a single stream into each packet, limiting single-packet loss impact to one stream. |
+| `SCTP_SS_PRIO`   | Priority-Based           | Strict priority scheduling per stream (`0` = highest priority; higher numeric value = lower priority).                       |
+| `SCTP_SS_FB`     | Fair Bandwidth           | Accounts for message lengths across streams to equalize capacity utilization (greatly improved by `I-DATA` interleaving).    |
+| `SCTP_SS_WFQ`    | Weighted Fair Queueing   | Allocates proportional capacity across streams according to per-stream configurable weights.                                 |
 
 ## 4. Engineering Takeaways (WebRTC & Multi-Stream Transports)
 
@@ -38,5 +38,5 @@ RFC 8260 defines six stream scheduler algorithms selectable via the socket API (
 
 ## 5. Primary References
 
-- R. Stewart, M. Tuexen, S. Loreto, R. Seggelmann, *Stream Schedulers and User Message Interleaving for the Stream Control Transmission Protocol*, RFC 8260, November 2017: <https://www.rfc-editor.org/info/rfc8260/>
-- R. Jesup, S. Loreto, M. Tuexen, *WebRTC Data Channels*, RFC 8831, January 2021: <https://www.rfc-editor.org/info/rfc8831/>
+- R. Stewart, M. Tuexen, S. Loreto, R. Seggelmann, _Stream Schedulers and User Message Interleaving for the Stream Control Transmission Protocol_, RFC 8260, November 2017: <https://www.rfc-editor.org/info/rfc8260/>
+- R. Jesup, S. Loreto, M. Tuexen, _WebRTC Data Channels_, RFC 8831, January 2021: <https://www.rfc-editor.org/info/rfc8831/>

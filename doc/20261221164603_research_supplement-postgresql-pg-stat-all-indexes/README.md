@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b499` (`offset-producer-seat`, Track H `H661-H663`)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *Section 27.2: The Cumulative Statistics System -- Collected Statistics Views (`pg_stat_all_indexes`)* ([postgresql.org](https://www.postgresql.org/docs/current/monitoring-stats.html)).
-  - EDB, *Effective PostgreSQL Monitoring: Utilizing `pg_stat_all_tables` and `pg_stat_all_indexes`* ([enterprisedb.com](https://www.enterprisedb.com/blog/effective-postgresql-monitoring-utilizing-pg-stat-all-tables-and-indexes-postgresql-16)).
+  - PostgreSQL Documentation, _Section 27.2: The Cumulative Statistics System -- Collected Statistics Views (`pg_stat_all_indexes`)_ ([postgresql.org](https://www.postgresql.org/docs/current/monitoring-stats.html)).
+  - EDB, _Effective PostgreSQL Monitoring: Utilizing `pg_stat_all_tables` and `pg_stat_all_indexes`_ ([enterprisedb.com](https://www.enterprisedb.com/blog/effective-postgresql-monitoring-utilizing-pg-stat-all-tables-and-indexes-postgresql-16)).
 
 ## 1. View Scope and Companion Views
 
@@ -18,17 +18,17 @@ For block-level I/O hit/read counters on indexes rather than logical scan/tuple 
 
 ## 2. Key Columns and Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the table for this index |
-| `indexrelid` | `oid` | OID of the index |
-| `schemaname` | `name` | Schema name containing the index |
-| `relname` | `name` | Table name |
-| `indexrelname` | `name` | Index name |
-| `idx_scan` | `bigint` | Number of index scans initiated on this index |
+| Column          | Type          | Meaning                                                                                                                             |
+| --------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `relid`         | `oid`         | OID of the table for this index                                                                                                     |
+| `indexrelid`    | `oid`         | OID of the index                                                                                                                    |
+| `schemaname`    | `name`        | Schema name containing the index                                                                                                    |
+| `relname`       | `name`        | Table name                                                                                                                          |
+| `indexrelname`  | `name`        | Index name                                                                                                                          |
+| `idx_scan`      | `bigint`      | Number of index scans initiated on this index                                                                                       |
 | `last_idx_scan` | `timestamptz` | Timestamp of the last scan on this index (added in PostgreSQL 16; reflects the end time of the transaction that performed the scan) |
-| `idx_tup_read` | `bigint` | Number of index entries returned by scans on this index |
-| `idx_tup_fetch` | `bigint` | Number of live table/heap rows fetched by simple index scans using this index |
+| `idx_tup_read`  | `bigint`      | Number of index entries returned by scans on this index                                                                             |
+| `idx_tup_fetch` | `bigint`      | Number of live table/heap rows fetched by simple index scans using this index                                                       |
 
 ### Interpreting `idx_tup_read` vs. `idx_tup_fetch`
 
@@ -44,5 +44,5 @@ For block-level I/O hit/read counters on indexes rather than logical scan/tuple 
 
 ## 4. References
 
-1. *PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System*: https://www.postgresql.org/docs/current/monitoring-stats.html
-2. *EDB -- Effective PostgreSQL Monitoring (`pg_stat_all_tables` and `pg_stat_all_indexes`)*: https://www.enterprisedb.com/blog/effective-postgresql-monitoring-utilizing-pg-stat-all-tables-and-indexes-postgresql-16
+1. _PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System_: https://www.postgresql.org/docs/current/monitoring-stats.html
+2. _EDB -- Effective PostgreSQL Monitoring (`pg_stat_all_tables` and `pg_stat_all_indexes`)_: https://www.enterprisedb.com/blog/effective-postgresql-monitoring-utilizing-pg-stat-all-tables-and-indexes-postgresql-16

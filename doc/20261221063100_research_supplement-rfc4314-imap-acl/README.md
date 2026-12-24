@@ -3,7 +3,7 @@
 - **Track / Slice**: Track C (`C634-C636`)
 - **Batch**: `21513-b478` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Melnikov, *IMAP4 Access Control List (ACL) Extension*, IETF RFC 4314, Standards Track, December 2005 (revises RFC 2086), `https://www.rfc-editor.org/info/rfc4314/` (Datatracker history: `https://datatracker.ietf.org/doc/rfc4314/history/`)
+- **Primary Source**: A. Melnikov, _IMAP4 Access Control List (ACL) Extension_, IETF RFC 4314, Standards Track, December 2005 (revises RFC 2086), `https://www.rfc-editor.org/info/rfc4314/` (Datatracker history: `https://datatracker.ietf.org/doc/rfc4314/history/`)
 
 ## 1. Scope and Core Data Model
 
@@ -26,12 +26,12 @@ Servers implementing RFC 4314 advertise `ACL` plus a `RIGHTS=<list>` capability 
 
 ## 3. Command Authorization and Lifecycle Invariants
 
-| Command | Minimum Required Rights | Key Invariant |
-| --- | --- | --- |
-| `SETACL` / `DELETEACL` | `a` (administer) | Mutates `<identifier, rights>` entries on the target mailbox. |
-| `GETACL` / `LISTRIGHTS` | `a` (administer) | Exposes full ACL entries or grantable/tied rights for an identifier. |
-| `MYRIGHTS` | Any of `l`, `r`, `i`, `k`, `x`, or `a` | Returns the effective rights granted to the currently authenticated user. |
-| `DELETE` (mailbox) | `x` | MUST delete the mailbox's ACL along with the mailbox so stale permissions cannot leak to a recreated mailbox of the same name. |
+| Command                 | Minimum Required Rights                | Key Invariant                                                                                                                  |
+| ----------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `SETACL` / `DELETEACL`  | `a` (administer)                       | Mutates `<identifier, rights>` entries on the target mailbox.                                                                  |
+| `GETACL` / `LISTRIGHTS` | `a` (administer)                       | Exposes full ACL entries or grantable/tied rights for an identifier.                                                           |
+| `MYRIGHTS`              | Any of `l`, `r`, `i`, `k`, `x`, or `a` | Returns the effective rights granted to the currently authenticated user.                                                      |
+| `DELETE` (mailbox)      | `x`                                    | MUST delete the mailbox's ACL along with the mailbox so stale permissions cannot leak to a recreated mailbox of the same name. |
 
 ## 4. Specification-Generation Relevance
 

@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b449` / Track E (`E595-E597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Hoffman, J. Schlyter, *Using Secure DNS to Associate Certificates with Domain Names for S/MIME*, RFC 8162 (IETF DANE WG, Experimental, May 2017), DOI `https://doi.org/10.17487/RFC8162`, `https://www.rfc-editor.org/info/rfc8162/`
+- **Primary Source**: P. Hoffman, J. Schlyter, _Using Secure DNS to Associate Certificates with Domain Names for S/MIME_, RFC 8162 (IETF DANE WG, Experimental, May 2017), DOI `https://doi.org/10.17487/RFC8162`, `https://www.rfc-editor.org/info/rfc8162/`
 
 ## 1. Purpose and Resource Record Format
 

@@ -21,26 +21,30 @@ In 2026, two upstream milestones solidified this stack: **LINSTOR Operator v2.10
 ## 2. End-to-End Live Migration Architecture
 
 ### Storage Plane: LINSTOR CSI + DRBD 9 Dual-Primary Guard
+
 During a KubeVirt live migration, both the source and target `virt-launcher` pods must attach the VM's block disk simultaneously while QEMU copies dirty RAM pages over the migration network:
+
 1. **Block RWX (`allow-two-primaries`)**: LINSTOR places the underlying DRBD 9 resource into temporary dual-primary mode so both source and destination hypervisor nodes can attach the raw block device.
 2. **Mandatory KubeVirt Label Guard**: Because raw DRBD has no internal cluster filesystem lock manager, two uncoordinated writers would corrupt data. As verified in LINBIT's August 2026 certification report ([LINBIT Certification](https://linbit.com/blog/linstor-is-red-hat-certified-for-openshift-virtualization/)), the LINSTOR CSI driver explicitly inspects the `vm.kubevirt.io/name` pod label and rejects any non-KubeVirt pod attempting to attach a block RWX volume with `FailedPrecondition`.
 3. **Filesystem RWX vs. Block RWX**: For non-VM shared workloads (uploads, ML scratch), LINSTOR Operator v2.10.0 provisions an NFS export backed by DRBD and mounts it via `mount -t nfs`, reserving raw dual-primary block RWX exclusively for KubeVirt live migration ([LINBIT RWX Blog](https://linbit.com/blog/creating-readwritemany-persistent-volumes-in-kubernetes-by-using-linstor/)).
 
 ### Network & OS Plane: Talos Linux + Kube-OVN
+
 As detailed in Ænix/Cozystack's Kubernetes cloud architecture ([Kubernetes Blog — DIY Cloud Part 2](https://kubernetes.io/blog/2024/04/05/diy-create-your-own-cloud-with-kubernetes-part-2/), [Cozystack Platform Stack](https://cozystack.io/docs/guides/platform-stack/)):
+
 - **Talos Linux Kernel Extensions**: Because Talos is immutable and read-only, the DRBD kernel module (`drbd9` system extension) and `zfs`/LVM tooling must be baked into the Talos Image Factory schematic before node provisioning.
 - **Kube-OVN Live Migration Continuity**: Standard flat pod CNIs drop TCP connections when a pod moves to a new node IP. **Kube-OVN** (built on Open Virtual Network) manages per-VM static IPs and MAC addresses via CRDs so a migrated KubeVirt VM retains its exact IP/MAC across bare-metal nodes without ARP/routing blackholes.
 
 ## 3. KubeVirt (Talos + LINSTOR) vs. XCP-ng + XOSTOR
 
-| Dimension | KubeVirt + Talos + LINSTOR/DRBD 9 (Cozystack) | XCP-ng 8.3 LTS + XOSTOR (DRBD 9) |
-|---|---|---|
-| **Control Plane** | Unified Kubernetes API (GitOps / Flux / ArgoCD) | XenAPI (`xapi`) + Xen Orchestra |
-| **Host OS Model** | Immutable API-driven Talos Linux (no SSH) | Traditional Linux Dom0 (SSH + `xe` CLI) |
-| **Live Migration Storage** | LINSTOR CSI RWX block (`vm.kubevirt.io/name` guard) | XOSTOR / LINSTOR SR over DRBD 9 |
-| **VM Networking** | Kube-OVN (IP/MAC preservation) or Multus + macvtap | Open vSwitch / Linux Bridge VLANs |
-| **Tenant Hard Isolation** | KubeVirt VMs run full guest kernels for untrusted tenants | Xen Type-1 hypervisor isolation |
-| **Best Fit in `Fleet`** | Unified K8s + VM homelab/bare-metal PaaS | Dedicated virtualization cluster with minimal K8s overhead |
+| Dimension                  | KubeVirt + Talos + LINSTOR/DRBD 9 (Cozystack)             | XCP-ng 8.3 LTS + XOSTOR (DRBD 9)                           |
+| -------------------------- | --------------------------------------------------------- | ---------------------------------------------------------- |
+| **Control Plane**          | Unified Kubernetes API (GitOps / Flux / ArgoCD)           | XenAPI (`xapi`) + Xen Orchestra                            |
+| **Host OS Model**          | Immutable API-driven Talos Linux (no SSH)                 | Traditional Linux Dom0 (SSH + `xe` CLI)                    |
+| **Live Migration Storage** | LINSTOR CSI RWX block (`vm.kubevirt.io/name` guard)       | XOSTOR / LINSTOR SR over DRBD 9                            |
+| **VM Networking**          | Kube-OVN (IP/MAC preservation) or Multus + macvtap        | Open vSwitch / Linux Bridge VLANs                          |
+| **Tenant Hard Isolation**  | KubeVirt VMs run full guest kernels for untrusted tenants | Xen Type-1 hypervisor isolation                            |
+| **Best Fit in `Fleet`**    | Unified K8s + VM homelab/bare-metal PaaS                  | Dedicated virtualization cluster with minimal K8s overhead |
 
 ## 4. Failure Modes & Operational Hazards
 

@@ -19,7 +19,10 @@ fn android_gestures_translates_tap_and_pan_into_frames() {
         y: 20,
         at_ms: 150,
     });
-    assert!(up.iter().any(|o| matches!(o, AndroidGestureOutput::Frame(_))));
+    assert!(
+        up.iter()
+            .any(|o| matches!(o, AndroidGestureOutput::Frame(_)))
+    );
 
     let pan = g.handle(TouchInput::Pan {
         x: 5,
@@ -27,7 +30,10 @@ fn android_gestures_translates_tap_and_pan_into_frames() {
         dx: 0,
         dy: -3,
     });
-    assert!(pan.iter().any(|o| matches!(o, AndroidGestureOutput::Frame(_))));
+    assert!(
+        pan.iter()
+            .any(|o| matches!(o, AndroidGestureOutput::Frame(_)))
+    );
 }
 
 #[test]
@@ -35,13 +41,25 @@ fn android_gestures_refuses_pinch_stylus_hover_and_secondary_down() {
     let mut g = AndroidGestures::new();
 
     let pinch = g.handle(TouchInput::PinchStart);
-    assert!(pinch.iter().any(|o| matches!(o, AndroidGestureOutput::Refused { .. })));
+    assert!(
+        pinch
+            .iter()
+            .any(|o| matches!(o, AndroidGestureOutput::Refused { .. }))
+    );
 
     let hover = g.handle(TouchInput::StylusHover { x: 1, y: 2 });
-    assert!(hover.iter().any(|o| matches!(o, AndroidGestureOutput::Refused { .. })));
+    assert!(
+        hover
+            .iter()
+            .any(|o| matches!(o, AndroidGestureOutput::Refused { .. }))
+    );
 
     let secondary = g.handle(TouchInput::SecondaryDown { x: 1, y: 2 });
-    assert!(secondary.iter().any(|o| matches!(o, AndroidGestureOutput::Refused { .. })));
+    assert!(
+        secondary
+            .iter()
+            .any(|o| matches!(o, AndroidGestureOutput::Refused { .. }))
+    );
 
     let _ = g.advance_time(500);
     let _ = g.disconnect();

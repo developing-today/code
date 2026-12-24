@@ -25,5 +25,5 @@ Each automatically synthesized local empty zone contains only an `SOA` record an
 
 ## 4. References
 
-- Andrews, M. (2011). *Locally Served DNS Zones* (RFC 6303 / BCP 163). IETF. https://www.ietf.org/proceedings/83/rfc/rfc6303.txt
+- Andrews, M. (2011). _Locally Served DNS Zones_ (RFC 6303 / BCP 163). IETF. https://www.ietf.org/proceedings/83/rfc/rfc6303.txt
 - DOI: https://doi.org/10.17487/RFC6303

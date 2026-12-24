@@ -13,20 +13,20 @@ In PostgreSQL (Section 53.34 in PostgreSQL 19 documentation), the system view `p
 
 Per `Table 53.34. pg_tables Columns`, `pg_tables` exposes eight columns:
 
-| Column | Type | Catalog Reference | Description |
-| --- | --- | --- | --- |
-| `schemaname` | `name` | `pg_namespace.nspname` | Name of schema containing the table. |
-| `tablename` | `name` | `pg_class.relname` | Name of the table. |
-| `tableowner` | `name` | `pg_authid.rolname` | Name of the role that owns the table. |
-| `tablespace` | `name` | `pg_tablespace.spcname` | Name of tablespace containing the table (`NULL` if database default). |
-| `hasindexes` | `bool` | `pg_class.relhasindex` | `true` if the table has (or recently had) any indexes. |
-| `hasrules` | `bool` | `pg_class.relhasrules` | `true` if the table has (or once had) rules. |
-| `hastriggers` | `bool` | `pg_class.relhastriggers` | `true` if the table has (or once had) triggers. |
-| `rowsecurity` | `bool` | `pg_class.relrowsecurity` | `true` if row-level security (RLS) is enabled on the table. |
+| Column        | Type   | Catalog Reference         | Description                                                           |
+| ------------- | ------ | ------------------------- | --------------------------------------------------------------------- |
+| `schemaname`  | `name` | `pg_namespace.nspname`    | Name of schema containing the table.                                  |
+| `tablename`   | `name` | `pg_class.relname`        | Name of the table.                                                    |
+| `tableowner`  | `name` | `pg_authid.rolname`       | Name of the role that owns the table.                                 |
+| `tablespace`  | `name` | `pg_tablespace.spcname`   | Name of tablespace containing the table (`NULL` if database default). |
+| `hasindexes`  | `bool` | `pg_class.relhasindex`    | `true` if the table has (or recently had) any indexes.                |
+| `hasrules`    | `bool` | `pg_class.relhasrules`    | `true` if the table has (or once had) rules.                          |
+| `hastriggers` | `bool` | `pg_class.relhastriggers` | `true` if the table has (or once had) triggers.                       |
+| `rowsecurity` | `bool` | `pg_class.relrowsecurity` | `true` if row-level security (RLS) is enabled on the table.           |
 
 ## 3. Operational and Engineering Notes
 
-- **Sticky Boolean Flags (`hasindexes`, `hasrules`, `hastriggers`)**: Because these columns mirror `pg_class.relhas*` flags, `true` means the table has *or previously had* indexes/rules/triggers (e.g., `relhasindex` is cleared by `VACUUM`, not immediately upon `DROP INDEX`). Exact audits should check `pg_indexes`, `pg_rules`, or `pg_trigger` directly.
+- **Sticky Boolean Flags (`hasindexes`, `hasrules`, `hastriggers`)**: Because these columns mirror `pg_class.relhas*` flags, `true` means the table has _or previously had_ indexes/rules/triggers (e.g., `relhasindex` is cleared by `VACUUM`, not immediately upon `DROP INDEX`). Exact audits should check `pg_indexes`, `pg_rules`, or `pg_trigger` directly.
 - **RLS Auditing**: `rowsecurity` makes `pg_tables` a fast single-query audit source for verifying that row-level security is enabled across all application schemas (`schemaname NOT IN ('pg_catalog', 'information_schema')`), paired with `pg_policies` for policy inspection.
 
 ## 4. Verification and Handoff Notes

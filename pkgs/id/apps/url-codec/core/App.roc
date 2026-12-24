@@ -698,34 +698,13 @@ workspace_export_json = |model| {
                 { key: "command", value: RocJson.String(p.command) },
             ]))),
         },
-        { key: "history", value: RocJson.Array(List.map(hist, |h| RocJson.String(h))) },
+        { key: "history", value: RocJson.from_strings(hist) },
     ])
 }
 
 graph_proposal_str : Model -> Str
-graph_proposal_str = |model| {
-    hint = persistence_hint(model)
-    rev = effective_rev(model)
-    base_ops = [
-        Document("id.workspace/v1:${app_id}:active", snapshot(model)),
-        TextProperty("$0", "schema", "id.workspace/v1"),
-        TextProperty("$0", "app_id", app_id),
-        TextProperty("$0", "persistence_hint", hint),
-        IntProperty("$0", "rev", rev.to_i64_wrap()),
-        BoolProperty("$0", "pinned", model.pinned),
-    ]
-    preset_ops = List.fold(model.presets, [], |acc, p| {
-        label = "id.workspace/v1:${app_id}:preset:${p.name}"
-        List.concat(acc, [
-            Document(label, p.command),
-            Link("$0", "has_preset", label, p.name, Bool.False),
-        ])
-    })
-    match Graph.plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
-        Ok(text) => text
-        Err(_) => "{\"operations\":[]}"
-    }
-}
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {
@@ -733,7 +712,7 @@ records = |model| {
         { key: "app_id", value: RocJson.String(app_id) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "ok", value: RocJson.Bool(model.ok) },
-        { key: "lines", value: RocJson.Array(List.map(model.result, |l| RocJson.String(l))) },
+        { key: "lines", value: RocJson.from_strings(model.result) },
         { key: "workspace_schema", value: RocJson.String("id.workspace/v1") },
         { key: "persistence_hint", value: RocJson.String(persistence_hint(model)) },
         { key: "workspace_export", value: workspace_export_json(model) },
@@ -767,7 +746,7 @@ snapshot = |model| {
                     { key: "command", value: RocJson.String(p.command) },
                 ]))),
             },
-            { key: "history", value: RocJson.Array(List.map(model.ws_history, |h| RocJson.String(h))) },
+            { key: "history", value: RocJson.from_strings(model.ws_history) },
         ])
         match RocJson.encode(doc) {
             Ok(text) => text

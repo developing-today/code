@@ -1,5 +1,8 @@
 """Measure three rotated repetitions and retain every invocation as JSON."""
 from __future__ import annotations
+# ABI boundary: native benchmark harness running release `id-flock` across ECS backends
+# on ../flock-roc/migration.flock; invokes no Wasm guest exports from
+# ../roc-world/ABI.md (`plaza_*`, v1) or ../roc-web-wasm/ABI.md (`web_*`, v1).
 
 import hashlib
 import json

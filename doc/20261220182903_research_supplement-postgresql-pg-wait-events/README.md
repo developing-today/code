@@ -13,11 +13,11 @@
 
 ## 2. Schema Definition
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `type` | `text` | Wait event type (e.g., `LWLock`, `Lock`, `IO`, `IPC`, `Client`). |
-| `name` | `text` | Specific wait event name within the type. |
-| `description` | `text` | Human-readable explanation of what the backend is waiting on. |
+| Column        | Type   | Description                                                      |
+| ------------- | ------ | ---------------------------------------------------------------- |
+| `type`        | `text` | Wait event type (e.g., `LWLock`, `Lock`, `IO`, `IPC`, `Client`). |
+| `name`        | `text` | Specific wait event name within the type.                        |
+| `description` | `text` | Human-readable explanation of what the backend is waiting on.    |
 
 ## 3. Engineering Takeaways for `developing-today/code`
 

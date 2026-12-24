@@ -23,14 +23,15 @@ By late 2026, selecting a Google Zanzibar-style Relationship-Based Access Contro
 
 ## 2. Architecture & Consistency Semantics Comparison
 
-| System | Governance / License (Late 2026) | Datastores | Snapshot / New-Enemy Token | Distributed Dispatch | Caveat / Conditional Missing Context |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| System                | Governance / License (Late 2026)                       | Datastores                                             | Snapshot / New-Enemy Token                                                                        | Distributed Dispatch                                            | Caveat / Conditional Missing Context                            |
+| :-------------------- | :----------------------------------------------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------- | :-------------------------------------------------------------- |
 | **SpiceDB** (AuthZed) | Single-vendor OSS (Apache-2.0); Materialize commercial | PostgreSQL, CockroachDB, Cloud Spanner, MySQL, `memdb` | **`ZedToken`** (`at_least_as_fresh`, `at_exact_snapshot`, `fully_consistent`, `minimize_latency`) | Consistent-hash ring peer dispatch (sub-checks cached per node) | Returns 3rd state (`CONDITIONAL`) listing missing caveat fields |
-| **OpenFGA** | **CNCF Incubating** (Apache-2.0) | PostgreSQL, MySQL, SQLite, `memory` (default!) | None (no write token; choose 10s cache window vs. `HIGHER_CONSISTENCY` on every request) | Stateless API servers over shared SQL + per-node caches | Fails request with error when condition context is missing |
-| **Permify** | Single-vendor (**AGPL-3.0** since May 2025) | PostgreSQL, memory | **`snap_token`** (`at_least_as_fresh`) | Stateless/clustered | Supports attribute rules |
-| **Topaz** | Community maintainers (post-Aserto SaaS shutdown) | Edge SQLite / directory + OPA Rego | No Zanzibar zookie | Embedded/sidecar | Evaluated via OPA Rego |
+| **OpenFGA**           | **CNCF Incubating** (Apache-2.0)                       | PostgreSQL, MySQL, SQLite, `memory` (default!)         | None (no write token; choose 10s cache window vs. `HIGHER_CONSISTENCY` on every request)          | Stateless API servers over shared SQL + per-node caches         | Fails request with error when condition context is missing      |
+| **Permify**           | Single-vendor (**AGPL-3.0** since May 2025)            | PostgreSQL, memory                                     | **`snap_token`** (`at_least_as_fresh`)                                                            | Stateless/clustered                                             | Supports attribute rules                                        |
+| **Topaz**             | Community maintainers (post-Aserto SaaS shutdown)      | Edge SQLite / directory + OPA Rego                     | No Zanzibar zookie                                                                                | Embedded/sidecar                                                | Evaluated via OPA Rego                                          |
 
 ### Schema Expressiveness & Fail-Closed Caveats
+
 - **Relation vs. Permission Split**: SpiceDB explicitly separates stored edges (`relation`) from computed rules (`permission`, never written). OpenFGA uses a single `define` keyword where writability is inferred from bracketed type restrictions.
 - **Accidental vs. Intentional Fail-Closed**: On missing caveat context, SpiceDB returns a `CONDITIONAL` permissionship while OpenFGA returns an error. Naive application code (`if permissionship == HAS_PERMISSION` or `if err != nil { deny }`) fails closed in both cases, but production callers should handle `CONDITIONAL` explicitly to avoid silent authorization regressions.
 

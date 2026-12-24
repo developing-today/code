@@ -3,7 +3,7 @@
 - **Batch**: `21513-b541` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D718-D720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference -- *Macro follow-set ambiguity formal specification*: <https://doc.rust-lang.org/reference/macro-ambiguity.html>
+- **Primary Source**: The Rust Reference -- _Macro follow-set ambiguity formal specification_: <https://doc.rust-lang.org/reference/macro-ambiguity.html>
 
 ## 1. Why Follow-Set Restrictions Exist
 
@@ -13,14 +13,14 @@ Rust's `macro_rules!` parser (`macro parser`) parses invocation token trees usin
 
 Each metavariable fragment specifier restricts which token(s) may legally follow it in a matcher (either directly or across nullable repetitions `$(...)*` / `$(...)?`):
 
-| Fragment Specifier | Allowed Direct Follow Tokens (Summary) |
-| --- | --- |
-| `expr`, `stmt` | `=>`, `,`, `;` (plus closing delimiters `)`, `]`, `}`) |
-| `pat` (Edition 2021+) | `=>`, `,`, `=`, `if`, `in` (plus closing delimiters) |
-| `pat_param` | `=>`, `,`, `=`, `\|`, `if`, `in` (plus closing delimiters) |
-| `path`, `ty` | `{`, `[`, `=>`, `,`, `>`, `=`, `:`, `;`, `\|`, `as`, `where`, and `$block` |
-| `vis` | `,`, any identifier other than a non-raw `priv`, any token that can start a `type`, or `$ident` / `$ty` / `$path` |
-| `block`, `ident`, `tt`, `item`, `lifetime`, `literal`, `meta` | Any token (unrestricted follow set) |
+| Fragment Specifier                                            | Allowed Direct Follow Tokens (Summary)                                                                            |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `expr`, `stmt`                                                | `=>`, `,`, `;` (plus closing delimiters `)`, `]`, `}`)                                                            |
+| `pat` (Edition 2021+)                                         | `=>`, `,`, `=`, `if`, `in` (plus closing delimiters)                                                              |
+| `pat_param`                                                   | `=>`, `,`, `=`, `\|`, `if`, `in` (plus closing delimiters)                                                        |
+| `path`, `ty`                                                  | `{`, `[`, `=>`, `,`, `>`, `=`, `:`, `;`, `\|`, `as`, `where`, and `$block`                                        |
+| `vis`                                                         | `,`, any identifier other than a non-raw `priv`, any token that can start a `type`, or `$ident` / `$ty` / `$path` |
+| `block`, `ident`, `tt`, `item`, `lifetime`, `literal`, `meta` | Any token (unrestricted follow set)                                                                               |
 
 ### Key Formal Rules (`FIRST` / `FOLLOW` Composition)
 
@@ -36,4 +36,4 @@ Each metavariable fragment specifier restricts which token(s) may legally follow
 
 ## 4. Primary References
 
-- The Rust Reference, *Macro follow-set ambiguity formal specification*: <https://doc.rust-lang.org/reference/macro-ambiguity.html>
+- The Rust Reference, _Macro follow-set ambiguity formal specification_: <https://doc.rust-lang.org/reference/macro-ambiguity.html>

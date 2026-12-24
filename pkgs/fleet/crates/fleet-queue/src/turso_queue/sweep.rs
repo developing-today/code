@@ -29,10 +29,13 @@ pub(crate) fn revalidate_outcome(
             Some("done") | Some("cancelled") => "released",
             Some(_) => "confirmed",
         },
-        Some("task_status") => match target_status {
-            None => "stale",
-            Some(s) if Some(s) == want_status => "released",
-            Some(_) => "confirmed",
+        Some("task_status") => match (
+            target_status,
+            want_status.map(str::trim).filter(|w| !w.is_empty()),
+        ) {
+            (None, _) | (_, None) => "stale",
+            (Some(s), Some(want)) if s == want => "released",
+            (Some(_), Some(_)) => "confirmed",
         },
         Some("event_seen") => {
             if event_seen {
@@ -66,7 +69,7 @@ pub(crate) fn revalidate_parked(
     limit: i64,
     observe_only: bool,
 ) -> Result<Value, TErr> {
-    let cutoff = iso(now_unix() - min_age_seconds.max(0));
+    let cutoff = iso(now_unix().saturating_sub(min_age_seconds.max(0)));
     let rows = t.query_objs(
         &format!(
             "SELECT {TASK_COLS} FROM tasks WHERE status = 'parked' \
@@ -84,18 +87,20 @@ pub(crate) fn revalidate_parked(
         let kind = condition.get("kind").and_then(|v| v.as_str());
         let mut target_status: Option<String> = None;
         let mut event_seen = false;
+        let mut effective_kind = kind;
         match kind {
             Some("task_terminal") | Some("task_status") => {
                 if let Some(tid) = condition.get("task_id").and_then(|v| v.as_i64()) {
-                    let trow = t.query_objs(
-                        "SELECT status FROM tasks WHERE id = ?",
-                        &[Arg::Int(tid)],
-                        &[],
-                    )?;
-                    target_status = trow
-                        .into_iter()
-                        .next()
-                        .and_then(|r| r.get("status").and_then(|v| v.as_str()).map(str::to_string));
+                    if tid > 0 && !(kind == Some("task_terminal") && tid == id) {
+                        let trow = t.query_objs(
+                            "SELECT status FROM tasks WHERE id = ?",
+                            &[Arg::Int(tid)],
+                            &[],
+                        )?;
+                        target_status = trow.into_iter().next().and_then(|r| {
+                            r.get("status").and_then(|v| v.as_str()).map(str::to_string)
+                        });
+                    }
                 }
             }
             Some("event_seen") => {
@@ -103,24 +108,35 @@ pub(crate) fn revalidate_parked(
                     .get("task_id")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(id);
-                if let Some(ek) = condition.get("event_kind").and_then(|v| v.as_str()) {
-                    let nrow = t.query_objs(
-                        "SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind = ?",
-                        &[Arg::Int(tid), Arg::Text(ek.to_string())],
-                        &[],
-                    )?;
-                    let n = nrow
-                        .into_iter()
-                        .next()
-                        .and_then(|r| r.get("n").and_then(|v| v.as_i64()))
-                        .unwrap_or(0);
-                    event_seen = n > 0;
+                let ek = condition
+                    .get("event_kind")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if tid > 0 {
+                    if let Some(ek) = ek {
+                        let nrow = t.query_objs(
+                            "SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind = ?",
+                            &[Arg::Int(tid), Arg::Text(ek.to_string())],
+                            &[],
+                        )?;
+                        let n = nrow
+                            .into_iter()
+                            .next()
+                            .and_then(|r| r.get("n").and_then(|v| v.as_i64()))
+                            .unwrap_or(0);
+                        event_seen = n > 0;
+                    } else {
+                        effective_kind = None;
+                    }
+                } else {
+                    effective_kind = None;
                 }
             }
             _ => {}
         }
         let outcome = revalidate_outcome(
-            kind,
+            effective_kind,
             target_status.as_deref(),
             condition.get("status").and_then(|v| v.as_str()),
             event_seen,
@@ -410,13 +426,25 @@ pub(crate) fn verb_sweep(t: &TursoBackend, req: &Value) -> Value {
 /// safe to run on a schedule and safe to run in observe mode. The caller
 /// decides what to enqueue; the dedupe key makes that idempotent.
 pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
-    let queue = req_str(req, "queue").unwrap_or("").to_string();
+    let queue = req_str(req, "queue").unwrap_or("").trim().to_string();
     if queue.is_empty() {
         return fail(2, "coverage: queue is required".to_string());
     }
-    let repo = req_str(req, "repo").unwrap_or("").to_string();
-    if repo.is_empty() {
-        return fail(2, "coverage: repo is required".to_string());
+    let repo = req_str(req, "repo").unwrap_or("").trim().to_string();
+    let valid_repo = {
+        let mut parts = repo.split('/');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(owner), Some(name), None) => {
+                !owner.is_empty()
+                    && !name.is_empty()
+                    && !repo.contains("..")
+                    && !repo.chars().any(|c| c.is_whitespace() || c.is_control())
+            }
+            _ => false,
+        }
+    };
+    if !valid_repo {
+        return fail(2, "coverage: repo must be in owner/name form".to_string());
     }
     let issues = match req.get("issues").and_then(|v| v.as_array()) {
         Some(a) => a.clone(),
@@ -463,10 +491,18 @@ pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
         }
         let mut uncovered: Vec<Value> = Vec::new();
         let mut covered: Vec<Value> = Vec::new();
+        let mut seen_issues: std::collections::HashSet<i64> = std::collections::HashSet::new();
         for iss in &issues {
-            let Some(n) = iss.get("number").and_then(|v| v.as_i64()) else {
+            let Some(n) = iss
+                .get("number")
+                .and_then(|v| v.as_i64())
+                .filter(|n| *n > 0)
+            else {
                 continue;
             };
+            if !seen_issues.insert(n) {
+                continue;
+            }
             match live.get(&n) {
                 Some((id, status)) => covered.push(json!({
                     "number": n,
@@ -484,7 +520,7 @@ pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
         let mut out = json!({
             "queue": queue,
             "repo": repo,
-            "open_issues": issues.len(),
+            "open_issues": seen_issues.len(),
             "covered": covered.len(),
             "uncovered": uncovered.len(),
             "uncovered_issues": uncovered,
@@ -493,10 +529,14 @@ pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
         if let Some(pulls) = &pulls {
             let mut covered_pulls: Vec<Value> = Vec::new();
             let mut uncovered_pulls: Vec<Value> = Vec::new();
+            let mut seen_pulls: std::collections::HashSet<i64> = std::collections::HashSet::new();
             for pr in pulls {
-                let Some(n) = pr.get("number").and_then(|v| v.as_i64()) else {
+                let Some(n) = pr.get("number").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
                 };
+                if !seen_pulls.insert(n) {
+                    continue;
+                }
                 match live_prs.get(&n) {
                     Some((id, status)) => covered_pulls.push(json!({
                         "number": n,
@@ -514,5 +554,49 @@ pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
     match work {
         Ok(v) => ok(v),
         Err(e) => terr(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revalidate_outcome_marks_blank_or_missing_want_status_stale() {
+        assert_eq!(
+            revalidate_outcome(Some("task_status"), Some("queued"), None, false),
+            "stale"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("task_status"), Some("queued"), Some("   "), false),
+            "stale"
+        );
+    }
+
+    #[test]
+    fn revalidate_outcome_releases_and_confirms_valid_conditions() {
+        assert_eq!(
+            revalidate_outcome(Some("task_status"), Some("done"), Some("done"), false),
+            "released"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("task_status"), Some("queued"), Some("done"), false),
+            "confirmed"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("task_terminal"), None, None, false),
+            "stale"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("time"), None, None, false),
+            "confirmed"
+        );
+    }
+
+    #[test]
+    fn sweep_observe_only_defaults_false_and_honors_true() {
+        assert!(!sweep_observe_only(&json!({})));
+        assert!(sweep_observe_only(&json!({"observe_only": true})));
+        assert!(!sweep_observe_only(&json!({"observe_only": false})));
     }
 }

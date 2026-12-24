@@ -5,25 +5,25 @@
 - **Batch**: `21513-b546` (`offset-producer-seat`)
 - **Primary Sources**:
   - PostgreSQL Documentation, Section 52.12 (`pg_collation`): https://www.postgresql.org/docs/current/catalog-pg-collation.html
-  - PostgreSQL Documentation, Section 23.2 (*Collation Support*): https://www.postgresql.org/docs/current/collation.html
+  - PostgreSQL Documentation, Section 23.2 (_Collation Support_): https://www.postgresql.org/docs/current/collation.html
 
 ## 1. Catalog Role and Column Schema (H724)
 
 The PostgreSQL system catalog **`pg_collation`** stores all available SQL collations -- schema objects that map SQL collation names to locale definitions supplied by collation providers (operating system `libc`, `icu`, `builtin`, or the database default). Uniqueness of a collation name (`collname`) is scoped per `(collnamespace, collencoding)`.
 
-| Column | Type | Meaning & Invariant |
-| --- | --- | --- |
-| `collname` | `name` | Collation name (unique per namespace and encoding) |
-| `collnamespace` | `oid` | References `pg_namespace.oid` (standard/predefined collations live in `pg_catalog`) |
-| `collowner` | `oid` | References `pg_authid.oid` |
-| `collprovider` | `char` | Provider code: `d` = database default, `b` = `builtin`, `c` = `libc`, `i` = `icu` |
-| `collisdeterministic` | `bool` | Whether the collation is deterministic (equal strings must be byte-identical) |
-| `collencoding` | `int4` | Applicable encoding ID, or `-1` if valid for any database encoding |
-| `collcollate` | `text` | `LC_COLLATE` value for `libc` provider; `NULL` when `collprovider != 'c'` |
-| `collctype` | `text` | `LC_CTYPE` value for `libc` provider; `NULL` when `collprovider != 'c'` |
-| `colllocale` | `text` | Provider locale name for non-`libc` providers; `NULL` when `collprovider = 'c'` |
-| `collicurules` | `text` | Custom ICU collation rules for ICU collations |
-| `collversion` | `text` | Provider-specific version recorded at creation and checked on use to detect sort-order drift |
+| Column                | Type   | Meaning & Invariant                                                                          |
+| --------------------- | ------ | -------------------------------------------------------------------------------------------- |
+| `collname`            | `name` | Collation name (unique per namespace and encoding)                                           |
+| `collnamespace`       | `oid`  | References `pg_namespace.oid` (standard/predefined collations live in `pg_catalog`)          |
+| `collowner`           | `oid`  | References `pg_authid.oid`                                                                   |
+| `collprovider`        | `char` | Provider code: `d` = database default, `b` = `builtin`, `c` = `libc`, `i` = `icu`            |
+| `collisdeterministic` | `bool` | Whether the collation is deterministic (equal strings must be byte-identical)                |
+| `collencoding`        | `int4` | Applicable encoding ID, or `-1` if valid for any database encoding                           |
+| `collcollate`         | `text` | `LC_COLLATE` value for `libc` provider; `NULL` when `collprovider != 'c'`                    |
+| `collctype`           | `text` | `LC_CTYPE` value for `libc` provider; `NULL` when `collprovider != 'c'`                      |
+| `colllocale`          | `text` | Provider locale name for non-`libc` providers; `NULL` when `collprovider = 'c'`              |
+| `collicurules`        | `text` | Custom ICU collation rules for ICU collations                                                |
+| `collversion`         | `text` | Provider-specific version recorded at creation and checked on use to detect sort-order drift |
 
 ## 2. Provider Semantics, Built-In Collations, and `initdb` Naming (H725)
 
@@ -48,6 +48,7 @@ The PostgreSQL system catalog **`pg_collation`** stores all available SQL collat
   - In `template0`, operators may manually create collations whose `collencoding` differs from `template0`'s own encoding so databases later cloned from `template0` with a different encoding inherit them.
 
 ## 4. Engineering Takeaways for Database and Migration Specs
+
 - **Prefer Encoding-Independent or Built-In Collations Where Feasible**: Using `pg_c_utf8` or `C` avoids OS `libc` upgrade drift and eliminates reindexing surprises across container/OS upgrades.
 - **Track `collversion` in Upgrade Runbooks**: Any PostgreSQL host OS or ICU upgrade procedure must audit `pg_collation.collversion` mismatches and schedule `REINDEX` + `ALTER COLLATION ... REFRESH VERSION`.
 - **Standardize on One Collation Name Form**: Pick either stripped or explicit collation names consistently across DDL and queries so PostgreSQL's strict collation-object identity checks never fail on joins or comparisons.

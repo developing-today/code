@@ -4,7 +4,7 @@
 - **Track / Cells**: Track D (`D571-D573`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - The Rust Reference (*Call expressions*): https://doc.rust-lang.org/reference/expressions/call-expr.html
+  - The Rust Reference (_Call expressions_): https://doc.rust-lang.org/reference/expressions/call-expr.html
 
 ## 1. Syntax (`[expr.call.syntax]`)
 

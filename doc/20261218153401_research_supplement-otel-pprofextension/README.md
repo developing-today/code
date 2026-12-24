@@ -3,7 +3,7 @@
 - **Batch**: `21513-b353` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G466`-`G468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Performance Profiler Extension (`pprofextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/pprofextension
+- **Primary Source**: OpenTelemetry Collector Contrib, _Performance Profiler Extension (`pprofextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/pprofextension
 
 ## 1. Architecture and Go `net/http/pprof` Endpoints (G466)
 

@@ -1577,3 +1577,207 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use ed25519_dalek::SigningKey;
+    use id_core::login_binding::{
+        AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose, ChallengeResponse,
+        CustodyProfile, SignedBinding,
+    };
+    use proptest::prelude::*;
+    use redb::Database;
+    use tempfile::tempdir;
+
+    use super::{LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute, admit};
+    use crate::login_binding::LoginBindingStore;
+
+    fn arb_subject() -> impl Strategy<Value = String> {
+        "[a-z0-9._-]{1,32}"
+    }
+
+    fn arb_purpose() -> impl Strategy<Value = ChallengePurpose> {
+        prop_oneof![
+            Just(ChallengePurpose::LoginAcceptance),
+            Just(ChallengePurpose::PasswordReplacement),
+        ]
+    }
+
+    fn make_statement(
+        account: &AuthAccount,
+        key: &SigningKey,
+        generation: u64,
+        prev: Option<[u8; 32]>,
+    ) -> BindingStatement {
+        BindingStatement {
+            id_public_key: key.verifying_key().to_bytes(),
+            account: account.clone(),
+            custody: CustodyProfile::UserHeld,
+            recovery_commitment: [4; 32],
+            generation,
+            prev,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn route_contract_and_route_of_invariants(
+            sub in arb_subject(),
+            handle in "[a-zA-Z0-9_-]{0,48}",
+            state in "[a-zA-Z0-9_-]{0,48}",
+            code in "[a-zA-Z0-9_-]{0,48}",
+            purpose in arb_purpose(),
+        ) {
+            let account = AuthAccount::oidc("https://issuer.example", &sub).unwrap();
+            let reqs = [
+                (LoginRequest::Read { account: account.clone() }, LoginRoute::ReadBinding),
+                (LoginRequest::IssueChallenge { account, purpose }, LoginRoute::IssueChallenge),
+                (
+                    LoginRequest::OpaqueLoginFinish { handle, finalization: Vec::new() },
+                    LoginRoute::OpaqueLoginFinish,
+                ),
+                (LoginRequest::OidcLoginStart, LoginRoute::OidcLoginStart),
+                (LoginRequest::OidcLoginFinish { state, code }, LoginRoute::OidcLoginFinish),
+            ];
+            for (req, expected) in reqs {
+                let route = LoginAuthorizer::route_of(&req);
+                prop_assert_eq!(route, expected);
+                prop_assert!(matches!(route.method(), "GET" | "POST" | "PUT"));
+                prop_assert!(route.path().starts_with("/login/"));
+            }
+        }
+
+        #[test]
+        fn admit_prunes_expired_and_enforces_cap(
+            entries in prop::collection::vec(("[a-z0-9]{1,8}", any::<u64>()), 0..=24),
+            now in any::<u64>(),
+            cap in 0_usize..=16,
+        ) {
+            let mut map: HashMap<String, u64> = entries.into_iter().collect();
+            let expected_live = map.values().filter(|&&exp| now < exp).count();
+            let result = admit(&mut map, now, cap, |exp| *exp);
+
+            prop_assert_eq!(map.len(), expected_live);
+            prop_assert!(map.values().all(|&exp| now < exp));
+            if expected_live < cap {
+                prop_assert!(result.is_ok());
+            } else {
+                prop_assert!(result.is_err());
+            }
+        }
+
+        #[test]
+        fn enrol_read_challenge_verify_and_replay_rejection(
+            sub in arb_subject(),
+            key_bytes in prop::array::uniform32(any::<u8>()),
+            now in 1_000_u64..=10_000_000_000_u64,
+            ttl in 1_u64..=3_600_u64,
+            purpose in arb_purpose(),
+        ) {
+            let dir = tempdir().unwrap();
+            let db = Arc::new(Database::create(dir.path().join("id.redb")).unwrap());
+            let store = LoginBindingStore::new(db).unwrap();
+            let auth = LoginAuthorizer::new(store, "id-login", ttl).unwrap();
+
+            let account = AuthAccount::oidc("https://issuer.example", &sub).unwrap();
+            let key = SigningKey::from_bytes(&key_bytes);
+
+            let before = auth
+                .dispatch(LoginRequest::Read { account: account.clone() }, now)
+                .unwrap();
+            prop_assert_eq!(before, LoginResponse::CurrentBinding(None));
+
+            let session = AuthenticatedAccount::from_verified_login(account.clone());
+            let signed = SignedBinding::enrol(make_statement(&account, &key, 1, None), &key).unwrap();
+            let enrolled = auth
+                .dispatch(LoginRequest::Enrol { session, signed }, now)
+                .unwrap();
+            let LoginResponse::Binding(stored) = enrolled else {
+                prop_assert!(false, "expected Binding response");
+                return Ok(());
+            };
+            prop_assert_eq!(stored.statement.id_public_key, key.verifying_key().to_bytes());
+
+            let after = auth
+                .dispatch(LoginRequest::Read { account: account.clone() }, now)
+                .unwrap();
+            prop_assert_eq!(after, LoginResponse::CurrentBinding(Some(stored)));
+
+            let issued = auth
+                .dispatch(
+                    LoginRequest::IssueChallenge {
+                        account: account.clone(),
+                        purpose,
+                    },
+                    now,
+                )
+                .unwrap();
+            let LoginResponse::Challenge(challenge) = issued else {
+                prop_assert!(false, "expected Challenge response");
+                return Ok(());
+            };
+
+            let response = challenge.sign(&key).unwrap();
+            let verified = auth
+                .dispatch(
+                    LoginRequest::VerifyChallenge {
+                        response: response.clone(),
+                    },
+                    now,
+                )
+                .unwrap();
+            prop_assert!(matches!(verified, LoginResponse::Verified(_)));
+
+            // Single-use replay must fail closed.
+            let replay = auth.dispatch(LoginRequest::VerifyChallenge { response }, now);
+            prop_assert!(replay.is_err());
+        }
+
+        #[test]
+        fn unknown_session_and_unconfigured_providers_fail_closed(
+            session in "[a-zA-Z0-9_-]{0,64}",
+            handle in "[a-zA-Z0-9_-]{0,64}",
+            state in "[a-zA-Z0-9_-]{0,64}",
+            code in "[a-zA-Z0-9_-]{0,64}",
+            key_bytes in prop::array::uniform32(any::<u8>()),
+            now in any::<u64>(),
+        ) {
+            let dir = tempdir().unwrap();
+            let db = Arc::new(Database::create(dir.path().join("id.redb")).unwrap());
+            let store = LoginBindingStore::new(db).unwrap();
+            let auth = LoginAuthorizer::new(store, "id-login", 300).unwrap();
+
+            let account = AuthAccount::oidc("https://issuer.example", "alice").unwrap();
+            let key = SigningKey::from_bytes(&key_bytes);
+            let signed = SignedBinding::enrol(make_statement(&account, &key, 1, None), &key).unwrap();
+
+            prop_assert!(
+                auth.dispatch(LoginRequest::EnrolWithSession { session, signed }, now)
+                    .is_err(),
+                "enrol with unknown session must fail"
+            );
+            prop_assert!(
+                auth.dispatch(
+                    LoginRequest::OpaqueLoginFinish {
+                        handle,
+                        finalization: Vec::new(),
+                    },
+                    now,
+                )
+                .is_err(),
+                "opaque finish with unknown handle must fail"
+            );
+            prop_assert!(auth.dispatch(LoginRequest::OidcLoginStart, now).is_err());
+            prop_assert!(
+                auth.dispatch(LoginRequest::OidcLoginFinish { state, code }, now)
+                    .is_err(),
+                "oidc finish with unknown state must fail"
+            );
+        }
+    }
+}

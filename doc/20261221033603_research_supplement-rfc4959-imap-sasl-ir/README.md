@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b473` (`offset-producer-seat`, Track C, cells `C628-C630`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Siemborski and A. Gulbrandsen, *IMAP Extension for Simple Authentication and Security Layer (SASL) Initial Client Response*, RFC 4959, Standards Track, September 2007 (`https://www.rfc-editor.org/info/rfc4959/`, DOI `https://doi.org/10.17487/RFC4959`)
+- **Primary Source**: R. Siemborski and A. Gulbrandsen, _IMAP Extension for Simple Authentication and Security Layer (SASL) Initial Client Response_, RFC 4959, Standards Track, September 2007 (`https://www.rfc-editor.org/info/rfc4959/`, DOI `https://doi.org/10.17487/RFC4959`)
 - **Supporting References**: RFC 3501 (IMAP4rev1), RFC 4422 (SASL), RFC 4616 (PLAIN SASL), RFC 4648 (Base64), RFC 9051 (IMAP4rev2, which folds `SASL-IR` into the base protocol)
 
 ## 1. Motivation and Capability Advertisement
@@ -20,6 +20,7 @@ authenticate = "AUTHENTICATE" SP auth-type [SP (base64 / "=")] *(CRLF base64)
 ```
 
 Key protocol rules:
+
 1. **Base64 encoding**: As with any IMAP SASL client response, the initial client response **MUST** be Base64-encoded per RFC 4648 Section 4 without embedded line breaks.
 2. **Zero-length initial response**: A zero-length initial client response is encoded as a single equals sign (`"="`), distinguishing an empty initial response from the omission of the optional argument.
 3. **Client gating**: Clients **MUST NOT** send an initial client response unless the server has advertised `SASL-IR` (or IMAP4rev2) and the chosen SASL mechanism supports an initial client response per RFC 4422.
@@ -32,5 +33,6 @@ Key protocol rules:
 ## 4. Relevance to Protocol Parser and Client/Server Specs
 
 For IMAP parser and state-machine verification (`developing-today/code`):
+
 - Parse both `AUTHENTICATE <mech>` and `AUTHENTICATE <mech> <base64|"=">`, distinguishing `"="` (empty initial response) from absent argument.
 - Verify that clients suppress the inline initial response when `SASL-IR` is absent from server capabilities and fall back to the RFC 3501 `+ ` continuation handshake.

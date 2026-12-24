@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Telnet Viewer — RFC 854 / 857 / 858 / 1073 / 1091 IAC state machine.
 ##
@@ -317,7 +318,7 @@ handle_resize = |model, cmd| {
 
 handle_ttype : Model, Line.Command -> Model
 handle_ttype = |model, cmd| {
-    name = Line.format_line(tail_after_first_space(cmd.raw))
+    name = Line.format_line(RocText.split_first_word(cmd.raw).rest)
     if name == "" {
         {
             ..model,
@@ -339,7 +340,7 @@ handle_ttype = |model, cmd| {
 
 handle_send : Model, Line.Command -> Model
 handle_send = |model, cmd| {
-    payload = Line.sanitize(tail_after_first_space(cmd.raw))
+    payload = Line.sanitize(RocText.split_first_word(cmd.raw).rest)
     echo_line = "ECHO:${payload}"
     next_echo = append_capped(model.echo_log, echo_line, 32)
     {
@@ -356,7 +357,7 @@ is_loopback_host : Str -> Bool
 is_loopback_host = |raw_host| {
     bytes = trim_spaces_bytes(Str.to_utf8(raw_host))
     unwrapped = strip_ipv6_brackets(bytes)
-    low = bytes_to_str(lowercase_ascii_bytes(unwrapped))
+    low = RocText.text_of(lowercase_ascii_bytes(unwrapped))
     low == "127.0.0.1"
     or low == "::1"
     or low == "0:0:0:0:0:0:0:1"
@@ -457,7 +458,7 @@ stdio_view = |model| {
 
 records : Model -> Str
 records = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("telnet-viewer") },
             { key: "connected", value: RocJson.Bool(model.connected) },
@@ -479,17 +480,17 @@ records = |model| {
             { key: "cols", value: RocJson.Number(U64.to_str(model.cols)) },
             { key: "rows", value: RocJson.Number(U64.to_str(model.rows)) },
             { key: "term_type", value: RocJson.String(model.term_type) },
-            { key: "iac_log", value: RocJson.Array(List.map(model.iac_log, |s| RocJson.String(s))) },
-            { key: "echo_log", value: RocJson.Array(List.map(model.echo_log, |s| RocJson.String(s))) },
+            { key: "iac_log", value: RocJson.from_strings(model.iac_log) },
+            { key: "echo_log", value: RocJson.from_strings(model.echo_log) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("TELNET1") },
             { key: "connected", value: RocJson.Bool(model.connected) },
@@ -506,43 +507,43 @@ snapshot = |model| {
             { key: "cols", value: RocJson.Number(U64.to_str(model.cols)) },
             { key: "rows", value: RocJson.Number(U64.to_str(model.rows)) },
             { key: "term_type", value: RocJson.String(model.term_type) },
-            { key: "iac_log", value: RocJson.Array(List.map(model.iac_log, |s| RocJson.String(s))) },
-            { key: "echo_log", value: RocJson.Array(List.map(model.echo_log, |s| RocJson.String(s))) },
+            { key: "iac_log", value: RocJson.from_strings(model.iac_log) },
+            { key: "echo_log", value: RocJson.from_strings(model.echo_log) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "TELNET1" {
+        if RocJson.get_string_or(obj, "v", "") != "TELNET1" {
             init(0)
         } else {
             cols = json_u64_or(obj, "cols", 80)
             rows = json_u64_or(obj, "rows", 24)
             port = json_u64_or(obj, "port", 23)
             {
-                connected: json_bool_or(obj, "connected", Bool.False),
-                host: json_str_or(obj, "host", ""),
+                connected: RocJson.get_bool_or(obj, "connected", Bool.False),
+                host: RocJson.get_string_or(obj, "host", ""),
                 port: if port == 0 or port > 65535 { 23 } else { port },
-                overlay: json_bool_or(obj, "overlay", Bool.False),
-                gate_allowed: json_bool_or(obj, "gate_allowed", Bool.True),
-                gate_error: json_str_or(obj, "gate_error", ""),
-                gate_reason: json_str_or(obj, "gate_reason", ""),
-                echo: json_bool_or(obj, "echo", Bool.False),
-                sga: json_bool_or(obj, "sga", Bool.False),
-                naws: json_bool_or(obj, "naws", Bool.False),
-                ttype: json_bool_or(obj, "ttype", Bool.False),
+                overlay: RocJson.get_bool_or(obj, "overlay", Bool.False),
+                gate_allowed: RocJson.get_bool_or(obj, "gate_allowed", Bool.True),
+                gate_error: RocJson.get_string_or(obj, "gate_error", ""),
+                gate_reason: RocJson.get_string_or(obj, "gate_reason", ""),
+                echo: RocJson.get_bool_or(obj, "echo", Bool.False),
+                sga: RocJson.get_bool_or(obj, "sga", Bool.False),
+                naws: RocJson.get_bool_or(obj, "naws", Bool.False),
+                ttype: RocJson.get_bool_or(obj, "ttype", Bool.False),
                 cols: if cols == 0 { 80 } else { cols },
                 rows: if rows == 0 { 24 } else { rows },
-                term_type: json_str_or(obj, "term_type", "xterm-256color"),
+                term_type: RocJson.get_string_or(obj, "term_type", "xterm-256color"),
                 iac_log: json_str_list_or(obj, "iac_log"),
                 echo_log: json_str_list_or(obj, "echo_log"),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: json_str_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color"),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color"),
             }
         }
 }
@@ -561,30 +562,6 @@ append_capped = |xs, item, cap| {
     } else {
         appended
     }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
@@ -638,27 +615,9 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     }
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -673,19 +632,13 @@ trim_end_idx = |bytes, end|
     if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_ascii_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
 
 lowercase_ascii_bytes : List(U8) -> List(U8)
 lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

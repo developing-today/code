@@ -1,4 +1,8 @@
 import util.Workspace
+import util.WorkspaceCommands
+import util.WorkspaceLine
+import util.WorkspaceModes
+import util.WorkspaceView
 
 Consumer := {}.{}
 
@@ -433,4 +437,304 @@ expect {
         }
         Err(_) => Bool.False
     }
+}
+
+# Oracle: inspection helpers, seq lookup, slot swapping, and undo/redo depths.
+expect {
+    ws0 = Workspace.initial(2)
+    empty_ok =
+        !Workspace.has_preset(ws0, "alpha")
+            and Workspace.preset_count(ws0) == 0
+            and Workspace.history_count(ws0) == 0
+            and Workspace.latest_entry(ws0) == Err(EmptyHistory)
+            and Workspace.find_entry(ws0, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws0) == 0
+            and Workspace.redo_depth(ws0) == 0
+    ws1 = Workspace.finish_calculation(ws0, "first", { input: "1+1", summary: "2" })
+    ws2 = Workspace.finish_calculation(ws1, "second", { input: "2+2", summary: "4" })
+    ws3 = Workspace.finish_calculation(ws2, "third", { input: "3+3", summary: "6" })
+    history_ok =
+        Workspace.history_count(ws3) == 2
+            and Workspace.latest_entry(ws3) == Ok({ seq: 3, label: "third", input: "3+3", summary: "6" })
+            and Workspace.find_entry(ws3, 2) == Ok({ seq: 2, label: "second", input: "2+2", summary: "4" })
+            and Workspace.find_entry(ws3, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws3) == 3
+            and Workspace.redo_depth(ws3) == 0
+    depth_ok = match Workspace.undo(ws3) {
+        Ok(undone) => Workspace.undo_depth(undone) == 2 and Workspace.redo_depth(undone) == 1
+        Err(_) => Bool.False
+    }
+    slots_ok = match Workspace.pin_recent(ws3, SlotA, 2) {
+        Ok(a_pinned) => match Workspace.pin_recent(a_pinned, SlotB, 3) {
+            Ok(both) => {
+                swapped = Workspace.swap_slots(both)
+                restored = Workspace.swap_slots(swapped)
+                swapped.slot_a == both.slot_b
+                    and swapped.slot_b == both.slot_a
+                    and restored.slot_a == both.slot_a
+                    and restored.slot_b == both.slot_b
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    preset_ok = match Workspace.save_preset(ws3, "  calc  ", "9*9", "81") {
+        Ok(saved) =>
+            Workspace.has_preset(saved, "calc")
+                and Workspace.has_preset(saved, "  calc	")
+                and !Workspace.has_preset(saved, "other")
+                and Workspace.preset_count(saved) == 1
+        Err(_) => Bool.False
+    }
+    empty_ok and history_ok and depth_ok and slots_ok and preset_ok
+}
+
+## encode_lines and decode_lines round-trip a full workspace, including text
+## with tabs, newlines and percent signs, and refuse broken saves.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    ws1 = Workspace.record_entry(base, "a\tb", "50% of\n2", "1")
+    ws2 = match Workspace.save_preset(ws1, "p", "x", "y") {
+        Ok(saved) => saved
+        Err(_) => ws1
+    }
+    text = Workspace.encode_lines("set 50%\tnow", ws2)
+    round = match Workspace.decode_lines(text, base) {
+        Ok(back) => back.command == "set 50%\tnow" and back.state == ws2
+        Err(_) => Bool.False
+    }
+    starts = Str.starts_with(text, "ws1\nstate\tset 50%25%09now\n")
+    no_state = Workspace.decode_lines("ws1\ncaps\t10\t10\t1\nactive\t\t", base) == Err(BadSnapshot)
+    twice = Workspace.decode_lines("${text}\nstate\tagain", base) == Err(BadSnapshot)
+    zero_seq = Workspace.decode_lines("ws1\nstate\t\ncaps\t10\t10\t0\nactive\t\t", base) == Err(BadSnapshot)
+    bad_escape = Workspace.decode_lines("ws1\nstate\t%zz\ncaps\t10\t10\t1\nactive\t\t", base) == Err(BadSnapshot)
+    round and starts and no_state and twice and zero_seq and bad_escape
+}
+
+## WorkspaceCommands works on any model with workspace, ok, message and
+## extra_lines, and leaves the model's other fields alone.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: base, ok: Bool.False, message: "", extra_lines: [], input: "12 m" }
+    empty_history = WorkspaceCommands.history(model, ["history"])
+    with_entry = { ..model, workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts") }
+    one = WorkspaceCommands.history(with_entry, ["history"])
+    cleared = WorkspaceCommands.history(with_entry, ["history", "clear"])
+    bad_export = WorkspaceCommands.export(model, ["export", "pdf"], "demo")
+    csv = WorkspaceCommands.export(model, ["export", "csv"], "demo")
+    graph = WorkspaceCommands.export(model, ["export", "graph"], "demo")
+    no_undo = WorkspaceCommands.undo(model, ["undo"], |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg })
+    presets = WorkspaceCommands.presets(model, ["presets"])
+    empty_history.ok and empty_history.extra_lines == ["No history entries."] and empty_history.input == "12 m"
+        and one.extra_lines == ["#1 12 m -> 7 posts"] and one.message == "1 history entry(ies), newest first."
+        and Workspace.history_count(cleared.workspace) == 0 and cleared.message == "Cleared history."
+        and !bad_export.ok and bad_export.message == "Use export csv, export md, export json, or export graph."
+        and csv.ok and csv.message == "Exported workspace as CSV." and !List.is_empty(csv.extra_lines)
+        and graph.ok and graph.message == "Exported workspace as ID-graph records."
+        and !no_undo.ok and no_undo.message == "Nothing to undo."
+        and presets.extra_lines == ["No saved presets."]
+}
+
+## undo hands the restored workspace and its message to the app's own step.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    ws = Workspace.commit(base, { input: "3 m", summary: "2 posts" })
+    model = { workspace: ws, ok: Bool.False, message: "", extra_lines: [] }
+    restore = |m, next, msg| { ..m, workspace: next, ok: Bool.True, message: msg }
+    undone = WorkspaceCommands.undo(model, ["undo"], restore)
+    redone = WorkspaceCommands.redo(undone, ["redo"], restore)
+    usage = WorkspaceCommands.redo(model, ["redo", "now"], restore)
+    undone.ok and undone.message == "Undid to empty state."
+        and redone.ok and redone.message == "Redid to 3 m."
+        and !usage.ok and usage.message == "Use redo with no arguments."
+}
+
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    done = Workspace.finish_calculation(base, "fence", { input: "12 m", summary: "7 posts" })
+    Workspace.is_pristine(base)
+        and !Workspace.is_pristine(done)
+        and !Workspace.is_pristine(Workspace.initial(5))
+        and Workspace.is_single_calculation(done, "12 m")
+        and !Workspace.is_single_calculation(done, "13 m")
+        and !Workspace.is_single_calculation(base, "")
+}
+
+## preset saves, loads through the app's own step, and deletes by name.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: base, ok: Bool.False, message: "", extra_lines: [] }
+    restore = |m, next, msg| { ..m, workspace: next, ok: Bool.True, message: msg }
+    nothing = WorkspaceCommands.preset(model, ["preset", "save", "a"], "", "", restore)
+    saved = WorkspaceCommands.preset(model, ["preset", "save", "back", "yard"], "12 m", "7 posts", restore)
+    loaded = WorkspaceCommands.preset(saved, ["preset", "load", "back", "yard"], "", "", restore)
+    missing = WorkspaceCommands.preset(saved, ["preset", "del", "front"], "", "", restore)
+    gone = WorkspaceCommands.preset(saved, ["preset", "del", "back", "yard"], "", "", restore)
+    usage = WorkspaceCommands.preset(model, ["preset", "load"], "", "", restore)
+    other = WorkspaceCommands.preset(model, ["preset", "rename"], "", "", restore)
+    !nothing.ok and nothing.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset back yard."
+        and loaded.ok and loaded.message == "Loaded preset back yard."
+        and !missing.ok and missing.message == "Preset not found: front."
+        and gone.ok and List.is_empty(Workspace.list_presets(gone.workspace))
+        and usage.message == "Usage: preset load <name>"
+        and other.message == "Use preset save <name>, preset load <name>, preset del <name>, or presets."
+}
+
+LineModel : { workspace : Workspace.State, ok : Bool, message : Str, input : Str }
+
+line_snapshot : LineModel -> Str
+line_snapshot = |m| m.input
+
+line_summary : LineModel -> Str
+line_summary = |m| "sum ${m.input}"
+
+line_active : LineModel -> Try(Workspace.Entry, [NoActive])
+line_active = |m| match List.first(Workspace.recent_entries(m.workspace)) {
+    Ok(e) => Ok(e)
+    Err(_) => Err(NoActive)
+}
+
+line_replay : LineModel, Str -> Try(LineModel, [BadState])
+line_replay = |m, input| if input == "bad" { Err(BadState) } else { Ok({ ..m, input }) }
+
+line_compare : LineModel -> LineModel
+line_compare = |m| { ..m, ok: Bool.True, message: "compared" }
+
+line_hooks = { snapshot: line_snapshot, summary: line_summary, active: line_active, replay: line_replay, compare: line_compare }
+
+line_run : LineModel, List(Str) -> LineModel
+line_run = |m, words| match WorkspaceLine.apply(m, words, "demo", line_hooks) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceLine answers in one message line and replays loaded presets.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
+    empty = line_run(base, ["preset", "save", "x"])
+    saved = line_run({ ..base, input: "3 kg" }, ["preset", "save", "x"])
+    cleared = { ..saved, input: "" }
+    loaded = line_run(cleared, ["preset", "load", "x"])
+    listed = line_run(saved, ["presets"])
+    compared = line_run(base, ["compare"])
+    other = line_run(base, ["scale", "2"])
+    no_pin = line_run(base, ["pin", "a"])
+    !empty.ok and empty.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset \"x\"."
+        and loaded.ok and loaded.input == "3 kg" and loaded.message == "Loaded preset \"x\"."
+        and listed.message == "Presets (1): x (sum 3 kg)"
+        and compared.message == "compared"
+        and other.message == "not workspace"
+        and !no_pin.ok
+}
+
+ModesModel : { workspace : Workspace.State, mode : [Main, Presets, History, Compare, Export([Csv, Md, Json, Graph])], ok : Bool, message : Str }
+
+modes_preset : ModesModel, List(Str) -> ModesModel
+modes_preset = |m, _words| { ..m, ok: Bool.True, message: "preset hook" }
+
+modes_restore : ModesModel, Workspace.State, Str -> ModesModel
+modes_restore = |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg }
+
+modes_presets_message : Workspace.State -> Str
+modes_presets_message = |_ws| "presets hook"
+
+modes_run : ModesModel, List(Str) -> ModesModel
+modes_run = |m, words| WorkspaceModes.apply(m, words, { preset: modes_preset, pin: modes_preset, restore: modes_restore, presets_message: modes_presets_message }) ?? { ..m, message: "not workspace" }
+
+## WorkspaceModes sets the view mode and hands app-specific steps to hooks.
+expect {
+    base = { workspace: Workspace.commit(Workspace.initial(Workspace.default_history_cap), { input: "3 kWh", summary: "$1" }), mode: Main, ok: Bool.False, message: "" }
+    hist = modes_run(base, ["history"])
+    csv = modes_run(base, ["export", "csv"])
+    bad = modes_run(base, ["export", "pdf"])
+    undone = modes_run(base, ["undo"])
+    listed = modes_run(base, ["presets"])
+    cmp = modes_run(base, ["compare"])
+    other = modes_run(base, ["plan"])
+    hist.mode == History and hist.ok
+        and csv.mode == Export(Csv) and csv.message == "CSV export ready."
+        and !bad.ok and undone.message == "Undid to empty state."
+        and listed.mode == Presets and listed.message == "presets hook"
+        and cmp.mode == Compare and cmp.message == "Pin both slots with pin a and pin b to compare."
+        and other.message == "not workspace"
+        and WorkspaceModes.active_entry(Workspace.initial(10)) == Err(NoActive)
+}
+
+## pin stores the current calculation; compare lists the slots.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts"), ok: Bool.False, message: "", extra_lines: [] }
+    none = WorkspaceCommands.pin(model, ["pin", "a"], "", "")
+    bad = WorkspaceCommands.pin(model, ["pin", "c"], "12 m", "7 posts")
+    a = WorkspaceCommands.pin(model, ["pin", "a"], "12 m", "7 posts")
+    half = WorkspaceCommands.compare(a, ["compare"])
+    b = WorkspaceCommands.pin(a, ["pin", "b"], "3 m", "2 posts")
+    both = WorkspaceCommands.compare(b, ["compare"])
+    !none.ok and none.message == "Run a calculation before pinning a slot." and bad.message == "Use pin a or pin b."
+        and a.message == "Pinned current calculation to slot A." and half.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: (empty)"]
+        and both.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: #0 3 m -> 2 posts", "Comparison: Different inputs"]
+        and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
+}
+
+ViewModel : { workspace : Workspace.State, workspace_view : [Calc, Lines(List(Str))], ok : Bool, message : Str, input : Str }
+
+view_snapshot : ViewModel -> Str
+view_snapshot = |m| m.input
+
+view_summary : ViewModel -> Str
+view_summary = |m| "= ${m.input}"
+
+view_entry : ViewModel, Str -> Workspace.Entry
+view_entry = |m, input| Workspace.current_entry(m.workspace, input, view_summary(m))
+
+view_restore : ViewModel, Workspace.State, Str, Str -> ViewModel
+view_restore = |m, ws, input, msg| { ..m, workspace: ws, input, ok: Bool.True, message: msg }
+
+view_run : ViewModel, List(Str) -> ViewModel
+view_run = |m, words| match WorkspaceView.apply(m, words, { app_id: "demo", snapshot: view_snapshot, summary: view_summary, entry: view_entry, restore: view_restore }) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceView shows answers in workspace_view and restores through the app.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), workspace_view: Calc, ok: Bool.True, message: "", input: "4 km" }
+    saved = view_run(base, ["preset", "save", "walk"])
+    listed = view_run(saved, ["presets"])
+    loaded = view_run({ ..saved, input: "" }, ["preset", "load", "walk"])
+    pinned = view_run(base, ["pin", "a"])
+    cmp = view_run(pinned, ["compare"])
+    other = view_run(base, ["go"])
+    saved.message == "Saved preset \"walk\"." and saved.workspace_view == Calc
+        and listed.workspace_view == Lines(["walk: 4 km (= 4 km)"])
+        and loaded.input == "4 km" and loaded.message == "Loaded preset \"walk\"."
+        and cmp.workspace_view == Lines(["Slot A: 4 km -> = 4 km", "Slot B: (empty)"])
+        and other.message == "not workspace"
+}
+
+## WorkspaceModes.preset and pin use the app's own first step in their messages.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    early = WorkspaceModes.preset(base, ["preset", "save", "a"], "Run a rent calculation", modes_restore)
+    nopin = WorkspaceModes.pin(base, ["pin", "a"], "Run a rent calculation")
+    ws = Workspace.commit(base.workspace, { input: "1200", summary: "ok" })
+    saved = WorkspaceModes.preset({ ..base, workspace: ws }, ["preset", "save", "flat"], "Run a rent calculation", modes_restore)
+    loaded = WorkspaceModes.preset(saved, ["preset", "load", "flat"], "Run a rent calculation", modes_restore)
+    pinned = WorkspaceModes.pin({ ..base, workspace: ws }, ["pin", "b"], "Run a rent calculation")
+    early.message == "Run a rent calculation before saving a preset."
+        and nopin.message == "Run a rent calculation before pinning slot a."
+        and saved.message == "Saved preset 'flat'." and saved.mode == Presets
+        and loaded.message == "Loaded preset 'flat'." and pinned.message == "Pinned slot B: 1200"
+}
+
+## WorkspaceModes.preset_with answers an unknown subcommand with the app's usage line.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    odd = WorkspaceModes.preset_with(base, ["preset", "rename"], "Run a plan", modes_restore, "Usage: preset save|load|del <name> | preset defaults")
+    plain = WorkspaceModes.preset(base, ["preset", "rename"], "Run a plan", modes_restore)
+    odd.message == "Usage: preset save|load|del <name> | preset defaults"
+        and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
+        and !odd.ok
 }

@@ -8,7 +8,7 @@
 
 This supplement captures the normative rules for diverging expressions, the distinction between `!` and arbitrary uninhabited types, and `!` type-inference fallback in Rust, grounded in:
 
-- The Rust Reference, *Divergence*: `https://doc.rust-lang.org/reference/divergence.html`.
+- The Rust Reference, _Divergence_: `https://doc.rust-lang.org/reference/divergence.html`.
 
 ## Definition and Sources of Divergence (`[divergence.intro]`)
 

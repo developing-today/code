@@ -182,6 +182,12 @@ pub enum GraduationError {
 
 /// Verifies that graduating a world between [`HostingShape`]s preserves
 /// `world_id`, `journal_schema`, and the capability set identically.
+///
+/// # Errors
+///
+/// Returns [`GraduationError`] if `world_id` or `journal_schema` is empty, or
+/// if `world_id`, `journal_schema`, or `capabilities` changed between `before`
+/// and `after`.
 pub fn verify_graduation_invariants(
     before: &GraduationSnapshot,
     after: &GraduationSnapshot,
@@ -385,3 +391,198 @@ impl Default for InstancePoolConfig {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_shape() -> impl Strategy<Value = HostingShape> {
+        prop_oneof![
+            Just(HostingShape::SoloLan),
+            Just(HostingShape::FriendTicket),
+            Just(HostingShape::CommunityHub),
+            Just(HostingShape::HostedBackstop),
+        ]
+    }
+
+    fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
+        prop_oneof![
+            Just(InstancePersistenceClass::Ephemeral),
+            any::<u64>().prop_map(|checkpoint_interval_secs| {
+                InstancePersistenceClass::AutoSaved {
+                    checkpoint_interval_secs,
+                }
+            }),
+            ("[a-z0-9_-]{1,16}", prop::option::of("[a-z0-9_-]{1,16}")).prop_map(
+                |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
+                    gc_pin_id,
+                    lease_id,
+                }
+            ),
+        ]
+    }
+
+    fn sample_descriptor(
+        active_players: u32,
+        max_players: u32,
+        active_spectators: u32,
+        last_activity_ms: u64,
+    ) -> GameInstanceDescriptor {
+        GameInstanceDescriptor {
+            instance_id: "inst-1".to_owned(),
+            world_id: "world-1".to_owned(),
+            app_id: "chess".to_owned(),
+            title: "Chess".to_owned(),
+            host_node: "node-a".to_owned(),
+            hosting_shape: HostingShape::CommunityHub,
+            persistence: InstancePersistenceClass::Ephemeral,
+            active_players,
+            max_players,
+            active_spectators,
+            last_sequence: 1,
+            graph_head: [0_u8; 32],
+            last_activity_ms,
+            replica_host: None,
+            replica_verified_through_sequence: None,
+            draining: false,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn hosting_shape_str_json_and_obligations_round_trip(shape in arb_shape()) {
+            let parsed: HostingShape = shape.as_str().parse().unwrap();
+            prop_assert_eq!(parsed, shape);
+
+            let padded = format!("  {}  ", shape.as_str().to_ascii_uppercase());
+            prop_assert_eq!(padded.parse::<HostingShape>().unwrap(), shape);
+
+            let json = serde_json::to_string(&shape).unwrap();
+            let decoded: HostingShape = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, shape);
+
+            let obl = shape.obligations();
+            prop_assert_eq!(obl.shape, shape);
+            prop_assert!(obl.allows_custom_encrypted_relay);
+            prop_assert!(obl.preserves_world_id_on_graduation);
+            let obl_json = serde_json::to_string(&obl).unwrap();
+            let obl_decoded: ShapeObligations = serde_json::from_str(&obl_json).unwrap();
+            prop_assert_eq!(obl_decoded, obl);
+        }
+
+        #[test]
+        fn verify_graduation_invariants_accepts_identical_and_rejects_drift(
+            world_id in "[a-z0-9_-]{1,16}",
+            other_world in "[a-z0-9_-]{1,16}",
+            schema in "[a-z0-9./_-]{1,16}",
+            caps in prop::collection::btree_set("[a-z.]{1,12}", 0..=6),
+            before_shape in arb_shape(),
+            after_shape in arb_shape(),
+        ) {
+            let before = GraduationSnapshot {
+                world_id: world_id.clone(),
+                journal_schema: schema.clone(),
+                capabilities: caps.clone(),
+                shape: before_shape,
+            };
+            let after_same = GraduationSnapshot {
+                world_id: world_id.clone(),
+                journal_schema: schema.clone(),
+                capabilities: caps.clone(),
+                shape: after_shape,
+            };
+            prop_assert_eq!(verify_graduation_invariants(&before, &after_same), Ok(()));
+
+            if other_world != world_id {
+                let after_diff = GraduationSnapshot {
+                    world_id: other_world.clone(),
+                    journal_schema: schema,
+                    capabilities: caps,
+                    shape: after_shape,
+                };
+                prop_assert_eq!(
+                    verify_graduation_invariants(&before, &after_diff),
+                    Err(GraduationError::WorldIdChanged {
+                        before: world_id,
+                        after: other_world,
+                    })
+                );
+            }
+        }
+
+        #[test]
+        fn persistence_class_json_and_predicates(class in arb_persistence()) {
+            let json = serde_json::to_string(&class).unwrap();
+            let decoded: InstancePersistenceClass = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(&decoded, &class);
+            prop_assert_eq!(
+                class.is_pinned_permanent(),
+                class.kind_str() == "pinned_permanent"
+            );
+        }
+
+        #[test]
+        fn utilization_permille_handles_zero_cap_and_is_monotonic(
+            p1 in any::<u32>(),
+            p2 in any::<u32>(),
+            max_players in any::<u32>(),
+        ) {
+            let d1 = sample_descriptor(p1, max_players, 0, 0);
+            let d2 = sample_descriptor(p2, max_players, 0, 0);
+            if max_players == 0 {
+                prop_assert_eq!(d1.utilization_permille(), 1000);
+            } else if p1 <= p2 {
+                prop_assert!(d1.utilization_permille() <= d2.utilization_permille());
+            }
+        }
+
+        #[test]
+        fn is_idle_for_drain_requires_zero_occupants_and_elapsed_window(
+            active_players in 0_u32..=4,
+            active_spectators in 0_u32..=4,
+            last_activity_ms in any::<u64>(),
+            now_ms in any::<u64>(),
+            idle_after_ms in any::<u64>(),
+        ) {
+            let desc = sample_descriptor(active_players, 10, active_spectators, last_activity_ms);
+            let expected = active_players == 0
+                && active_spectators == 0
+                && now_ms.saturating_sub(last_activity_ms) >= idle_after_ms;
+            prop_assert_eq!(desc.is_idle_for_drain(now_ms, idle_after_ms), expected);
+        }
+
+        #[test]
+        fn drain_checkpoint_hook_and_pool_config_json_round_trip(
+            world_name in "[a-z0-9_-]{1,16}",
+            instance_id in "[a-z0-9_-]{1,16}",
+            last_sequence in any::<u64>(),
+            graph_head in any::<[u8; 32]>(),
+            max_local in 1_usize..=128,
+            scale_out in 1_u32..=1000,
+            idle_ms in any::<u64>(),
+        ) {
+            let hook = DrainCheckpointHook {
+                world_name,
+                instance_id,
+                last_sequence,
+                graph_head,
+            };
+            let hook_json = serde_json::to_string(&hook).unwrap();
+            let hook_dec: DrainCheckpointHook = serde_json::from_str(&hook_json).unwrap();
+            prop_assert_eq!(hook_dec, hook);
+
+            let cfg = InstancePoolConfig {
+                max_local_instances_per_app: max_local,
+                scale_out_utilization_permille: scale_out,
+                idle_drain_after_ms: idle_ms,
+                ..InstancePoolConfig::default()
+            };
+            let cfg_json = serde_json::to_string(&cfg).unwrap();
+            let cfg_dec: InstancePoolConfig = serde_json::from_str(&cfg_json).unwrap();
+            prop_assert_eq!(cfg_dec, cfg);
+        }
+    }
+}

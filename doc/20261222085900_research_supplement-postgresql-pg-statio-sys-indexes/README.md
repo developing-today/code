@@ -14,15 +14,15 @@ Monitoring `pg_statio_sys_indexes` is critical in high-concurrency or multi-tena
 
 Each row in `pg_statio_sys_indexes` corresponds to one index on a system catalog table in the current database:
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the parent system catalog table (`pg_class.oid`). |
-| `indexrelid` | `oid` | OID of the index relation itself (`pg_class.oid`). |
-| `schemaname` | `name` | Schema name (`pg_catalog`, `pg_toast`, or `information_schema`). |
-| `relname` | `name` | Name of the parent system catalog table. |
-| `indexrelname` | `name` | Name of the system catalog index. |
+| Column          | Type     | Semantics                                                                  |
+| --------------- | -------- | -------------------------------------------------------------------------- |
+| `relid`         | `oid`    | OID of the parent system catalog table (`pg_class.oid`).                   |
+| `indexrelid`    | `oid`    | OID of the index relation itself (`pg_class.oid`).                         |
+| `schemaname`    | `name`   | Schema name (`pg_catalog`, `pg_toast`, or `information_schema`).           |
+| `relname`       | `name`   | Name of the parent system catalog table.                                   |
+| `indexrelname`  | `name`   | Name of the system catalog index.                                          |
 | `idx_blks_read` | `bigint` | Number of disk blocks read from storage (or OS page cache) for this index. |
-| `idx_blks_hit` | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this index. |
+| `idx_blks_hit`  | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this index.       |
 
 ### Key Accounting Rules
 

@@ -2440,11 +2440,11 @@ async function start() {
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }
-  $("#identity").textContent = "My ID · "+short(data.actor.id);
+  $("#identity").textContent = "My account";
   $("#copy").hidden = false;
   $("#copy").onclick = async ()=>{
     try { await navigator.clipboard.writeText(data.actor.id); $("#copy").textContent = "Copied"; }
-    catch { $("#identity").textContent = data.actor.id; }
+    catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
@@ -2487,11 +2487,11 @@ async function start() {
       $("#identity").textContent = "Guest · Sign in to post or publish";
       if (!hasOverride(params)) {
         import("./device-id.mjs").then(provider=>provider.ensureDeviceID()).then(id=>{
-          $("#identity").textContent = "Device ID · "+id.slice(-8);
+          $("#identity").textContent = "Device account";
           $("#copy").hidden = false;
           $("#copy").onclick = async ()=>{
             try { await navigator.clipboard.writeText("u-"+id); $("#copy").textContent = "Copied"; }
-            catch { $("#identity").textContent = "u-"+id; }
+            catch { $("#copy").textContent = "Clipboard unavailable"; }
           };
         }).catch(()=>{ $("#identity").textContent = "Device ID unavailable · Sign in for your account"; });
       }
@@ -2585,6 +2585,14 @@ async function start() {
   } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
     const owner=data.actor.guest ? null : data.actor.id;
     inspectPerson(owner,owner);
+  } else if (accounts && !data.actor.guest && params.get("connected")==="1" &&
+      (!params.has("account") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) && !params.has("pair")) {
+    // Native Credential Manager returns via ?account=1&connected=1.
+    // The fresh store API has confirmed the WebView session. Both success
+    // routes finish on the home screen, with linking available in Account.
+    const notice=$("#notice");
+    notice.textContent="Signed in to this app";
+    $(".tools").before(notice);
   } else if (accounts && params.get("account")==="1") {
     const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
     if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
@@ -2592,11 +2600,9 @@ async function start() {
       accountDialog();
       if (app && params.get("connected")==="1")
         $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
-    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
+    } else manageIDs(data.actor.id);
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
-  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
-    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }

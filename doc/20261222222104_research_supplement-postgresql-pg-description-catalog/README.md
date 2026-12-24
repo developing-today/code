@@ -13,12 +13,12 @@
 
 ## 2. Schema Definition
 
-| Column | Type | Reference / Semantics |
-| --- | --- | --- |
-| `objoid` | `oid` | OID of the described object (references any OID-bearing system catalog) |
-| `classoid` | `oid` | OID of the system catalog in which the object appears (references `pg_class.oid`) |
-| `objsubid` | `int4` | For a comment on a table column, the column number (`attnum`, referencing `pg_attribute.attnum` together with `objoid`/`classoid`); `0` for all other object types |
-| `description` | `text` | Arbitrary text serving as the description of the object |
+| Column        | Type   | Reference / Semantics                                                                                                                                              |
+| ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `objoid`      | `oid`  | OID of the described object (references any OID-bearing system catalog)                                                                                            |
+| `classoid`    | `oid`  | OID of the system catalog in which the object appears (references `pg_class.oid`)                                                                                  |
+| `objsubid`    | `int4` | For a comment on a table column, the column number (`attnum`, referencing `pg_attribute.attnum` together with `objoid`/`classoid`); `0` for all other object types |
+| `description` | `text` | Arbitrary text serving as the description of the object                                                                                                            |
 
 ## 3. Lookup Mechanics and Helper Functions
 

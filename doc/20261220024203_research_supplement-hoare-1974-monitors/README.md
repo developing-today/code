@@ -7,7 +7,7 @@
 
 ## Overview
 
-C. A. R. Hoare's October 1974 paper in *Communications of the ACM* (Vol. 17,
+C. A. R. Hoare's October 1974 paper in _Communications of the ACM_ (Vol. 17,
 No. 10, pp. 549-557), building on Per Brinch Hansen's concurrent structuring
 work, formalized the **monitor** as a language-level abstraction that bundles
 shared state, an initialization statement, and mutually exclusive procedures
